@@ -11,8 +11,9 @@ from pathlib import Path, PurePosixPath
 TIMEOUT_SECONDS = 300
 
 _EMPTY_JUNIT = (
-    '<testsuites><testsuite name="affected" tests="0" failures="0" '
-    'errors="0" skipped="0"/></testsuites>'
+    '<?xml version="1.0" encoding="utf-8"?>\n'
+    '<testsuites><testsuite name="pytest" errors="0" failures="0" '
+    'skipped="0" tests="0" time="0"/></testsuites>\n'
 )
 
 
@@ -26,10 +27,10 @@ def _run_git(repo: Path, args: list[str]) -> str:
     return proc.stdout
 
 
-def changed_files(root: Path) -> list[str]:
-    """Paths changed vs origin/main plus untracked files (sorted POSIX paths)."""
+def changed_files(root: Path, base_ref: str = "origin/main") -> list[str]:
+    """Paths changed vs base_ref (committed, uncommitted, untracked), sorted."""
     try:
-        base = _run_git(root, ["merge-base", "origin/main", "HEAD"]).strip()
+        base = _run_git(root, ["merge-base", base_ref, "HEAD"]).strip()
     except subprocess.CalledProcessError as exc:
         raise RuntimeError("cannot resolve merge-base") from exc
     diff_out = _run_git(
@@ -128,13 +129,14 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     return sorted(selected)
 
 
-def main(argv: list[str]) -> int:
-    root = Path.cwd()
+def main(argv: list[str], repo_root: Path | None = None) -> int:
+    root = repo_root if repo_root is not None else Path.cwd()
+    base_ref = "origin/main"
     try:
-        changed = changed_files(root)
+        changed = changed_files(root, base_ref)
     except RuntimeError:
         print(
-            "affected tests: cannot resolve merge-base with origin/main",
+            f"affected tests: cannot resolve merge-base with {base_ref}",
             file=sys.stderr,
         )
         return 2
@@ -144,11 +146,12 @@ def main(argv: list[str]) -> int:
         junit = _junit_path_from_argv(argv)
         if junit is not None:
             _write_empty_junit(junit)
+        print("affected tests: 0 selected")
         return 0
 
     cmd = [sys.executable, "-m", "pytest", *argv, *selected]
     try:
-        proc = subprocess.run(cmd, timeout=TIMEOUT_SECONDS)
+        proc = subprocess.run(cmd, cwd=root, timeout=TIMEOUT_SECONDS)
         return proc.returncode
     except subprocess.TimeoutExpired:
         print("affected tests exceeded 300s", file=sys.stderr)
