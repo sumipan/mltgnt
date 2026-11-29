@@ -176,6 +176,15 @@ def test_post_unknown_extra_raises(tmp_path: Path) -> None:
     assert web.calls == []
 
 
+def test_post_silent_extra_accepted_not_forwarded_to_api(tmp_path: Path) -> None:
+    """Issue #8287 AC8."""
+    web = FakeWebClient()
+    assert _client(tmp_path, web).post("hi", "C1", extra={"silent": True}) == "1.000100"
+    posts = web.calls_of("chat_postMessage")
+    assert len(posts) == 1
+    assert "silent" not in posts[0]
+
+
 def test_post_without_extra_unchanged(tmp_path: Path) -> None:
     web = FakeWebClient()
     assert _client(tmp_path, web).post("hi", "C1") == "1.000100"
@@ -261,7 +270,7 @@ def test_unreact_unknown_channel_returns_false(tmp_path: Path) -> None:
 
 def test_extra_keys_constants() -> None:
     assert frozenset(
-        {"username", "icon_emoji", "icon_url", "blocks", "reply_broadcast"}
+        {"username", "icon_emoji", "icon_url", "blocks", "reply_broadcast", "silent"}
     ) == POST_EXTRA_KEYS
     assert frozenset({"blocks"}) == UPDATE_EXTRA_KEYS
 

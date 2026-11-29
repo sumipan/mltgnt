@@ -101,6 +101,18 @@ def test_react_unknown_message_is_false(tmp_path: Path) -> None:
     assert client.react("missing", "bulb") is False
 
 
+def test_post_silent_extra_written_only_when_true(tmp_path: Path) -> None:
+    """Issue #8287 AC5."""
+    client = WebChatClient(_config(tmp_path))
+    silent_id = client.post("quiet", "webchat", extra={"silent": True})
+    plain_id = client.post("loud", "webchat")
+    assert silent_id is not None and plain_id is not None
+    silent_row = client.store.latest(silent_id)
+    plain_row = client.store.latest(plain_id)
+    assert silent_row is not None and silent_row.get("silent") is True
+    assert plain_row is not None and "silent" not in plain_row
+
+
 def test_post_ignores_extra(tmp_path: Path) -> None:
     client = WebChatClient(_config(tmp_path))
     message_id = client.post("hello", "webchat", extra={"username": "bot", "blocks": []})

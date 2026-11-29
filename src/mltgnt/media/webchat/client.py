@@ -117,6 +117,8 @@ class WebChatClient:
         display = _display_from_extra(extra)
         if display is not None:
             append_extra["display"] = display
+        if extra is not None and extra.get("silent") is True:
+            append_extra["silent"] = True
         try:
             store.append(
                 message_id=message_id,
