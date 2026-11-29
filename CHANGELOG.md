@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.144.4
+
+### Added
+
+- checks: run branch-affected tests in the dev pipeline
+
 ## v0.144.3
 
 ### Changed
