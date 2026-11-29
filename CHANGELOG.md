@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.144.3
+
+### Changed
+
+- issuesmith: add checks declaration for mltgnt
+
 ## v0.144.2
 
 ### Added
