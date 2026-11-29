@@ -16,7 +16,7 @@ from mltgnt.media._core import id_map
 from mltgnt.media.slack.config import SlackMediaConfig
 
 POST_EXTRA_KEYS: frozenset[str] = frozenset(
-    {"username", "icon_emoji", "icon_url", "blocks", "reply_broadcast"}
+    {"username", "icon_emoji", "icon_url", "blocks", "reply_broadcast", "silent"}
 )
 UPDATE_EXTRA_KEYS: frozenset[str] = frozenset({"blocks"})
 

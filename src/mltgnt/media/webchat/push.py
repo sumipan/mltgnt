@@ -269,6 +269,8 @@ class PushWorker:
             return
         if row.get("author") == DEFAULT_AUTHOR:
             return
+        if row.get("silent") is True:
+            return
         payload = build_notification_payload(
             row,
             channel_slug=channel_slug,

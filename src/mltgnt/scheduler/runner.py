@@ -279,7 +279,12 @@ class PersonaScheduler(BaseRunner):
             legacy_post(text, channel=self.notify_channel(job), **post_kwargs)
             return
         if self._media is not None:
-            self._media.post(text, self.notify_channel(job), post_kwargs.get("thread_ts"))
+            channel = self.notify_channel(job)
+            thread_ts = post_kwargs.get("thread_ts")
+            if job.notify_silent:
+                self._media.post(text, channel, thread_ts, extra={"silent": True})
+            else:
+                self._media.post(text, channel, thread_ts)
 
     def _mark_done(self, job: ScheduleJob, d: date) -> None:
         p = self.paths.done_path(job.id, d)

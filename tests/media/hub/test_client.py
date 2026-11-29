@@ -102,6 +102,15 @@ def test_satisfies_media_client(tmp_path: Path) -> None:
     assert isinstance(client, MediaClient)
 
 
+def test_post_silent_extra_does_not_fail(tmp_path: Path) -> None:
+    """Issue #8287 AC9."""
+    transport = FakeTransport()
+    client = HubClient(_config(tmp_path), persona="persona-x", transport=transport)
+    message_id = client.post("hi", "hub.r1", extra={"silent": True})
+    assert message_id is not None
+    assert client.last_error != "input"
+
+
 def test_post_envelope_and_guard_context(tmp_path: Path) -> None:
     transport = FakeTransport()
     client = HubClient(_config(tmp_path), persona="persona-x", transport=transport)
