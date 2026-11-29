@@ -49,7 +49,7 @@ def persona_dir(tmp_path: Path) -> Path:
 
 def _make_llm_result(ok: bool = True, stdout: str = "response", stderr: str = "") -> MagicMock:
     r = MagicMock()
-    r.success = ok
+    r.ok = ok
     r.body = stdout
     r.stderr = stderr
     return r
