@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.144.5
+
+### Added
+
+- scheduler: add notify_silent to suppress web push on scheduled posts
+
+### Fixed
+
+- repair: align LLM mock with LLMResult.ok in test_runner (#8287)
+
 ## v0.144.4
 
 ### Added

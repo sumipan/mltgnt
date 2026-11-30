@@ -71,6 +71,7 @@ class _PostMessageAdapter:
         extra: Mapping[str, Any] | None = None,
     ) -> str | None:
         extra_kwargs = dict(extra or ())
+        extra_kwargs.pop("silent", None)
         post_message_ts = getattr(self._legacy, "post_message_ts", None)
         if callable(post_message_ts) and not extra_kwargs:
             return post_message_ts(text, channel=space, thread_ts=thread)  # type: ignore[no-any-return]

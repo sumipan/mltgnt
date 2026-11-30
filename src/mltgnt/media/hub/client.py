@@ -23,7 +23,7 @@ from mltgnt.media.hub.guard import check
 __all__ = ["HubClient", "UrllibTransport"]
 
 _log = logging.getLogger(__name__)
-_ALLOWED_EXTRA = frozenset({"to", "hop", "origin_id"})
+_ALLOWED_EXTRA = frozenset({"to", "hop", "origin_id", "silent"})
 
 
 def _address_from_extra(data: Any) -> HubAddress | None:

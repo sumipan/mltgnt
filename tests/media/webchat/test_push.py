@@ -313,6 +313,50 @@ def test_worker_follows_next_day(tmp_path: Path) -> None:
     assert len(sent) == 1
 
 
+def test_maybe_notify_skips_silent_message_rows(tmp_path: Path) -> None:
+    """Issue #8287 AC6."""
+    sent: list[tuple[dict[str, object], dict[str, str]]] = []
+    store = WebChatStore(tmp_path / "w")
+    subs = PushSubscriptionStore(tmp_path / "subs")
+    subs.upsert({"endpoint": "https://push.example/a", "keys": {"p256dh": "a", "auth": "b"}})
+    worker = PushWorker(
+        [("general", store)],
+        subs,
+        _enabled_push(),
+        display_names={},
+        stop_event=threading.Event(),
+        send=lambda sub, payload: sent.append((sub, payload)),
+        poll_interval_sec=0.01,
+    )
+    worker._maybe_notify(
+        {"kind": "message", "author": "bot", "message_id": "m", "thread_ts": None, "silent": True},
+        "general",
+    )
+    assert sent == []
+
+
+def test_maybe_notify_sends_for_agent_messages_without_silent(tmp_path: Path) -> None:
+    """Issue #8287 AC7."""
+    sent: list[tuple[dict[str, object], dict[str, str]]] = []
+    store = WebChatStore(tmp_path / "w")
+    subs = PushSubscriptionStore(tmp_path / "subs")
+    subs.upsert({"endpoint": "https://push.example/a", "keys": {"p256dh": "a", "auth": "b"}})
+    worker = PushWorker(
+        [("general", store)],
+        subs,
+        _enabled_push(),
+        display_names={},
+        stop_event=threading.Event(),
+        send=lambda sub, payload: sent.append((sub, payload)),
+        poll_interval_sec=0.01,
+    )
+    worker._maybe_notify(
+        {"kind": "message", "author": "bot", "message_id": "m", "thread_ts": None},
+        "general",
+    )
+    assert len(sent) == 1
+
+
 def test_worker_removes_gone_subscription(tmp_path: Path) -> None:
     store = WebChatStore(tmp_path / "w", clock=FakeClock())
     subs = PushSubscriptionStore(tmp_path / "w")

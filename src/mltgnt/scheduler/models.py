@@ -33,6 +33,7 @@ class ScheduleJob:
     mode: str  # scheduled | fuzzy_window | interval | chained
     action: str
     notify: str
+    notify_silent: bool = False
     timezone: str = _DEFAULT_TIMEZONE
     enabled: bool = True
     action_args: dict[str, Any] = field(default_factory=dict)
@@ -125,6 +126,11 @@ class ScheduleJob:
         if notify == "slack_custom" and not slack_ch:
             raise ValueError(f"job {jid}: slack_custom requires slack_channel")
 
+        notify_silent_raw = raw.get("notify_silent", False)
+        if not isinstance(notify_silent_raw, bool):
+            raise ValueError(f"job {jid}: notify_silent must be a bool")
+        notify_silent = notify_silent_raw
+
         memory = bool(raw.get("memory", False))
         persona = raw.get("persona")
         persona = str(persona).strip() if persona else None
@@ -156,6 +162,7 @@ class ScheduleJob:
             mode=mode,
             action=action,
             notify=notify,
+            notify_silent=notify_silent,
             timezone=tz,
             enabled=enabled,
             action_args=args,
