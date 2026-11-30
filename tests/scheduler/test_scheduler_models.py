@@ -138,6 +138,40 @@ def test_from_dict_on_exit_not_dict() -> None:
         })
 
 
+def test_from_dict_notify_silent_true_and_default() -> None:
+    """Issue #8287 AC1."""
+    with_silent = ScheduleJob.from_dict({
+        "id": "j",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "action": "noop",
+        "notify": "slack_secretary",
+        "notify_silent": True,
+    })
+    assert with_silent.notify_silent is True
+    default = ScheduleJob.from_dict({
+        "id": "j2",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "action": "noop",
+        "notify": "silent",
+    })
+    assert default.notify_silent is False
+
+
+def test_from_dict_notify_silent_non_bool_raises() -> None:
+    """Issue #8287 AC2."""
+    with pytest.raises(ValueError, match="notify_silent"):
+        ScheduleJob.from_dict({
+            "id": "j",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "noop",
+            "notify": "silent",
+            "notify_silent": "yes",
+        })
+
+
 def test_skipped_path_format(tmp_path: Path) -> None:
     """`SchedulePaths.skipped_path("j1", date(2026,1,1))` → `<state_dir>/skipped/j1_2026-01-01.skipped`."""
     p = _SchedulePaths(tmp_path / "state")

@@ -157,6 +157,21 @@ def test_fake_media_accepts_extra_kwarg() -> None:
     assert client.posts == [("hi", "S1", None, {"username": "bot"})]
 
 
+def test_adapter_strips_silent_before_legacy_call() -> None:
+    """Issue #8287 AC10."""
+    legacy = LegacySlack()
+    with pytest.warns(DeprecationWarning):
+        adapted = adapt_client(legacy)
+    adapted.post("hi", "S1", extra={"silent": True})
+    assert legacy.calls == [(("hi",), {"channel": "S1", "thread_ts": None})]
+
+    legacy_ts = LegacySlackWithTs()
+    with pytest.warns(DeprecationWarning):
+        adapted_ts = adapt_client(legacy_ts)
+    adapted_ts.post("hi", "S1", extra={"silent": True})
+    assert legacy_ts.calls == [(("hi",), {"channel": "S1", "thread_ts": None})]
+
+
 def test_adapter_forwards_extra_to_legacy() -> None:
     legacy = LegacySlack()
     with pytest.warns(DeprecationWarning):
