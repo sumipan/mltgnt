@@ -17,8 +17,6 @@ _log = logging.getLogger(__name__)
 
 _SLASH_PATTERN = re.compile(r"^/(\S+)(.*)", re.DOTALL)
 
-_DEFAULT_MATCHER_MODEL = "claude-haiku-4-5-20251001"
-
 _LLM_SYSTEM_PROMPT = """\
 You are a skill matcher.
 Decide whether the user input corresponds to one of the skills below.
@@ -28,20 +26,10 @@ No extra explanation.
 """
 
 
-def _llm_args(engine: str | None, model: str | None) -> tuple[str, str | None]:
-    """Normalize (engine, model) into the values passed to llm_call.
-
-    - engine None / "" -> "claude"
-    - engine == "claude" -> model or _DEFAULT_MATCHER_MODEL
-    - otherwise -> model or None (defer to the engine's default model)
-
-    ghdag resolves the engine default only for model=None; model="" is
-    rejected by its allowlist check.
-    """
-    resolved_engine = engine or "claude"
-    if resolved_engine == "claude":
-        return resolved_engine, model or _DEFAULT_MATCHER_MODEL
-    return resolved_engine, model or None
+def _llm_model(model: str | None) -> str | None:
+    if model is None or model == "":
+        return None
+    return model
 
 
 def _filter_by_persona(
@@ -137,7 +125,7 @@ async def _match_by_llm(
     persona_skills: list[str] | None,
     model: str | None = None,
     *,
-    engine: str = "claude",
+    engine: str,
 ) -> tuple[SkillMeta, str] | None:
     """Pass the skill list and input to an LLM for intent classification.
 
@@ -160,11 +148,10 @@ async def _match_by_llm(
     prompt = f"{_LLM_SYSTEM_PROMPT}\n\nSkill list:\n{skill_list}\n\nUser input: {user_input}"
 
     try:
-        llm_engine, llm_model = _llm_args(engine, model)
         result = llm_call(
             prompt,
-            engine=llm_engine,
-            model=llm_model,  # type: ignore[arg-type]  # ghdag call accepts None
+            engine=engine,
+            model=_llm_model(model),  # type: ignore[arg-type]  # ghdag call accepts None
             timeout=30,
         )
         if not result.ok:
@@ -196,7 +183,7 @@ async def match_pipeline(
     persona_skills: list[str] | None = None,
     model: str | None = None,
     *,
-    engine: str = "claude",
+    engine: str | None = None,
 ) -> list[SkillMatchResult]:
     """Split pipe input and delegate each segment to match().
 
@@ -219,7 +206,7 @@ async def match(
     persona_skills: list[str] | None = None,
     model: str | None = None,
     *,
-    engine: str = "claude",
+    engine: str | None = None,
 ) -> SkillMatchResult:
     """
     Identify a skill from user input (5-stage fallback).
@@ -273,13 +260,20 @@ async def match(
             arguments=arguments,
         )
 
-    # Step 4: AgenticSkillDiscoverer (iterative narrowing)
-    llm_engine, llm_model = _llm_args(engine, model)
+    if engine is None or engine == "":
+        return SkillMatchResult(
+            decisive=None,
+            candidates=[],
+            rationale="none",
+            arguments=user_input,
+        )
+
+    llm_model = _llm_model(model)
 
     def _llm_for_discover(prompt: str) -> str:
         result = llm_call(
             prompt,
-            engine=llm_engine,
+            engine=engine,
             model=llm_model,  # type: ignore[arg-type]  # ghdag call accepts None
             timeout=30,
         )
@@ -310,7 +304,6 @@ async def match(
             arguments=user_input,
         )
 
-    # Step 5: existing LLM intent-classification fallback (when unresolved)
     llm_result = await _match_by_llm(
         user_input, skills, persona_skills, model=model, engine=engine
     )
