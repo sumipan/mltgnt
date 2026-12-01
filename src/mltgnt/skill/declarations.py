@@ -92,7 +92,7 @@ def _declaration_line_re(names: Collection[str]) -> re.Pattern[str]:
     return re.compile(
         _declaration_line_prefix()
         + r"(?:`|\*\*|__)*\s*"
-        + rf"({alt})\b\s*(?:\*\*|__)?\s*"
+        + rf"({alt})(?![A-Za-z0-9])\s*(?:\*\*|__)?\s*"
         + rf"(?:[:{fw_colon}]\s*(?:\*\*|__)?\s*(.*?)|\s*)"
         + r"\s*(?:`|\*\*|__)*\s*$",
         re.IGNORECASE,
@@ -161,6 +161,10 @@ def split_declarations(
             body_lines.append(line)
             continue
         skill_name, skill_dir, decl = found
+        if m.group(2) is None and decl.payload != "none":
+            # Only payload: none declarations may omit the colon.
+            body_lines.append(line)
+            continue
         payload_obj, mark = _parse_payload(
             decl, m.group(2) or "", full_line=line
         )
@@ -211,20 +215,13 @@ def check_declarations(
             for i, arg in enumerate(decl.run):
                 if not is_path_like_arg(arg, index=i):
                     continue
-                p = Path(arg)
-                if p.is_absolute():
-                    if not p.is_file():
-                        reasons.append(
-                            f"skill {skill_name!r}: declaration {decl.name!r} "
-                            f"run missing file {arg!r}"
-                        )
-                else:
-                    target = skill_dir / arg
-                    if not target.is_file():
-                        reasons.append(
-                            f"skill {skill_name!r}: declaration {decl.name!r} "
-                            f"run missing file {arg!r}"
-                        )
+                if Path(arg).is_absolute():
+                    continue
+                if not (skill_dir / arg).is_file():
+                    reasons.append(
+                        f"skill {skill_name!r}: declaration {decl.name!r} "
+                        f"run missing file {arg!r}"
+                    )
 
     if reasons:
         raise DeclarationError(reasons)
