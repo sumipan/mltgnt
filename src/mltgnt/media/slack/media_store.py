@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import logging
 import re
+import urllib.parse
 import urllib.request
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -31,6 +32,20 @@ _EXT_BY_MIMETYPE = {
     "image/bmp": ".bmp",
     "image/tiff": ".tiff",
 }
+_THUMB_URL_KEYS = (
+    "thumb_1024",
+    "thumb_960",
+    "thumb_800",
+    "thumb_720",
+    "thumb_480",
+    "thumb_360",
+)
+_MIMETYPE_BY_EXT: dict[str, str] = {}
+for _mime, _ext in _EXT_BY_MIMETYPE.items():
+    if _ext == ".jpg":
+        _MIMETYPE_BY_EXT[_ext] = "image/jpeg"
+    elif _ext not in _MIMETYPE_BY_EXT:
+        _MIMETYPE_BY_EXT[_ext] = _mime
 
 Fetch = Callable[[str, Mapping[str, str]], bytes]
 
@@ -41,6 +56,44 @@ class SavedMedia:
     file_id: str
     mimetype: str
     original_name: str | None
+
+
+def _download_url_for_file(
+    f: Mapping[str, Any],
+    *,
+    file_id: str,
+    size: int,
+    max_bytes: int,
+    log: logging.Logger,
+) -> tuple[str | None, bool]:
+    """Return ``(url, used_thumbnail)``; log and return ``(None, False)`` when nothing to fetch."""
+    if size <= max_bytes:
+        url = f.get("url_private_download") or f.get("url_private")
+        if not url:
+            log.warning("media_store: no download URL for file id=%s", file_id)
+            return None, False
+        return str(url), False
+
+    for key in _THUMB_URL_KEYS:
+        thumb_url = f.get(key)
+        if thumb_url:
+            log.info("media_store: oversized file id=%s size=%d; using %s", file_id, size, key)
+            return str(thumb_url), True
+    log.warning(
+        "media_store: skip oversized file id=%s size=%d (max=%d); no thumbnail",
+        file_id,
+        size,
+        max_bytes,
+    )
+    return None, False
+
+
+def _ext_and_mimetype_from_thumb_url(url: str) -> tuple[str | None, str | None]:
+    path = urllib.parse.urlsplit(url).path
+    ext = Path(path).suffix.lower()
+    if not ext or ext not in _MIMETYPE_BY_EXT:
+        return None, None
+    return ext, _MIMETYPE_BY_EXT[ext]
 
 
 def _urllib_fetch(url: str, headers: Mapping[str, str]) -> bytes:
@@ -80,29 +133,45 @@ def save_images(
         if not mimetype.startswith("image/"):
             log.info("media_store: skip non-image file id=%s mimetype=%s", file_id, mimetype)
             continue
-        size = f.get("size") or 0
-        if size > max_bytes:
-            log.warning("media_store: skip oversized file id=%s size=%d (max=%d)", file_id, size, max_bytes)
-            continue
-        url = f.get("url_private_download") or f.get("url_private")
+        size = int(f.get("size") or 0)
+        url, used_thumbnail = _download_url_for_file(
+            f, file_id=file_id, size=size, max_bytes=max_bytes, log=log
+        )
         if not url:
-            log.warning("media_store: no download URL for file id=%s", file_id)
             continue
         try:
             data = get(url, headers)
         except Exception as exc:
             log.error("media_store: download failed id=%s: %s", file_id, exc)
             continue
+        if len(data) > max_bytes:
+            log.warning(
+                "media_store: skip downloaded data over limit id=%s len=%d (max=%d)",
+                file_id,
+                len(data),
+                max_bytes,
+            )
+            continue
+
+        save_mimetype = mimetype
+        save_ext = ext_from_mimetype(mimetype)
+        if used_thumbnail:
+            thumb_ext, thumb_mime = _ext_and_mimetype_from_thumb_url(url)
+            if thumb_ext is not None and thumb_mime is not None:
+                save_ext = thumb_ext
+                save_mimetype = thumb_mime
 
         original_name = f.get("name") or None
         try:
             dest_dir.mkdir(parents=True, exist_ok=True)
-            path = dest_dir / safe_filename(file_id, original_name, ext_from_mimetype(mimetype), dest_dir)
+            path = dest_dir / safe_filename(file_id, original_name, save_ext, dest_dir)
             path.write_bytes(data)
         except OSError as exc:
             log.error("media_store: write failed id=%s dir=%s: %s", file_id, dest_dir, exc)
             continue
-        results.append(SavedMedia(path=path, file_id=file_id, mimetype=mimetype, original_name=original_name))
+        results.append(
+            SavedMedia(path=path, file_id=file_id, mimetype=save_mimetype, original_name=original_name)
+        )
         log.info("media_store: saved id=%s -> %s", file_id, path)
     return results
 

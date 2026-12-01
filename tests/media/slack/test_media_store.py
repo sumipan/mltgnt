@@ -1,4 +1,4 @@
-"""mltgnt.media.slack.media_store (#4029)."""
+"""mltgnt.media.slack.media_store (#4029, #8351)."""
 
 from __future__ import annotations
 
@@ -65,17 +65,140 @@ def test_skips_and_failures(tmp_path: Path, caplog: pytest.LogCaptureFixture) ->
         "ts": "bad",
         "files": [
             _file("F1", mimetype="text/plain"),
-            _file("F2", size=100),
-            _file("F3", url_private_download=None),
+            _file("F3", url_private_download=None, url_private=None),
             _file("F4"),
             _file("F5", name=None, mimetype="image/jpeg", url_private="https://files.example.test/F5"),
         ],
     }
     with caplog.at_level(logging.INFO):
-        saved = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch, max_bytes=10)
+        saved = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
     assert [s.file_id for s in saved] == ["F5"]
     assert saved[0].path == tmp_path / "C1" / "1970-01-01" / "F5.jpg"
     assert fetch.calls[0][1] == {}
+
+
+_MAX_BYTES = 20_971_520
+
+
+def test_oversized_uses_largest_thumbnail_and_logs_selection(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#8351 AC1."""
+    fetch = FakeFetch()
+    event = {
+        "channel": "C1",
+        "ts": _TS,
+        "files": [
+            _file(
+                "F1",
+                size=_MAX_BYTES + 1,
+                thumb_1024="https://files.example.test/F1_1024.png",
+                thumb_360="https://files.example.test/F1_360.png",
+            )
+        ],
+    }
+    with caplog.at_level(logging.INFO):
+        saved = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    assert len(saved) == 1
+    assert fetch.calls == [("https://files.example.test/F1_1024.png", {})]
+    assert any("thumb_1024" in r.message for r in caplog.records if r.levelno == logging.INFO)
+
+
+def test_oversized_without_thumbnail_is_skipped_and_logged(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#8351 AC2."""
+    fetch = FakeFetch()
+    event = {"channel": "C1", "ts": _TS, "files": [_file("F1", size=_MAX_BYTES + 1)]}
+    with caplog.at_level(logging.WARNING):
+        saved = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    assert saved == []
+    assert fetch.calls == []
+    assert not list(tmp_path.rglob("*"))
+    assert any("no thumbnail" in r.message for r in caplog.records)
+
+
+def test_within_limit_uses_original_download_urls(tmp_path: Path) -> None:
+    """#8351 AC3."""
+    fetch = FakeFetch()
+    event = {
+        "channel": "C1",
+        "ts": _TS,
+        "files": [
+            _file(
+                "F1",
+                size=_MAX_BYTES,
+                url_private_download="https://files.example.test/F1_dl",
+                url_private="https://files.example.test/F1_pr",
+            ),
+            _file(
+                "F2",
+                size=1,
+                url_private_download=None,
+                url_private="https://files.example.test/F2_pr",
+            ),
+        ],
+    }
+    saved = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    assert len(saved) == 2
+    assert [url for url, _ in fetch.calls] == [
+        "https://files.example.test/F1_dl",
+        "https://files.example.test/F2_pr",
+    ]
+
+
+def test_download_over_limit_is_skipped_before_write(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """#8351 AC4."""
+    fetch = FakeFetch(data=b"x" * (_MAX_BYTES + 1))
+    event = {"channel": "C1", "ts": _TS, "files": [_file("F1", size=1)]}
+    with caplog.at_level(logging.WARNING):
+        saved = media_store.save_images(
+            event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch, max_bytes=_MAX_BYTES
+        )
+    assert saved == []
+    assert not list(tmp_path.rglob("*"))
+    assert any("downloaded data over limit" in r.message for r in caplog.records)
+
+
+def test_thumbnail_url_extension_controls_saved_mimetype(tmp_path: Path) -> None:
+    """#8351 AC5."""
+    fetch = FakeFetch()
+    event = {
+        "channel": "C1",
+        "ts": _TS,
+        "files": [
+            _file(
+                "F1",
+                size=_MAX_BYTES + 1,
+                mimetype="image/png",
+                thumb_720="https://files.example.test/F1_720.jpg?origin=slack",
+            )
+        ],
+    }
+    saved = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    assert len(saved) == 1
+    assert saved[0].path.name.endswith(".jpg")
+    assert saved[0].mimetype == "image/jpeg"
+
+
+def test_thumbnail_download_uses_bearer_token(tmp_path: Path) -> None:
+    """#8351 AC6."""
+    fetch = FakeFetch()
+    event = {
+        "channel": "C1",
+        "ts": _TS,
+        "files": [
+            _file(
+                "F1",
+                size=_MAX_BYTES + 1,
+                thumb_480="https://files.example.test/F1_480.png",
+            )
+        ],
+    }
+    media_store.save_images(
+        event, dest_root=tmp_path, tz=timezone.utc, token="xoxb-test", fetch=fetch
+    )
+    assert fetch.calls == [("https://files.example.test/F1_480.png", {"Authorization": "Bearer xoxb-test"})]
 
 
 def test_no_files(tmp_path: Path) -> None:
