@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.0
+
+### Added
+
+- skill: add SKILL.md declaration split, check, and run
+
 ## v0.146.1
 
 ### Fixed
