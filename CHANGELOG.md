@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.146.1
+
+### Fixed
+
+- persona: warn once per persona for unknown weight_map sections
+
 ## v0.146.0
 
 ### Added
