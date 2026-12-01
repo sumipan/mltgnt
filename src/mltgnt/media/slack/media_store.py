@@ -13,9 +13,16 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, tzinfo
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
-__all__ = ["SavedMedia", "ext_from_mimetype", "safe_filename", "save_images"]
+__all__ = [
+    "SavedMedia",
+    "SaveImagesResult",
+    "SkippedMedia",
+    "ext_from_mimetype",
+    "safe_filename",
+    "save_images",
+]
 
 _log = logging.getLogger(__name__)
 
@@ -56,6 +63,35 @@ class SavedMedia:
     file_id: str
     mimetype: str
     original_name: str | None
+    downscaled: bool
+
+
+SkippedReason = Literal["oversized", "no_url", "download_failed", "write_failed"]
+
+
+@dataclass(frozen=True)
+class SkippedMedia:
+    file_id: str
+    original_name: str | None
+    mimetype: str
+    size: int
+    reason: SkippedReason
+
+
+@dataclass(frozen=True)
+class SaveImagesResult:
+    saved: tuple[SavedMedia, ...]
+    skipped: tuple[SkippedMedia, ...]
+
+
+def _skipped_media(f: Mapping[str, Any], reason: SkippedReason) -> SkippedMedia:
+    return SkippedMedia(
+        file_id=str(f.get("id") or "UNKNOWN"),
+        original_name=f.get("name") or None,
+        mimetype=str(f.get("mimetype") or ""),
+        size=int(f.get("size") or 0),
+        reason=reason,
+    )
 
 
 def _download_url_for_file(
@@ -112,21 +148,22 @@ def save_images(
     fetch: Fetch | None = None,
     logger: logging.Logger | None = None,
     max_bytes: int = 20_971_520,
-) -> list[SavedMedia]:
-    """Save the ``image/*`` entries of ``event["files"]``; return the ones saved.
+) -> SaveImagesResult:
+    """Save the ``image/*`` entries of ``event["files"]``; classify each as saved or skipped.
 
-    Non-images, oversized files, and files without a URL are skipped; download or
-    write failures are logged and skipped. ``fetch(url, headers)`` defaults to urllib.
+    Non-images are omitted from both ``saved`` and ``skipped``. ``fetch(url, headers)``
+    defaults to urllib.
     """
     log = logger or _log
     files = event.get("files")
     if not files:
-        return []
+        return SaveImagesResult(saved=(), skipped=())
     get = fetch or _urllib_fetch
     dest_dir = _dest_dir_for_event(event, dest_root, tz)
     headers = {"Authorization": f"Bearer {token}"} if token else {}
 
-    results: list[SavedMedia] = []
+    saved: list[SavedMedia] = []
+    skipped: list[SkippedMedia] = []
     for f in files:
         file_id = str(f.get("id") or "UNKNOWN")
         mimetype = str(f.get("mimetype") or "")
@@ -138,11 +175,14 @@ def save_images(
             f, file_id=file_id, size=size, max_bytes=max_bytes, log=log
         )
         if not url:
+            reason: SkippedReason = "oversized" if size > max_bytes else "no_url"
+            skipped.append(_skipped_media(f, reason))
             continue
         try:
             data = get(url, headers)
         except Exception as exc:
             log.error("media_store: download failed id=%s: %s", file_id, exc)
+            skipped.append(_skipped_media(f, "download_failed"))
             continue
         if len(data) > max_bytes:
             log.warning(
@@ -151,6 +191,7 @@ def save_images(
                 len(data),
                 max_bytes,
             )
+            skipped.append(_skipped_media(f, "oversized"))
             continue
 
         save_mimetype = mimetype
@@ -168,12 +209,19 @@ def save_images(
             path.write_bytes(data)
         except OSError as exc:
             log.error("media_store: write failed id=%s dir=%s: %s", file_id, dest_dir, exc)
+            skipped.append(_skipped_media(f, "write_failed"))
             continue
-        results.append(
-            SavedMedia(path=path, file_id=file_id, mimetype=save_mimetype, original_name=original_name)
+        saved.append(
+            SavedMedia(
+                path=path,
+                file_id=file_id,
+                mimetype=save_mimetype,
+                original_name=original_name,
+                downscaled=used_thumbnail,
+            )
         )
         log.info("media_store: saved id=%s -> %s", file_id, path)
-    return results
+    return SaveImagesResult(saved=tuple(saved), skipped=tuple(skipped))
 
 
 def _dest_dir_for_event(event: Mapping[str, Any], dest_root: Path, tz: tzinfo) -> Path:
