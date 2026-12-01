@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from mltgnt.routing.agentic_discover import DiscoverResult
-from mltgnt.skill.matcher import match, match_pipeline, match_triggers_only, split_pipe_segments, _DEFAULT_MATCHER_MODEL
+from mltgnt.skill.matcher import match, match_pipeline, match_triggers_only, split_pipe_segments
 from mltgnt.skill.models import SkillMeta
 
 
@@ -145,39 +145,10 @@ class TestMatcherModel:
         try:
             captured, fake = _capture_llm_call()
             with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
-                await match("hello", SKILLS, model="custom-model")
+                await match("hello", SKILLS, model="custom-model", engine="claude")
             assert captured[-1]["model"] == "custom-model"
         finally:
             agentic_patcher.stop()
-
-    @pytest.mark.asyncio
-    async def test_default_model_when_none(self) -> None:
-        """when model=None, _DEFAULT_MATCHER_MODEL is used"""
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            captured, fake = _capture_llm_call()
-            with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
-                await match("hello", SKILLS, model=None)
-            assert captured[-1]["model"] == "claude-haiku-4-5-20251001"
-        finally:
-            agentic_patcher.stop()
-
-    @pytest.mark.asyncio
-    async def test_empty_string_model_falls_back_to_default(self) -> None:
-        """empty model="" falls back to the default"""
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            captured, fake = _capture_llm_call()
-            with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
-                await match("hello", SKILLS, model="")
-            assert captured[-1]["model"] == _DEFAULT_MATCHER_MODEL
-        finally:
-            agentic_patcher.stop()
-
-    @pytest.mark.asyncio
-    async def test_default_matcher_model_constant(self) -> None:
-        """_DEFAULT_MATCHER_MODEL has the expected value"""
-        assert _DEFAULT_MATCHER_MODEL == "claude-haiku-4-5-20251001"
 
 
 def _fake_result(body: str = "none", ok: bool = True) -> MagicMock:
@@ -212,7 +183,6 @@ class TestMatcherEngine:
     @pytest.mark.parametrize(
         ("engine", "expected_model"),
         [
-            ("claude", _DEFAULT_MATCHER_MODEL),
             ("cursor", None),
             ("codex", None),
         ],
@@ -227,7 +197,6 @@ class TestMatcherEngine:
     @pytest.mark.parametrize(
         ("engine", "expected_model"),
         [
-            ("claude", _DEFAULT_MATCHER_MODEL),
             ("cursor", None),
             ("codex", None),
         ],
@@ -252,19 +221,34 @@ class TestMatcherEngine:
         assert kwargs["model"] == "custom-model"
 
     @pytest.mark.asyncio
-    async def test_default_engine_is_claude(self) -> None:
-        kwargs = await self._llm_stage_kwargs()
-        assert kwargs == {
-            "engine": "claude",
-            "model": _DEFAULT_MATCHER_MODEL,
-            "timeout": 30,
-        }
+    @pytest.mark.parametrize("engine", [None, ""])
+    async def test_no_engine_skips_llm_stages(self, engine: str | None) -> None:
+        """Issue #8358: no engine skips AgenticSkillDiscoverer and llm_call."""
+        with (
+            patch("mltgnt.skill.matcher.llm_call") as mock_llm,
+            patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls,
+        ):
+            result = await match("plain greeting", SKILLS, engine=engine)
+        assert result.decisive is None
+        assert result.rationale == "none"
+        mock_llm.assert_not_called()
+        mock_cls.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_empty_engine_treated_as_claude(self) -> None:
-        kwargs = await self._llm_stage_kwargs(engine="")
-        assert kwargs["engine"] == "claude"
-        assert kwargs["model"] == _DEFAULT_MATCHER_MODEL
+    async def test_claude_engine_defers_model_to_engine(self) -> None:
+        """Issue #8358: engine=claude with model=None does not inject a matcher model."""
+        agentic_patcher, _, _ = _mock_agentic_unresolved()
+        try:
+            captured, fake = _capture_llm_call(_fake_result("none"))
+            with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
+                await match("hello", SKILLS, engine="claude", model=None)
+            assert captured[-1] == {
+                "engine": "claude",
+                "model": None,
+                "timeout": 30,
+            }
+        finally:
+            agentic_patcher.stop()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("engine", ["cursor", "codex"])
@@ -380,7 +364,12 @@ class TestAgenticDiscover:
                 kind="selected", skill=calendar_meta
             )
             mock_cls.return_value = mock_discoverer
-            result = await match("tell me the schedule", self.CALENDAR_SKILLS, persona_skills=None)
+            result = await match(
+                "tell me the schedule",
+                self.CALENDAR_SKILLS,
+                persona_skills=None,
+                engine="claude",
+            )
             assert result.decisive == calendar_meta
             assert result.rationale == "agentic:calendar"
 
@@ -395,7 +384,12 @@ class TestAgenticDiscover:
                 candidates=[(cal, 0.8), (diary, 0.6)],
             )
             mock_cls.return_value = mock_discoverer
-            result = await match("tell me the schedule", self.CALENDAR_SKILLS, persona_skills=None)
+            result = await match(
+                "tell me the schedule",
+                self.CALENDAR_SKILLS,
+                persona_skills=None,
+                engine="claude",
+            )
             assert result.decisive == cal
             assert result.rationale == "agentic-ambiguous:calendar"
 
@@ -408,7 +402,9 @@ class TestAgenticDiscover:
             mock_discoverer.discover.return_value = DiscoverResult(kind="unresolved")
             mock_cls.return_value = mock_discoverer
             mock_llm.return_value = (review_meta, "look this over for me")
-            result = await match("look this over for me", SKILLS, persona_skills=None)
+            result = await match(
+                "look this over for me", SKILLS, persona_skills=None, engine="claude"
+            )
             assert result.decisive == review_meta
             assert result.rationale == "llm:review"
 
@@ -421,7 +417,7 @@ class TestAgenticDiscover:
             mock_discoverer.discover.side_effect = RuntimeError("LLM down")
             mock_cls.return_value = mock_discoverer
             mock_llm.return_value = None
-            result = await match("hello", SKILLS, persona_skills=None)
+            result = await match("hello", SKILLS, persona_skills=None, engine="claude")
             assert result.rationale == "none"
 
 
@@ -570,7 +566,12 @@ class TestHybridSkillMatching:
         try:
             with patch("mltgnt.skill.matcher._match_by_llm", new_callable=AsyncMock) as mock_llm:
                 mock_llm.return_value = (skills["review"], "look this over for me")
-                result = await match("look this over for me", skills, persona_skills=None)
+                result = await match(
+                    "look this over for me",
+                    skills,
+                    persona_skills=None,
+                    engine="claude",
+                )
                 assert result.decisive and result.decisive.name == "review"
                 assert result.rationale == "llm:review"
         finally:
@@ -582,7 +583,9 @@ class TestHybridSkillMatching:
         try:
             with patch("mltgnt.skill.matcher._match_by_llm", new_callable=AsyncMock) as mock_llm:
                 mock_llm.return_value = None
-                result = await match("good morning", HYBRID_TRIGGER_SKILLS, persona_skills=None)
+                result = await match(
+                    "good morning", HYBRID_TRIGGER_SKILLS, persona_skills=None, engine="claude"
+                )
                 assert result.decisive is None
         finally:
             agentic_patcher.stop()

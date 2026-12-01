@@ -64,7 +64,7 @@ async def resolve_skill(
     entry_file: str = "SKILL.md",
     matcher_model: str | None = None,
     *,
-    matcher_engine: str = "claude",
+    matcher_engine: str | None = None,
 ) -> "tuple | None":
     """
     Search/match a skill from user input; return (SkillFile, arguments_str).
@@ -78,7 +78,7 @@ async def resolve_skill(
         persona_skills: Persona skills field (None = no filter)
         entry_file: Skill entry filename
         matcher_model: Model for LLM intent classification (None = default)
-        matcher_engine: Engine for LLM intent classification (default "claude")
+        matcher_engine: Engine for LLM intent classification (None = skip LLM stages)
     Returns:
         (SkillFile, arguments_str) or None
     """
