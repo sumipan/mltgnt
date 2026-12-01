@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 import sys
 from pathlib import Path
@@ -138,6 +139,13 @@ class TestSplitDeclarations:
         assert [ln.declaration.name for ln in lines] == ["FINANCE_BUILD"]
         assert lines[0].payload is None
 
+    def test_split_preserves_line_endings(self, store_skill: dict[str, SkillMeta]) -> None:
+        cleaned, lines = split_declarations(
+            'a\r\nSTORE_ADD: {"n": 1}\r\nb\n', store_skill
+        )
+        assert cleaned == "a\r\nb\n"
+        assert lines[0].raw == 'STORE_ADD: {"n": 1}'
+
 
 class TestCheckDeclarations:
     @staticmethod
@@ -268,8 +276,46 @@ class TestRunDeclaration:
 
         assert captured["engine"] == "shell"
         assert captured["model"] == "bash"
-        assert str(script.resolve()) in captured["cmd"]
-        assert "idem-1.json" in captured["cmd"]
+        argv = shlex.split(captured["cmd"])
+        assert argv[0] == "python3"
+        assert argv[1] == str(script.resolve())
+        assert argv[-1] == str(jobs_dir / "declarations" / "idem-1.json")
+
+    def test_run_declaration_input_file_has_payload(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "skill"
+        skill_dir.mkdir()
+        decl = Declaration(name="ADD", run=("echo",), payload="json")
+        line = DeclaredLine(
+            skill="skill", skill_dir=skill_dir, declaration=decl,
+            payload={"n": 1}, raw='ADD: {"n": 1}',
+        )
+        with patch(
+            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+            return_value=(True, "{}"),
+        ) as mock_eq:
+            result = run_declaration(
+                line, context={"c": 2}, jobs_dir=tmp_path / "jobs",
+                exec_done_dir=tmp_path / "done", timeout=1.0, idempotency_key="k",
+            )
+        assert result.status == "done"
+        cmd = mock_eq.call_args.args[0]
+        input_path = Path(shlex.split(cmd)[-1])
+        data = json.loads(input_path.read_text(encoding="utf-8"))
+        assert data == {"name": "ADD", "payload": {"n": 1}, "context": {"c": 2}}
+
+    def test_run_declaration_rejects_dollar(self, tmp_path: Path) -> None:
+        decl = Declaration(name="X", run=("echo", "$HOME"))
+        line = DeclaredLine(
+            skill="s", skill_dir=tmp_path, declaration=decl, payload=None, raw="X",
+        )
+        with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq:
+            with pytest.raises(ValueError):
+                run_declaration(
+                    line, context={}, jobs_dir=tmp_path / "jobs",
+                    exec_done_dir=tmp_path / "done", timeout=1.0, idempotency_key="k",
+                )
+            mock_eq.assert_not_called()
+        assert not (tmp_path / "jobs" / "declarations" / "k.json").exists()
 
     @pytest.mark.parametrize(
         "enqueue_ret, expected_status, expected_text, expected_detail",
@@ -277,6 +323,7 @@ class TestRunDeclaration:
             ((True, '{"text": "t", "artifacts": ["a"]}'), "done", "t", ""),
             ((False, "failed_exit: 1"), "failed", "", "failed_exit: 1"),
             ((True, "not json"), "failed", "", ""),
+            ((True, '{"text": "t"}'), "done", "t", ""),
         ],
     )
     def test_run_declaration_result_status(
@@ -316,7 +363,7 @@ class TestRunDeclaration:
         elif expected_status == "failed" and enqueue_ret[0] is True:
             assert result.detail
         if expected_status == "done":
-            assert result.artifacts == ("a",)
+            assert result.artifacts == (("a",) if "artifacts" in enqueue_ret[1] else ())
 
 
 class TestImportOrder:
