@@ -156,7 +156,7 @@ def test_download_over_limit_is_skipped_before_write(tmp_path: Path, caplog: pyt
             event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch, max_bytes=_MAX_BYTES
         )
     assert saved == []
-    assert not list((tmp_path / "C1").glob("F1*")) if (tmp_path / "C1").exists() else True
+    assert not list(tmp_path.rglob("*"))
     assert any("downloaded data over limit" in r.message for r in caplog.records)
 
 
