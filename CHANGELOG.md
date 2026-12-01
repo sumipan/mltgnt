@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.146.0
+
+### Added
+
+- **Breaking:** skill: LLM matching runs only when engine is passed
+
 ## v0.145.0
 
 ### Added
