@@ -1,0 +1,91 @@
+# mltgnt
+
+> Building blocks for persona agents that live in chat: persona, memory, skills, scheduler and loop, media. All LLM and git work goes through `mltgnt.bridges` into ghdag; the host supplies paths, credentials, and process layout.
+
+## Docs
+
+- [Quick Start](README.md#quick-start): offline walkthrough (no network, no LLM)
+- [CLI Reference](README.md#cli-reference): subcommands, options, exit codes
+- [Public API](README.md#public-api): symbols from each package `__all__`
+- [Configuration](README.md#configuration): environment variables (`Environment variables`) and config dataclasses (`mltgnt.config`)
+- [Error Reference](README.md#error-reference): exceptions raised by public APIs
+- [Public API Stability](README.md#public-api-stability): pre-1.0 SemVer policy on git tags
+
+## Public modules
+
+Import only from these modules. Each one defines `__all__`.
+
+- `mltgnt`
+- `mltgnt.agent`
+- `mltgnt.bridges`
+- `mltgnt.config`
+- `mltgnt.conversation`
+- `mltgnt.daemon`
+- `mltgnt.interfaces`
+- `mltgnt.media`
+- `mltgnt.memory`
+- `mltgnt.persona`
+- `mltgnt.routing`
+- `mltgnt.scheduler`
+- `mltgnt.skill`
+
+Stability: `mltgnt.__all__`, `mltgnt.interfaces` (including `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`), `mltgnt.agent.__all__`, `mltgnt.media.__all__`, the CLI, and the configuration schema are the supported surface; everything else may change in any minor release.
+
+## CLI
+
+Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`.
+
+- `mltgnt run --components MODULE:FUNCTION`: start host-provided daemon components under a PID lock (`--pid-file PATH` optional)
+- `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
+- `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
+- `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
+
+## Minimal use
+
+Offline; uses only a temporary directory (no LLM, no network, no keys):
+
+```python
+import tempfile
+from pathlib import Path
+
+from mltgnt import DreamSection, DreamSummary, load_persona, read_dream, validate_persona, write_dream
+
+root = Path(tempfile.mkdtemp())
+(root / "agents").mkdir()
+(root / "agents" / "guide.md").write_text(
+    "---\npersona:\n  name: guide\n---\n## Background\n\nA calm, concise guide.\n",
+    encoding="utf-8",
+)
+persona = load_persona("guide", persona_dir=root / "agents")
+assert validate_persona(persona) == []
+
+write_dream(
+    root / "chat" / "guide",
+    DreamSummary(
+        persona="guide",
+        sections=[DreamSection(category="style", content="Prefers bullet points.", source_entries=2)],
+        updated_at="2026-01-01T00:00:00+00:00",
+    ),
+)
+print(read_dream(root / "chat" / "guide").sections[0].category)  # style
+```
+
+## Do not
+
+- Do not import modules missing from `## Public modules` (private names such as `mltgnt.memory._*`, or modules deep inside a package).
+- Do not expect mltgnt to know host paths. Pass every directory through a config object or a function argument.
+- Do not use Slack / WebChat / Hub without their extras (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`); without them you get `ImportError`.
+- Do not install from PyPI. ghdag is not on PyPI: install ghdag from a git tag at or above the lower bound in `pyproject.toml` first, then mltgnt from its git tag.
+
+## Errors
+
+- Base class: `mltgnt.exceptions.MltgntError`.
+- `ConfigError` (subclass): `mltgnt run` exits `2`.
+- `DependencyError` (subclass, e.g. PID lock held): `mltgnt run` exits `3`.
+- Any other `MltgntError`: `mltgnt run` exits `1`.
+- Some public exceptions do not derive from `MltgntError` (for example `PersonaValidationError`, `SkillLoadError`, `SkillIOTypeError`). The full list is in [Error Reference](README.md#error-reference).
+
+## Optional
+
+- [CHANGELOG.md](CHANGELOG.md)
+- [TESTING.md](TESTING.md)
