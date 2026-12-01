@@ -511,6 +511,7 @@ def _run_pipeline_action(
     from mltgnt.skill import load
     from mltgnt.skill import runner as skill_runner
     from mltgnt.skill.context import build_extra_context
+    from mltgnt.persona.schema import system_default_engine
     from mltgnt.skill.matcher import match_pipeline
 
     skills = skill_registry
@@ -520,7 +521,7 @@ def _run_pipeline_action(
             argv_str,
             skills,
             persona_skills=persona_skills,
-            engine=engine or "claude",
+            engine=engine or system_default_engine(),
         )
     )
     steps = compose_pipeline(
