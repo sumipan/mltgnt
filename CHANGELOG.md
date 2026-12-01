@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.145.0
+
+### Added
+
+- slack: return SaveImagesResult with skipped reasons from save_images
+
 ## v0.144.6
 
 ### Added
