@@ -28,6 +28,8 @@ _TZ = ZoneInfo("Asia/Tokyo")
 
 logger = logging.getLogger(__name__)
 
+_warned_unknown_sections: set[tuple[str, tuple[str, ...]]] = set()
+
 
 def _default_datetime_filter(accumulated: str, ctx: dict[str, Any]) -> str:
     now: datetime = ctx.get("now") or datetime.now(_TZ)
@@ -84,11 +86,14 @@ class Persona:
         # Warn + fallback when sections are missing from weight_map
         unknown = [k for k in self.sections if _weight_for(k) is None]
         if unknown:
-            logger.warning(
-                "[persona] %r: sections not in weight_map %s — embedding all sections",
-                self.name,
-                unknown,
-            )
+            key = (self.name, tuple(unknown))
+            if key not in _warned_unknown_sections:
+                logger.warning(
+                    "[persona] %r: sections not in weight_map %s — embedding all sections",
+                    self.name,
+                    unknown,
+                )
+                _warned_unknown_sections.add(key)
             body_part = self.body
         else:
             selected = [f"## {key}\n\n{text}" for key, text in self.sections.items() if _weight_for(key) == weight]
