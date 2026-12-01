@@ -38,6 +38,16 @@ class ConsumesSpec:
     content_type: str = "text/markdown"
 
 
+@dataclass(frozen=True)
+class Declaration:
+    """SKILL.md frontmatter declarations[] entry (Issue #8367)."""
+
+    name: str
+    run: tuple[str, ...]
+    payload: str = "none"  # "none" | "text" | "json"
+    needs: tuple[str, ...] = ()
+
+
 class ExitStatus:
     SUCCESS = 0
     ALREADY_APPLIED = 1
@@ -102,6 +112,7 @@ class SkillMeta:
     consumes: list[ConsumesSpec] = field(default_factory=list)
     side_effects: SideEffectsSpec | None = None
     knowledge_paths: list[Path] = field(default_factory=list)
+    declarations: list[Declaration] = field(default_factory=list)
 
 
 @dataclass

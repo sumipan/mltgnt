@@ -1,0 +1,351 @@
+"""
+mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run.
+
+Design: Issue #8367, nexus docs/DRAFTS.md §57
+
+Handler scripts should exit 0 when reporting user-facing failure (missing input);
+non-zero only for broken execution. Skills with scripts/ require side_effects (lint V14).
+"""
+from __future__ import annotations
+
+import json
+import re
+import shlex
+from collections.abc import Collection
+from dataclasses import dataclass
+from pathlib import Path, PurePath
+from typing import Any
+
+from mltgnt.skill.models import Declaration, SkillMeta
+
+_DECL_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
+_ALLOWED_PAYLOADS = frozenset({"none", "text", "json"})
+
+
+@dataclass(frozen=True)
+class DeclaredLine:
+    skill: str
+    skill_dir: Path
+    declaration: Declaration
+    payload: object
+    raw: str
+    mark: str = "ok"
+
+
+@dataclass(frozen=True)
+class DeclarationResult:
+    status: str
+    text: str = ""
+    artifacts: tuple[str, ...] = ()
+    detail: str = ""
+
+
+class DeclarationError(ValueError):
+    """Raised when declaration metadata fails startup checks."""
+
+    def __init__(self, reasons: list[str]) -> None:
+        self.reasons = list(reasons)
+        super().__init__("\n".join(self.reasons))
+
+
+def is_path_like_arg(arg: str, *, index: int) -> bool:
+    """True when a run argv element should be resolved under the skill directory."""
+    if index == 0:
+        return "/" in arg
+    return "/" in arg or bool(PurePath(arg).suffix)
+
+
+def resolve_run_argv(argv: tuple[str, ...], skill_dir: Path) -> list[str]:
+    """Resolve path-like argv elements to absolute paths under skill_dir."""
+    resolved: list[str] = []
+    for i, arg in enumerate(argv):
+        if not is_path_like_arg(arg, index=i):
+            resolved.append(arg)
+            continue
+        p = Path(arg)
+        if p.is_absolute():
+            resolved.append(arg)
+        else:
+            resolved.append(str((skill_dir / arg).resolve()))
+    return resolved
+
+
+def _declaration_line_prefix() -> str:
+    middle_dot = chr(0x30FB)
+    ideographic_comma = chr(0x3001)
+    fullwidth_full_stop = chr(0xFF0E)
+    return (
+        r"^\s*(?:(?:[-*"
+        + re.escape(middle_dot)
+        + r"\u2022]|\d+[.)"
+        + re.escape(fullwidth_full_stop)
+        + re.escape(ideographic_comma)
+        + r"])\s*)?"
+    )
+
+
+def _declaration_line_re(names: Collection[str]) -> re.Pattern[str]:
+    if not names:
+        return re.compile(r"(?!)")
+    alt = "|".join(re.escape(n) for n in sorted(names, key=len, reverse=True))
+    fw_colon = re.escape(chr(0xFF1A))
+    return re.compile(
+        _declaration_line_prefix()
+        + r"(?:`|\*\*|__)*\s*"
+        + rf"({alt})(?![A-Za-z0-9])\s*(?:\*\*|__)?\s*"
+        + rf"(?:[:{fw_colon}]\s*(?:\*\*|__)?\s*(.*?)|\s*)"
+        + r"\s*(?:`|\*\*|__)*\s*$",
+        re.IGNORECASE,
+    )
+
+
+def _find_declaration(
+    name_upper: str,
+    skills: dict[str, SkillMeta],
+) -> tuple[str, Path, Declaration] | None:
+    for skill_name, meta in skills.items():
+        for decl in meta.declarations:
+            if decl.name.upper() == name_upper:
+                return skill_name, meta.path.parent, decl
+    return None
+
+
+def _parse_payload(
+    decl: Declaration,
+    raw_payload: str,
+    *,
+    full_line: str,
+) -> tuple[object, str]:
+    """Return (payload, mark). mark is ok or unreadable."""
+    body = (raw_payload or "").strip()
+    if decl.payload == "none":
+        return None, "ok"
+    if decl.payload == "text":
+        return body, "ok"
+    if decl.payload == "json":
+        candidates = [body] if body else []
+        jm = re.search(r"\{.*\}\s*$", full_line)
+        if jm:
+            candidates.append(jm.group(0))
+        for candidate in candidates:
+            try:
+                return json.loads(candidate), "ok"
+            except (TypeError, ValueError):
+                continue
+        return None, "unreadable"
+    return None, "unreadable"
+
+
+def split_declarations(
+    text: str,
+    skills: dict[str, SkillMeta],
+    *,
+    allowed: Collection[str] | None = None,
+) -> tuple[str, list[DeclaredLine]]:
+    """Strip declaration lines from text; return cleaned body and lines in order."""
+    names = {d.name for meta in skills.values() for d in meta.declarations}
+    line_re = _declaration_line_re(names)
+    allowed_set = None if allowed is None else frozenset(allowed)
+
+    body_lines: list[str] = []
+    declared: list[DeclaredLine] = []
+
+    # keepends: removing a line must not alter the remaining line endings
+    # (e.g. a trailing newline or CRLF); only the declaration lines go away.
+    for chunk in (text or "").splitlines(keepends=True):
+        line = chunk.splitlines()[0] if chunk.splitlines() else ""
+        m = line_re.match(line)
+        if not m:
+            body_lines.append(chunk)
+            continue
+        name_key = m.group(1).upper()
+        found = _find_declaration(name_key, skills)
+        if found is None:
+            body_lines.append(chunk)
+            continue
+        skill_name, skill_dir, decl = found
+        if m.group(2) is None and decl.payload != "none":
+            # Only payload: none declarations may omit the colon.
+            body_lines.append(chunk)
+            continue
+        payload_obj, mark = _parse_payload(
+            decl, m.group(2) or "", full_line=line
+        )
+        if allowed_set is not None and skill_name not in allowed_set:
+            mark = "not_allowed"
+        declared.append(
+            DeclaredLine(
+                skill=skill_name,
+                skill_dir=skill_dir,
+                declaration=decl,
+                payload=payload_obj,
+                raw=line,
+                mark=mark,
+            )
+        )
+
+    return "".join(body_lines), declared
+
+
+def check_declarations(
+    skills: dict[str, SkillMeta],
+    *,
+    provided: Collection[str],
+) -> None:
+    """Validate declaration metadata; raise DeclarationError with all reasons."""
+    reasons: list[str] = []
+    provided_set = frozenset(provided)
+    seen_names: dict[str, str] = {}
+
+    for skill_name, meta in skills.items():
+        skill_dir = meta.path.parent
+        for decl in meta.declarations:
+            if decl.name in seen_names:
+                reasons.append(
+                    f"duplicate declaration name {decl.name!r}: "
+                    f"{seen_names[decl.name]!r} and {skill_name!r}"
+                )
+            else:
+                seen_names[decl.name] = skill_name
+
+            for need in decl.needs:
+                if need not in provided_set:
+                    reasons.append(
+                        f"skill {skill_name!r}: declaration {decl.name!r} "
+                        f"needs unknown context key {need!r}"
+                    )
+
+            for i, arg in enumerate(decl.run):
+                if not is_path_like_arg(arg, index=i):
+                    continue
+                if Path(arg).is_absolute():
+                    continue
+                if not (skill_dir / arg).is_file():
+                    reasons.append(
+                        f"skill {skill_name!r}: declaration {decl.name!r} "
+                        f"run missing file {arg!r}"
+                    )
+
+    if reasons:
+        raise DeclarationError(reasons)
+
+
+def run_declaration(
+    line: DeclaredLine,
+    *,
+    context: dict,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    timeout: float,
+    idempotency_key: str,
+) -> DeclarationResult:
+    """Enqueue one declaration handler as a shell job and return the parsed outcome."""
+    if line.mark == "not_allowed":
+        return DeclarationResult(status="not_allowed")
+    if line.mark == "unreadable":
+        return DeclarationResult(status="unreadable", detail="unreadable payload")
+
+    input_dir = jobs_dir / "declarations"
+    input_path = input_dir / f"{idempotency_key}.json"
+    argv = resolve_run_argv(line.declaration.run, line.skill_dir)
+    argv = [*argv, str(input_path)]
+    command = shlex.join(argv)
+    if "$" in command:
+        raise ValueError("run argv must not contain $ after resolution")
+
+    input_dir.mkdir(parents=True, exist_ok=True)
+    input_path.write_text(
+        json.dumps(
+            {
+                "name": line.declaration.name,
+                "payload": line.payload,
+                "context": context,
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+
+    from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
+
+    ok, out = enqueue_and_wait(
+        command,
+        "shell",
+        "bash",
+        timeout,
+        idempotency_key,
+        jobs_dir,
+        exec_done_dir,
+    )
+    if not ok:
+        return DeclarationResult(status="failed", detail=out)
+
+    stripped = (out or "").strip()
+    if not stripped:
+        return DeclarationResult(status="failed", detail="empty stdout")
+
+    try:
+        data = json.loads(stripped)
+    except (TypeError, ValueError) as e:
+        return DeclarationResult(status="failed", detail=str(e))
+
+    if not isinstance(data, dict):
+        return DeclarationResult(status="failed", detail="stdout is not a JSON object")
+
+    text = data.get("text", "")
+    if text is not None and not isinstance(text, str):
+        return DeclarationResult(status="failed", detail="text must be a string")
+
+    artifacts_raw = data.get("artifacts")
+    if artifacts_raw is None:
+        artifacts_raw = []
+    if not isinstance(artifacts_raw, list) or not all(
+        isinstance(a, str) for a in artifacts_raw
+    ):
+        return DeclarationResult(status="failed", detail="artifacts must be a list of strings")
+
+    return DeclarationResult(
+        status="done",
+        text=text or "",
+        artifacts=tuple(artifacts_raw),
+    )
+
+
+def parse_declaration_item(item: dict) -> Declaration:
+    """Parse one frontmatter declarations[] entry; raises ValueError on invalid shape."""
+    if not isinstance(item, dict):
+        raise ValueError(f"declaration entry must be a mapping: {item!r}")
+    name = item.get("name")
+    if not isinstance(name, str) or not _DECL_NAME_RE.match(name):
+        raise ValueError(f"declaration name must match ^[A-Z][A-Z0-9_]*$: {name!r}")
+    payload = item.get("payload", "none")
+    if not isinstance(payload, str) or payload not in _ALLOWED_PAYLOADS:
+        raise ValueError(f"declaration payload must be none, text, or json: {payload!r}")
+    run_raw = item.get("run")
+    if (
+        not isinstance(run_raw, list)
+        or not run_raw
+        or not all(isinstance(x, str) and x for x in run_raw)
+    ):
+        raise ValueError(f"declaration run must be a non-empty list of strings: {run_raw!r}")
+    needs_raw = item.get("needs", [])
+    if needs_raw is None:
+        needs_raw = []
+    if not isinstance(needs_raw, list) or not all(isinstance(x, str) for x in needs_raw):
+        raise ValueError(f"declaration needs must be a list of strings: {needs_raw!r}")
+    return Declaration(
+        name=name,
+        run=tuple(run_raw),
+        payload=payload,
+        needs=tuple(needs_raw),
+    )
+
+
+def parse_declarations_frontmatter(raw: Any) -> list[Declaration]:
+    """Parse frontmatter declarations key; raises ValueError on invalid shape."""
+    if raw is None:
+        return []
+    if not isinstance(raw, list):
+        raise ValueError(f"declarations field must be a list: {raw!r}")
+    return [parse_declaration_item(item) for item in raw]
