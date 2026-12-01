@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.1
+
+### Added
+
+- docs: add llms.txt agent overview and convention tests
+
 ## v0.147.0
 
 ### Added
