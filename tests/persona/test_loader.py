@@ -3,12 +3,26 @@ from __future__ import annotations
 
 import logging
 import textwrap
+from collections.abc import Iterator
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
+from mltgnt.persona import loader as loader_module
 from mltgnt.persona.loader import Persona, load, _parse_sections
+
+
+@pytest.fixture(autouse=True)
+def _clear_warned_unknown_sections() -> Iterator[None]:
+    """Issue #8359: isolate module-level warn-once state between tests."""
+    loader_module._warned_unknown_sections.clear()
+    yield
+    loader_module._warned_unknown_sections.clear()
+
+
+def _weight_map_warnings(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if "sections not in weight_map" in r.message]
 
 
 # ---------------------------------------------------------------------------
@@ -494,6 +508,51 @@ class TestLoadWithConfig:
 # ---------------------------------------------------------------------------
 # Issue-1034: load() error handling after md_read migration
 # ---------------------------------------------------------------------------
+
+
+class TestUnknownSectionWarnOnce:
+    """Issue #8359: unknown-section WARNING is once per persona name and heading set."""
+
+    _UNKNOWN_BODY = textwrap.dedent("""\
+        ## UnknownSection
+
+        Unknown content.
+    """)
+
+    def test_same_persona_three_calls_warns_once(self, caplog):
+        persona = _make_persona(self._UNKNOWN_BODY)
+        with caplog.at_level(logging.WARNING, logger="mltgnt.persona.loader"):
+            persona.format_prompt("instruction")
+            persona.format_prompt("instruction")
+            persona.format_prompt("instruction")
+        assert len(_weight_map_warnings(caplog)) == 1
+
+    def test_reloaded_persona_same_sections_does_not_warn_again(self, caplog):
+        with caplog.at_level(logging.WARNING, logger="mltgnt.persona.loader"):
+            _make_persona(self._UNKNOWN_BODY).format_prompt("instruction")
+            _make_persona(self._UNKNOWN_BODY).format_prompt("instruction")
+        assert len(_weight_map_warnings(caplog)) == 1
+
+    def test_changed_unknown_sections_warns_again(self, caplog):
+        body_other = textwrap.dedent("""\
+            ## OtherSection
+
+            Other content.
+        """)
+        with caplog.at_level(logging.WARNING, logger="mltgnt.persona.loader"):
+            _make_persona(self._UNKNOWN_BODY).format_prompt("instruction")
+            _make_persona(body_other).format_prompt("instruction")
+        warnings = _weight_map_warnings(caplog)
+        assert len(warnings) == 2
+        assert "OtherSection" in warnings[1].message
+
+    def test_suppressed_call_still_embeds_all_sections(self, caplog):
+        persona = _make_persona(self._UNKNOWN_BODY)
+        with caplog.at_level(logging.WARNING, logger="mltgnt.persona.loader"):
+            persona.format_prompt("first")
+            result = persona.format_prompt("second")
+        assert len(_weight_map_warnings(caplog)) == 1
+        assert "Unknown content" in result
 
 
 class TestLoadMdRead:
