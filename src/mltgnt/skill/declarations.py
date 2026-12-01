@@ -150,20 +150,23 @@ def split_declarations(
     body_lines: list[str] = []
     declared: list[DeclaredLine] = []
 
-    for line in (text or "").splitlines():
+    # keepends: removing a line must not alter the remaining line endings
+    # (e.g. a trailing newline or CRLF); only the declaration lines go away.
+    for chunk in (text or "").splitlines(keepends=True):
+        line = chunk.splitlines()[0] if chunk.splitlines() else ""
         m = line_re.match(line)
         if not m:
-            body_lines.append(line)
+            body_lines.append(chunk)
             continue
         name_key = m.group(1).upper()
         found = _find_declaration(name_key, skills)
         if found is None:
-            body_lines.append(line)
+            body_lines.append(chunk)
             continue
         skill_name, skill_dir, decl = found
         if m.group(2) is None and decl.payload != "none":
             # Only payload: none declarations may omit the colon.
-            body_lines.append(line)
+            body_lines.append(chunk)
             continue
         payload_obj, mark = _parse_payload(
             decl, m.group(2) or "", full_line=line
@@ -181,7 +184,7 @@ def split_declarations(
             )
         )
 
-    return "\n".join(body_lines), declared
+    return "".join(body_lines), declared
 
 
 def check_declarations(
@@ -243,8 +246,14 @@ def run_declaration(
         return DeclarationResult(status="unreadable", detail="unreadable payload")
 
     input_dir = jobs_dir / "declarations"
-    input_dir.mkdir(parents=True, exist_ok=True)
     input_path = input_dir / f"{idempotency_key}.json"
+    argv = resolve_run_argv(line.declaration.run, line.skill_dir)
+    argv = [*argv, str(input_path)]
+    command = shlex.join(argv)
+    if "$" in command:
+        raise ValueError("run argv must not contain $ after resolution")
+
+    input_dir.mkdir(parents=True, exist_ok=True)
     input_path.write_text(
         json.dumps(
             {
@@ -257,12 +266,6 @@ def run_declaration(
         + "\n",
         encoding="utf-8",
     )
-
-    argv = resolve_run_argv(line.declaration.run, line.skill_dir)
-    argv = [*argv, str(input_path)]
-    command = shlex.join(argv)
-    if "$" in command:
-        raise ValueError("run argv must not contain $ after resolution")
 
     from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
@@ -294,9 +297,9 @@ def run_declaration(
     if text is not None and not isinstance(text, str):
         return DeclarationResult(status="failed", detail="text must be a string")
 
-    artifacts_raw = data.get("artifacts", ())
+    artifacts_raw = data.get("artifacts")
     if artifacts_raw is None:
-        artifacts_raw = ()
+        artifacts_raw = []
     if not isinstance(artifacts_raw, list) or not all(
         isinstance(a, str) for a in artifacts_raw
     ):
