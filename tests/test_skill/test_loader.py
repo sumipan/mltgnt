@@ -470,6 +470,67 @@ class TestUnresolved:
         assert "fake-skill" not in skills
 
 
+# --- Issue #8367: declarations frontmatter ---
+
+DECLARE_SKILL_MD = """\
+---
+name: store-add
+description: add a store via declaration
+side_effects:
+  writes: []
+declarations:
+  - name: STORE_ADD
+    payload: json
+    run: [python3, scripts/store_add.py]
+    needs: [poster]
+---
+
+body
+"""
+
+
+class TestDeclarationsFrontmatter:
+    def test_discover_reads_declarations(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "store-add"
+        skill_dir.mkdir()
+        script = skill_dir / "scripts" / "store_add.py"
+        script.parent.mkdir()
+        script.write_text("# stub\n", encoding="utf-8")
+        _write_skill(tmp_path, "store-add/SKILL.md", DECLARE_SKILL_MD)
+        meta = discover([tmp_path])["store-add"]
+        assert len(meta.declarations) == 1
+        d = meta.declarations[0]
+        assert d.name == "STORE_ADD"
+        assert d.payload == "json"
+        assert d.run == ("python3", "scripts/store_add.py")
+        assert d.needs == ("poster",)
+
+    def test_discover_without_declarations_is_empty(self, tmp_path: Path) -> None:
+        _write_skill(tmp_path, "review/SKILL.md", FULL_SKILL_MD)
+        meta = discover([tmp_path])["review"]
+        assert meta.declarations == []
+
+    @pytest.mark.parametrize(
+        "yaml_extra,match",
+        [
+            ('declarations:\n  - name: store_add\n    run: [echo, hi]\n', "name"),
+            ('declarations:\n  - name: STORE_ADD\n    payload: xml\n    run: [echo, hi]\n', "payload"),
+        ],
+    )
+    def test_build_meta_rejects_bad_declarations(
+        self, tmp_path: Path, yaml_extra: str, match: str
+    ) -> None:
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.loader import build_meta
+
+        content = f"---\nname: bad\ndescription: d\n{yaml_extra}---\nbody\n"
+        skill_path = tmp_path / "SKILL.md"
+        skill_path.write_text(content, encoding="utf-8")
+        md = md_read("SKILL.md", repo_root=tmp_path)
+        with pytest.raises(ValueError, match=match):
+            build_meta(md.frontmatter, skill_path)
+
+
 class TestSkillMetaTriggers:
     """SkillMeta.triggers parsing from frontmatter."""
 

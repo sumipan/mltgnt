@@ -13,6 +13,7 @@ from pathlib import Path
 
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.skill.lint import lint_skill_meta
+from mltgnt.skill.declarations import parse_declarations_frontmatter
 from mltgnt.skill.models import (
     ArtifactSpec,
     ConsumesSpec,
@@ -126,6 +127,8 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
             conditional=se_raw.get("conditional") or [],
         )
 
+    declarations = parse_declarations_frontmatter(fm.get("declarations"))
+
     return SkillMeta(
         name=name,
         description=str(description).strip(),
@@ -139,6 +142,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         produces=produces,
         consumes=consumes,
         side_effects=side_effects,
+        declarations=declarations,
     )
 
 
