@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.144.6
+
+### Added
+
+- slack: fetch thumbnails when Slack images exceed max_bytes
+
 ## v0.144.5
 
 ### Added
