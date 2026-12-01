@@ -1,20 +1,19 @@
 # mltgnt
 
-> Building blocks for persona agents that live in chat: persona, memory, skills, scheduler and loop, and media. All LLM and git work goes through `mltgnt.bridges` into ghdag; the host supplies paths, credentials, and process layout.
+> Building blocks for persona agents that live in chat: persona, memory, skills, scheduler and loop, media. All LLM and git work goes through `mltgnt.bridges` into ghdag; the host supplies paths, credentials, and process layout.
 
 ## Docs
 
-- [README.md](README.md) — installation, architecture, configuration
-- [CLI Reference](README.md#cli-reference) — subcommands and exit codes
-- [Public API](README.md#public-api) — symbols from package `__all__` lists
-- [Public API Stability](README.md#public-api-stability) — semver policy on git tags
-- [Configuration](README.md#configuration) — config dataclasses and environment variables
-- [Error Reference](README.md#error-reference) — exceptions raised by public APIs
-- [TESTING.md](TESTING.md) — what tests pin vs. what they must not pin
+- [Quick Start](README.md#quick-start): offline walkthrough (no network, no LLM)
+- [CLI Reference](README.md#cli-reference): subcommands, options, exit codes
+- [Public API](README.md#public-api): symbols from each package `__all__`
+- [Configuration](README.md#configuration): environment variables (`Environment variables`) and config dataclasses (`mltgnt.config`)
+- [Error Reference](README.md#error-reference): exceptions raised by public APIs
+- [Public API Stability](README.md#public-api-stability): pre-1.0 SemVer policy on git tags
 
 ## Public modules
 
-Stable Python surface: top-level `mltgnt` re-exports and each package below defines `__all__`. Import other names from their defining module.
+Import only from these modules. Each one defines `__all__`.
 
 - `mltgnt`
 - `mltgnt.agent`
@@ -30,48 +29,61 @@ Stable Python surface: top-level `mltgnt` re-exports and each package below defi
 - `mltgnt.scheduler`
 - `mltgnt.skill`
 
-## Minimal use
-
-Offline walkthrough (no network, no external LLM): see [Quick Start](README.md#quick-start). It loads a persona, writes a dream summary, and runs `AgentRunner` with a scripted LLM. Shell follow-up:
-
-```bash
-mltgnt memory dream show guide --chat-dir /path/to/root/chat
-```
-
-## Do not
-
-| mltgnt is not | Use instead |
-|---------------|-------------|
-| An LLM SDK | `enqueue_and_wait` / `enqueue_dag` in `mltgnt.bridges` (ghdag runs models) |
-| A DAG engine | ghdag for queueing, dependencies, and job state |
-| A host runtime | Host factory for `mltgnt run --components MODULE:FUNCTION` |
-| A chat vendor | Optional extras install third-party clients; core does not import `mltgnt.media` |
-
-Optional install extras (see README Installation): `slack`, `webchat`, `webchat-push`, `hub`, `dev`.
-
-## Errors
-
-Shared hierarchy in `mltgnt.exceptions` (`MltgntError` → `ConfigError`, `DependencyError`). Other public exceptions are documented in [Error Reference](README.md#error-reference).
-
-`mltgnt run` exit codes:
-
-| Code | Meaning |
-|------|---------|
-| `0` | Normal shutdown |
-| `1` | Other `MltgntError` |
-| `2` | `ConfigError` |
-| `3` | `DependencyError` (e.g. PID lock held) |
-
-`mltgnt hub serve` may exit `2` (`ConfigError`) or `3` when the `hub` extra or token env is missing.
+Stability: `mltgnt.__all__`, `mltgnt.interfaces` (including `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`), `mltgnt.agent.__all__`, `mltgnt.media.__all__`, the CLI, and the configuration schema are the supported surface; everything else may change in any minor release.
 
 ## CLI
 
 Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`.
 
-- `mltgnt run --components MODULE:FUNCTION` — start daemon components under a PID lock
-- `mltgnt memory dream show` — print a persona dream summary (`--chat-dir` required)
-- `mltgnt memory dream forget` — remove one dream category (`--category`, `--chat-dir`)
-- `mltgnt hub serve` — hub relay server from a YAML config (requires `mltgnt[hub]`)
+- `mltgnt run --components MODULE:FUNCTION`: start host-provided daemon components under a PID lock (`--pid-file PATH` optional)
+- `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
+- `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
+- `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
+
+## Minimal use
+
+Offline; uses only a temporary directory (no LLM, no network, no keys):
+
+```python
+import tempfile
+from pathlib import Path
+
+from mltgnt import DreamSection, DreamSummary, load_persona, read_dream, validate_persona, write_dream
+
+root = Path(tempfile.mkdtemp())
+(root / "agents").mkdir()
+(root / "agents" / "guide.md").write_text(
+    "---\npersona:\n  name: guide\n---\n## Background\n\nA calm, concise guide.\n",
+    encoding="utf-8",
+)
+persona = load_persona("guide", persona_dir=root / "agents")
+assert validate_persona(persona) == []
+
+write_dream(
+    root / "chat" / "guide",
+    DreamSummary(
+        persona="guide",
+        sections=[DreamSection(category="style", content="Prefers bullet points.", source_entries=2)],
+        updated_at="2026-01-01T00:00:00+00:00",
+    ),
+)
+print(read_dream(root / "chat" / "guide").sections[0].category)  # style
+```
+
+## Do not
+
+- Do not import modules missing from `## Public modules` (private names such as `mltgnt.memory._*`, or modules deep inside a package).
+- Do not expect mltgnt to know host paths. Pass every directory through a config object or a function argument.
+- Do not use Slack / WebChat / Hub without their extras (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`); without them you get `ImportError`.
+- Do not install from PyPI. ghdag is not on PyPI: install ghdag from a git tag at or above the lower bound in `pyproject.toml` first, then mltgnt from its git tag.
+
+## Errors
+
+- Base class: `mltgnt.exceptions.MltgntError`.
+- `ConfigError` (subclass): `mltgnt run` exits `2`.
+- `DependencyError` (subclass, e.g. PID lock held): `mltgnt run` exits `3`.
+- Any other `MltgntError`: `mltgnt run` exits `1`.
+- Some public exceptions do not derive from `MltgntError` (for example `PersonaValidationError`, `SkillLoadError`, `SkillIOTypeError`). The full list is in [Error Reference](README.md#error-reference).
 
 ## Optional
 
