@@ -1,0 +1,79 @@
+# mltgnt
+
+> Building blocks for persona agents that live in chat: persona, memory, skills, scheduler and loop, and media. All LLM and git work goes through `mltgnt.bridges` into ghdag; the host supplies paths, credentials, and process layout.
+
+## Docs
+
+- [README.md](README.md) — installation, architecture, configuration
+- [CLI Reference](README.md#cli-reference) — subcommands and exit codes
+- [Public API](README.md#public-api) — symbols from package `__all__` lists
+- [Public API Stability](README.md#public-api-stability) — semver policy on git tags
+- [Configuration](README.md#configuration) — config dataclasses and environment variables
+- [Error Reference](README.md#error-reference) — exceptions raised by public APIs
+- [TESTING.md](TESTING.md) — what tests pin vs. what they must not pin
+
+## Public modules
+
+Stable Python surface: top-level `mltgnt` re-exports and each package below defines `__all__`. Import other names from their defining module.
+
+- `mltgnt`
+- `mltgnt.agent`
+- `mltgnt.bridges`
+- `mltgnt.config`
+- `mltgnt.conversation`
+- `mltgnt.daemon`
+- `mltgnt.interfaces`
+- `mltgnt.media`
+- `mltgnt.memory`
+- `mltgnt.persona`
+- `mltgnt.routing`
+- `mltgnt.scheduler`
+- `mltgnt.skill`
+
+## Minimal use
+
+Offline walkthrough (no network, no external LLM): see [Quick Start](README.md#quick-start). It loads a persona, writes a dream summary, and runs `AgentRunner` with a scripted LLM. Shell follow-up:
+
+```bash
+mltgnt memory dream show guide --chat-dir /path/to/root/chat
+```
+
+## Do not
+
+| mltgnt is not | Use instead |
+|---------------|-------------|
+| An LLM SDK | `enqueue_and_wait` / `enqueue_dag` in `mltgnt.bridges` (ghdag runs models) |
+| A DAG engine | ghdag for queueing, dependencies, and job state |
+| A host runtime | Host factory for `mltgnt run --components MODULE:FUNCTION` |
+| A chat vendor | Optional extras install third-party clients; core does not import `mltgnt.media` |
+
+Optional install extras (see README Installation): `slack`, `webchat`, `webchat-push`, `hub`, `dev`.
+
+## Errors
+
+Shared hierarchy in `mltgnt.exceptions` (`MltgntError` → `ConfigError`, `DependencyError`). Other public exceptions are documented in [Error Reference](README.md#error-reference).
+
+`mltgnt run` exit codes:
+
+| Code | Meaning |
+|------|---------|
+| `0` | Normal shutdown |
+| `1` | Other `MltgntError` |
+| `2` | `ConfigError` |
+| `3` | `DependencyError` (e.g. PID lock held) |
+
+`mltgnt hub serve` may exit `2` (`ConfigError`) or `3` when the `hub` extra or token env is missing.
+
+## CLI
+
+Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`.
+
+- `mltgnt run --components MODULE:FUNCTION` — start daemon components under a PID lock
+- `mltgnt memory dream show` — print a persona dream summary (`--chat-dir` required)
+- `mltgnt memory dream forget` — remove one dream category (`--category`, `--chat-dir`)
+- `mltgnt hub serve` — hub relay server from a YAML config (requires `mltgnt[hub]`)
+
+## Optional
+
+- [CHANGELOG.md](CHANGELOG.md)
+- [TESTING.md](TESTING.md)
