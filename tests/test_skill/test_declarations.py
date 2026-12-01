@@ -57,6 +57,9 @@ class TestSplitDeclarations:
             '* STORE_ADD: {"name": "x"}',
             f'{chr(0x30fb)} STORE_ADD: {{"name": "x"}}',
             '1. STORE_ADD: {"name": "x"}',
+            f'{chr(0x2022)} STORE_ADD: {{"name": "x"}}',
+            '__STORE_ADD__: {"name": "x"}',
+            '`STORE_ADD: {"name": "x"}`',
             '`STORE_ADD:` {"name": "x"}',
             "**STORE_ADD**: {\"name\": \"x\"}",
             f'store_add{chr(0xff1a)} {{"name": "x"}}',
@@ -117,7 +120,77 @@ class TestSplitDeclarations:
         assert result.status == "unreadable"
 
 
+    def test_colon_optional_only_for_none_payload(self, tmp_path: Path) -> None:
+        skill_md = tmp_path / "fin" / "SKILL.md"
+        skill_md.parent.mkdir()
+        skills = {
+            "fin": _meta(
+                "fin",
+                skill_md,
+                declarations=[
+                    Declaration(name="FINANCE_BUILD", run=("true",)),
+                    Declaration(name="SELF_QUOTE", run=("true",), payload="text"),
+                ],
+            )
+        }
+        cleaned, lines = split_declarations("a\n- FINANCE_BUILD\nSELF_QUOTE\nb", skills)
+        assert cleaned == "a\nSELF_QUOTE\nb"
+        assert [ln.declaration.name for ln in lines] == ["FINANCE_BUILD"]
+        assert lines[0].payload is None
+
+
 class TestCheckDeclarations:
+    @staticmethod
+    def _skill(tmp_path: Path, name: str, decls: list[Declaration]) -> SkillMeta:
+        md = tmp_path / name / "SKILL.md"
+        (md.parent / "scripts").mkdir(parents=True, exist_ok=True)
+        (md.parent / "scripts" / "ok.py").write_text("x", encoding="utf-8")
+        return _meta(name, md, declarations=decls)
+
+    def test_check_declarations_ok(self, tmp_path: Path) -> None:
+        skills = {
+            "a": self._skill(
+                tmp_path, "a", [Declaration(name="A", run=("python3", "scripts/ok.py"), needs=("poster",))]
+            )
+        }
+        assert check_declarations(skills, provided={"poster"}) is None
+
+    def test_check_declarations_duplicate_alone(self, tmp_path: Path) -> None:
+        skills = {
+            "a": self._skill(
+                tmp_path,
+                "a",
+                [
+                    Declaration(name="A", run=("python3", "scripts/ok.py")),
+                    Declaration(name="A", run=("python3", "scripts/ok.py")),
+                ],
+            )
+        }
+        with pytest.raises(DeclarationError) as exc_info:
+            check_declarations(skills, provided=())
+        assert len(exc_info.value.reasons) == 1
+        assert "duplicate" in exc_info.value.reasons[0]
+
+    def test_check_declarations_missing_file_alone(self, tmp_path: Path) -> None:
+        skills = {
+            "a": self._skill(tmp_path, "a", [Declaration(name="A", run=("python3", "scripts/no.py"))])
+        }
+        with pytest.raises(DeclarationError) as exc_info:
+            check_declarations(skills, provided=())
+        assert len(exc_info.value.reasons) == 1
+        assert "missing file" in exc_info.value.reasons[0]
+
+    def test_check_declarations_unknown_need_alone(self, tmp_path: Path) -> None:
+        skills = {
+            "a": self._skill(
+                tmp_path, "a", [Declaration(name="A", run=("python3", "scripts/ok.py"), needs=("x",))]
+            )
+        }
+        with pytest.raises(DeclarationError) as exc_info:
+            check_declarations(skills, provided={"poster"})
+        assert len(exc_info.value.reasons) == 1
+        assert "unknown context key" in exc_info.value.reasons[0]
+
     def test_check_declarations_collects_reasons(self, tmp_path: Path) -> None:
         d1 = tmp_path / "a" / "SKILL.md"
         d2 = tmp_path / "b" / "SKILL.md"
