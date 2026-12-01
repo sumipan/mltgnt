@@ -4,6 +4,8 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
+
 from mltgnt.scheduler.actions.skill import run_skill_action
 from mltgnt.scheduler.models import ScheduleJob
 
@@ -69,11 +71,14 @@ class TestEnablePipeline:
         )
         assert kwargs["engine"] == "cursor"
 
-    def test_enable_pipeline_engine_defaults_to_claude(self, tmp_path: Path) -> None:
+    def test_enable_pipeline_engine_defaults_to_system_default(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "cursor")
         kwargs = self._run_pipeline_engine(
             tmp_path, persona_engine='""', job_engine=None
         )
-        assert kwargs["engine"] == "claude"
+        assert kwargs["engine"] == "cursor"
 class TestTaskTimeoutSecPassthrough:
     """action_args.task_timeout_sec is forwarded as the ghdag task timeout."""
 

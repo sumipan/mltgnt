@@ -264,15 +264,17 @@ class TestResolveSkillIntegration:
             _, kwargs = mock_match.call_args
             assert kwargs.get("engine") == "codex"
 
-    async def test_resolve_skill_default_matcher_engine(self, tmp_path: Path) -> None:
-        """matcher_engine unset -> match() receives engine='claude'"""
+    async def test_resolve_skill_without_engine_skips_llm(self, tmp_path: Path) -> None:
+        """Issue #8358: matcher_engine unset -> no LLM stages, plain text returns None."""
         _write_skill(tmp_path, "persona-create/SKILL.md", PERSONA_CREATE_SKILL_MD)
-        no_match = SkillMatchResult(decisive=None, candidates=[], rationale="none", arguments="hello")
-        with patch("mltgnt.skill.match", new=AsyncMock(return_value=no_match)) as mock_match:
-            await resolve_skill("hello", [tmp_path])
-            mock_match.assert_called_once()
-            _, kwargs = mock_match.call_args
-            assert kwargs.get("engine") == "claude"
+        agentic_patcher = _mock_agentic_unresolved()
+        try:
+            with patch("mltgnt.skill.matcher.llm_call") as mock_llm:
+                result = await resolve_skill("create a persona", [tmp_path])
+            assert result is None
+            mock_llm.assert_not_called()
+        finally:
+            agentic_patcher.stop()
 
     async def test_resolve_with_real_skills_dir(self) -> None:
         """Resolve from the real skills/ directory (only when SKILL.md exists)"""
