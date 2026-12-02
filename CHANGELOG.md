@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.5
+
+### Added
+
+- errors: add MltgntError code/hint contract and unify CLI stderr (#8543)
+
 ## v0.147.3
 
 ### Fixed
