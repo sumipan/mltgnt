@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.2
+
+### Changed
+
+- ghdag: import Permission and reply block from public ghdag APIs
+
 ## v0.147.1
 
 ### Added
