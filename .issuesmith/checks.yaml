@@ -9,7 +9,13 @@ setup:
   inputs: [pyproject.toml]
   path: [.venv/bin]
 lint:
-  command: [ruff, check, src/, tests/]
+  command:
+    - sh
+    - -c
+    - >-
+      ruff check src/ tests/
+      && mypy src/mltgnt/
+      && bash scripts/lint-boundary.sh
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml]

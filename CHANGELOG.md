@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.3
+
+### Fixed
+
+- types: clear mypy errors and extend dev lint gate
+
 ## v0.147.2
 
 ### Changed

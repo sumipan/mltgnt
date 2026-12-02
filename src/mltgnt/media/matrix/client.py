@@ -123,7 +123,7 @@ class UrllibMatrixTransport:
                 return MatrixResponse(resp.status, parsed, data=raw)
         except urllib.error.HTTPError as exc:
             raw = exc.read()
-            parsed: dict[str, Any] | None = None
+            parsed = None
             if raw:
                 try:
                     loaded = json.loads(raw.decode("utf-8"))
