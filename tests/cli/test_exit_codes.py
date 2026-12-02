@@ -9,6 +9,13 @@ from mltgnt.exceptions import ConfigError, DependencyError
 
 
 def test_invalid_components_format_exits_2(capsys):
+    with pytest.raises(SystemExit) as exc_info:
+        main(["run", "--components", "invalid"])
+    assert exc_info.value.code == 2
+    assert "error[CONFIG_INVALID]:" in capsys.readouterr().err
+
+
+def test_missing_components_module_reports_code_and_hint(capsys):
     """AC-4 — config errors print machine-readable stderr and exit 2."""
     with pytest.raises(SystemExit) as exc_info:
         main(["run", "--components", "nope.mod:fn"])
