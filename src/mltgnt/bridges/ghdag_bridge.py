@@ -18,6 +18,7 @@ from ghdag.llm import Permission
 from ghdag.files import md_read
 from ghdag.pipeline import OrderBuilder
 
+from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import SkillMatchResult, SkillMeta, SkillRunResult
 from mltgnt.skill.runner import write_result_frontmatter
 
@@ -38,8 +39,10 @@ class DagStep:
     skill_name: str | None = None
 
 
-class SkillIOTypeError(TypeError):
+class SkillIOTypeError(MltgntError, TypeError):
     """Pipe type mismatch detected by compose-time typecheck."""
+
+    code = "SKILL_IO_TYPE_MISMATCH"
 
 
 def _pipeline_status_from_legacy_lines(content: str) -> str | None:

@@ -79,11 +79,12 @@ print(read_dream(root / "chat" / "guide").sections[0].category)  # style
 
 ## Errors
 
-- Base class: `mltgnt.exceptions.MltgntError`.
+- Base class: `mltgnt.exceptions.MltgntError` with `code` and optional `hint`.
+- CLI failures on stderr use `error[CODE]: <message>` and, when present, a following `hint: ...` line.
 - `ConfigError` (subclass): `mltgnt run` exits `2`.
 - `DependencyError` (subclass, e.g. PID lock held): `mltgnt run` exits `3`.
 - Any other `MltgntError`: `mltgnt run` exits `1`.
-- Some public exceptions do not derive from `MltgntError` (for example `PersonaValidationError`, `SkillLoadError`, `SkillIOTypeError`). The full list is in [Error Reference](README.md#error-reference).
+- `WorkLoopDeadline` (`mltgnt.agent.work_loop`) is a control signal, not an `MltgntError`. Other public errors subclass `MltgntError`; see [Error Reference](README.md#error-reference).
 
 ## Optional
 
