@@ -12,6 +12,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from mltgnt.exceptions import MltgntError
 from mltgnt.memory._format import MemoryEntry
 from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
 
@@ -49,8 +50,10 @@ Reply with a single JSON object and nothing else:
 """
 
 
-class ReflectionParseError(ValueError):
+class ReflectionParseError(MltgntError, ValueError):
     """The reflection output is not the expected JSON object."""
+
+    code = "REFLECTION_PARSE_FAILED"
 
 
 @dataclass(frozen=True)
