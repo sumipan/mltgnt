@@ -30,6 +30,8 @@ def test_mltgnt_error_code_and_hint_contract() -> None:
     overridden = MltgntError("msg", code="A_B", hint="do y")
     assert overridden.code == "A_B"
     assert overridden.hint == "do y"
+    assert MltgntError.code == "MLTGNT_ERROR"
+    assert MltgntError("x").code == "MLTGNT_ERROR"
 
 
 @pytest.mark.parametrize(
