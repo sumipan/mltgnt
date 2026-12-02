@@ -200,7 +200,8 @@ class PersonaTurnHandler:
             if extra:
                 parts.append(extra)
         combined = "\n\n".join(parts)
-        return persona.format_prompt(combined)
+        prompt: str = persona.format_prompt(combined)
+        return prompt
 
     def _apply_postprocess(self, turn: TurnInput, reply_text: str) -> TurnResult:
         if self._postprocess is None:

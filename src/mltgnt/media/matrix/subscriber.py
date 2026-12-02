@@ -9,7 +9,7 @@ import re
 import tempfile
 import threading
 import urllib.parse
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
@@ -127,7 +127,7 @@ class MatrixSubscriber:
             except OSError:
                 pass
 
-    def _download_file(self, url: str, info: dict[str, Any]) -> Attachment | None:
+    def _download_file(self, url: str, info: Mapping[str, Any]) -> Attachment | None:
         size = info.get("size")
         if isinstance(size, int) and size > self._config.max_upload_bytes:
             return None
