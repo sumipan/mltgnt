@@ -114,7 +114,8 @@ def _resolve_heading(
     if explicit is not None:
         return explicit
     if pack is not None:
-        return getattr(pack, pack_attr)
+        heading: str = getattr(pack, pack_attr)
+        return heading
     return default
 
 
