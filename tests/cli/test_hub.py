@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from unittest.mock import patch
 
 import pytest
 
@@ -28,10 +28,13 @@ token_env:
     with pytest.raises(SystemExit) as exc:
         main(["hub", "serve", str(cfg)])
     assert exc.value.code == 2
-    assert "ConfigError" in capsys.readouterr().err
+    assert "error[CONFIG_INVALID]:" in capsys.readouterr().err
 
 
-def test_hub_serve_missing_fastapi_exits_3(tmp_path: Path, capsys) -> None:
+def test_hub_serve_missing_fastapi_exits_3(
+    tmp_path: Path, capsys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """AC-5 — hub dependency failures print install hint and exit 3."""
     cfg = tmp_path / "hub.yaml"
     cfg.write_text(
         """
@@ -42,12 +45,14 @@ token_env:
 """,
         encoding="utf-8",
     )
-    with patch.dict("os.environ", {"TOKEN_A": "secret"}, clear=False):
-        with patch("mltgnt.cli.hub.serve", side_effect=ImportError("no fastapi")):
-            with pytest.raises(SystemExit) as exc:
-                main(["hub", "serve", str(cfg)])
+    monkeypatch.setenv("TOKEN_A", "secret")
+    monkeypatch.setitem(sys.modules, "fastapi", None)
+    with pytest.raises(SystemExit) as exc:
+        main(["hub", "serve", str(cfg)])
     assert exc.value.code == 3
-    assert "DependencyError" in capsys.readouterr().err
+    err = capsys.readouterr().err
+    assert "error[DEPENDENCY_FAILED]:" in err
+    assert "hint: pip install 'mltgnt[hub]'" in err
 
 
 def test_hub_serve_config_error_from_load_exits_2(tmp_path: Path, capsys) -> None:

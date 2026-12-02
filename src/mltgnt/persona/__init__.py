@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.config import PersonaConfig
+from mltgnt.exceptions import MltgntError
 from mltgnt.persona.compress import compress_heavy_to_light, regenerate_light_block
 from mltgnt.persona.formatter import format_persona_body
 from mltgnt.persona.loader import Persona, load
@@ -47,9 +48,10 @@ __all__ = [
 # ---------------------------------------------------------------------------
 
 
-class PersonaValidationError(Exception):
+class PersonaValidationError(MltgntError):
     """Raised when a persona definition is invalid."""
-    pass
+
+    code = "PERSONA_INVALID"
 
 
 # ---------------------------------------------------------------------------
