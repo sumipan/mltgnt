@@ -13,14 +13,13 @@ import time
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from ghdag.core import capabilities, reply_block
+from ghdag.dag import ReplyBlockError, parse_reply_block
+from ghdag.llm import Permission
 from ghdag.files import md_read
 from ghdag.pipeline import OrderBuilder
 
 from mltgnt.skill.models import SkillMatchResult, SkillMeta, SkillRunResult
 from mltgnt.skill.runner import write_result_frontmatter
-
-Permission = capabilities.Permission
 
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _PIPELINE_STATUS_LINE_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
@@ -65,8 +64,8 @@ def read_rejected(result_path: str) -> bool:
     except OSError:
         return False
     try:
-        block = reply_block.parse_reply_block(content)
-    except reply_block.ReplyBlockError:
+        block = parse_reply_block(content)
+    except ReplyBlockError:
         return False
     if block is not None:
         return block.status == "rejected"

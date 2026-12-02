@@ -5,15 +5,13 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
-from ghdag.core import capabilities
+from ghdag.llm import Permission
 
 from mltgnt.config import MemoryConfig
 from mltgnt.conversation.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
 from mltgnt.persona.memory import direct_dedupe_base
-
-Permission = capabilities.Permission
 
 PERSONA_CONTENT = textwrap.dedent("""\
     ---
