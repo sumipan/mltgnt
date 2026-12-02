@@ -8,7 +8,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 import pytest
-from ghdag.core import capabilities
+from ghdag.llm import Permission
 
 from mltgnt.bridges.ghdag_bridge import (
     DagStep,
@@ -25,8 +25,6 @@ from tests.ghdag_bridge_helpers import (
     _make_jobs_dir,
     _make_jobs_dir_dag,
 )
-
-Permission = capabilities.Permission
 
 
 class TestEnqueueAndWaitJsonlIntegration:
