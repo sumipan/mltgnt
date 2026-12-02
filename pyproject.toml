@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "mltgnt"
-version = "0.147.1"
+version = "0.147.2"
 description = "Building blocks for persona agents that live in chat: persona, memory, skills, scheduler and loop, media"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 license = "MIT"
 authors = [{ name = "sumipan" }]
 keywords = ["persona", "agent", "chat", "memory", "llm", "multi-agent"]
@@ -15,7 +15,7 @@ dependencies = [
     "PyYAML>=6.0",
     "scikit-learn>=1.0",
     "numpy>=1.21",
-    "ghdag>=0.152.2",
+    "ghdag>=0.160.2",
 ]
 
 [project.optional-dependencies]
