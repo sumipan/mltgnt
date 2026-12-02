@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 
-from mltgnt.exceptions import ConfigError, DependencyError
+from mltgnt.exceptions import DependencyError
 from mltgnt.media.hub.server import load_server_config, serve
+
+_HUB_EXTRA_HINT = "pip install 'mltgnt[hub]'"
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -25,17 +26,9 @@ def execute(args: argparse.Namespace) -> int:
 
 def _serve(args: argparse.Namespace) -> int:
     path = Path(args.config)
-    try:
-        config = load_server_config(path)
-    except ConfigError as exc:
-        print(f"ConfigError: {exc}", file=sys.stderr)
-        return 2
+    config = load_server_config(path)
     try:
         serve(config)
     except ImportError as exc:
-        print(f"DependencyError: {exc}", file=sys.stderr)
-        return 3
-    except DependencyError as exc:
-        print(f"DependencyError: {exc}", file=sys.stderr)
-        return 3
+        raise DependencyError(str(exc), hint=_HUB_EXTRA_HINT) from exc
     return 0

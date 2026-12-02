@@ -9,6 +9,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mltgnt.exceptions import MltgntError
+
 if TYPE_CHECKING:
     from mltgnt.interfaces.types import ChatInput
 
@@ -91,8 +93,10 @@ class SkillMatchResult:
     arguments: str
 
 
-class SkillLoadError(Exception):
+class SkillLoadError(MltgntError):
     """Raised on skill load / Tool validation failure."""
+
+    code = "SKILL_LOAD_FAILED"
 
 
 @dataclass

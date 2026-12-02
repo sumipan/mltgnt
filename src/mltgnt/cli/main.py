@@ -8,6 +8,20 @@ from mltgnt.cli import run as run_module
 from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
 
 
+def _exit_code_for_mltgnt_error(exc: MltgntError) -> int:
+    if isinstance(exc, ConfigError):
+        return 2
+    if isinstance(exc, DependencyError):
+        return 3
+    return 1
+
+
+def _report_mltgnt_error(exc: MltgntError) -> None:
+    print(f"error[{exc.code}]: {exc}", file=sys.stderr)
+    if exc.hint is not None:
+        print(f"hint: {exc.hint}", file=sys.stderr)
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     """CLI entry point. Dispatches subcommands via argparse."""
     parser = argparse.ArgumentParser(
@@ -38,21 +52,14 @@ def main(argv: Optional[list[str]] = None) -> None:
         parser.print_help()
         raise SystemExit(0)
 
-    if args.subcommand == "run":
-        try:
+    try:
+        if args.subcommand == "run":
             run_module.execute(args)
-        except ConfigError as e:
-            print(f"ConfigError: {e}", file=sys.stderr)
-            raise SystemExit(2) from e
-        except DependencyError as e:
-            print(f"DependencyError: {e}", file=sys.stderr)
-            raise SystemExit(3) from e
-        except MltgntError as e:
-            print(f"Error: {e}", file=sys.stderr)
-            raise SystemExit(1) from e
-
-    if args.subcommand == "memory":
-        raise SystemExit(memory_module.execute(args))
-
-    if args.subcommand == "hub":
-        raise SystemExit(hub_module.execute(args))
+            return
+        if args.subcommand == "memory":
+            raise SystemExit(memory_module.execute(args))
+        if args.subcommand == "hub":
+            raise SystemExit(hub_module.execute(args))
+    except MltgntError as exc:
+        _report_mltgnt_error(exc)
+        raise SystemExit(_exit_code_for_mltgnt_error(exc)) from exc

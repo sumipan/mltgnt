@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
+from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import Declaration, SkillMeta
 
 _DECL_NAME_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -40,8 +41,10 @@ class DeclarationResult:
     detail: str = ""
 
 
-class DeclarationError(ValueError):
+class DeclarationError(MltgntError, ValueError):
     """Raised when declaration metadata fails startup checks."""
+
+    code = "SKILL_DECLARATION_INVALID"
 
     def __init__(self, reasons: list[str]) -> None:
         self.reasons = list(reasons)

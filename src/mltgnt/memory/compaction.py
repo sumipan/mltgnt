@@ -28,6 +28,7 @@ if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
 
 from mltgnt.config.language import LanguagePack, get_language_pack
+from mltgnt.exceptions import MltgntError
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import MemoryEntry, parse_jsonl, serialize_entry
 
@@ -85,8 +86,10 @@ __all__ = [
 ]
 
 
-class LlmCallError(RuntimeError):
+class LlmCallError(MltgntError, RuntimeError):
     """Exception wrapping an error raised during llm_call."""
+
+    code = "LLM_CALL_FAILED"
 
 
 @dataclass(frozen=True)

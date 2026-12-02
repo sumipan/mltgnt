@@ -9,11 +9,13 @@ from mltgnt.exceptions import ConfigError, DependencyError
 
 
 def test_invalid_components_format_exits_2(capsys):
+    """AC-4 — config errors print machine-readable stderr and exit 2."""
     with pytest.raises(SystemExit) as exc_info:
-        main(["run", "--components", "invalid"])
+        main(["run", "--components", "nope.mod:fn"])
     assert exc_info.value.code == 2
     err = capsys.readouterr().err
-    assert "ConfigError" in err
+    assert "error[CONFIG_INVALID]:" in err
+    assert "hint: Use MODULE:FUNCTION, for example host.components:build." in err
 
 
 def test_empty_module_name_exits_2(capsys):
@@ -66,16 +68,28 @@ def test_pid_lock_failure_exits_3(capsys, tmp_path):
             ])
         assert exc_info.value.code == 3
         err = capsys.readouterr().err
-        assert "DependencyError" in err
+        assert "error[DEPENDENCY_FAILED]:" in err
 
 
-def test_mltgnt_error_exits_1(capsys):
+def test_mltgnt_error_exits_1(capsys, tmp_path, monkeypatch):
+    """AC-6 — generic MltgntError prints code, hint, and exits 1."""
     from mltgnt.exceptions import MltgntError
 
-    with patch("mltgnt.cli.run.execute", side_effect=MltgntError("generic")):
-        with pytest.raises(SystemExit) as exc_info:
-            main(["run", "--components", "m:m"])
-        assert exc_info.value.code == 1
+    mod_path = tmp_path / "raises_mltgnt.py"
+    mod_path.write_text(
+        "from mltgnt.exceptions import MltgntError\n"
+        "def build():\n"
+        '    raise MltgntError("generic", hint="retry with valid input")\n',
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["run", "--components", "raises_mltgnt:build"])
+    assert exc_info.value.code == 1
+    err = capsys.readouterr().err
+    assert "error[MLTGNT_ERROR]: generic" in err
+    assert "hint: retry with valid input" in err
 
 
 def test_config_error_from_execute_exits_2(capsys):
