@@ -61,7 +61,7 @@ def _parse_table(lines: list[str], start: int) -> tuple[str, int] | None:
 def to_html(text: str) -> str:
     """Convert a Markdown subset to HTML (escape raw HTML first)."""
     work = text
-    chunks: list[str] = []
+    chunks: list[tuple[str, str]] = []
     pos = 0
     for match in _FENCE_RE.finditer(text):
         before = text[pos : match.start()]
