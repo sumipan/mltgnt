@@ -7,9 +7,10 @@ import logging
 import re
 import textwrap
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from ghdag.llm import LLMResult
 
 from mltgnt.config import DEFAULT_WEIGHT_MAP
 from mltgnt.config.language import EN, LanguagePack
@@ -57,12 +58,8 @@ def test_default_weight_map_maps_legacy_light_heading() -> None:
 # helpers
 # ---------------------------------------------------------------------------
 
-def _make_llm_result(ok: bool = True, stdout: str = "compressed text", stderr: str = "") -> MagicMock:
-    r = MagicMock()
-    r.success = ok
-    r.body = stdout
-    r.stderr = stderr
-    return r
+def _make_llm_result(ok: bool = True, stdout: str = "compressed text", stderr: str = "") -> LLMResult:
+    return LLMResult(body=stdout, stdout=stdout, stderr=stderr, returncode=0 if ok else 1)
 
 
 # v2.1 mock response using ASCII LanguagePack sections
