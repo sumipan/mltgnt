@@ -56,6 +56,30 @@ def is_path_like_arg(arg: str, *, index: int) -> bool:
     return "/" in arg or bool(PurePath(arg).suffix)
 
 
+def parse_run_frontmatter(raw: object) -> tuple[str, ...]:
+    """Parse frontmatter ``run``; ``None`` becomes ``()``."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list) or not raw:
+        raise ValueError(f"declaration run must be a non-empty list of strings: {raw!r}")
+    if not all(isinstance(x, str) and x for x in raw):
+        raise ValueError(f"declaration run must be a non-empty list of strings: {raw!r}")
+    return tuple(raw)
+
+
+def build_run_command(
+    run: tuple[str, ...],
+    skill_dir: Path,
+    suffix: tuple[str, ...] = (),
+) -> str:
+    """Build a shell command from run argv, resolved paths, and suffix args."""
+    argv = [*resolve_run_argv(run, skill_dir), *suffix]
+    command = shlex.join(argv)
+    if "$" in command:
+        raise ValueError("run argv must not contain $ after resolution")
+    return command
+
+
 def resolve_run_argv(argv: tuple[str, ...], skill_dir: Path) -> list[str]:
     """Resolve path-like argv elements to absolute paths under skill_dir."""
     resolved: list[str] = []
@@ -248,11 +272,11 @@ def run_declaration(
 
     input_dir = jobs_dir / "declarations"
     input_path = input_dir / f"{idempotency_key}.json"
-    argv = resolve_run_argv(line.declaration.run, line.skill_dir)
-    argv = [*argv, str(input_path)]
-    command = shlex.join(argv)
-    if "$" in command:
-        raise ValueError("run argv must not contain $ after resolution")
+    command = build_run_command(
+        line.declaration.run,
+        line.skill_dir,
+        (str(input_path),),
+    )
 
     input_dir.mkdir(parents=True, exist_ok=True)
     input_path.write_text(
@@ -323,13 +347,9 @@ def parse_declaration_item(item: dict) -> Declaration:
     payload = item.get("payload", "none")
     if not isinstance(payload, str) or payload not in _ALLOWED_PAYLOADS:
         raise ValueError(f"declaration payload must be none, text, or json: {payload!r}")
-    run_raw = item.get("run")
-    if (
-        not isinstance(run_raw, list)
-        or not run_raw
-        or not all(isinstance(x, str) and x for x in run_raw)
-    ):
-        raise ValueError(f"declaration run must be a non-empty list of strings: {run_raw!r}")
+    if "run" not in item:
+        raise ValueError("declaration run must be a non-empty list of strings: None")
+    run_tuple = parse_run_frontmatter(item.get("run"))
     needs_raw = item.get("needs", [])
     if needs_raw is None:
         needs_raw = []
@@ -337,7 +357,7 @@ def parse_declaration_item(item: dict) -> Declaration:
         raise ValueError(f"declaration needs must be a list of strings: {needs_raw!r}")
     return Declaration(
         name=name,
-        run=tuple(run_raw),
+        run=run_tuple,
         payload=payload,
         needs=tuple(needs_raw),
     )

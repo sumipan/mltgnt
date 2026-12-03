@@ -531,6 +531,52 @@ class TestDeclarationsFrontmatter:
             build_meta(md.frontmatter, skill_path)
 
 
+# --- Issue #8626: top-level run frontmatter ---
+
+RUN_SKILL_MD = """\
+---
+name: report
+description: generate report without LLM
+side_effects:
+  writes: []
+run: [python3, scripts/report.py]
+---
+
+body
+"""
+
+
+class TestTopLevelRunFrontmatter:
+    def test_discover_parses_top_level_run_and_defaults_empty(self, tmp_path: Path) -> None:
+        """Issue #8626 AC-1: top-level run parses; missing run defaults to ()."""
+        skill_dir = tmp_path / "report"
+        skill_dir.mkdir()
+        (skill_dir / "scripts").mkdir()
+        _write_skill(tmp_path, "report/SKILL.md", RUN_SKILL_MD)
+        _write_skill(tmp_path, "review/SKILL.md", FULL_SKILL_MD)
+
+        skills = discover([tmp_path])
+        assert skills["report"].run == ("python3", "scripts/report.py")
+        assert skills["review"].run == ()
+
+    @pytest.mark.parametrize(
+        "yaml_run",
+        [
+            "run: []\n",
+            'run: "python3 x.py"\n',
+            'run: [python3, ""]\n',
+        ],
+    )
+    def test_discover_rejects_invalid_top_level_run(
+        self, tmp_path: Path, yaml_run: str
+    ) -> None:
+        """Issue #8626 AC-2: invalid top-level run omits skill from discover registry."""
+        content = f"---\nname: bad\ndescription: d\n{yaml_run}---\nbody\n"
+        _write_skill(tmp_path, "bad/SKILL.md", content)
+        skills = discover([tmp_path])
+        assert "bad" not in skills
+
+
 class TestSkillMetaTriggers:
     """SkillMeta.triggers parsing from frontmatter."""
 

@@ -366,6 +366,37 @@ class TestRunDeclaration:
             assert result.artifacts == (("a",) if "artifacts" in enqueue_ret[1] else ())
 
 
+class TestBuildRunCommand:
+    def test_build_run_command_resolves_paths_and_appends_suffix(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #8626 AC-8: path resolution and suffix append."""
+        import shlex
+
+        from mltgnt.skill.declarations import build_run_command
+
+        skill_dir = tmp_path / "skill"
+        skill_dir.mkdir()
+        script = skill_dir / "scripts" / "h.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("# stub", encoding="utf-8")
+
+        cmd = build_run_command(
+            ("python3", "scripts/h.py", "--x"),
+            skill_dir,
+            ("/abs/in.json",),
+        )
+        expected = shlex.join(
+            [
+                "python3",
+                str((skill_dir / "scripts/h.py").resolve()),
+                "--x",
+                "/abs/in.json",
+            ]
+        )
+        assert cmd == expected
+
+
 class TestImportOrder:
     def test_import_order(self) -> None:
         repo_root = Path(__file__).resolve().parents[2]
