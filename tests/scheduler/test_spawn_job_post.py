@@ -1,6 +1,8 @@
 """spawn_job posting and post resolver tests."""
 from __future__ import annotations
 
+import threading
+from datetime import date
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -152,3 +154,32 @@ def test_post_resolver_exception_uses_default_kwargs(tmp_path: Path) -> None:
 
     assert posts[-1][0] == "Original text"
     assert posts[-1][1].get("icon_emoji") == ":default:"
+
+
+def test_spawn_job_failure_posts_schedule_prefix(tmp_path: Path) -> None:
+    """Refs sumipan/nexus#8545 AC-3."""
+    slack = _make_slack_mock()
+    job = ScheduleJob.from_dict(
+        {
+            "id": "fail_job",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "fail_action",
+            "notify": "slack_custom",
+            "slack_channel": "C_TEST",
+        }
+    )
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        actions={"fail_action": lambda _j: (False, "action failed")},
+        default_slack_post_kwargs=lambda: {"icon_emoji": ":robot:"},
+    )
+    sch.reload_jobs()
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 5, 1), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.post_message.call_count >= 1
+    text = slack.post_message.call_args[0][0]
+    assert text.startswith("[schedule] Job failed")
