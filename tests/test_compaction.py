@@ -5,7 +5,7 @@ Design: Issue #996, Issue #1135
 from __future__ import annotations
 
 import warnings
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 
 import pytest
@@ -342,7 +342,7 @@ class TestPromoteWithCompression:
 
 
 class TestRedistributeEntries:
-    _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+    _NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 
     def test_recent_entry_stays_recent(self, tmp_path: Path):
         from datetime import timedelta

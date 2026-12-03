@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import date, timedelta
+from datetime import date, timedelta, UTC
 from pathlib import Path
 from typing import Any
 
@@ -36,7 +36,7 @@ class FakeClock:
     def __init__(self) -> None:
         from datetime import datetime, timezone
 
-        self.now = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 
     def __call__(self):
         return self.now
