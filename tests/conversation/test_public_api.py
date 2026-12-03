@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 
 import pytest
@@ -115,7 +115,7 @@ def test_read_state_and_is_stale(
 ) -> None:
     monkeypatch.setattr(thread_queue, "THREAD_QUEUE_DIR", config.queue_dir)
     assert thread_queue.read_state("missing")["status"] == "idle"
-    now = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
     _patch_module_datetime(monkeypatch, thread_queue, now)
     old = (now - timedelta(seconds=10)).isoformat()
     assert thread_queue.is_stale({"status": "running", "started_at": old}, 5) is True
@@ -129,7 +129,7 @@ def test_read_state_and_is_stale(
 def test_is_expired_boundary(config: ConversationConfig, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(thread_persona_store, "_active_config", config)
     assert thread_persona_store.ttl_days() == 30
-    ts = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    ts = datetime(2026, 1, 1, tzinfo=UTC)
     exact = ts + timedelta(days=30)
     assert thread_persona_store.is_expired(ts.isoformat(), now=exact) is False
     assert (
@@ -142,7 +142,7 @@ def test_is_expired_boundary(config: ConversationConfig, monkeypatch: pytest.Mon
 def test_compact_writes_entries(config: ConversationConfig, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(thread_persona_store, "_active_config", config)
     monkeypatch.setattr(thread_persona_store, "_store_path_override", None)
-    now = datetime(2026, 11, 24, 12, 0, tzinfo=timezone.utc)
+    now = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
     _patch_module_datetime(monkeypatch, thread_persona_store, now)
     ts = now.isoformat()
     thread_persona_store.compact({"C1": ("persona-a", ts)})

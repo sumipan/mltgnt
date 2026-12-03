@@ -10,7 +10,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 from uuid import uuid4
@@ -88,7 +88,7 @@ class PersonaTurnHandler:
         self._extend_prompt = extend_prompt
         self._postprocess = postprocess
         self._enqueue = enqueue
-        self._now = now or (lambda: datetime.now(timezone.utc))
+        self._now = now or (lambda: datetime.now(UTC))
 
     def handle(self, turn: TurnInput) -> TurnResult:
         space_id, thread_key = id_map.resolve(turn.conversation_id)

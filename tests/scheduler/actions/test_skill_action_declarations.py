@@ -93,7 +93,7 @@ class TestScheduledSkillDeclarations:
       script.write_text("x", encoding="utf-8")
       decl = Declaration(name="STORE", run=("python3", "scripts/h.py"), payload="text")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      llm_out = "本文\nSTORE: hello"
+      llm_out = "body\nSTORE: hello"
       handler_out = '{"text": "processed"}'
       ok, msg, calls = _run_with_declarations(
           tmp_path,

@@ -38,7 +38,7 @@ def make_config(tmp_path: Path) -> MemoryConfig:
     )
 
 
-_TS_ANCHOR = datetime.datetime(2026, 6, 1, 12, 0, tzinfo=datetime.timezone.utc)
+_TS_ANCHOR = datetime.datetime(2026, 6, 1, 12, 0, tzinfo=datetime.UTC)
 
 
 def _ts_ago(days: float = 0, weeks: float = 0) -> str:
