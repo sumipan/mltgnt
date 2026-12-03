@@ -3,7 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mltgnt.persona.memory import format_tool_trace_block
 from mltgnt.persona.phrases import load_persona_phrases
 from mltgnt.persona.resolve import build_persona_context, resolve_responder
 from mltgnt.persona.types import PersonaContext
@@ -85,9 +84,3 @@ def test_persona_context_has_no_media_fields() -> None:
     assert not names & {"channel", "thread_ts", "user_id", "blocks"}
 
 
-def test_format_tool_trace_block() -> None:
-    block = format_tool_trace_block(
-        [{"tool": "read_file", "args": {"path": "a.md"}, "result": "ok"}]
-    )
-    assert "[tool: read_file(path='a.md')]" in block
-    assert "[result: ok]" in block

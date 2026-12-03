@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mltgnt.interfaces.turn import Attachment
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.webchat.files import WebChatFiles
 

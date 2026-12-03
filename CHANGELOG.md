@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Removed
+
+- conversation: drop `PersonaTurnConfig` / `PersonaTurnHandler` from `mltgnt.conversation` exports; import them from `mltgnt.agent.persona_turn` (#8540)
+- media: remove the private `mltgnt.media._core.id_map` path; use the public `mltgnt.media.id_map` (now backed by `mltgnt.interfaces.id_map`) (#8540)
+- persona: remove `mltgnt.persona.memory`; its dedupe and tool trace helpers move to `mltgnt.memory.turn_records` (#8540)
+
 ## v0.148.1
 
 ### Changed

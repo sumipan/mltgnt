@@ -15,7 +15,8 @@ from typing import Any
 from mltgnt.conversation import session_store, thread_queue
 from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.interfaces.turn import HistoryMessage, TurnHandler, TurnInput, TurnResult
-from mltgnt.media._core import id_map, thread_reactions
+from mltgnt.interfaces import id_map
+from mltgnt.media._core import thread_reactions
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.hooks import HookRegistry
 from mltgnt.media._core.pending import PendingStore

@@ -10,7 +10,7 @@ import pytest
 
 from mltgnt.config import MemoryConfig
 from mltgnt.memory import append_turn_episodes, parse_jsonl, persona_memory_lock, serialize_entry
-from mltgnt.persona.memory import direct_dedupe_base
+from mltgnt.memory.turn_records import direct_dedupe_base
 
 
 def _config(tmp_path: Path) -> MemoryConfig:

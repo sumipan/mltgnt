@@ -5,7 +5,7 @@ import logging
 from typing import TYPE_CHECKING
 
 from mltgnt.memory.api import append_memory_entry, persona_memory_lock
-from mltgnt.persona.memory import (
+from mltgnt.memory.turn_records import (
     LEGACY_DIRECT_SOURCE_TAG,
     direct_dedupe_base,
     format_tool_trace_block,

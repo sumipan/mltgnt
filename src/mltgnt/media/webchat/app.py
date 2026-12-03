@@ -22,7 +22,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal, Protocol
 
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.webchat.config import ResolvedWebChatChannel, WebChatMediaConfig
 from mltgnt.media.webchat.files import WebChatFiles

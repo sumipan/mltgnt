@@ -17,8 +17,8 @@ from uuid import uuid4
 
 from mltgnt.bridges.ghdag_bridge import Permission, enqueue_and_wait
 from mltgnt.config import MemoryConfig
+from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
-from mltgnt.media._core import id_map
 from mltgnt.memory import append_turn_episodes, build_memory_context
 from mltgnt.memory.api import memory_file_path
 from mltgnt.persona import load_persona

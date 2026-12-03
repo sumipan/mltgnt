@@ -46,7 +46,7 @@ _CORE_SOURCES: tuple[tuple[str, str, str], ...] = (
     ("PendingStore", "mltgnt.media._core.pending", "PendingStore"),
     ("ProgressState", "mltgnt.media._core.progress", "ProgressState"),
     ("finalize_progress", "mltgnt.media._core.progress", "finalize_progress"),
-    ("id_map", "mltgnt.media._core", "id_map"),
+    ("id_map", "mltgnt.interfaces", "id_map"),
     ("summarize_tool_use_block", "mltgnt.media._core.progress", "summarize_tool_use_block"),
     ("PlanGate", "mltgnt.media._core.plan_gate", "PlanGate"),
     ("PlanState", "mltgnt.media._core.plan_gate", "PlanState"),
@@ -92,11 +92,21 @@ def test_media_exports_component_and_id_map() -> None:
     """MediaBridgeComponent and id_map are importable from mltgnt.media (#7430)."""
     from mltgnt.media import MediaBridgeComponent, id_map
 
+    from mltgnt.interfaces import id_map as interfaces_id_map
     from mltgnt.media._core.component import MediaBridgeComponent as CoreComponent
-    from mltgnt.media._core import id_map as core_id_map
 
     assert MediaBridgeComponent is CoreComponent
-    assert id_map is core_id_map
+    assert id_map is interfaces_id_map
+
+
+def test_media_exports_id_map_from_interfaces_only() -> None:
+    """Issue #8540: public id_map is the interfaces module; deep path is removed."""
+    import mltgnt.interfaces.id_map as interfaces_id_map
+    from mltgnt.media import id_map as media_id_map
+
+    assert media_id_map is interfaces_id_map
+    with pytest.raises(ModuleNotFoundError):
+        importlib.import_module("mltgnt.media._core.id_map")
 
 
 def test_media_all_lists_component_and_id_map() -> None:

@@ -1,10 +1,10 @@
-"""mltgnt.media._core.id_map (#4029)."""
+"""mltgnt.interfaces.id_map (#8540)."""
 
 from __future__ import annotations
 
 import pytest
 
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 
 
 @pytest.mark.parametrize(
