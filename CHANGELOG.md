@@ -2,15 +2,30 @@
 
 ## Unreleased
 
+## v0.149.0
+
 ### Added
 
 - scheduler: turn action (`PersonaScheduler(turn_handler=...)` registers `turn` to run one persona turn per job) (#8628)
+- skill: run top-level frontmatter as scheduled shell jobs
+- scheduler: add turn action for scheduled persona turns
+- scheduler: run skill declarations after scheduled LLM jobs
 
 ### Removed
 
 - conversation: drop `PersonaTurnConfig` / `PersonaTurnHandler` from `mltgnt.conversation` exports; import them from `mltgnt.agent.persona_turn` (#8540)
 - media: remove the private `mltgnt.media._core.id_map` path; use the public `mltgnt.media.id_map` (now backed by `mltgnt.interfaces.id_map`) (#8540)
 - persona: remove `mltgnt.persona.memory`; its dedupe and tool trace helpers move to `mltgnt.memory.turn_records` (#8540)
+
+### Changed
+
+- layers: move cross-layer helpers for lint-imports (#8540)
+
+### Fixed
+
+- CP2 review - record module moves in CHANGELOG (#8540)
+- CP2 review - restore fixture trailing newlines and docstring spacing (#8629)
+- CP2 review - add changelog entry and bound test wait (#8628)
 
 ## v0.148.1
 
