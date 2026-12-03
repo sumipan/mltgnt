@@ -348,7 +348,7 @@ class PersonaScheduler(BaseRunner):
                 r = self._read_failed_reason(dep_id, d)
                 if r:
                     reasons.append(f"{dep_id}: {r[:200]}")
-        text = f"[secretary-schedule] Skipped due to dependency failure: `{job.id}` (chain failure)"
+        text = f"[schedule] Skipped due to dependency failure: `{job.id}` (chain failure)"
         if reasons:
             detail = "\n".join(reasons)
             text += f"\n```\n{detail}\n```"
@@ -402,7 +402,7 @@ class PersonaScheduler(BaseRunner):
         if job.on_window_missed == "notify":
             self._post(
                 job,
-                f"[secretary-schedule] Did not finish within window (missed): `{job.id}` {d.isoformat()}",
+                f"[schedule] Did not finish within window (missed): `{job.id}` {d.isoformat()}",
             )
         elif job.on_window_missed == "silent":
             _log.info("missed (silent): %s %s", job.id, d.isoformat())
@@ -477,7 +477,7 @@ class PersonaScheduler(BaseRunner):
                         if len(msg.strip()) > 400:
                             snippet = "…" + snippet
                         fail_text = (
-                            f"[secretary-schedule] Job failed `{job.id}`\n"
+                            f"[schedule] Job failed `{job.id}`\n"
                             f"```\n{snippet}\n```"
                         )
                         self._post(job, fail_text)
@@ -488,7 +488,7 @@ class PersonaScheduler(BaseRunner):
                 if marks_state:
                     self._mark_failed(job, d, reason=reason[:400])
                 fail_text = (
-                    f"[secretary-schedule] Job raised `{job.id}`\n"
+                    f"[schedule] Job raised `{job.id}`\n"
                     f"```\n{reason[-400:]}\n```"
                 )
                 self._post(job, fail_text)
@@ -689,7 +689,7 @@ class PersonaScheduler(BaseRunner):
         def _run() -> None:
             self.loop()
 
-        self._thread = threading.Thread(target=_run, name="secretary-scheduler", daemon=True)
+        self._thread = threading.Thread(target=_run, name="mltgnt-scheduler", daemon=True)
         self._thread.start()
 
     def stop(self) -> None:

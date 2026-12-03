@@ -37,7 +37,7 @@ def _collect_snapshot(paths: list[Path], entry_file: str) -> dict[str, float]:
 class SkillWatcherComponent:
     """Watch the skills/ directory and reload SkillRegistry on change.
 
-    Usage (e.g. secretary/components.py):
+    Usage (e.g. from a host daemon component):
         registry = SkillRegistry(paths=[REPO_ROOT / "skills"])
         registry.reload()  # initial load at startup
         watcher = SkillWatcherComponent(registry=registry)

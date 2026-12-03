@@ -1,8 +1,6 @@
 """
 mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run.
 
-Design: Issue #8367, nexus docs/DRAFTS.md §57
-
 Handler scripts should exit 0 when reporting user-facing failure (missing input);
 non-zero only for broken execution. Skills with scripts/ require side_effects (lint V14).
 """
