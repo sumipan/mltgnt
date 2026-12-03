@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.7
+
+### Changed
+
+- readme: align with v0.147.6 API and pyproject bounds
+
 ## v0.147.6
 
 ### Added
