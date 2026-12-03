@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.148.0
+
+### Added
+
+- hub: allow per-room memory store and guard bypass
+
+### Fixed
+
+- repair: annotate hub room store as JsonlMessageStore for mypy (#8587)
+
 ## v0.147.7
 
 ### Changed

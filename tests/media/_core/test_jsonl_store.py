@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mltgnt.media._core.jsonl_store import JsonlMessageStore
+from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, _MEMORY_MAX_ROWS
 from mltgnt.media.webchat.store import WebChatStore
 
 DAY = date(2026, 1, 5)
@@ -81,6 +81,30 @@ def test_concurrent_appends_under_flock(tmp_path: Path) -> None:
         t.join()
     lines = store.path_for(store.today()).read_text(encoding="utf-8").splitlines()
     assert len(lines) == 100
+
+
+def test_memory_store_keeps_latest_rows_only(tmp_path: Path) -> None:
+    """AC-7: only the latest 100 rows are retained in memory."""
+    store, _clock = _store(tmp_path)
+    mem = MemoryMessageStore(clock=_clock)
+    total = _MEMORY_MAX_ROWS + 1
+    for i in range(total):
+        mem.append(message_id=f"m{i}", author="u", text="x")
+    rows, _offset = mem.read_from(DAY, 0)
+    assert len(rows) == _MEMORY_MAX_ROWS
+    assert mem.latest("m0") is None
+    assert mem.latest(f"m{total - 1}") is not None
+
+
+def test_memory_store_read_from_restarts_when_offset_ahead(tmp_path: Path) -> None:
+    """AC-8: an offset beyond the current sequence replays from the beginning."""
+    store, _clock = _store(tmp_path)
+    mem = MemoryMessageStore(clock=_clock)
+    for i in range(3):
+        mem.append(message_id=f"m{i}", author="u", text="x")
+    rows, offset = mem.read_from(DAY, 10)
+    assert len(rows) == 3
+    assert offset == 3
 
 
 def test_webchat_append_keeps_legacy_signature() -> None:
