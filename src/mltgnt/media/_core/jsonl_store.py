@@ -6,12 +6,15 @@ import fcntl
 import json
 import logging
 import threading
+from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
-__all__ = ["KINDS", "MESSAGE_KINDS", "JsonlMessageStore"]
+__all__ = ["KINDS", "MESSAGE_KINDS", "JsonlMessageStore", "MemoryMessageStore"]
+
+_MEMORY_MAX_ROWS = 100
 
 _log = logging.getLogger(__name__)
 
@@ -156,8 +159,12 @@ class JsonlMessageStore:
             if overlap:
                 raise ValueError(f"extra contains reserved keys: {sorted(overlap)!r}")
             row.update(extra)
+        self._write_row(now.date(), row)
+        return row
+
+    def _write_row(self, day: date, row: dict[str, Any]) -> None:
         line = json.dumps(row, ensure_ascii=False) + "\n"
-        path = self.path_for(now.date())
+        path = self.path_for(day)
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("a", encoding="utf-8") as f:
             fcntl.flock(f.fileno(), fcntl.LOCK_EX)
@@ -166,7 +173,6 @@ class JsonlMessageStore:
                 f.flush()
             finally:
                 fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-        return row
 
     def revise(self, message_id: str, kind: str, **changes: Any) -> dict[str, Any] | None:
         """Append a new snapshot of ``message_id`` with ``changes``; None when the id is unknown."""
@@ -357,3 +363,40 @@ class JsonlMessageStore:
         rows = [row for row in self.read_all() if row.get("message_id") in bookmarked_ids and not row.get("thread_ts")]
         rows.sort(key=lambda row: row.get("ts") or "", reverse=True)
         return rows
+
+
+class MemoryMessageStore(JsonlMessageStore):
+    """In-memory append-only store; at most ``_MEMORY_MAX_ROWS`` rows per process."""
+
+    def __init__(self, *, clock: Callable[[], datetime] = _now) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._buffer_lock = threading.Lock()
+        self._rows_buf: deque[tuple[date, int, dict[str, Any]]] = deque(maxlen=_MEMORY_MAX_ROWS)
+        self._day_seq: dict[date, int] = {}
+
+    def _write_row(self, day: date, row: dict[str, Any]) -> None:
+        with self._buffer_lock:
+            seq = self._day_seq.get(day, 0) + 1
+            self._day_seq[day] = seq
+            self._rows_buf.append((day, seq, row))
+
+    def read_from(self, day: date, offset: int = 0) -> tuple[list[tuple[int, dict[str, Any]]], int]:
+        with self._buffer_lock:
+            snapshot = list(self._rows_buf)
+            max_seq = self._day_seq.get(day, 0)
+        if offset > max_seq:
+            offset = 0
+        out: list[tuple[int, dict[str, Any]]] = []
+        last_offset = offset
+        for row_day, seq, row in snapshot:
+            if row_day != day or seq <= offset:
+                continue
+            out.append((seq, row))
+            last_offset = seq
+        return out, last_offset
+
+    def days(self) -> list[date]:
+        with self._buffer_lock:
+            seen = {day for day, _seq, _row in self._rows_buf}
+        return sorted(seen)
