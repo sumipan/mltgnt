@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, UTC
 from pathlib import Path
 from unittest.mock import patch
 
@@ -55,7 +55,7 @@ def _client(
     unguarded_rooms: frozenset[str] = frozenset(),
 ) -> TestClient:
     if clock is None:
-        clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc))
+        clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
     base = _config(tmp_path, rooms=rooms)
     config = HubServerConfig(
         store_dir=base.store_dir,
@@ -215,7 +215,7 @@ def test_guard_rejection_returns_409(tmp_path: Path) -> None:
 
 
 def test_root_post_after_persona_exchange_is_accepted(tmp_path: Path) -> None:
-    clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc))
+    clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
     client = _client(tmp_path, clock=clock)
     for i in range(4):
         clock.now += timedelta(seconds=10)
@@ -277,7 +277,7 @@ def test_patch_rejects_unknown_status(tmp_path: Path) -> None:
 
 
 def test_list_messages_cursor_and_limits(tmp_path: Path) -> None:
-    clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc))
+    clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
     client = _client(tmp_path, clock=clock)
     for idx in range(3):
         body = _post_body(id=f"m{idx}", text=f"t{idx}")
@@ -559,10 +559,10 @@ def test_memory_room_post_does_not_log_text(tmp_path: Path, caplog: pytest.LogCa
 
 
 def test_messages_follow_next_day(tmp_path: Path) -> None:
-    clock = FakeClock(datetime(2026, 1, 5, 23, 59, tzinfo=timezone.utc))
+    clock = FakeClock(datetime(2026, 1, 5, 23, 59, tzinfo=UTC))
     client = _client(tmp_path, clock=clock)
     client.post("/rooms/lobby/messages", json=_post_body(id="d1"), headers=_auth())
-    clock.now = datetime(2026, 1, 6, 0, 1, tzinfo=timezone.utc)
+    clock.now = datetime(2026, 1, 6, 0, 1, tzinfo=UTC)
     client.post("/rooms/lobby/messages", json=_post_body(id="d2"), headers=_auth())
     listed = client.get(
         "/rooms/lobby/messages",

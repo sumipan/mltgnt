@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import threading
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, UTC
 from pathlib import Path
 
 import pytest
@@ -23,7 +23,7 @@ class FakeClock:
 
 
 def _store(tmp_path: Path) -> tuple[WebChatStore, FakeClock]:
-    clock = FakeClock(datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc))
+    clock = FakeClock(datetime(2026, 1, 5, 10, 0, tzinfo=UTC))
     return WebChatStore(tmp_path / "store", clock=clock), clock
 
 

@@ -11,7 +11,7 @@ import json
 import os
 import tempfile
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -128,7 +128,7 @@ def record_ledger_entry(key: str, engine: str, session_id: str) -> None:
         {
             "engine": engine,
             "session_id": session_id,
-            "created_at": datetime.now(timezone.utc).isoformat(),
+            "created_at": datetime.now(UTC).isoformat(),
         },
     )
 
@@ -160,7 +160,7 @@ def lookup_ledger(key: str, *, max_age: timedelta | None = None) -> SessionRecor
     created_at = _resolve_created_at(data, path)
     if created_at is None:
         return None
-    if max_age is not None and created_at + max_age <= datetime.now(timezone.utc):
+    if max_age is not None and created_at + max_age <= datetime.now(UTC):
         return None
     parent_session_id = data.get("parent_session_id")
     if parent_session_id is not None and not isinstance(parent_session_id, str):
@@ -197,7 +197,7 @@ def gc_sessions(*, max_age: timedelta) -> int:
     store_dir = _ledger_dir()
     if not store_dir.is_dir():
         return 0
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     deleted = 0
     for path in store_dir.glob("*.json"):
         try:
@@ -287,9 +287,9 @@ def _resolve_created_at(data: dict, path: Path) -> datetime | None:
             pass
         else:
             if parsed.tzinfo is None:
-                parsed = parsed.replace(tzinfo=timezone.utc)
+                parsed = parsed.replace(tzinfo=UTC)
             return parsed
     try:
-        return datetime.fromtimestamp(path.stat().st_mtime, tz=timezone.utc)
+        return datetime.fromtimestamp(path.stat().st_mtime, tz=UTC)
     except OSError:
         return None

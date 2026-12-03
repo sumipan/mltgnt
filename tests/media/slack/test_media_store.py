@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta, timezone
+from datetime import timedelta, timezone, UTC
 from pathlib import Path
 
 import pytest
@@ -60,7 +60,7 @@ def test_saves_under_dest_root_by_channel_and_local_date(tmp_path: Path) -> None
 
 def test_tz_changes_date_directory(tmp_path: Path) -> None:
     event = {"channel": "C1", "ts": _TS, "files": [_file("F1")]}
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=FakeFetch())
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=FakeFetch())
     assert result.saved[0].path.parent == tmp_path / "C1" / "2024-01-01"
 
 
@@ -85,7 +85,7 @@ def test_oversized_uses_largest_thumbnail_and_logs_selection(
         ],
     }
     with caplog.at_level(logging.INFO):
-        result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+        result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert len(result.saved) == 1
     assert fetch.calls == [("https://files.example.test/F1_1024.png", {})]
     assert any("thumb_1024" in r.message for r in caplog.records if r.levelno == logging.INFO)
@@ -109,7 +109,7 @@ def test_oversized_without_thumbnail_returns_skipped_metadata(
         ],
     }
     with caplog.at_level(logging.WARNING):
-        result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+        result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert result.saved == ()
     assert len(result.skipped) == 1
     skipped = result.skipped[0]
@@ -133,7 +133,7 @@ def test_missing_download_url_returns_no_url(tmp_path: Path) -> None:
         "ts": _TS,
         "files": [_file("F3", url_private_download=None, url_private=None)],
     }
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert result.saved == ()
     assert len(result.skipped) == 1
     assert result.skipped[0].reason == "no_url"
@@ -145,7 +145,7 @@ def test_fetch_exception_returns_download_failed(tmp_path: Path) -> None:
     url = "https://files.example.test/F4"
     fetch = FakeFetch(fail={url})
     event = {"channel": "C1", "ts": _TS, "files": [_file("F4")]}
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert result.saved == ()
     assert len(result.skipped) == 1
     assert result.skipped[0].reason == "download_failed"
@@ -156,7 +156,7 @@ def test_write_oserror_returns_write_failed(tmp_path: Path) -> None:
     blocker = tmp_path / "C1"
     blocker.write_text("not a dir", encoding="utf-8")
     event = {"channel": "C1", "ts": _TS, "files": [_file("F1")]}
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=FakeFetch())
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=FakeFetch())
     assert result.saved == ()
     assert len(result.skipped) == 1
     assert result.skipped[0].reason == "write_failed"
@@ -170,7 +170,7 @@ def test_downloaded_data_over_limit_returns_oversized(
     event = {"channel": "C1", "ts": _TS, "files": [_file("F1", size=1)]}
     with caplog.at_level(logging.WARNING):
         result = media_store.save_images(
-            event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch, max_bytes=_MAX_BYTES
+            event, dest_root=tmp_path, tz=UTC, fetch=fetch, max_bytes=_MAX_BYTES
         )
     assert result.saved == ()
     assert len(result.skipped) == 1
@@ -193,7 +193,7 @@ def test_oversized_thumbnail_is_saved_as_downscaled(tmp_path: Path) -> None:
             )
         ],
     }
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert result.skipped == ()
     assert len(result.saved) == 1
     assert result.saved[0].downscaled is True
@@ -203,7 +203,7 @@ def test_non_image_is_excluded_from_both_result_groups(tmp_path: Path) -> None:
     """#8357 AC7."""
     fetch = FakeFetch()
     event = {"channel": "C1", "ts": _TS, "files": [_file("F1", mimetype="text/plain")]}
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert result.saved == ()
     assert result.skipped == ()
     assert fetch.calls == []
@@ -222,7 +222,7 @@ def test_mixed_images_partition_ids_in_input_order(tmp_path: Path) -> None:
             _file("F4"),
         ],
     }
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert [s.file_id for s in result.saved] == ["F1"]
     assert [s.file_id for s in result.skipped] == ["F3", "F4"]
     assert [s.reason for s in result.skipped] == ["no_url", "download_failed"]
@@ -233,9 +233,9 @@ def test_mixed_images_partition_ids_in_input_order(tmp_path: Path) -> None:
 def test_no_files_returns_empty_result(tmp_path: Path) -> None:
     """#8357 AC9."""
     empty = media_store.SaveImagesResult(saved=(), skipped=())
-    assert media_store.save_images({}, dest_root=tmp_path, tz=timezone.utc, fetch=FakeFetch()) == empty
+    assert media_store.save_images({}, dest_root=tmp_path, tz=UTC, fetch=FakeFetch()) == empty
     assert (
-        media_store.save_images({"files": []}, dest_root=tmp_path, tz=timezone.utc, fetch=FakeFetch())
+        media_store.save_images({"files": []}, dest_root=tmp_path, tz=UTC, fetch=FakeFetch())
         == empty
     )
 
@@ -261,7 +261,7 @@ def test_within_limit_uses_original_download_urls(tmp_path: Path) -> None:
             ),
         ],
     }
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert len(result.saved) == 2
     assert [url for url, _ in fetch.calls] == [
         "https://files.example.test/F1_dl",
@@ -284,7 +284,7 @@ def test_thumbnail_url_extension_controls_saved_mimetype(tmp_path: Path) -> None
             )
         ],
     }
-    result = media_store.save_images(event, dest_root=tmp_path, tz=timezone.utc, fetch=fetch)
+    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert len(result.saved) == 1
     assert result.saved[0].path.name.endswith(".jpg")
     assert result.saved[0].mimetype == "image/jpeg"
@@ -305,7 +305,7 @@ def test_thumbnail_download_uses_bearer_token(tmp_path: Path) -> None:
         ],
     }
     media_store.save_images(
-        event, dest_root=tmp_path, tz=timezone.utc, token="xoxb-test", fetch=fetch
+        event, dest_root=tmp_path, tz=UTC, token="xoxb-test", fetch=fetch
     )
     assert fetch.calls == [("https://files.example.test/F1_480.png", {"Authorization": "Bearer xoxb-test"})]
 

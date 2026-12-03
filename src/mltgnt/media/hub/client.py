@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubTransport
@@ -391,7 +391,7 @@ class HubClient:
             message,
             thread_rows,
             room_today_count,
-            datetime.now(timezone.utc),
+            datetime.now(UTC),
             config=self._config.guard,
         )
         if not verdict.ok:

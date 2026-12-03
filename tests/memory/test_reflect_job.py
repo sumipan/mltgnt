@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -20,7 +20,7 @@ from mltgnt.memory.reflect_job import (
 )
 from mltgnt.memory.semantic import SemanticStore
 
-NOW = datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 T1 = "2026-01-10 09:00"
 T2 = "2026-01-12 10:00"
 T3 = "2026-01-14 11:00"

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import Any
 
@@ -41,7 +41,7 @@ def _multi_config(tmp_path: Path) -> WebChatMediaConfig:
 
 class FakeClock:
     def __init__(self) -> None:
-        self.now = datetime(2026, 1, 5, 10, 0, tzinfo=timezone.utc)
+        self.now = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
 
     def __call__(self) -> datetime:
         return self.now

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone as _timezone
+from datetime import UTC, datetime
 from typing import Any, Callable
 
 _log = logging.getLogger(__name__)
@@ -61,7 +61,7 @@ class PreflightContext:
 
 
 def _utc_now() -> str:
-    return datetime.now(_timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _build_thread_tail(

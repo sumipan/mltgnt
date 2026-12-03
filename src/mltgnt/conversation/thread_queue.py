@@ -11,7 +11,7 @@ import os
 import tempfile
 import threading
 from collections import namedtuple
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
@@ -134,7 +134,7 @@ def _inbox_dir(thread_key: str) -> Path:
 
 
 def _utc_now_iso() -> str:
-    return datetime.now(timezone.utc).isoformat()
+    return datetime.now(UTC).isoformat()
 
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
@@ -199,8 +199,8 @@ def is_stale(state: dict, stale_after_sec: int) -> bool:
     except ValueError:
         return True
     if started.tzinfo is None:
-        started = started.replace(tzinfo=timezone.utc)
-    return datetime.now(timezone.utc) - started > timedelta(seconds=stale_after_sec)
+        started = started.replace(tzinfo=UTC)
+    return datetime.now(UTC) - started > timedelta(seconds=stale_after_sec)
 
 
 def _attachments_payload(attachments: Sequence[Attachment]) -> list[dict]:
@@ -447,7 +447,7 @@ def drained_entries_meta(entries: list[dict]) -> dict:
         except ValueError:
             continue
         if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=timezone.utc)
+            parsed = parsed.replace(tzinfo=UTC)
         if best is None or parsed < best:
             best = parsed
     return {
