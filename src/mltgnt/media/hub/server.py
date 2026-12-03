@@ -488,6 +488,7 @@ def create_app(
     token_to_host = _resolve_tokens(config, env)
     stores: MutableMapping[str, JsonlMessageStore] = {}
     for room in config.rooms:
+        store: JsonlMessageStore
         if room in config.memory_rooms:
             store = MemoryMessageStore(clock=clock) if clock is not None else MemoryMessageStore()
         else:
