@@ -14,7 +14,7 @@ from mltgnt.memory.context import (
     thread_tail_text,
 )
 from mltgnt.memory.semantic import SemanticStore
-from mltgnt.persona.memory import LEGACY_DIRECT_DEDUPE_PREFIX
+from mltgnt.memory.turn_records import LEGACY_DIRECT_DEDUPE_PREFIX
 
 
 def _episode(

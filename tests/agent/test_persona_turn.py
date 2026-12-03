@@ -7,11 +7,11 @@ from pathlib import Path
 
 from ghdag.llm import Permission
 
+from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.config import MemoryConfig
-from mltgnt.conversation.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
-from mltgnt.persona.memory import direct_dedupe_base
+from mltgnt.memory.turn_records import direct_dedupe_base
 
 PERSONA_CONTENT = textwrap.dedent("""\
     ---

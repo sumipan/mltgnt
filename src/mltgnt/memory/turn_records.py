@@ -1,8 +1,4 @@
-"""mltgnt.persona.memory — media-agnostic helpers for persona memory (#3318).
-
-Read/write (paths, locks, LLM) are host-injected.
-This module only provides pure helpers (formatting, dedupe key conventions).
-"""
+"""Episode dedupe keys and tool trace formatting for turn records."""
 from __future__ import annotations
 
 TOOL_TRACE_RESULT_MAX_CHARS = 500

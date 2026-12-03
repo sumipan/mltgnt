@@ -34,7 +34,7 @@ def thread_tail_text(
     """Return the tail of episodic lines for one thread.
 
     Matching uses a substring of ``dedupe_key`` that aligns with
-    ``mltgnt.persona.memory.direct_dedupe_base()`` as
+    ``mltgnt.memory.turn_records.direct_dedupe_base()`` as
     ``<prefix>:<space_id>:<thread_key>:<message_id>`` (``space_id`` omitted
     when None: ``:<thread_key>:`` only).
     """

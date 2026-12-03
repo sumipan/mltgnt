@@ -7,7 +7,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mltgnt.interfaces.turn import Attachment
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 
 __all__ = ["files_to_attachments", "strip_mentions", "thread_ts_from_event", "to_media_event"]
