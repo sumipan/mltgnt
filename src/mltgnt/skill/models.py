@@ -117,6 +117,7 @@ class SkillMeta:
     side_effects: SideEffectsSpec | None = None
     knowledge_paths: list[Path] = field(default_factory=list)
     declarations: list[Declaration] = field(default_factory=list)
+    run: tuple[str, ...] = ()
 
 
 @dataclass

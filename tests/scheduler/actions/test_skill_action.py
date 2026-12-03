@@ -235,3 +235,286 @@ class TestRunSkillActionExitCodeBranch:
         ok, msg = _run_skill(tmp_path, enqueue_return=(False, "engine error detail"))
         assert ok is False
         assert msg == "engine error detail"
+
+
+class TestScheduledSkillRun:
+    """Issue #8626: persona-free scheduled shell jobs via SkillMeta.run."""
+
+    @staticmethod
+    def _run_meta(job, tmp_path: Path, meta, *, enqueue_return=(True, "ok")):
+        from unittest.mock import patch
+
+        from mltgnt.scheduler.actions.skill import run_skill_action
+
+        from .skill_helpers import _make_persona
+
+        persona_dir = _make_persona(tmp_path)
+        captured: list[dict] = []
+
+        def fake_enqueue(*args, **kwargs):
+            captured.append({"args": args, "kwargs": kwargs})
+            return enqueue_return
+
+        with patch(
+            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait", side_effect=fake_enqueue
+        ), patch("mltgnt.persona.load_persona") as load_persona, patch(
+            "mltgnt.skill.runner.run"
+        ) as runner_run:
+            ok, msg = run_skill_action(
+                job,
+                persona_dir=persona_dir,
+                skill_registry={meta.name: meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        return ok, msg, captured, load_persona, runner_run
+
+    def test_scheduled_run_enqueues_one_shell_command_without_llm(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #8626 AC-3: run skill enqueues shell once without persona or runner."""
+        import shlex
+
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        skill_dir = tmp_path / "skills" / "job-skill"
+        skill_dir.mkdir(parents=True)
+        script = skill_dir / "scripts" / "report.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("# stub", encoding="utf-8")
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text(
+            "---\nname: job-skill\ndescription: d\n---\nbody",
+            encoding="utf-8",
+        )
+        meta = SkillMeta(
+            name="job-skill",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("python3", "scripts/report.py"),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "weekly",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {
+                    "skill": "job-skill",
+                    "argv": ["--format", "html"],
+                },
+            }
+        )
+        ok, msg, captured, load_persona, runner_run = self._run_meta(
+            job, tmp_path, meta
+        )
+        assert ok is True
+        assert msg == "ok"
+        assert len(captured) == 1
+        call = captured[0]
+        assert call["args"][1] == "shell"
+        assert call["args"][2] == "bash"
+        expected_cmd = shlex.join(
+            [
+                "python3",
+                str((skill_dir / "scripts/report.py").resolve()),
+                "--format",
+                "html",
+            ]
+        )
+        assert call["args"][0] == expected_cmd
+        load_persona.assert_not_called()
+        runner_run.assert_not_called()
+
+    def test_persona_is_optional_only_for_scheduled_run(self, tmp_path: Path) -> None:
+        """Issue #8626 AC-4: missing persona OK with run; required without run."""
+        from unittest.mock import patch
+
+        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        from .skill_helpers import _make_persona
+
+        persona_dir = _make_persona(tmp_path)
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+
+        run_meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo", "hi"),
+        )
+        no_run_meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+        )
+        job_no_persona = ScheduleJob.from_dict(
+            {
+                "id": "j1",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+
+        with patch(
+            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+            return_value=(True, "out"),
+        ) as mock_eq:
+            ok, _ = run_skill_action(
+                job_no_persona,
+                persona_dir=persona_dir,
+                skill_registry={"s": run_meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        assert ok is True
+        mock_eq.assert_called_once()
+
+        with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq2:
+            ok, msg = run_skill_action(
+                job_no_persona,
+                persona_dir=persona_dir,
+                skill_registry={"s": no_run_meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        mock_eq2.assert_not_called()
+        assert ok is False
+        assert msg == "job j1: action_args.persona is not set"
+
+    def test_scheduled_run_propagates_shell_result(self, tmp_path: Path) -> None:
+        """Issue #8626 AC-5: shell enqueue result passed through unchanged."""
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "j",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+        ok, msg, _, _, _ = self._run_meta(
+            job, tmp_path, meta, enqueue_return=(True, "report.html\n")
+        )
+        assert ok is True
+        assert msg == "report.html\n"
+
+        ok, msg, _, _, _ = self._run_meta(
+            job, tmp_path, meta, enqueue_return=(False, "failed_exit: 7")
+        )
+        assert ok is False
+        assert msg == "failed_exit: 7"
+
+    def test_scheduled_run_rejects_dollar_before_enqueue(self, tmp_path: Path) -> None:
+        """Issue #8626 AC-6: $ in run or argv rejects before enqueue."""
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta_dollar_run = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo", "$HOME"),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "j",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+        ok, msg, captured, _, _ = self._run_meta(job, tmp_path, meta_dollar_run)
+        assert ok is False
+        assert "$" in msg
+        assert not captured
+
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        job_argv = ScheduleJob.from_dict(
+            {
+                "id": "j",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s", "argv": ["$HOME"]},
+            }
+        )
+        ok, msg, captured, _, _ = self._run_meta(job_argv, tmp_path, meta)
+        assert ok is False
+        assert "$" in msg
+        assert not captured
+
+    def test_scheduled_run_rejects_non_string_argv_before_enqueue(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #8626 AC-7: argv must be a list of strings."""
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        for argv in ("--format html", [1]):
+            job = ScheduleJob.from_dict(
+                {
+                    "id": "j",
+                    "mode": "scheduled",
+                    "action": "skill",
+                    "notify": "silent",
+                    "every_day_at": "09:00",
+                    "action_args": {"skill": "s", "argv": argv},
+                }
+            )
+            ok, msg, captured, _, _ = self._run_meta(job, tmp_path, meta)
+            assert ok is False
+            assert msg == "job j: action_args.argv must be a list of strings"
+            assert not captured
