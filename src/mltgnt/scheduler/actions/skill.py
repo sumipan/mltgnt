@@ -13,9 +13,59 @@ from zoneinfo import ZoneInfo
 
 from mltgnt.scheduler.fanout import fanout_prompt_suffix
 from mltgnt.scheduler.models import ScheduleJob
-from mltgnt.skill.models import ExitStatus
+from mltgnt.skill.models import ExitStatus, SkillMeta
 
 _STATUS_MARKER_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
+
+
+def _process_scheduler_declarations(
+    job: ScheduleJob,
+    *,
+    skill_name: str,
+    meta: SkillMeta,
+    msg: str,
+    fired_at: datetime,
+    repo_root: Path,
+) -> tuple[bool, str]:
+    """Run declaration handlers on LLM output; return updated job message."""
+    from mltgnt.skill.declarations import run_declaration, split_declarations
+
+    body, lines = split_declarations(msg, {skill_name: meta})
+    if not lines:
+        return True, msg
+
+    context = {"job_id": job.id, "fired_at": fired_at.isoformat()}
+    jobs_dir = repo_root / "jobs"
+    exec_done_dir = jobs_dir / "done"
+    timeout = float(job.timeout_seconds or 120)
+    extras: list[str] = []
+
+    for i, line in enumerate(lines):
+        idem = f"scheduler:{job.id}:{fired_at.isoformat()}:decl:{i}"
+        result = run_declaration(
+            line,
+            context=context,
+            jobs_dir=jobs_dir,
+            exec_done_dir=exec_done_dir,
+            timeout=timeout,
+            idempotency_key=idem,
+        )
+        if result.status == "failed":
+            return (
+                False,
+                f"job {job.id}: declaration {line.declaration.name} "
+                f"failed: {result.detail}",
+            )
+        if result.status == "unreadable":
+            extras.append(f"{line.declaration.name}: unreadable payload")
+        elif result.status == "done" and result.text:
+            extras.append(result.text)
+
+    out = body.rstrip()
+    if extras:
+        joined = "\n\n".join(extras)
+        out = f"{out}\n\n{joined}" if out else joined
+    return True, out
 
 
 def _snapshot_writes(patterns: list[str], repo_root: Path) -> dict[str, float]:
@@ -433,6 +483,17 @@ def run_skill_action(
 
     from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
+    if meta.declarations:
+        from mltgnt.skill.declarations import DeclarationError, check_declarations
+
+        try:
+            check_declarations(
+                {skill_name: meta},
+                provided=frozenset({"job_id", "fired_at"}),
+            )
+        except DeclarationError as e:
+            return False, f"job {job.id}: {e}"
+
     write_patterns = meta.side_effects.writes if meta.side_effects else []
     before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
 
@@ -510,6 +571,17 @@ def run_skill_action(
         diagnostics=diagnostics,
     )
     if run_output.exit_code == ExitStatus.SUCCESS:
+        if meta.declarations:
+            ok_decl, msg = _process_scheduler_declarations(
+                job,
+                skill_name=skill_name,
+                meta=meta,
+                msg=msg,
+                fired_at=fired_at,
+                repo_root=repo_root,
+            )
+            if not ok_decl:
+                return False, msg
         return True, msg
     if run_output.exit_code == ExitStatus.ALREADY_APPLIED:
         return True, "already_applied"
