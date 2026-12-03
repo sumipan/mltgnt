@@ -4,7 +4,7 @@
 
 **Building blocks for persona agents that live in chat: who they are (persona), what they remember (memory), what they can do (skills), when they act (scheduler and loop), and where they talk (media).**
 
-Documentation in this file tracks release `0.142.11` and is aligned with `src/mltgnt/` exports, CLI argparse, config dataclasses, and exception types.
+Documentation in this file tracks release `0.147.6` and is aligned with `src/mltgnt/` exports, CLI argparse, config dataclasses, and exception types.
 
 mltgnt is a Python library. It sits between an execution engine and the application that hosts your agents:
 
@@ -18,9 +18,9 @@ All LLM calls and git commits go out through `mltgnt.bridges`, which is the only
 
 ## Status
 
-![Status](https://img.shields.io/badge/status-Pre--1.0%20(v0.142.11)-orange)
+![Status](https://img.shields.io/badge/status-Pre--1.0%20(v0.147.6)-orange)
 
-Pre-1.0. The current release is `0.142.11` (tag `v0.142.11`). A minor release may change the API. See [Public API Stability](#public-api-stability).
+Pre-1.0. The current release is `0.147.6` (tag `v0.147.6`). A minor release may change the API. See [Public API Stability](#public-api-stability).
 
 ## Not
 
@@ -39,34 +39,34 @@ mltgnt is distributed as git tags. It is not on PyPI.
 
 ```bash
 # ghdag is not on PyPI either. Install it first from a git tag at or above
-# the lower bound in pyproject.toml (ghdag>=0.152.2), then install mltgnt.
-pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.152.2"
+# the lower bound in pyproject.toml (ghdag>=0.160.2), then install mltgnt.
+pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.160.2"
 
-pip install "mltgnt @ git+https://github.com/sumipan/mltgnt.git@v0.142.11"
+pip install "mltgnt @ git+https://github.com/sumipan/mltgnt.git@v0.147.6"
 
 # Slack medium (mltgnt.media.slack)
-pip install "mltgnt[slack] @ git+https://github.com/sumipan/mltgnt.git@v0.142.11"
+pip install "mltgnt[slack] @ git+https://github.com/sumipan/mltgnt.git@v0.147.6"
 
 # WebChat medium (mltgnt.media.webchat)
-pip install "mltgnt[webchat] @ git+https://github.com/sumipan/mltgnt.git@v0.142.11"
+pip install "mltgnt[webchat] @ git+https://github.com/sumipan/mltgnt.git@v0.147.6"
 
 # WebChat Web Push (includes the webchat dependencies and pywebpush)
-pip install "mltgnt[webchat-push] @ git+https://github.com/sumipan/mltgnt.git@v0.142.11"
+pip install "mltgnt[webchat-push] @ git+https://github.com/sumipan/mltgnt.git@v0.147.6"
 
 # Hub relay server (mltgnt.media.hub; mltgnt hub serve)
-pip install "mltgnt[hub] @ git+https://github.com/sumipan/mltgnt.git@v0.142.11"
+pip install "mltgnt[hub] @ git+https://github.com/sumipan/mltgnt.git@v0.147.6"
 
 # Development tools (pytest, ruff, mypy, import-linter)
-pip install "mltgnt[dev] @ git+https://github.com/sumipan/mltgnt.git@v0.142.11"
+pip install "mltgnt[dev] @ git+https://github.com/sumipan/mltgnt.git@v0.147.6"
 ```
 
 See [TESTING.md](./TESTING.md) for what tests should and should not pin.
 
 | Item | Value |
 |------|-------|
-| Distribution | `mltgnt` `0.142.11` |
-| Python | `>=3.10` |
-| Dependencies | `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, plus `ghdag>=0.152.2` (lower bound in `pyproject.toml`; install ghdag from its git tag first, as above) |
+| Distribution | `mltgnt` `0.147.6` |
+| Python | `>=3.11` |
+| Dependencies | `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, plus `ghdag>=0.160.2` (lower bound in `pyproject.toml`; install ghdag from its git tag first, as above) |
 | Extra `slack` | `slack_sdk>=3.0`, `slack_bolt>=1.18` |
 | Extra `webchat` | `fastapi>=0.100`, `uvicorn>=0.20` |
 | Extra `webchat-push` | `fastapi>=0.100`, `uvicorn>=0.20`, `pywebpush` (enables VAPID push when `WebChatMediaConfig.push` is configured) |
@@ -422,14 +422,26 @@ When `recent_peer` is omitted, every other thread within the time window is elig
 | Names | Purpose |
 |-------|---------|
 | `discover`, `discover_bodies`, `load` | Find and parse skill files |
-| `match` | `(user_input, skills, persona_skills=None, model=None, *, engine="claude") -> SkillMatchResult` |
-| `resolve_skill` | `(user_input, skill_paths, persona_skills=None, entry_file="SKILL.md", matcher_model=None, *, matcher_engine="claude")`. Returns `(SkillFile, arguments)` or `None` |
+| `match` | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> SkillMatchResult`. LLM and AgenticSkillDiscoverer stages run only when `engine` is set |
+| `match_pipeline` (import from `mltgnt.skill.matcher`; not re-exported) | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> list[SkillMatchResult]`. Splits on ` | ` and delegates each segment to `match` |
+| `resolve_skill` | `async (user_input, skill_paths, persona_skills=None, entry_file="SKILL.md", matcher_model=None, *, matcher_engine=None)`. Returns `(SkillFile, arguments)` or `None` |
 | `run` | `(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult`. Substitutes `$ARGUMENTS`, `$PERSONA`, `$SKILL_DIR`, `$REPO_ROOT`, `$0`, `$1`, ..., plus `$KEY` for each name in `get_skill_config().passthrough_env` (environment value, empty when unset; built-ins win). Other `$KEY` stay as is |
 | `build_extra_context` | Extra prompt context from skill knowledge files and persona memory |
 | `lint_skill_meta` | Validates skill frontmatter |
 | `SkillMeta`, `SkillFile`, `SkillRegistry`, `SkillRunResult`, `SkillMatchResult`, `ArtifactSpec`, `ProducesSpec`, `ConsumesSpec` | Data types |
 
-When `engine="claude"` and no model is given, the LLM matcher uses `claude-haiku-4-5-20251001`. Other engines use their ghdag default model.
+When `engine` is `None` or empty, `match` stops after slash, literal, and trigger matching (no LLM). When `engine` is set and `model` is omitted, the LLM matcher uses the ghdag default for that engine (`claude` uses `claude-haiku-4-5-20251001`).
+
+### `mltgnt.skill.declarations`
+
+Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for SKILL.md declaration lines (split, validate, and run handler scripts).
+
+| Names | Purpose |
+|-------|---------|
+| `DeclaredLine`, `DeclarationResult`, `DeclarationError` | Parsed declaration rows, run outcome, and validation errors (`DeclarationError` is a `MltgntError`) |
+| `split_declarations`, `check_declarations`, `run_declaration` | Split prompt text into declarations, lint them, and execute one declaration |
+| `parse_declaration_item`, `parse_declarations_frontmatter` | Parse `Declaration` entries from skill frontmatter |
+| `resolve_run_argv`, `is_path_like_arg` | Resolve handler argv relative to the skill directory |
 
 ### `mltgnt.routing`
 
@@ -527,7 +539,7 @@ Dependency-free DTOs and Protocols that every layer shares.
 | `app` | `build_app`, `start_socket_mode` | `build_app(config)` creates a Bolt app. `start_socket_mode(app, config)` blocks in Socket Mode |
 | `inbound` | `to_media_event`, `strip_mentions`, `thread_ts_from_event`, `files_to_attachments` | Converts a Slack event to a `MediaEvent` |
 | `history` | `fetch_thread_messages`, `extract_text_from_message`, `extract_text_from_blocks`, `table_block_to_markdown` | Fetches threads and extracts text |
-| `media_store` | `save_images`, `SavedMedia`, `safe_filename`, `ext_from_mimetype` | Downloads image attachments |
+| `media_store` | `save_images(...) -> SaveImagesResult`, `SavedMedia`, `SkippedMedia`, `SaveImagesResult`, `safe_filename`, `ext_from_mimetype` | Downloads image attachments |
 | `mrkdwn` | `markdown_to_mrkdwn`, `normalize_markdown_residual` | Converts Markdown to Slack mrkdwn |
 
 `mltgnt.media.webchat` (the app requires the `webchat` extra):
@@ -818,7 +830,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.media.webchat.ui` | Static single-page UI of the WebChat medium (served by ``GET /``). | L1 → L2–L5 |
 | `mltgnt.memory.__init__` | mltgnt.memory — re-export hub. | L3 → L4–L5 |
 | `mltgnt.memory._chroma` | Semantic search backend using a Chroma vector DB. | L3 → L4–L5 |
-| `mltgnt.memory._commit` | mltgnt.memory._commit — debounced git commits of memory files (nexus #3833). | L3 → L4–L5 |
+| `mltgnt.memory._commit` | mltgnt.memory._commit — debounced git commits of memory files. | L3 → L4–L5 |
 | `mltgnt.memory._format` | mltgnt.memory._format — parse and format memory files. | L3 → L4–L5 |
 | `mltgnt.memory._iterative` | mltgnt.memory._iterative — iterative retrieval using judge_sufficiency. | L3 → L4–L5 |
 | `mltgnt.memory._scoring` | Scoring via cosine similarity. | L3 → L4–L5 |
@@ -874,6 +886,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.skill.context` | mltgnt.skill.context — build extra_context from knowledge + memory. | L3 → L4–L5 |
 | `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V14). | L3 → L4–L5 |
 | `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. | L3 → L4–L5 |
+| `mltgnt.skill.declarations` | mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run. | L3 → L4–L5 |
 | `mltgnt.skill.matcher` | mltgnt.skill.matcher — skill matching (slash / literal / triggers / LLM). | L3 → L4–L5 |
 | `mltgnt.skill.models` | mltgnt.skill.models — SkillMeta / SkillFile dataclass definitions. | L3 → L4–L5 |
 | `mltgnt.skill.runner` | mltgnt.skill.runner — variable substitution and prompt composition. | L3 → L4–L5 |
@@ -1043,11 +1056,13 @@ If an action raises an exception, the job is marked failed with `<ExceptionType>
 
 Custom exceptions defined under `src/mltgnt/`:
 
-| Exception | Module | Base | Raised when |
-|-----------|--------|------|-------------|
-| `MltgntError` | `mltgnt.exceptions` | `Exception` | Base class. `mltgnt run` maps any subclass not listed below to exit code `1` |
-| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`. Exit code `2` |
-| `DependencyError` | `mltgnt.exceptions` | `MltgntError` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
+Each `MltgntError` carries a stable `code` string and an optional `hint` passed to the constructor. CLI failures on stderr use `error[CODE]: <message>` and, when present, a following `hint: ...` line.
+
+| Exception | Module | Base | `code` | Raised when |
+|-----------|--------|------|--------|-------------|
+| `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1` |
+| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`. Exit code `2` |
+| `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
 | `PersonaValidationError` | `mltgnt.persona` | `Exception` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
 | `SkillLoadError` | `mltgnt.skill.models` | `Exception` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |
 | `SkillIOTypeError` | `mltgnt.bridges.ghdag_bridge` | `TypeError` | `enqueue_dag` or `compose_pipeline` finds a skill I/O type mismatch between steps (turn the check off with `SKILL_IO_TYPECHECK=0`) |
@@ -1071,7 +1086,7 @@ Pre-1.0 SemVer policy for git tags:
 - Versions follow `0.Y.Z`. A minor release (`0.Y.0`) may change the API. A patch release does not. Changes are recorded in `CHANGELOG.md`.
 - The supported surface is `mltgnt.__all__`, `mltgnt.interfaces` (including `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`), `mltgnt.agent.__all__`, `mltgnt.media.__all__`, the CLI, and the configuration schema described here. Other modules under those packages may change in any minor release.
 - A renamed or removed API usually keeps a deprecated alias for at least one minor release. Exceptions are marked `BREAKING` in `CHANGELOG.md`. For example, `0.125.0` added the keyword-only `pack` parameter to `extract_triage_section` and moved the legacy heading aliases into `LanguagePack.persona_section_aliases`.
-- Pin an exact tag in production, for example `@v0.142.11` (update when releasing).
+- Pin an exact tag in production, for example `@v0.147.6` (update when releasing).
 
 ## Deprecated API
 
