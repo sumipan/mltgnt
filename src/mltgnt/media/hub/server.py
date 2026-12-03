@@ -20,7 +20,7 @@ from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
-from mltgnt.media._core.jsonl_store import JsonlMessageStore, MESSAGE_KINDS
+from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS
 from mltgnt.media.hub.guard import GuardConfig, check
 
 __all__ = [
@@ -88,6 +88,8 @@ class HubServerConfig:
     host: str = "127.0.0.1"
     port: int = 8790
     rooms: tuple[str, ...] = ()
+    memory_rooms: frozenset[str] = frozenset()
+    unguarded_rooms: frozenset[str] = frozenset()
     token_env: Mapping[str, str] = field(default_factory=dict)
     guard: GuardConfig = field(default_factory=GuardConfig)
     ttl_days: int = 7
@@ -98,23 +100,55 @@ def _validate_port(port: int) -> None:
         raise ConfigError(f"invalid port: {port}")
 
 
-def _validate_rooms(rooms: list[str]) -> tuple[str, ...]:
+_ROOM_MAPPING_KEYS = frozenset({"name", "persist", "guard"})
+
+
+def _validate_rooms(
+    rooms: list[Any],
+) -> tuple[tuple[str, ...], frozenset[str], frozenset[str]]:
     if not rooms:
         raise ConfigError("rooms must not be empty")
     seen: set[str] = set()
     out: list[str] = []
+    memory: set[str] = set()
+    unguarded: set[str] = set()
     for room in rooms:
-        if not isinstance(room, str):
+        persist = True
+        guard = True
+        if isinstance(room, str):
+            name = room
+        elif isinstance(room, dict):
+            extra = set(room) - _ROOM_MAPPING_KEYS
+            if extra:
+                raise ConfigError(f"unexpected room fields: {sorted(extra)!r}")
+            if "name" not in room:
+                raise ConfigError("room mapping requires name")
+            name = room["name"]
+            if not isinstance(name, str):
+                raise ConfigError(f"invalid room name: {name!r}")
+            if "persist" in room:
+                persist = room["persist"]
+                if not isinstance(persist, bool):
+                    raise ConfigError("room.persist must be a boolean")
+            if "guard" in room:
+                guard = room["guard"]
+                if not isinstance(guard, bool):
+                    raise ConfigError("room.guard must be a boolean")
+        else:
             raise ConfigError(f"invalid room: {room!r}")
         try:
-            _validate_identifier(room, field="room")
+            _validate_identifier(name, field="room")
         except ValueError as exc:
             raise ConfigError(str(exc)) from exc
-        if room in seen:
-            raise ConfigError(f"duplicate room: {room!r}")
-        seen.add(room)
-        out.append(room)
-    return tuple(out)
+        if name in seen:
+            raise ConfigError(f"duplicate room: {name!r}")
+        seen.add(name)
+        out.append(name)
+        if not persist:
+            memory.add(name)
+        if not guard:
+            unguarded.add(name)
+    return tuple(out), frozenset(memory), frozenset(unguarded)
 
 
 def _guard_from_mapping(data: Any) -> GuardConfig:
@@ -170,7 +204,7 @@ def load_server_config(
     rooms_raw = raw.get("rooms")
     if not isinstance(rooms_raw, list):
         raise ConfigError("rooms must be a list")
-    rooms = _validate_rooms(rooms_raw)
+    rooms, memory_rooms, unguarded_rooms = _validate_rooms(rooms_raw)
     ttl_days = raw.get("ttl_days", 7)
     if not isinstance(ttl_days, int) or ttl_days < 1:
         raise ConfigError("ttl_days must be an integer >= 1")
@@ -194,6 +228,8 @@ def load_server_config(
         host=host,
         port=port,
         rooms=rooms,
+        memory_rooms=memory_rooms,
+        unguarded_rooms=unguarded_rooms,
         token_env=token_env,
         guard=guard,
         ttl_days=ttl_days,
@@ -452,10 +488,13 @@ def create_app(
     token_to_host = _resolve_tokens(config, env)
     stores: MutableMapping[str, JsonlMessageStore] = {}
     for room in config.rooms:
-        room_dir = config.store_dir / room
-        room_dir.mkdir(parents=True, exist_ok=True)
-        store = JsonlMessageStore(room_dir, clock=clock) if clock is not None else JsonlMessageStore(room_dir)
-        purge_expired_daily_files(room_dir, ttl_days=config.ttl_days, today=store.today())
+        if room in config.memory_rooms:
+            store = MemoryMessageStore(clock=clock) if clock is not None else MemoryMessageStore()
+        else:
+            room_dir = config.store_dir / room
+            room_dir.mkdir(parents=True, exist_ok=True)
+            store = JsonlMessageStore(room_dir, clock=clock) if clock is not None else JsonlMessageStore(room_dir)
+            purge_expired_daily_files(room_dir, ttl_days=config.ttl_days, today=store.today())
         stores[room] = store
 
     app = FastAPI(title="mltgnt hub")
@@ -506,17 +545,18 @@ def create_app(
             if _normalized_row_signature(existing) == _message_signature(message):
                 return JSONResponse(status_code=200, content={"id": message.id, "ts": existing.get("ts")})
             raise HTTPException(status_code=409, detail="id_conflict")
-        guard_rows = _thread_display_rows(store, message.thread)
-        now = store._clock()
-        verdict = check(
-            message,
-            guard_rows,
-            _count_today_messages(store),
-            now,
-            config=config.guard,
-        )
-        if not verdict.ok:
-            raise HTTPException(status_code=409, detail={"reason": verdict.reason})
+        if room not in config.unguarded_rooms:
+            guard_rows = _thread_display_rows(store, message.thread)
+            now = store._clock()
+            verdict = check(
+                message,
+                guard_rows,
+                _count_today_messages(store),
+                now,
+                config=config.guard,
+            )
+            if not verdict.ok:
+                raise HTTPException(status_code=409, detail={"reason": verdict.reason})
         row_extra = {
             k: v
             for k, v in message.to_row().items()
@@ -546,7 +586,11 @@ def create_app(
         except OSError as exc:
             _log.warning("[hub] store append failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc
-        purge_expired_daily_files(store._dir, ttl_days=config.ttl_days, today=store.today())
+        purge_expired_daily_files(
+            config.store_dir / room,
+            ttl_days=config.ttl_days,
+            today=store.today(),
+        )
         return JSONResponse(status_code=201, content={"id": message.id, "ts": row["ts"]})
 
     @app.patch("/rooms/{room}/messages/{message_id}")
@@ -622,6 +666,8 @@ def create_app(
     def guard_context(request: Request, room: str, thread: str | None = None) -> dict[str, Any]:
         _auth_host(request)
         room = _room_or_404(room)
+        if room in config.unguarded_rooms:
+            return {"thread_rows": [], "room_today_count": 0}
         store = stores[room]
         rows = _thread_display_rows(store, thread)
         return {"thread_rows": rows, "room_today_count": _count_today_messages(store)}
@@ -645,8 +691,7 @@ def create_app(
                 raise HTTPException(status_code=422, detail="invalid cursor")
         else:
             today = store.today()
-            path = store.path_for(today)
-            resume = (today, path.stat().st_size if path.is_file() else 0)
+            resume = (today, store.read_from(today, 0)[1])
         return StreamingResponse(
             _tail(request, store, resume, poll_interval_sec, stream_timeout_sec),
             media_type="text/event-stream",
