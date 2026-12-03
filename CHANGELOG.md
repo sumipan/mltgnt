@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.148.1
+
+### Changed
+
+- checks: declare version.policy none for mltgnt PRs
+
 ## v0.148.0
 
 ### Added
