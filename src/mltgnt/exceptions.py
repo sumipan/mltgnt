@@ -1,8 +1,4 @@
-"""
-mltgnt.exceptions — shared exception type hierarchy.
-
-Design: diary Issue #1252
-"""
+"""mltgnt.exceptions — shared exception type hierarchy."""
 from __future__ import annotations
 
 __all__ = [
