@@ -1,7 +1,7 @@
 """mltgnt.agent.dispatch_decision / deterministic_gate (#3318)."""
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timezone, UTC
 import pytest
 
 from mltgnt.agent.dispatch_decision import (
@@ -121,7 +121,7 @@ def test_make_dispatch_decision_resume_three_engines() -> None:
         ledger = SessionRecord(
             engine=engine,
             session_id=session_id,
-            created_at=datetime(2026, 1, 15, 12, 0, tzinfo=timezone.utc),
+            created_at=datetime(2026, 1, 15, 12, 0, tzinfo=UTC),
         )
 
         def _make_agent(eng: str):

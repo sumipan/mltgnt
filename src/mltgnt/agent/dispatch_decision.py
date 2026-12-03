@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timezone as _timezone
+from datetime import datetime, timezone as _timezone, UTC
 from typing import Callable
 
 from mltgnt.agent.dispatch_preflight import PreflightContext
@@ -96,7 +96,7 @@ def make_dispatch_decision(
     logger=None,
 ) -> DispatchDecision:
     """Decide reply vs delegate. All host dependencies must be injected."""
-    utc_now = utc_now_fn or (lambda: datetime.now(_timezone.utc).isoformat())
+    utc_now = utc_now_fn or (lambda: datetime.now(UTC).isoformat())
     resume_check = resume_supported_fn or (lambda _engine: False)
     key_fn = ledger_key_fn or (lambda space, thread: f"{space}-{thread}")
 

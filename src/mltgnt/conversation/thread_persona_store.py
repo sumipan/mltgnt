@@ -10,7 +10,7 @@ import logging
 import os
 import tempfile
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
@@ -83,9 +83,9 @@ def is_expired(ts: str, *, now: datetime | None = None) -> bool:
     if parsed is None:
         return True
     if now is None:
-        now = datetime.now(timezone.utc)
+        now = datetime.now(UTC)
     if parsed.tzinfo is None:
-        parsed = parsed.replace(tzinfo=timezone.utc)
+        parsed = parsed.replace(tzinfo=UTC)
     return now - parsed > timedelta(days=ttl_days())
 
 
@@ -162,7 +162,7 @@ def set_persona(conversation_id: str, persona: str) -> None:
         except Exception:
             _log.warning("[thread_persona_store] on_set callback failed", exc_info=True)
 
-    ts = datetime.now(timezone.utc).isoformat()
+    ts = datetime.now(UTC).isoformat()
     entry = {"key": key, "persona": persona, "ts": ts}
     path = _store_path()
 
