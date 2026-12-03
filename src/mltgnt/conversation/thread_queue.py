@@ -11,7 +11,7 @@ import os
 import tempfile
 import threading
 from collections import namedtuple
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import UTC, datetime, timedelta
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
