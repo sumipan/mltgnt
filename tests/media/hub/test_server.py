@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -50,11 +51,23 @@ def _client(
     *,
     clock: FakeClock | None = None,
     rooms: tuple[str, ...] = ("lobby",),
+    memory_rooms: frozenset[str] = frozenset(),
+    unguarded_rooms: frozenset[str] = frozenset(),
 ) -> TestClient:
     if clock is None:
         clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=timezone.utc))
+    base = _config(tmp_path, rooms=rooms)
+    config = HubServerConfig(
+        store_dir=base.store_dir,
+        rooms=rooms,
+        memory_rooms=memory_rooms,
+        unguarded_rooms=unguarded_rooms,
+        token_env=base.token_env,
+        guard=base.guard,
+        ttl_days=base.ttl_days,
+    )
     app = create_app(
-        _config(tmp_path, rooms=rooms),
+        config,
         environ={"TOKEN_A": "secret-a", "TOKEN_B": "secret-b"},
         clock=clock,
         poll_interval_sec=0.01,
@@ -393,6 +406,156 @@ guard:
 def test_parse_cursor() -> None:
     assert parse_cursor("2026-01-05:0") == (DAY, 0)
     assert parse_cursor("garbage") is None
+
+
+def test_load_server_config_accepts_room_mappings(tmp_path: Path) -> None:
+    """AC-1: mapped rooms set memory_rooms and unguarded_rooms."""
+    cfg = tmp_path / "hub.yaml"
+    cfg.write_text(
+        """
+store_dir: /tmp/hub
+rooms:
+  - ops
+  - name: live
+    persist: false
+    guard: false
+token_env:
+  host-a: TOKEN_A
+""",
+        encoding="utf-8",
+    )
+    loaded = load_server_config(cfg, environ={"TOKEN_A": "x"})
+    assert loaded.rooms == ("ops", "live")
+    assert loaded.memory_rooms == frozenset({"live"})
+    assert loaded.unguarded_rooms == frozenset({"live"})
+
+    cfg.write_text(
+        """
+store_dir: /tmp/hub
+rooms:
+  - ops
+token_env:
+  host-a: TOKEN_A
+""",
+        encoding="utf-8",
+    )
+    plain = load_server_config(cfg, environ={"TOKEN_A": "x"})
+    assert plain.memory_rooms == frozenset()
+    assert plain.unguarded_rooms == frozenset()
+
+
+@pytest.mark.parametrize(
+    "rooms_yaml",
+    [
+        "- {persist: false}",
+        '- {name: live, persist: "no"}',
+        "- {name: live, extra: true}",
+    ],
+)
+def test_load_server_config_rejects_invalid_room_mapping(tmp_path: Path, rooms_yaml: str) -> None:
+    """AC-2: invalid room mappings raise ConfigError."""
+    cfg = tmp_path / "hub.yaml"
+    cfg.write_text(
+        f"""
+store_dir: /tmp/hub
+rooms:
+  {rooms_yaml}
+token_env:
+  host-a: TOKEN_A
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError):
+        load_server_config(cfg, environ={"TOKEN_A": "x"})
+
+
+def test_memory_room_post_writes_nothing_to_disk(tmp_path: Path) -> None:
+    """AC-3: persist=false rooms never create store files."""
+    client = _client(
+        tmp_path,
+        rooms=("lobby", "live"),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    body = _post_body(id="m-live", room="live")
+    resp = client.post("/rooms/live/messages", json=body, headers=_auth())
+    assert resp.status_code == 201
+    live_dir = tmp_path / "store" / "live"
+    assert not live_dir.exists() or not any(live_dir.iterdir())
+
+
+def test_memory_room_stream_delivers_posted_message(tmp_path: Path) -> None:
+    """AC-4: memory room posts appear on stream and list endpoints."""
+    client = _client(
+        tmp_path,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    assert client.post(
+        "/rooms/live/messages",
+        json=_post_body(id="m-live", room="live"),
+        headers=_auth(),
+    ).status_code == 201
+    listed = client.get("/rooms/live/messages", headers=_auth()).json()
+    assert listed["messages"][-1]["message_id"] == "m-live"
+    stream = client.get("/rooms/live/stream", headers={**_auth(), "Last-Event-ID": "2026-01-05:0"})
+    assert stream.status_code == 200
+    assert "event: message" in stream.text
+
+
+def test_unguarded_room_accepts_rapid_posts(tmp_path: Path) -> None:
+    """AC-5: guard=false rooms accept back-to-back posts."""
+    client = _client(
+        tmp_path,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    first = client.post(
+        "/rooms/live/messages",
+        json=_post_body(id="m1", room="live"),
+        headers=_auth(),
+    )
+    second = client.post(
+        "/rooms/live/messages",
+        json=_post_body(id="m2", room="live"),
+        headers=_auth(),
+    )
+    assert first.status_code == 201
+    assert second.status_code == 201
+
+
+def test_unguarded_room_guard_context_is_empty(tmp_path: Path) -> None:
+    """AC-6: guard=false rooms return empty guard context."""
+    client = _client(
+        tmp_path,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    client.post("/rooms/live/messages", json=_post_body(id="root", room="live"), headers=_auth())
+    resp = client.get("/rooms/live/guard-context", params={"thread": "root"}, headers=_auth())
+    assert resp.json() == {"thread_rows": [], "room_today_count": 0}
+
+
+def test_memory_room_post_does_not_log_text(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """AC-9: memory room message bodies never appear in logs."""
+    client = _client(
+        tmp_path,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    secret = "secret-body-text"
+    with caplog.at_level(logging.DEBUG):
+        client.post(
+            "/rooms/live/messages",
+            json=_post_body(id="m-log", room="live", text=secret),
+            headers=_auth(),
+        )
+    combined = "\n".join(r.getMessage() for r in caplog.records)
+    assert secret not in combined
 
 
 def test_messages_follow_next_day(tmp_path: Path) -> None:
