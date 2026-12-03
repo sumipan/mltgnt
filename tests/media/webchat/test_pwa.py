@@ -39,7 +39,7 @@ def _png_size(data: bytes) -> tuple[int, int]:
 
 
 def test_manifest_starts_at_root(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC7."""
+    """AC7."""
     config = _config(tmp_path, channel_name="Ops", channel_slug="ops-room")
     body = manifest(config)
     assert body["name"] == "Ops"

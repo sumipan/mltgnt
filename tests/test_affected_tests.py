@@ -1,4 +1,4 @@
-"""Tests for .issuesmith/affected_tests.py (Refs sumipan/nexus#8312)."""
+"""Tests for .issuesmith/affected_tests.py ."""
 
 from __future__ import annotations
 

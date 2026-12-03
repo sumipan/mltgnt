@@ -132,7 +132,7 @@ def test_gate_subject_not_allowed(tmp_path: Path, caplog: pytest.LogCaptureFixtu
     ex = _executor(tmp_path, MemoryGate(allowed_subject_prefixes=("self", "project:")))
     _assert_rejected(ex, caplog, {"content": "x", "kind": "fact", "subject": "user"}, "subject_not_allowed")
     assert _remember(ex, "x", subject="self")["ok"] is True
-    assert _remember(ex, "y", subject="project:nexus")["ok"] is True
+    assert _remember(ex, "y", subject="project:alpha")["ok"] is True
 
 
 def test_invalid_kind_and_subject(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

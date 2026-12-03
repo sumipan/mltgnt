@@ -127,7 +127,7 @@ def test_validate_persona_unknown_skills(tachikoma_persona_file: Path, agents_di
           name: persona-with-skills
         ops:
           skills:
-            - diary-review
+            - journal-review
             - nonexistent-skill
         ---
         ## Basic information
@@ -142,7 +142,7 @@ def test_validate_persona_unknown_skills(tachikoma_persona_file: Path, agents_di
         Format.
     """), encoding="utf-8")
     persona = load_persona("persona-with-skills", persona_dir=agents_dir)
-    warnings = validate_persona(persona, available_skills=["diary-review"])
+    warnings = validate_persona(persona, available_skills=["journal-review"])
     assert any("nonexistent-skill" in w for w in warnings)
 
 

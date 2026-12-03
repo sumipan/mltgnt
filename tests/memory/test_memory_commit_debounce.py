@@ -1,4 +1,4 @@
-"""tests/memory/test_memory_commit_debounce.py — debounced memory commits (nexus #3833).
+"""tests/memory/test_memory_commit_debounce.py — debounced memory commits.
 
 Uses a throwaway ghdag LocalGitSink repository under tmp_path; no mocks.
 """

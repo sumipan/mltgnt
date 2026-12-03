@@ -1,6 +1,5 @@
 """Integration tests for mltgnt.bridges.llm_adapter.call_llm.
 
-Refs: sumipan/nexus#6683
 """
 from __future__ import annotations
 

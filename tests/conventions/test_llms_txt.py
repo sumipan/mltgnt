@@ -1,6 +1,6 @@
 """Convention tests for the repository ``llms.txt`` agent overview.
 
-One test per acceptance criterion of sumipan/nexus#8375. Wording and headings
+One test per acceptance criterion of the llms.txt contract. Wording and headings
 other than the ``## Public modules`` / ``## CLI`` anchors are not pinned.
 """
 

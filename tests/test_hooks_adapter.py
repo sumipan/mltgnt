@@ -149,7 +149,7 @@ _PROGRESS_EVENT_CLAUDE = {
     "type": "system",
     "subtype": "init",
     "apiKeySource": "none",
-    "cwd": "/Users/ngys/Github/nexus",
+    "cwd": "/home/user/project",
     "session_id": "886636eb-72de-4272-835f-9f762a49a3d4",
     "model": "claude-sonnet-4-6",
     "claude_code_version": "2.1.260",

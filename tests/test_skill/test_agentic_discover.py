@@ -34,10 +34,10 @@ def _catalog() -> dict[str, SkillMeta]:
             "Check and add calendar events",
             triggers=["schedule", "calendar", "agenda"],
         ),
-        "diary-draft": _meta(
-            "diary-draft",
-            "Create a diary draft",
-            triggers=["diary", "draft"],
+        "journal-draft": _meta(
+            "journal-draft",
+            "Create a journal draft",
+            triggers=["journal", "draft"],
         ),
         "review": _meta(
             "review",

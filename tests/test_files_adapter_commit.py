@@ -1,4 +1,4 @@
-"""tests/test_files_adapter_commit.py — mltgnt.bridges.files_adapter.commit (nexus #3833).
+"""tests/test_files_adapter_commit.py — mltgnt.bridges.files_adapter.commit.
 
 Uses a throwaway ghdag LocalGitSink repository under tmp_path; no mocks.
 """

@@ -166,14 +166,14 @@ def test_cycle_detection_raises(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def test_missing_state_dir_raises_config_error() -> None:
-    """Refs sumipan/nexus#6622."""
+    """PersonaScheduler without state_dir raises ConfigError."""
     with pytest.raises(ConfigError, match="state_dir") as excinfo:
         PersonaScheduler(slack=None, jobs=[])
     assert "SchedulerConfig" in str(excinfo.value)
 
 
 def test_missing_schedule_without_jobs_raises_config_error(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#6622."""
+    """Jobs-only scheduler still requires yaml_path when schedule is absent."""
     with pytest.raises(ConfigError) as excinfo:
         PersonaScheduler(slack=None, state_dir=tmp_path / "state")
     msg = str(excinfo.value)
@@ -182,7 +182,7 @@ def test_missing_schedule_without_jobs_raises_config_error(tmp_path: Path) -> No
 
 
 def test_jobs_without_yaml_path_is_accepted(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#6622."""
+    """Inline jobs list works without a schedule YAML path."""
     job = ScheduleJob.from_dict({
         "id": "inline_job",
         "mode": "scheduled",
@@ -197,7 +197,7 @@ def test_jobs_without_yaml_path_is_accepted(tmp_path: Path) -> None:
 
 
 def test_config_supplies_state_dir_and_schedule(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#6622."""
+    """SchedulerConfig wires state_dir and schedule_yaml into PersonaScheduler."""
     yaml_file = tmp_path / "schedule.yaml"
     yaml_file.write_text("jobs: []\n", encoding="utf-8")
     config = SchedulerConfig(
