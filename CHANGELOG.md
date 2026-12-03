@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.147.6
+
+### Added
+
+- conventions: strip downstream vocabulary from src (#8545)
+
 ## v0.147.5
 
 ### Added
