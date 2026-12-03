@@ -305,6 +305,45 @@ def run_skill_action(
     skill_name = aa.get("skill")
     if not skill_name:
         return False, f"job {job.id}: action_args.skill is not set"
+
+    meta = skill_registry.get(skill_name)
+    if meta is None:
+        return False, f"Skill not found: {skill_name}"
+
+    task_timeout_sec = _resolve_task_timeout_sec(job.id, aa.get("task_timeout_sec"))
+
+    if meta.run:
+        from mltgnt.skill.declarations import build_run_command
+
+        argv_raw = aa.get("argv")
+        if argv_raw is None:
+            argv_tuple: tuple[str, ...] = ()
+        elif isinstance(argv_raw, list) and all(isinstance(x, str) for x in argv_raw):
+            argv_tuple = tuple(argv_raw)
+        else:
+            return False, f"job {job.id}: action_args.argv must be a list of strings"
+
+        try:
+            command = build_run_command(meta.run, meta.path.parent, argv_tuple)
+        except ValueError as e:
+            return False, f"job {job.id}: {e}"
+
+        from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
+
+        fired_at = datetime.now(ZoneInfo(default_tz))
+        request_id = str(uuid.uuid4())
+        return enqueue_and_wait(
+            command,
+            "shell",
+            "bash",
+            job.timeout_seconds or 120,
+            f"scheduler:{job.id}:{fired_at.isoformat()}",
+            repo_root / "jobs",
+            repo_root / "jobs" / "done",
+            request_id=request_id,
+            task_timeout_sec=task_timeout_sec,
+        )
+
     persona_name = aa.get("persona")
     if not persona_name:
         return False, f"job {job.id}: action_args.persona is not set"
@@ -320,11 +359,6 @@ def run_skill_action(
 
     engine = aa.get("engine") or (persona.fm.engine or None)
     model = aa.get("model") or (persona.fm.model or None)
-    task_timeout_sec = _resolve_task_timeout_sec(job.id, aa.get("task_timeout_sec"))
-
-    meta = skill_registry.get(skill_name)
-    if meta is None:
-        return False, f"Skill not found: {skill_name}"
 
     from mltgnt.skill import load
     from mltgnt.skill.context import build_extra_context
