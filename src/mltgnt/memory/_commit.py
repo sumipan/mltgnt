@@ -1,4 +1,4 @@
-"""mltgnt.memory._commit — debounced git commits of memory files (nexus #3833).
+"""mltgnt.memory._commit — debounced git commits of memory files.
 
 Each written path is committed through the ``memory`` sink of
 ``mltgnt.bridges.files_adapter.commit`` after ``debounce_sec`` of quiet.

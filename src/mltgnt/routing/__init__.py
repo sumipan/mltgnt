@@ -1,7 +1,6 @@
 """
 mltgnt.routing — space → persona routing (media-agnostic).
 
-Origin: ChannelPersonaEntry and load_channel_persona_map() from tools/secretary/config.py
 OSS split: receive persona_loader as a callable argument.
 
 Design: Issue #118 §3 (T2) / #3285

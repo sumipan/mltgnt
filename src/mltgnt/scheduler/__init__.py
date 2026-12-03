@@ -1,7 +1,6 @@
 """
 mltgnt.scheduler — job dispatch core + YAML parser.
 
-Origin: core + YAML parser from tools/secretary/scheduler.py
 Takes SchedulerConfig. Persona-related callbacks are injected via __init__.
 
 Design: Issue #118 §3 (T4)

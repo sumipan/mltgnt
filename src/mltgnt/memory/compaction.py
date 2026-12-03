@@ -2,7 +2,6 @@
 mltgnt.memory.compaction — memory compaction (per-section cap).
 
 Design: Issue #123, #137, #823, #1135
-Issue #1135: upstream diary's advanced compression logic.
 - per-section cap (preferences / long_term / mid_term at 25% each)
 - Phase 1: recent → preferences extract and merge
 - Rollup loop: recent → mid_term chunk split + one-line summary
@@ -733,7 +732,7 @@ def _redistribute_entries(
     """Reclassify entry layers by age (pure function).
 
     Keep protected / preferences entries as-is.
-    Compute age with config.timezone (no diary-specific dependency).
+    Compute age with config.timezone (no host-specific dependency).
     """
     tz = ZoneInfo(config.timezone)
     effective_raw_days = raw_days_override if raw_days_override is not None else config.raw_days
