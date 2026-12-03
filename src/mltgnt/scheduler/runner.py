@@ -32,6 +32,7 @@ if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig, SchedulerConfig
     from mltgnt.interfaces.media import MediaClient
     from mltgnt.interfaces.slack import SlackClientProtocol
+    from mltgnt.interfaces.turn import TurnHandler
 
 class PersonaScheduler(BaseRunner):
     """
@@ -58,6 +59,7 @@ class PersonaScheduler(BaseRunner):
         append_memory_fn: Optional[Callable[..., bool]] = None,
         actions: Optional[dict[str, "ActionFn"]] = None,
         memory_config: Optional["MemoryConfig"] = None,
+        turn_handler: Optional["TurnHandler"] = None,
         state_keep_days: int = 30,
     ) -> None:
         if state_dir is not None:
@@ -156,6 +158,18 @@ class PersonaScheduler(BaseRunner):
 
             self.register_action("memory_dream", _memory_dream_action)
 
+        if turn_handler is not None:
+            from mltgnt.scheduler.actions.turn import run_turn_action
+
+            def _turn_action(job: ScheduleJob) -> tuple[bool, str]:
+                return run_turn_action(
+                    job,
+                    turn_handler=turn_handler,
+                    channel=self.notify_channel(job),
+                )
+
+            self.register_action("turn", _turn_action)
+
     def register_action(self, name: str, fn: "ActionFn") -> None:
         self._actions[name] = fn
 
@@ -222,6 +236,8 @@ class PersonaScheduler(BaseRunner):
         Condition: job.memory is True AND job.notify is slack_*.
         Absorb exceptions as warnings so Slack-posted state is not corrupted.
         """
+        if job.action == "turn":
+            return
         if not job.memory:
             return
         if not self._should_notify_slack(job):
