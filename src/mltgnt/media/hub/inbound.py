@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from mltgnt.interfaces.hub import HubMessage
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 
 __all__ = ["to_media_event"]

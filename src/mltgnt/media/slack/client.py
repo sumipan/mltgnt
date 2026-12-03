@@ -12,7 +12,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from mltgnt.interfaces.media import Status
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media.slack.config import SlackMediaConfig
 
 POST_EXTRA_KEYS: frozenset[str] = frozenset(

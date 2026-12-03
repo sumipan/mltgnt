@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.interfaces.turn import Attachment
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media.matrix.config import MatrixMediaConfig
 from mltgnt.media.matrix.inbound import to_media_event
 

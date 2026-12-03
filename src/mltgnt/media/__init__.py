@@ -1,6 +1,6 @@
 """Media layer (Slack / WebChat implementations live in submodules)."""
 
-from mltgnt.media._core import id_map
+from mltgnt.interfaces import id_map
 from mltgnt.media._core.bridge import MediaBridge
 from mltgnt.media._core.component import MediaBridgeComponent
 from mltgnt.media._core.cancel import is_cancel_request
