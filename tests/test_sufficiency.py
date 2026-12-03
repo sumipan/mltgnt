@@ -162,7 +162,7 @@ def test_judge_for_discover_selected():
     result = judge_for_discover(
         "calendar check",
         "calendar: schedule check (score: 0.85)",
-        ["calendar", "diary-draft", "review"],
+        ["calendar", "journal-draft", "review"],
         _llm(response),
     )
     assert result.kind == "selected"
@@ -175,7 +175,7 @@ def test_judge_for_discover_need_more():
     result = judge_for_discover(
         "schedule",
         "calendar: schedule check (score: 0.50)",
-        ["calendar", "diary-draft"],
+        ["calendar", "journal-draft"],
         _llm(response),
     )
     assert result.kind == "need_more"

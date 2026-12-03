@@ -82,7 +82,7 @@ def test_custom_channel_slug_redirect_and_config(tmp_path: Path) -> None:
 
 
 def test_index_html_uses_channel_api_and_channel_list() -> None:
-    """Refs sumipan/nexus#7205 AC8."""
+    """AC8."""
     assert INDEX_HTML.isascii()
     for token in ('"/api/c/"', "/api/channels", "channel-list", "webchat.read."):
         assert token in INDEX_HTML
@@ -114,7 +114,7 @@ def _narrow_screen_css_block() -> str:
 
 
 def test_index_html_narrow_screen_switches_between_channel_list_and_main() -> None:
-    """Refs sumipan/nexus#7239 AC1 and AC2."""
+    """AC1 and AC2."""
     block = _narrow_screen_css_block()
     for token in (
         "#app.show-channels #channel-list",
@@ -136,7 +136,7 @@ def test_index_html_narrow_screen_switches_between_channel_list_and_main() -> No
 
 
 def test_index_html_marks_unread_channels_by_weight() -> None:
-    """Refs sumipan/nexus#7239 AC4."""
+    """AC4."""
     assert "#channel-list a.has-unread" in INDEX_HTML
     assert "#channel-back.has-unread" in INDEX_HTML
     assert "#channel-list .unread" not in INDEX_HTML

@@ -59,16 +59,16 @@ class TestMatch:
     @pytest.mark.asyncio
     async def test_match_with_persona_filter(self) -> None:
         """AC-3-1: /review + review in persona_skills → match"""
-        result = await match("/review diary/2026-04-17.md", SKILLS, persona_skills=["review", "edit"])
+        result = await match("/review notes/2026-04-17.md", SKILLS, persona_skills=["review", "edit"])
         assert result.decisive is not None
         assert result.decisive.name == "review"
-        assert result.arguments == "diary/2026-04-17.md"
+        assert result.arguments == "notes/2026-04-17.md"
         assert result.rationale == "slash:review"
 
     @pytest.mark.asyncio
     async def test_match_filtered_out_by_persona(self) -> None:
         """AC-3-2: /review but review not in persona_skills → decisive=None"""
-        result = await match("/review diary/2026-04-17.md", SKILLS, persona_skills=["edit"])
+        result = await match("/review notes/2026-04-17.md", SKILLS, persona_skills=["edit"])
         assert result.decisive is None
         assert result.rationale == "none"
 
@@ -352,7 +352,7 @@ class TestMatchTriggersOnly:
 class TestAgenticDiscover:
     CALENDAR_SKILLS = {
         "calendar": _meta("calendar", triggers=[]),
-        "diary": _meta("diary", triggers=[]),
+        "journal": _meta("journal", triggers=[]),
     }
 
     @pytest.mark.asyncio
@@ -376,12 +376,12 @@ class TestAgenticDiscover:
     @pytest.mark.asyncio
     async def test_agentic_ambiguous(self) -> None:
         cal = self.CALENDAR_SKILLS["calendar"]
-        diary = self.CALENDAR_SKILLS["diary"]
+        journal = self.CALENDAR_SKILLS["journal"]
         with patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls:
             mock_discoverer = MagicMock()
             mock_discoverer.discover.return_value = DiscoverResult(
                 kind="ambiguous",
-                candidates=[(cal, 0.8), (diary, 0.6)],
+                candidates=[(cal, 0.8), (journal, 0.6)],
             )
             mock_cls.return_value = mock_discoverer
             result = await match(

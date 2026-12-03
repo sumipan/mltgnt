@@ -113,7 +113,7 @@ class TestEnqueueAndWaitJsonlIntegration:
     def test_idempotency_prevents_duplicate_submission(self, tmp_path):
         """Same idempotency_key Home 2 Contact Us exec.jsonl No more lines."""
         jobs_dir = _make_jobs_dir(tmp_path)
-        key = "scheduler:diary_review:2026-05-08T23:00:00+09:00"
+        key = "scheduler:journal_review:2026-05-08T23:00:00+09:00"
 
         for _ in range(2):
             try:

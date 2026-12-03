@@ -85,7 +85,7 @@ class TestExtractResultFilename:
         record = {
             "uuid": UUID_A,
             "command": "agent -p --force < order.md",
-            "result_path": f"/Users/user/diary/jobs/20260508230000-cursor-result-{UUID_A}.md",
+            "result_path": f"/tmp/host/queue/20260508230000-cursor-result-{UUID_A}.md",
         }
         line = json.dumps(record)
         result = _extract_result_filename(line)
@@ -134,7 +134,7 @@ class TestExtractResultFilename:
             "uuid": UUID_A,
             "command": "cmd",
             "result_path": f"jobs/20260508230000-cursor-result-{UUID_A}.md",
-            "idempotency_key": "scheduler:diary_review:2026-05-08T23:00:00+09:00",
+            "idempotency_key": "scheduler:journal_review:2026-05-08T23:00:00+09:00",
         }
         result = _extract_result_filename(json.dumps(record))
         assert result == f"20260508230000-cursor-result-{UUID_A}.md"
