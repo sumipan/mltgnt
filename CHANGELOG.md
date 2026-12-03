@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- scheduler: turn action (`PersonaScheduler(turn_handler=...)` registers `turn` to run one persona turn per job) (#8628)
+
 ### Removed
 
 - conversation: drop `PersonaTurnConfig` / `PersonaTurnHandler` from `mltgnt.conversation` exports; import them from `mltgnt.agent.persona_turn` (#8540)
