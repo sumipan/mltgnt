@@ -56,29 +56,29 @@ def _catalog() -> dict[str, SkillMeta]:
             "Check, add, and update calendar events",
             triggers=["schedule", "calendar", "agenda"],
         ),
-        "diary-draft": _meta(
-            "diary-draft",
-            "Draft a diary entry from notes or source material on the user's behalf",
-            triggers=["diary", "draft", "ghostwrite"],
+        "journal-draft": _meta(
+            "journal-draft",
+            "Draft a journal entry from notes or source material on the user's behalf",
+            triggers=["journal", "draft", "ghostwrite"],
         ),
-        "diary-daily": _meta(
-            "diary-daily",
-            "Create or update today's diary file",
-            triggers=["daily", "today's diary"],
+        "journal-daily": _meta(
+            "journal-daily",
+            "Create or update today's journal file",
+            triggers=["daily", "today's journal"],
         ),
-        "diary-weekly": _meta(
-            "diary-weekly",
+        "journal-weekly": _meta(
+            "journal-weekly",
             "Create this week's weekly retrospective file",
             triggers=["weekly retro", "weekly"],
         ),
-        "diary-review": _meta(
-            "diary-review",
-            "Run a diary retrospective / review",
+        "journal-review": _meta(
+            "journal-review",
+            "Run a journal retrospective / review",
             triggers=["retrospective", "review"],
         ),
-        "diary-callout": _meta(
-            "diary-callout",
-            "Extract important events from the diary as callouts",
+        "journal-callout": _meta(
+            "journal-callout",
+            "Extract important events from the journal as callouts",
             triggers=["callout extract", "callout"],
         ),
         "research": _meta(
@@ -106,9 +106,9 @@ def _catalog() -> dict[str, SkillMeta]:
             "Reflect on OKRs and check progress",
             triggers=["OKR", "goal"],
         ),
-        "diary-wrapup": _meta(
-            "diary-wrapup",
-            "Wrap up the day by summarizing the diary",
+        "journal-wrapup": _meta(
+            "journal-wrapup",
+            "Wrap up the day by summarizing the journal",
             triggers=["wrapup", "wrap-up"],
         ),
     }
@@ -117,39 +117,39 @@ def _catalog() -> dict[str, SkillMeta]:
 def _eval_samples() -> list[EvalSample]:
     return [
         # --- phrases where multiple skills' triggers overlap ---
-        EvalSample("write the schedule into the diary", "diary-draft"),
-        EvalSample("summarize today's schedule into the diary", "diary-draft"),
-        EvalSample("use the schedule for the retrospective", "diary-review"),
-        EvalSample("put calendar events into a diary draft", "diary-draft"),
-        EvalSample("check the schedule and also write a diary", None),
+        EvalSample("write the schedule into the journal", "journal-draft"),
+        EvalSample("summarize today's schedule into the journal", "journal-draft"),
+        EvalSample("use the schedule for the retrospective", "journal-review"),
+        EvalSample("put calendar events into a journal draft", "journal-draft"),
+        EvalSample("check the schedule and also write a journal", None),
         EvalSample("next week's schedule and retrospective", None),
         # --- direct trigger hits ---
         EvalSample("check the calendar", "calendar"),
         EvalSample("tell me today's schedule", "calendar"),
-        EvalSample("make a diary draft", "diary-draft"),
-        EvalSample("daily diary update", "diary-daily"),
-        EvalSample("create the weekly retro file", "diary-weekly"),
-        EvalSample("please review the diary", "diary-review"),
+        EvalSample("make a journal draft", "journal-draft"),
+        EvalSample("daily journal update", "journal-daily"),
+        EvalSample("create the weekly retro file", "journal-weekly"),
+        EvalSample("please review the journal", "journal-review"),
         EvalSample("do some research", "research"),
         EvalSample("asana task cleanup", "asana"),
         EvalSample("check project progress", "project"),
         EvalSample("change persona setup", "mltgnt-persona"),
         EvalSample("OKR retrospective", "okr-reflection"),
-        EvalSample("please wrapup", "diary-wrapup"),
-        EvalSample("extract callouts", "diary-callout"),
+        EvalSample("please wrapup", "journal-wrapup"),
+        EvalSample("extract callouts", "journal-callout"),
         # --- inferable from description (weak / no triggers) ---
         EvalSample("any free time next week?", "calendar"),
         EvalSample("I want to add tomorrow's schedule", "calendar"),
-        EvalSample("write a diary from my notes", "diary-draft"),
-        EvalSample("turn the material into a diary", "diary-draft"),
-        EvalSample("create this week's retrospective file", "diary-weekly"),
-        EvalSample("I want a diary retrospective", "diary-review"),
+        EvalSample("write a journal from my notes", "journal-draft"),
+        EvalSample("turn the material into a journal", "journal-draft"),
+        EvalSample("create this week's retrospective file", "journal-weekly"),
+        EvalSample("I want a journal retrospective", "journal-review"),
         EvalSample("I want to pick a research topic", "research"),
         EvalSample("I want to investigate a company", "research"),
         EvalSample("check overdue tasks", "asana"),
         EvalSample("update a task in Asana", "asana"),
-        EvalSample("end-of-day wrap-up", "diary-wrapup"),
-        EvalSample("pull out the important events", "diary-callout"),
+        EvalSample("end-of-day wrap-up", "journal-wrapup"),
+        EvalSample("pull out the important events", "journal-callout"),
         EvalSample("how is goal progress?", "okr-reflection"),
         EvalSample("update persona definition", "mltgnt-persona"),
         # --- non-existent skills (unresolved is correct) ---

@@ -38,7 +38,7 @@ class TestDetermineExitCode:
         assert _determine_exit_code(False, "generic error") == ExitStatus.USAGE_ERROR
 
 
-_NEXUS_MARKERS = ["ACCEPTED", "ACCEPTED:NO_ACTION", "REJECTED:missing_args"]
+_HOST_MARKERS = ["ACCEPTED", "ACCEPTED:NO_ACTION", "REJECTED:missing_args"]
 _FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "marker_response"
 
 
@@ -77,21 +77,21 @@ class TestResolveExitCode:
 
     def test_bare_marker_accepted_no_action(self) -> None:
         code, diagnostics = _resolve_exit_code(
-            True, "ACCEPTED:NO_ACTION\n", _NEXUS_MARKERS
+            True, "ACCEPTED:NO_ACTION\n", _HOST_MARKERS
         )
         assert code == ExitStatus.SUCCESS
         assert "marker=ACCEPTED:NO_ACTION" in diagnostics
 
     def test_bare_marker_accepted_with_note(self) -> None:
         code, diagnostics = _resolve_exit_code(
-            True, "body\n\nACCEPTED\nnote: x", _NEXUS_MARKERS
+            True, "body\n\nACCEPTED\nnote: x", _HOST_MARKERS
         )
         assert code == ExitStatus.SUCCESS
         assert "marker=ACCEPTED" in diagnostics
 
     def test_bare_marker_rejected_usage_error(self) -> None:
         code, diagnostics = _resolve_exit_code(
-            False, "REJECTED:missing_args", _NEXUS_MARKERS
+            False, "REJECTED:missing_args", _HOST_MARKERS
         )
         assert code == ExitStatus.USAGE_ERROR
         assert "marker=REJECTED:missing_args" in diagnostics
@@ -140,7 +140,7 @@ class TestResolveExitCode:
             ("codex_bare_marker.txt", "ACCEPTED:NO_ACTION"),
         ):
             msg = (_FIXTURE_DIR / name).read_text(encoding="utf-8")
-            code, diagnostics = _resolve_exit_code(True, msg, _NEXUS_MARKERS)
+            code, diagnostics = _resolve_exit_code(True, msg, _HOST_MARKERS)
             assert code == ExitStatus.SUCCESS, name
             assert f"marker={expected_marker}" in diagnostics, name
 
@@ -151,7 +151,7 @@ class TestResolveExitCode:
             "codex_no_marker.txt",
         ):
             msg = (_FIXTURE_DIR / name).read_text(encoding="utf-8")
-            code, diagnostics = _resolve_exit_code(True, msg, _NEXUS_MARKERS)
+            code, diagnostics = _resolve_exit_code(True, msg, _HOST_MARKERS)
             assert code == ExitStatus.SUCCESS, name
             assert "marker=<absent>" in diagnostics, name
             assert (

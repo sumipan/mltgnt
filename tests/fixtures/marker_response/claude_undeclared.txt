@@ -3,4 +3,4 @@ PIPELINE_STATUS: BRUSHUP_DONE
 Brush-up for Issue #1514 is complete.
 
 - **pyproject.toml is already pinned to v0.12.4**, so the v0.12.2 changes (added `match_triggers_only`, no breaking changes) are already covered
-- No diary-side code changes needed; all acceptance criteria are satisfied
+- No host-side code changes needed; all acceptance criteria are satisfied

@@ -24,7 +24,7 @@ def test_kinds_vocabulary() -> None:
 
 @pytest.mark.parametrize(
     "subject",
-    ["user", "self", "unresolved", "person:alice", "project:nexus", "skill:review"],
+    ["user", "self", "unresolved", "person:alice", "project:alpha", "skill:review"],
 )
 def test_validate_entry_accepts_subject_forms(subject: str) -> None:
     assert validate_entry(_entry(subject=subject)) == []

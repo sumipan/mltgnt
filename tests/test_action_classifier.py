@@ -20,9 +20,9 @@ def test_classify_becomes_safe_after_threshold_approvals(tmp_path: Path) -> None
     classifier = ActionClassifier(rules_path=rules_path)
 
     for _ in range(5):
-        classifier.record_feedback("write_diary", user_approved=True)
+        classifier.record_feedback("write_journal", user_approved=True)
 
-    assert classifier.classify("write_diary", {}) == ActionClass.SAFE
+    assert classifier.classify("write_journal", {}) == ActionClass.SAFE
 
 
 def test_classify_unknown_tool_name_returns_needs_review(tmp_path: Path) -> None:
@@ -63,10 +63,10 @@ def test_persistence_and_reload(tmp_path: Path) -> None:
     classifier = ActionClassifier(rules_path=rules_path)
 
     for _ in range(5):
-        classifier.record_feedback("write_diary", user_approved=True)
+        classifier.record_feedback("write_journal", user_approved=True)
 
     reloaded = ActionClassifier(rules_path=rules_path)
-    assert reloaded.classify("write_diary", {}) == ActionClass.SAFE
+    assert reloaded.classify("write_journal", {}) == ActionClass.SAFE
 
 
 

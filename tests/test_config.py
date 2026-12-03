@@ -11,7 +11,7 @@ import pytest
 
 
 def test_memory_config_instantiation():
-    """MemoryConfig instantiates without diary-specific constants."""
+    """MemoryConfig instantiates without host-specific constants."""
     from mltgnt.config import MemoryConfig
     config = MemoryConfig(chat_dir=Path("/tmp/chat"), chat_memory_dir=Path("/tmp/chat/memory"))
     assert config.chat_dir == Path("/tmp/chat")
@@ -23,7 +23,7 @@ def test_memory_config_instantiation():
 
 
 def test_scheduler_config_instantiation():
-    """SchedulerConfig instantiates without diary-specific constants."""
+    """SchedulerConfig instantiates without host-specific constants."""
     from mltgnt.config import SchedulerConfig
     config = SchedulerConfig(schedule_yaml=Path("/tmp/schedule.yaml"), state_dir=Path("/tmp/state"))
     assert config.schedule_yaml == Path("/tmp/schedule.yaml")
@@ -210,12 +210,12 @@ def test_skill_config_rejects_str():
     from mltgnt.config import SkillConfig
 
     with pytest.raises(TypeError):
-        SkillConfig(passthrough_env="NOTES_ROOT")  # type: ignore[arg-type]
+        SkillConfig(passthrough_env="DATA_ROOT")  # type: ignore[arg-type]
 
 
 def test_skill_config_set_and_get(restore_skill_config):
     from mltgnt.config import SkillConfig, get_skill_config, set_skill_config
 
-    config = SkillConfig(passthrough_env=("NOTES_ROOT",))
+    config = SkillConfig(passthrough_env=("DATA_ROOT",))
     set_skill_config(config)
     assert get_skill_config() is config

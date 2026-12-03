@@ -44,7 +44,7 @@ def _meta(name: str) -> SkillMeta:
 SKILLS_WITH_HYPHEN = {
     "review": _meta("review"),
     "persona-create": _meta("persona-create"),
-    "diary-review-sakuma": _meta("diary-review-sakuma"),
+    "journal-review-alice": _meta("journal-review-alice"),
 }
 
 
@@ -67,9 +67,9 @@ class TestHyphenatedSlashCommand:
 
     async def test_triple_hyphen_name(self) -> None:
         """Also matches three-segment hyphenated names"""
-        result = await match("/diary-review-sakuma", SKILLS_WITH_HYPHEN, persona_skills=None)
+        result = await match("/journal-review-alice", SKILLS_WITH_HYPHEN, persona_skills=None)
         assert result.decisive is not None
-        assert result.decisive.name == "diary-review-sakuma"
+        assert result.decisive.name == "journal-review-alice"
 
     async def test_persona_create_filtered_by_persona_skills(self) -> None:
         """decisive=None when not included in persona_skills"""
@@ -278,7 +278,7 @@ class TestResolveSkillIntegration:
 
     async def test_resolve_with_real_skills_dir(self) -> None:
         """Resolve from the real skills/ directory (only when SKILL.md exists)"""
-        real_skills_dir = Path("/Users/ngystks/Github/diary/skills")
+        real_skills_dir = Path("/path/to/host/skills")
         skill_md = real_skills_dir / "persona-create" / "SKILL.md"
         if not skill_md.exists():
             pytest.skip("skills/persona-create/SKILL.md does not exist")

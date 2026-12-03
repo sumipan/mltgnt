@@ -310,7 +310,7 @@ def test_retrieve_skills_calls_callback(tmp_path: Path) -> None:
 
     def search_skills(query: str, max_entries: int) -> list[ScoredEntry]:
         calls.append((query, max_entries))
-        return [ScoredEntry(text="how to write a diary", score=0.9)]
+        return [ScoredEntry(text="how to write a journal", score=0.9)]
 
     retriever = IterativeRetriever(
         config=config,
@@ -319,12 +319,12 @@ def test_retrieve_skills_calls_callback(tmp_path: Path) -> None:
         search_skills=search_skills,
     )
 
-    result = retriever.retrieve_skills("write a diary", max_entries=5)
+    result = retriever.retrieve_skills("write a journal", max_entries=5)
 
     assert len(calls) == 1
-    assert calls[0] == ("write a diary", 5)
+    assert calls[0] == ("write a journal", 5)
     assert len(result) == 1
-    assert result[0].text == "how to write a diary"
+    assert result[0].text == "how to write a journal"
 
 
 def test_retrieve_skills_none_returns_empty(tmp_path: Path) -> None:
@@ -337,7 +337,7 @@ def test_retrieve_skills_none_returns_empty(tmp_path: Path) -> None:
         search_skills=None,
     )
 
-    result = retriever.retrieve_skills("write a diary", max_entries=5)
+    result = retriever.retrieve_skills("write a journal", max_entries=5)
 
     assert result == []
 

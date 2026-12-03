@@ -245,12 +245,12 @@ class TestLintV10V12:
 
 class TestLintV14:
     def test_v14_scripts_without_side_effects(self, tmp_path: Path) -> None:
-        skill_dir = tmp_path / "diary-draft"
+        skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
         (skill_dir / "scripts").mkdir()
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
-            {"name": "diary-draft", "description": "desc"},
+            {"name": "journal-draft", "description": "desc"},
             skill_dir / "SKILL.md",
         )
         assert any(
@@ -258,13 +258,13 @@ class TestLintV14:
         )
 
     def test_v14_scripts_with_side_effects(self, tmp_path: Path) -> None:
-        skill_dir = tmp_path / "diary-draft"
+        skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
         (skill_dir / "scripts").mkdir()
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
             {
-                "name": "diary-draft",
+                "name": "journal-draft",
                 "description": "desc",
                 "side_effects": {"writes": ["out.md"]},
             },
@@ -285,24 +285,24 @@ class TestLintV14:
 
 class TestLintV13:
     def test_v13_scripts_without_readme(self, tmp_path: Path) -> None:
-        skill_dir = tmp_path / "diary-draft"
+        skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
         (skill_dir / "scripts").mkdir()
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
-            {"name": "diary-draft", "description": "desc"},
+            {"name": "journal-draft", "description": "desc"},
             skill_dir / "SKILL.md",
         )
         assert any(e.startswith("V13:") and "(warning)" in e for e in errors)
 
     def test_v13_scripts_with_readme(self, tmp_path: Path) -> None:
-        skill_dir = tmp_path / "diary-draft"
+        skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
         (skill_dir / "scripts").mkdir()
         (skill_dir / "README.md").write_text("# NAME\n")
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
-            {"name": "diary-draft", "description": "desc"},
+            {"name": "journal-draft", "description": "desc"},
             skill_dir / "SKILL.md",
         )
         assert not any(e.startswith("V13:") for e in errors)

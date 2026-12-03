@@ -5,4 +5,4 @@ I skimmed `projects/`. For the 22nd idle chat, the LP looks on track for Monday 
 If you assign things, I can reshuffle the details further.
 
 ACCEPTED
-note: secretary memo append complete
+note: assistant memo append complete

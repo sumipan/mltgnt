@@ -27,7 +27,7 @@ def _write_skill(tmp_path: Path, rel: str, content: str) -> Path:
 FULL_SKILL_MD = """\
 ---
 name: review
-description: Review a diary file
+description: Review a journal file
 argument_hint: "[target-file]"
 model: null
 ---
@@ -73,7 +73,7 @@ class TestSkillMetaParse:
         assert "review" in skills
         meta = skills["review"]
         assert meta.name == "review"
-        assert meta.description == "Review a diary file"
+        assert meta.description == "Review a journal file"
         assert meta.argument_hint == "[target-file]"
         assert meta.model is None
         assert meta.path == p.resolve()

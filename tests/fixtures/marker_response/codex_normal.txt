@@ -1,3 +1,3 @@
-I'll quietly peek at what was just added to today's diary.
+I'll quietly peek at what was just added to today's notes.
 Looks like there's a skill for this watch-flow, so I'll check the diff against that.
 PIPELINE_STATUS: DONE
