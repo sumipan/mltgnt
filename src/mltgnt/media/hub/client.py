@@ -11,7 +11,7 @@ import urllib.parse
 import urllib.request
 import uuid
 from collections.abc import Mapping
-from datetime import datetime, timezone, UTC
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubTransport

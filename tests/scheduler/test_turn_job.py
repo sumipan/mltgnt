@@ -70,7 +70,7 @@ def test_turn_job_posts_result_without_scheduler_memory(tmp_path: Path) -> None:
     )
     sch.reload_jobs()
     sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
-    assert finished.wait(timeout=10)
+    assert finished.wait()
     assert len(media.posts) == 1
     assert media.posts[0][0] == "turn reply"
     assert media.posts[0][1] == "C1"

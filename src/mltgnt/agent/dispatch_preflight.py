@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
-from datetime import datetime, timezone as _timezone, UTC
+from datetime import UTC, datetime
 from typing import Any, Callable
 
 _log = logging.getLogger(__name__)
