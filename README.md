@@ -423,7 +423,7 @@ When `recent_peer` is omitted, every other thread within the time window is elig
 |-------|---------|
 | `discover`, `discover_bodies`, `load` | Find and parse skill files |
 | `match` | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> SkillMatchResult`. LLM and AgenticSkillDiscoverer stages run only when `engine` is set |
-| `match_pipeline` | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> list[SkillMatchResult]`. Splits on ` | ` and delegates each segment to `match` |
+| `match_pipeline` (import from `mltgnt.skill.matcher`; not re-exported) | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> list[SkillMatchResult]`. Splits on ` | ` and delegates each segment to `match` |
 | `resolve_skill` | `async (user_input, skill_paths, persona_skills=None, entry_file="SKILL.md", matcher_model=None, *, matcher_engine=None)`. Returns `(SkillFile, arguments)` or `None` |
 | `run` | `(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult`. Substitutes `$ARGUMENTS`, `$PERSONA`, `$SKILL_DIR`, `$REPO_ROOT`, `$0`, `$1`, ..., plus `$KEY` for each name in `get_skill_config().passthrough_env` (environment value, empty when unset; built-ins win). Other `$KEY` stay as is |
 | `build_extra_context` | Extra prompt context from skill knowledge files and persona memory |
