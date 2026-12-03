@@ -523,7 +523,7 @@ def test_messages_before_rejects_bad_timestamp(tmp_path: Path) -> None:
 
 
 def test_messages_are_separate_per_channel(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC1."""
+    """AC1."""
     cfg = _multi_config(tmp_path)
     client = TestClient(create_app(cfg, RecordingBridge()))
     posted = client.post("/api/c/side/messages", json={"text": "b"})
@@ -541,7 +541,7 @@ def test_messages_are_separate_per_channel(tmp_path: Path) -> None:
 
 
 def test_post_runs_the_turn_with_the_channel_space(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC2."""
+    """AC2."""
     cfg = _multi_config(tmp_path)
     bridge = RecordingBridge()
     client = TestClient(create_app(cfg, bridge))
@@ -557,7 +557,7 @@ def test_post_runs_the_turn_with_the_channel_space(tmp_path: Path) -> None:
 
 
 def test_unknown_channel_and_old_paths_are_404(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC3."""
+    """AC3."""
     cfg = _multi_config(tmp_path)
     client = TestClient(create_app(cfg, RecordingBridge()))
     assert client.get("/api/c/nope/messages").status_code == 404
@@ -569,7 +569,7 @@ def test_unknown_channel_and_old_paths_are_404(tmp_path: Path) -> None:
 
 
 def test_config_and_channel_list(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC4."""
+    """AC4."""
     cfg = _multi_config(tmp_path)
     client = TestClient(create_app(cfg, RecordingBridge()))
     body = client.get("/config").json()
@@ -653,7 +653,7 @@ def test_activity_page_serves_index_html(tmp_path: Path) -> None:
 
 
 def test_stream_only_carries_its_channel(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC5."""
+    """AC5."""
     clock = FakeClock()
     cfg = _multi_config(tmp_path)
     side_dir = tmp_path / "channels" / "side"

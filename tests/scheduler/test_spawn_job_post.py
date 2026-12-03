@@ -157,7 +157,7 @@ def test_post_resolver_exception_uses_default_kwargs(tmp_path: Path) -> None:
 
 
 def test_spawn_job_failure_posts_schedule_prefix(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#8545 AC-3."""
+    """AC-3."""
     slack = _make_slack_mock()
     job = ScheduleJob.from_dict(
         {

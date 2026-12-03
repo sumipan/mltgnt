@@ -7,7 +7,7 @@ import re
 from pathlib import Path
 from typing import Any, get_args, get_type_hints
 
-# Slack-specific terms that must not appear in field names (AC-6 / nexus layer boundaries)
+# Slack-specific terms that must not appear in field names (AC-6 / host layer boundaries)
 _SLACK_FIELD_NAMES = frozenset(
     {
         "channel",
@@ -21,7 +21,7 @@ _SLACK_FIELD_NAMES = frozenset(
     }
 )
 
-# Source scan uses the same allow-set as nexus so role comment "user" is not a false positive
+# Source scan uses the same allow-set as the host so role comment "user" is not a false positive
 _SLACK_SOURCE_NAMES = frozenset(
     {
         "channel",

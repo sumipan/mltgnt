@@ -91,5 +91,5 @@ def test_ghdag_import_outside_bridges_is_reported(tmp_path: Path) -> None:
 
 
 def test_host_leak_is_reported(tmp_path: Path) -> None:
-    (tmp_path / "leak.py").write_text("PATH = '/Users/someone/Github/nexus'\n", encoding="utf-8")
-    assert find_host_leaks(tmp_path, HOST_TOKENS) == ["leak.py:1: PATH = '/Users/someone/Github/nexus'"]
+    (tmp_path / "leak.py").write_text('PATH = "jobs/run.md"\n', encoding="utf-8")
+    assert find_host_leaks(tmp_path, HOST_TOKENS) == ['leak.py:1: PATH = "jobs/run.md"']

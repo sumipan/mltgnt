@@ -1,6 +1,6 @@
-It's 6am. Tidying today's (9/11) diary. Checking skills, templates, and this week's retrospective first. Weekly file is there. Reading the template, weekly retrospective, and calendar bits. Picked up Friday tasks and the midday routine. Checking calendar and meeting.md too. Only the auditor regular is on the calendar. Creating the diary file and filling in tasks and routines. Looks like the diary was already committed. Summarizing priorities and flowing into `even-post-message`. Friday morning~. A little past 6. Soft air still.
+It's 6am. Tidying today's (9/11) notes. Checking skills, templates, and this week's retrospective first. Weekly file is there. Reading the template, weekly retrospective, and calendar bits. Picked up Friday tasks and the midday routine. Checking calendar and meeting.md too. Only the auditor regular is on the calendar. Creating the notes file and filling in tasks and routines. Looks like the notes was already committed. Summarizing priorities and flowing into `even-post-message`. Friday morning~. A little past 6. Soft air still.
 
-Made the 9/11 diary. Gently moved the shopping list and "weekly retrospective" from the weekly file. Calendar-direct for events: only the auditor regular MTG at 13:30–14:00.
+Made the 9/11 notes. Gently moved the shopping list and "weekly retrospective" from the weekly file. Calendar-direct for events: only the auditor regular MTG at 13:30–14:00.
 
 Priority suggestions (chat only):
 1. Needs asking someone else — none right now
@@ -10,4 +10,4 @@ Priority suggestions (chat only):
 
 message.txt is updated too.
 
-ACCEPTEDmeeting.md was on the nexus side. Already used for diary creation, so we're fine as-is.
+ACCEPTEDmeeting.md was on the host side. Already used for notes creation, so we're fine as-is.

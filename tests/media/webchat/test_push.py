@@ -435,7 +435,7 @@ def test_push_worker_start_and_stop_are_idempotent(tmp_path: Path) -> None:
 
 
 def test_worker_notifies_with_the_row_channel_slug(tmp_path: Path) -> None:
-    """Refs sumipan/nexus#7205 AC6."""
+    """AC6."""
     clock = FakeClock()
     main = WebChatStore(tmp_path / "main", clock=clock)
     side = WebChatStore(tmp_path / "side", clock=clock)

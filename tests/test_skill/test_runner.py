@@ -56,10 +56,10 @@ class TestRunVariableSubstitution:
         """AC-4-1: $ARGUMENTS, $0, $1 substitution"""
         skill = _make_skill("file=$0 mode=$1 all=$ARGUMENTS")
         persona = _make_persona()
-        result = run(skill, persona, "diary/2026-04-17.md critique", _make_chat_input())
+        result = run(skill, persona, "notes/2026-04-17.md critique", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
-        assert "diary/2026-04-17.md critique" in sys_content  # $ARGUMENTS
-        assert "file=diary/2026-04-17.md" in sys_content       # $0
+        assert "notes/2026-04-17.md critique" in sys_content  # $ARGUMENTS
+        assert "file=notes/2026-04-17.md" in sys_content       # $0
         assert "mode=critique" in sys_content                  # $1
 
     def test_empty_arguments(self) -> None:
@@ -165,11 +165,11 @@ def restore_skill_config():
 
 class TestRunEnvVarSubstitution:
     def test_repo_root_substitution(self, monkeypatch: pytest.MonkeyPatch) -> None:
-        monkeypatch.setenv("REPO_ROOT", "/path/to/nexus")
+        monkeypatch.setenv("REPO_ROOT", "/path/to/host")
         skill = _make_skill("root=$REPO_ROOT")
         result = run(skill, _make_persona(), "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
-        assert "/path/to/nexus" in sys_content
+        assert "/path/to/host" in sys_content
 
     def test_repo_root_empty_when_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("REPO_ROOT", raising=False)
@@ -184,10 +184,10 @@ class TestRunPassthroughEnv:
     def test_declared_key_is_substituted(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from mltgnt.config import SkillConfig, set_skill_config
 
-        set_skill_config(SkillConfig(passthrough_env=("NOTES_ROOT",)))
-        monkeypatch.setenv("NOTES_ROOT", "/n")
+        set_skill_config(SkillConfig(passthrough_env=("DATA_ROOT",)))
+        monkeypatch.setenv("DATA_ROOT", "/n")
         monkeypatch.setenv("NIKKI_ROOT", "/k")
-        skill = _make_skill("a=$NOTES_ROOT b=$NIKKI_ROOT")
+        skill = _make_skill("a=$DATA_ROOT b=$NIKKI_ROOT")
         result = run(skill, _make_persona(), "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "a=/n b=$NIKKI_ROOT" in sys_content
@@ -196,19 +196,19 @@ class TestRunPassthroughEnv:
         from mltgnt.config import SkillConfig, set_skill_config
 
         set_skill_config(SkillConfig())
-        monkeypatch.setenv("NOTES_ROOT", "/n")
+        monkeypatch.setenv("DATA_ROOT", "/n")
         monkeypatch.setenv("NIKKI_ROOT", "/k")
-        skill = _make_skill("a=$NOTES_ROOT b=$NIKKI_ROOT")
+        skill = _make_skill("a=$DATA_ROOT b=$NIKKI_ROOT")
         result = run(skill, _make_persona(), "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
-        assert "a=$NOTES_ROOT b=$NIKKI_ROOT" in sys_content
+        assert "a=$DATA_ROOT b=$NIKKI_ROOT" in sys_content
 
     def test_declared_key_empty_when_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
         from mltgnt.config import SkillConfig, set_skill_config
 
-        set_skill_config(SkillConfig(passthrough_env=("NOTES_ROOT",)))
-        monkeypatch.delenv("NOTES_ROOT", raising=False)
-        skill = _make_skill("root=[$NOTES_ROOT]")
+        set_skill_config(SkillConfig(passthrough_env=("DATA_ROOT",)))
+        monkeypatch.delenv("DATA_ROOT", raising=False)
+        skill = _make_skill("root=[$DATA_ROOT]")
         result = run(skill, _make_persona(), "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "root=[]" in sys_content

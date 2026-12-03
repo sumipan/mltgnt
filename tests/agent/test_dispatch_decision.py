@@ -28,7 +28,7 @@ def _preflight(
         memory_excerpt="memory",
         memory_worker=MemoryWorkerResult("memory", "2026-01-01T00:00:00+00:00", 1, "ok"),
         skill_worker=SkillWorkerResult(
-            ["system-diary"] if selected_skill else None,
+            ["system-journal"] if selected_skill else None,
             selected_skill,
             "2026-01-01T00:00:00+00:00",
             1,
@@ -55,8 +55,8 @@ def test_run_preflight_requires_injected_workers() -> None:
             "memory", "2026-01-01T00:00:00+00:00", 10, "ok"
         ),
         skill_worker_fn=lambda *_a, **_k: SkillWorkerResult(
-            ["system-diary"],
-            "system-diary",
+            ["system-journal"],
+            "system-journal",
             "2026-01-01T00:00:00+00:00",
             20,
             "ok",
@@ -67,7 +67,7 @@ def test_run_preflight_requires_injected_workers() -> None:
     )
     assert ctx.triage_profile_content == "light-profile"
     assert ctx.memory_excerpt == "memory"
-    assert ctx.selected_skill == "system-diary"
+    assert ctx.selected_skill == "system-journal"
     assert ctx.preflight_note == "note"
 
 
