@@ -366,7 +366,7 @@ def test_suf_tc4_max_entries_after_merge(tmp_path: Path) -> None:
         else:
             return second_entries
 
-    with patch("mltgnt.memory._search_and_score", side_effect=mock_search):
+    with patch("mltgnt.memory.search._search_and_score", side_effect=mock_search):
         result = read_memory_with_sufficiency_check(
             config,
             "persona",
@@ -422,7 +422,7 @@ def test_suf_tc7_llm_raises_returns_initial(tmp_path: Path, caplog) -> None:
     def mock_search(cfg, persona, q, *, max_entries):
         return initial_entries
 
-    with patch("mltgnt.memory._search_and_score", side_effect=mock_search):
+    with patch("mltgnt.memory.search._search_and_score", side_effect=mock_search):
         with patch("mltgnt.memory._sufficiency.judge_sufficiency", side_effect=RuntimeError("LLM error")):
             with caplog.at_level(logging.WARNING, logger="mltgnt.memory"):
                 result = read_memory_with_sufficiency_check(

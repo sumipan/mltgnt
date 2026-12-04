@@ -15,14 +15,9 @@ import mltgnt
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
 
-_MEMORY_REASON = "#3573 known violation: private names in mltgnt.memory.__all__"
 _SCHEDULER_REASON = "#3573 known violation: private names in mltgnt.scheduler.__all__"
 
 KNOWN_PRIVATE_IN_ALL = {
-    "mltgnt.memory: _ensure_jsonl": _MEMORY_REASON,
-    "mltgnt.memory: _resolve_memory_dir": _MEMORY_REASON,
-    "mltgnt.memory: _scan_tail_for_dedupe_key": _MEMORY_REASON,
-    "mltgnt.memory: _search_and_score": _MEMORY_REASON,
     "mltgnt.scheduler: _hash_offset": _SCHEDULER_REASON,
 }
 
