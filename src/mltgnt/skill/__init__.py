@@ -2,46 +2,22 @@
 mltgnt.skill — load and run Markdown-based skill files.
 
 Design: Issue #124
-Public API: discover, load, match, run, estimate_skill, resolve_skill
+Public API: discover, load, run, estimate_skill, resolve_skill
 """
 from __future__ import annotations
 
 from pathlib import Path
 
-from mltgnt.skill._registry import SkillRegistry
-from mltgnt.skill.context import build_extra_context
-from mltgnt.skill.lint import lint_skill_meta
 from mltgnt.skill.loader import discover, load
-from mltgnt.skill.matcher import match
-from mltgnt.skill.models import (
-    ArtifactSpec,
-    ConsumesSpec,
-    ExitStatus,
-    ProducesSpec,
-    SkillFile,
-    SkillMatchResult,
-    SkillMeta,
-    SkillRunResult,
-)
+from mltgnt.skill.models import ExitStatus, SkillMeta  # noqa: F401
 from mltgnt.skill.runner import run
 
 __all__ = [
     "discover",
-    "discover_bodies",
     "load",
-    "match",
     "resolve_skill",
     "run",
-    "build_extra_context",
     "SkillMeta",
-    "SkillFile",
-    "SkillRegistry",
-    "ArtifactSpec",
-    "ProducesSpec",
-    "ConsumesSpec",
-    "SkillRunResult",
-    "SkillMatchResult",
-    "lint_skill_meta",
 ]
 
 
@@ -83,6 +59,8 @@ async def resolve_skill(
         (SkillFile, arguments_str) or None
     """
     from pathlib import Path as _Path
+
+    from mltgnt.skill.matcher import match
 
     paths = [_Path(p) for p in skill_paths]
     skills = discover(paths, entry_file=entry_file)

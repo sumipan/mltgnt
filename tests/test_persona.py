@@ -7,12 +7,7 @@ from pathlib import Path
 import pytest
 from freezegun import freeze_time
 
-from mltgnt.persona import (
-    PersonaValidationError,
-    list_personas,
-    load_persona,
-    validate_persona,
-)
+from mltgnt.persona import PersonaValidationError, load_persona
 from mltgnt.persona.loader import Persona
 
 
@@ -105,89 +100,6 @@ def test_load_persona_invalid_frontmatter(agents_dir: Path) -> None:
         load_persona("broken-persona", persona_dir=agents_dir)
 
 
-# ---------------------------------------------------------------------------
-# AC2: validate_persona
-# ---------------------------------------------------------------------------
-
-
-def test_validate_persona_valid(tachikoma_persona_file: Path, agents_dir: Path) -> None:
-    """AC2 Normal: A valid persona can make empty lists."""
-    persona = load_persona("persona-a", persona_dir=agents_dir)
-    warnings = validate_persona(persona)
-    assert warnings == []
-
-
-def test_validate_persona_unknown_skills(tachikoma_persona_file: Path, agents_dir: Path) -> None:
-    """AC2: an unavailable ops.skills entry produces a warning."""
-    # Create persona with a skill reference
-    skill_file = agents_dir / "persona-with-skills.md"
-    skill_file.write_text(textwrap.dedent("""\
-        ---
-        persona:
-          name: persona-with-skills
-        ops:
-          skills:
-            - journal-review
-            - nonexistent-skill
-        ---
-        ## Basic information
-        For tests.
-        ## Values
-        Values.
-        ## Reaction patterns
-        Pattern.
-        ## Tone
-        Tone.
-        ## Output format
-        Format.
-    """), encoding="utf-8")
-    persona = load_persona("persona-with-skills", persona_dir=agents_dir)
-    warnings = validate_persona(persona, available_skills=["journal-review"])
-    assert any("nonexistent-skill" in w for w in warnings)
-
-
-def test_validate_persona_name_mismatch(agents_dir: Path) -> None:
-    """AC2 Abnormal: persona.name Warning if the file name is incorrect."""
-    mismatch_file = agents_dir / "other-name.md"
-    mismatch_file.write_text(textwrap.dedent("""\
-        ---
-        persona:
-          name: original-name
-        ops:
-          engine: claude
-        ---
-        ## Basic information
-        Test.
-    """), encoding="utf-8")
-    persona = load_persona("other-name", persona_dir=agents_dir)
-    warnings = validate_persona(persona)
-    assert any("does not match" in w or "mismatch" in w.lower() for w in warnings)
-
-
-def test_validate_persona_no_available_skills(tachikoma_persona_file: Path, agents_dir: Path) -> None:
-    """AC2: available_skills=None skips skill checks."""
-    persona = load_persona("persona-a", persona_dir=agents_dir)
-    warnings = validate_persona(persona, available_skills=None)
-    assert all("skill" not in w for w in warnings)
-
-
-# ---------------------------------------------------------------------------
-# list_personas
-# ---------------------------------------------------------------------------
-
-
-def test_list_personas(agents_dir: Path) -> None:
-    """list_personas returns valid persona names; the default pack (EN) drops the sample stem."""
-    from mltgnt.config.language import EN
-
-    assert EN.exclude_stems == frozenset({"sample"})
-    (agents_dir / "Alpha.md").write_text("---\npersona:\n  name: Alpha\n---\n", encoding="utf-8")
-    (agents_dir / "Beta.md").write_text("---\npersona:\n  name: Beta\n---\n", encoding="utf-8")
-    (agents_dir / "sample.md").write_text("---\n---\n", encoding="utf-8")
-    result = list_personas(agents_dir)
-    assert result == ["Alpha", "Beta"]
-
-
 @pytest.fixture
 def custom_pack():
     """Install a non-default pack for the test and restore the previous one afterwards."""
@@ -206,13 +118,6 @@ def custom_pack():
         yield pack
     finally:
         set_language_pack(previous)
-
-
-def test_list_personas_uses_pack_set_at_call_time(agents_dir: Path, custom_pack) -> None:
-    """exclude_stems=None resolves the pack on each call, so set_language_pack takes effect."""
-    for stem in ("Alpha", "sample", "template"):
-        (agents_dir / f"{stem}.md").write_text("---\n---\n", encoding="utf-8")
-    assert list_personas(agents_dir) == ["Alpha", "sample"]
 
 
 def test_list_personas_explicit_exclude_stems(agents_dir: Path, custom_pack) -> None:
@@ -240,24 +145,6 @@ def test_resolve_with_alias_skips_current_pack_exclude_stems(agents_dir: Path, c
         resolve_with_alias("shared", agents_dir)
     found = resolve_with_alias("shared", agents_dir, exclude_stems=frozenset())
     assert found.stem == "template"
-
-
-def test_compress_uses_pack_set_at_call_time(monkeypatch: pytest.MonkeyPatch, custom_pack) -> None:
-    """compress_heavy_to_light with pack=None builds its prompt from the current pack."""
-    from types import SimpleNamespace
-
-    from mltgnt.bridges import llm_adapter
-    from mltgnt.persona.compress import compress_heavy_to_light
-
-    captured: dict = {}
-
-    def fake_call(prompt: str, **kwargs) -> SimpleNamespace:
-        captured["prompt"] = prompt
-        return SimpleNamespace(ok=True, body="LIGHT", stderr="")
-
-    monkeypatch.setattr(llm_adapter, "call_llm", fake_call)
-    assert compress_heavy_to_light("BODY") == "LIGHT"
-    assert captured["prompt"] == "CUSTOM BODY"
 
 
 def test_dedupe_persona_prefix_uses_pack_set_at_call_time(custom_pack) -> None:

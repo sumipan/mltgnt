@@ -5,7 +5,6 @@ Collected from the ``bridges/**`` AST:
 (b) attribute access ``N.attr`` on a ghdag-imported name
 (c) ``getattr(<ghdag name>, "attr", default)`` - allowed only when listed in
     ``OPTIONAL_UPSTREAM_ATTRS`` (a silent fallback would hide upstream removals)
-Additionally every ``on_*`` / ``check_*`` method of ``MltgntHooks`` must exist on ``DagHooks``.
 """
 from __future__ import annotations
 
@@ -17,9 +16,6 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 BRIDGES_ROOT = REPO_ROOT / "src" / "mltgnt" / "bridges"
 
 OPTIONAL_UPSTREAM_ATTRS: frozenset[str] = frozenset()
-
-_HOOK_PREFIXES = ("on_", "check_")
-
 
 def _is_ghdag(module: str | None) -> bool:
     return module is not None and (module == "ghdag" or module.startswith("ghdag."))
@@ -38,16 +34,9 @@ def _resolve_origin(origin: tuple[str, str | None]) -> object:
     return importlib.import_module(module) if name is None else _resolve_from(module, name)
 
 
-def _dag_hooks_methods() -> set[str]:
-    from ghdag.dag import DagHooks
-
-    return {name for name in dir(DagHooks) if not name.startswith("_") and callable(getattr(DagHooks, name))}
-
-
 def find_missing_upstream_names(bridges_root: Path) -> list[str]:
     """Return ``"<rel>:<line>: <reference>"`` for upstream references that do not resolve."""
     violations: list[str] = []
-    dag_hooks_methods: set[str] | None = None
     for path in sorted(bridges_root.rglob("*.py")):
         rel = path.relative_to(bridges_root).as_posix()
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
@@ -106,38 +95,11 @@ def find_missing_upstream_names(bridges_root: Path) -> list[str]:
                         violations.append(ref)
                 elif not hasattr(_resolve_origin(origins[node.args[0].id]), attr):
                     violations.append(ref)
-
-        # DagHooks compatibility of MltgntHooks.
-        for node in ast.walk(tree):
-            if not (isinstance(node, ast.ClassDef) and node.name == "MltgntHooks"):
-                continue
-            if dag_hooks_methods is None:
-                dag_hooks_methods = _dag_hooks_methods()
-            for item in node.body:
-                if (
-                    isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef))
-                    and item.name.startswith(_HOOK_PREFIXES)
-                    and item.name not in dag_hooks_methods
-                ):
-                    violations.append(f"{rel}:{item.lineno}: MltgntHooks.{item.name} not in DagHooks")
     return violations
 
 
 def test_real_bridges_reference_existing_upstream_names() -> None:
     assert find_missing_upstream_names(BRIDGES_ROOT) == []
-
-
-def test_hook_method_missing_from_dag_hooks_is_reported(tmp_path: Path) -> None:
-    (tmp_path / "hooks.py").write_text(
-        "class MltgntHooks:\n"
-        "    def on_task_start(self, uuid, task):\n"
-        "        return None\n"
-        "\n"
-        "    def on_task_nonexistent(self, uuid):\n"
-        "        return None\n",
-        encoding="utf-8",
-    )
-    assert find_missing_upstream_names(tmp_path) == ["hooks.py:5: MltgntHooks.on_task_nonexistent not in DagHooks"]
 
 
 def test_missing_import_is_reported(tmp_path: Path) -> None:

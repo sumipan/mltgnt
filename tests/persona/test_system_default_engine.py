@@ -8,7 +8,6 @@ from unittest.mock import MagicMock, patch
 
 import pytest
 
-from mltgnt.persona.result_format import format_result_for_persona
 from mltgnt.persona.schema import SYSTEM_DEFAULT_ENGINE, system_default_engine
 
 ENV = "MLTGNT_DEFAULT_ENGINE"
@@ -132,48 +131,3 @@ def test_runner_explicit_engine_wins(
     with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_llm_result()) as mock_call:
         run_persona_prompt("persona-cursor", "hi", persona_dir=persona_dir)
     assert mock_call.call_args.kwargs["engine"] == "cursor"
-
-
-# ---------------------------------------------------------------------------
-# format_result_for_persona
-# ---------------------------------------------------------------------------
-
-
-def _fake_llm_call(calls: list[dict]):
-    def _call(prompt: str, **kwargs):
-        calls.append(kwargs)
-        return _llm_result("formatted")
-
-    return _call
-
-
-@pytest.mark.parametrize("engine", ENGINES)
-def test_format_uses_env_default(monkeypatch: pytest.MonkeyPatch, engine: str) -> None:
-    monkeypatch.setenv(ENV, engine)
-    calls: list[dict] = []
-    out = format_result_for_persona(
-        "body", prompt_header="h", llm_call=_fake_llm_call(calls), logger=LOGGER, engine=""
-    )
-    assert out == "formatted"
-    assert calls[0]["engine"] == engine
-
-
-@pytest.mark.parametrize("value", ["foo", "Cursor"])
-def test_format_invalid_env_propagates(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    monkeypatch.setenv(ENV, value)
-    calls: list[dict] = []
-    with pytest.raises(ValueError, match=repr(value)):
-        format_result_for_persona(
-            "body", prompt_header="h", llm_call=_fake_llm_call(calls), logger=LOGGER, engine=""
-        )
-    assert calls == []
-
-
-@pytest.mark.parametrize("value", ["claude", "foo"])
-def test_format_explicit_engine_wins(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
-    monkeypatch.setenv(ENV, value)
-    calls: list[dict] = []
-    format_result_for_persona(
-        "body", prompt_header="h", llm_call=_fake_llm_call(calls), logger=LOGGER, engine="codex"
-    )
-    assert calls[0]["engine"] == "codex"

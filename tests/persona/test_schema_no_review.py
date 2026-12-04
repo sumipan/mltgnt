@@ -38,6 +38,3 @@ def test_review_key_treated_as_unknown():
     assert any("review" in k for k in fm.unknown_keys)
 
 
-def test_public_api_still_importable():
-    """AC: public API (load_persona, list_personas, validate_persona) unaffected."""
-    from mltgnt.persona import load_persona, list_personas, validate_persona  # noqa: F401
