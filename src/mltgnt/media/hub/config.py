@@ -11,7 +11,7 @@ from typing import Any
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media.hub.guard import GuardConfig
 
-__all__ = ["HubMediaConfig", "_default_outbound_filter"]
+__all__ = ["HubMediaConfig"]
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HUB_URL_RE = re.compile(r"^https?://", re.IGNORECASE)

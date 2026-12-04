@@ -33,7 +33,7 @@ from mltgnt.media.webchat.push import PushSubscriptionStore, PushWorker, push_en
 from mltgnt.media.webchat.store import WebChatStore
 from mltgnt.media.webchat.ui import INDEX_HTML
 
-__all__ = ["EventHandler", "create_app", "parse_event_id", "safe_asset_path", "serve"]
+__all__ = ["EventHandler", "create_app", "serve"]
 
 _log = logging.getLogger(__name__)
 

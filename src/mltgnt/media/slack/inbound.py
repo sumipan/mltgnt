@@ -10,7 +10,7 @@ from mltgnt.interfaces.turn import Attachment
 from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 
-__all__ = ["files_to_attachments", "strip_mentions", "thread_ts_from_event", "to_media_event"]
+__all__ = ["strip_mentions", "thread_ts_from_event", "to_media_event"]
 
 _MENTION_RE = re.compile(r"<@[A-Z0-9]+>")
 

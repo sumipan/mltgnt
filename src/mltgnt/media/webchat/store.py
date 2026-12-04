@@ -14,9 +14,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
-from mltgnt.media._core.jsonl_store import KINDS, MESSAGE_KINDS, JsonlMessageStore
+from mltgnt.media._core.jsonl_store import JsonlMessageStore
 
-__all__ = ["KINDS", "MESSAGE_KINDS", "WebChatStore"]
+__all__: list[str] = []
 
 
 class WebChatStore(JsonlMessageStore):

@@ -10,7 +10,7 @@ from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.matrix.config import MatrixMediaConfig
 
-__all__ = ["to_media_event"]
+__all__: list[str] = []
 
 
 def _sender(event: Mapping[str, Any]) -> str | None:

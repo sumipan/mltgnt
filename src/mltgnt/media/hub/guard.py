@@ -9,7 +9,7 @@ from typing import Any
 
 from mltgnt.interfaces.hub import HubMessage
 
-__all__ = ["GuardConfig", "GuardVerdict", "check"]
+__all__ = ["GuardConfig"]
 
 
 @dataclass(frozen=True)

@@ -19,12 +19,7 @@ from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.media.matrix.config import MatrixMediaConfig
 from mltgnt.media.matrix.markdown import to_html
 
-__all__ = [
-    "MatrixClient",
-    "MatrixResponse",
-    "MatrixTransport",
-    "UrllibMatrixTransport",
-]
+__all__ = ["MatrixResponse", "MatrixTransport"]
 
 _log = logging.getLogger(__name__)
 
