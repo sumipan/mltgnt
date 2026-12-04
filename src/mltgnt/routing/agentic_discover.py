@@ -16,7 +16,6 @@ from mltgnt.skill.models import SkillMeta
 __all__ = [
     "AgenticSkillDiscoverer",
     "DiscoverResult",
-    "DiscoverRound",
 ]
 
 

@@ -23,7 +23,6 @@ __all__ = [
     "audit_path",
     "build_prompt",
     "compact",
-    "configure",
     "configure_llm_factory",
     "estimate_tokens",
     "format_turns_for_prompt",

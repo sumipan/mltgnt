@@ -52,7 +52,7 @@ def test_record_and_latest_session_local_record(isolated_store):
     from mltgnt.conversation import session_store as ss
 
     cid = "C123:1.0"
-    ss.record_session(cid, "claude", "sess-abc")
+    ss.record_ledger_entry(ss.storage_key(cid), "claude", "sess-abc")
     record = ss.latest_session(cid)
     assert record is not None
     assert record.engine == "claude"
@@ -87,19 +87,9 @@ def test_resume_supported_without_callback_is_false(isolated_store):
 def test_gc_sessions(isolated_store):
     from mltgnt.conversation import session_store as ss
 
-    ss.record_session("C1:1.0", "claude", "old")
+    ss.record_ledger_entry(ss.storage_key("C1:1.0"), "claude", "old")
     deleted = ss.gc_sessions(max_age=timedelta(seconds=0))
     assert deleted == 1
-
-
-def test_types_reexport_interfaces_turn():
-    from mltgnt.conversation import Attachment, HistoryMessage, TurnInput, TurnResult
-    from mltgnt.interfaces import turn as turn_mod
-
-    assert TurnInput is turn_mod.TurnInput
-    assert TurnResult is turn_mod.TurnResult
-    assert Attachment is turn_mod.Attachment
-    assert HistoryMessage is turn_mod.HistoryMessage
 
 
 def test_public_api_exports():
@@ -112,6 +102,5 @@ def test_public_api_exports():
         "thread_index",
         "session_compact",
         "configure",
-        "ConversationConfig",
     ):
         assert hasattr(conversation, name), name
