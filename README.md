@@ -65,7 +65,7 @@ See [TESTING.md](./TESTING.md) for what tests should and should not pin.
 | Item | Value |
 |------|-------|
 | Distribution | `mltgnt` `0.147.6` |
-| Python | `>=3.11` |
+| Python | `>=3.14` |
 | Dependencies | `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, plus `ghdag>=0.160.2` (lower bound in `pyproject.toml`; install ghdag from its git tag first, as above) |
 | Extra `slack` | `slack_sdk>=3.0`, `slack_bolt>=1.18` |
 | Extra `webchat` | `fastapi>=0.100`, `uvicorn>=0.20` |
