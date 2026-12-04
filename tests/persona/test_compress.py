@@ -227,6 +227,16 @@ class TestCompressHeavyToLight:
         _, kwargs = mock_call.call_args
         assert kwargs.get("timeout") == 60
 
+    def test_compress_uses_host_default_engine(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Issue #8544 AC3."""
+        from mltgnt.persona.compress import compress_heavy_to_light
+
+        monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "cursor")
+        with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_make_llm_result(stdout=_V21_MOCK_RESPONSE)) as mock_call:
+            compress_heavy_to_light("test", pack=_ASCII_PACK)
+        _, kwargs = mock_call.call_args
+        assert kwargs.get("engine") == "cursor"
+
 
 # ---------------------------------------------------------------------------
 # AC-3: regenerate_light_block
@@ -290,6 +300,20 @@ class TestRegenerateLightBlock:
         persona_file.write_text(V1_PERSONA, encoding="utf-8")
         with pytest.raises(ValueError):
             regenerate_light_block(persona_file, pack=_ASCII_PACK)
+
+    def test_regenerate_uses_host_default_engine(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Issue #8544 AC4."""
+        from mltgnt.persona.compress import regenerate_light_block
+
+        persona_file = tmp_path / "persona-d.md"
+        persona_file.write_text(V2_PERSONA_EMPTY_LIGHT, encoding="utf-8")
+        monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "cursor")
+        with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_make_llm_result(stdout=_V21_MOCK_RESPONSE)) as mock_call:
+            regenerate_light_block(persona_file, pack=_ASCII_PACK)
+        _, kwargs = mock_call.call_args
+        assert kwargs.get("engine") == "cursor"
 
     def test_result_persona_name(self, tmp_path: Path) -> None:
         from mltgnt.persona.compress import regenerate_light_block
