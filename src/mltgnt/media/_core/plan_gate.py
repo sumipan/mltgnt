@@ -19,14 +19,7 @@ from mltgnt.config.language import LanguagePack, get_language_pack
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.pending import PendingStore
 
-__all__ = [
-    "AWAITING_STATE",
-    "PENDING_KEY",
-    "PlanGate",
-    "PlanState",
-    "expire_pending",
-    "is_approval",
-]
+__all__: list[str] = []
 
 # ``state`` value of a pending record whose plan waits for approval
 AWAITING_STATE = "awaiting_plan_approval"

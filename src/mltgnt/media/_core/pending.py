@@ -10,7 +10,7 @@ from typing import Any
 
 from mltgnt.media._core.config import MediaConfig
 
-__all__ = ["PendingStore"]
+__all__: list[str] = []
 
 
 class PendingStore:
