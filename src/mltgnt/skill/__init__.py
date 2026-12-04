@@ -9,7 +9,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.skill.loader import discover, load
-from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.models import ExitStatus, SkillMeta  # noqa: F401
 from mltgnt.skill.runner import run
 
 __all__ = [
