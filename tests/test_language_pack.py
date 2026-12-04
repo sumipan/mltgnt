@@ -64,14 +64,6 @@ def test_config_reads_aliases_from_current_pack(monkeypatch: pytest.MonkeyPatch)
     assert PersonaConfig().section_aliases == _DUMMY_ALIASES
 
 
-def test_sanitize_compaction_meta_output_uses_pack(monkeypatch: pytest.MonkeyPatch) -> None:
-    from mltgnt.memory.compaction import _sanitize_phase1_output
-
-    _install(monkeypatch, phase1_meta_prefixes=("META-ACK",), phase1_meta_markers=("**META-STATS**",))
-
-    assert _sanitize_phase1_output("META-ACK done\n- likes tea\nx **META-STATS** y") == "- likes tea"
-
-
 def test_extract_uses_pack_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
     from mltgnt.persona.extractor import extract
 

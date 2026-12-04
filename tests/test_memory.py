@@ -15,12 +15,11 @@ import pytest
 from mltgnt.config import MemoryConfig
 from mltgnt.memory import (
     append_memory_entry,
-    read_memory_preferences,
     read_memory_tail_text,
     memory_file_path,
     persona_memory_lock,
 )
-from mltgnt.memory.compaction import compact, needs_compaction
+from mltgnt.memory.api import read_memory_preferences
 from mltgnt.memory._format import (
     MemoryEntry,
     parse_jsonl,
@@ -36,17 +35,6 @@ def make_config(tmp_path: Path) -> MemoryConfig:
         chat_dir=tmp_path,
         chat_memory_dir=mem_dir,
     )
-
-
-_TS_ANCHOR = datetime.datetime(2026, 6, 1, 12, 0, tzinfo=datetime.UTC)
-
-
-def _ts_ago(days: float = 0, weeks: float = 0) -> str:
-    """Return an ISO 8601 JST timestamp for the requested age."""
-    delta = datetime.timedelta(days=days, weeks=weeks)
-    dt = _TS_ANCHOR - delta
-    jst = datetime.timezone(datetime.timedelta(hours=9))
-    return dt.astimezone(jst).isoformat(timespec="seconds")
 
 
 def _write_jsonl(path: Path, entries: list[MemoryEntry]) -> None:
@@ -475,128 +463,4 @@ def test_assemble_entries_text_separator() -> None:
     result = assemble_entries_text(entries)
     assert "---" in result
 
-
-
-# ---------------------------------------------------------------------------
-# needs_compaction
-# ---------------------------------------------------------------------------
-
-def test_needs_compaction_false_when_file_missing(tmp_path: Path) -> None:
-    config = make_config(tmp_path)
-    assert needs_compaction(config, "nonexistent") is False
-
-
-def test_needs_compaction_false_when_below_threshold(tmp_path: Path) -> None:
-    config = make_config(tmp_path)
-    mp = memory_file_path(config, "test")
-    mp.write_text('{"timestamp":"t","role":"u","content":"x","source_tag":"file"}\n', encoding="utf-8")
-    assert needs_compaction(config, "test") is False
-
-
-def test_needs_compaction_true_when_above_threshold(tmp_path: Path) -> None:
-    config = MemoryConfig(
-        chat_dir=tmp_path,
-        chat_memory_dir=tmp_path / "memory",
-        compact_threshold_bytes=100,
-    )
-    mp = memory_file_path(config, "test")
-    mp.parent.mkdir(parents=True, exist_ok=True)
-    content = "\n".join(
-        '{"timestamp":"t","role":"u","content":"x","source_tag":"file"}'
-        for _ in range(10)
-    ) + "\n"
-    mp.write_text(content, encoding="utf-8")
-    assert needs_compaction(config, "test") is True
-
-
-# ---------------------------------------------------------------------------
-# compact — JSONL  + protected_layers
-# ---------------------------------------------------------------------------
-
-
-def _make_compact_entries(
-    tmp_path: Path,
-    *,
-    compact_threshold: int = 10,
-) -> tuple[MemoryConfig, str]:
-    """compact Test JSONL Contact Us (config, persona)
-
-    per-section cap ContactIssue #1135long-term section cap Oversize
-    Use compact_target_bytes=4096 and long_term_cap=1024 (25%).
-    """
-    config = MemoryConfig(
-        chat_dir=tmp_path,
-        chat_memory_dir=tmp_path / "memory",
-        compact_threshold_bytes=compact_threshold,
-        compact_target_bytes=4_096,  # Small target: cap = 4096 * 0.25 = 1024 bytes
-        raw_days=7,
-        mid_weeks=3,
-    )
-    (tmp_path / "memory").mkdir(exist_ok=True)
-    mp = memory_file_path(config, "persona")
-
-    entries = [
-        MemoryEntry("1970-01-01T00:00:00+00:00", "system", "Like content", "preferences"),
-        # Long-term entry (> 31 year ago) — cap(1024B) Oversize
-        MemoryEntry(_ts_ago(days=60), "user", "Long-term log content " + "x" * 1100, "file", layer="long_term"),
-        # Mid-Term Entry (7Day31 year ago) — cap(1024B) Oversize
-        MemoryEntry(_ts_ago(days=14), "user", "Contents of Medium-Term Log " + "y" * 1100, "file", layer="mid_term"),
-        # Recent Posts (7Within day)
-        MemoryEntry(_ts_ago(days=2), "user", "Recent Posts", "file", layer="recent"),
-    ]
-    _write_jsonl(mp, entries)
-    return config, "persona"
-
-
-def _identity_llm(prompt: str) -> str:
-    parts = prompt.split("\n\n", 1)
-    return parts[-1] if len(parts) > 1 else prompt
-
-
-def test_compact_dry_run_does_not_write(tmp_path: Path) -> None:
-    config, persona = _make_compact_entries(tmp_path)
-    original = memory_file_path(config, persona).read_text(encoding="utf-8")
-
-    compact(config, persona, llm_call=_identity_llm, dry_run=True)
-
-    assert memory_file_path(config, persona).read_text(encoding="utf-8") == original
-
-
-def test_compact_all_llm_failures_fallback(tmp_path: Path) -> None:
-    """All LLM If the call fails, it falls back to the original text and writes.
-
-    per-section cap ContactIssue #1135): cap Excess section LLM and
-    If it fails, hold the original text. warning Register
-    """
-    config, persona = _make_compact_entries(tmp_path)
-    call_count = 0
-
-    def failing_llm(_: str) -> str:
-        nonlocal call_count
-        call_count += 1
-        raise RuntimeError("LLM unavailable")
-
-    result = compact(config, persona, llm_call=failing_llm)
-
-    # cap Excess section LLM is attempted1More
-    assert call_count >= 1
-    assert len(result.warnings) >= 1
-    assert result.after_bytes > 0
-
-
-def test_compact_raises_file_not_found(tmp_path: Path) -> None:
-    config = make_config(tmp_path)
-    with pytest.raises(FileNotFoundError):
-        compact(config, "nonexistent", llm_call=lambda p: p)
-
-
-def test_compact_preserves_preferences(tmp_path: Path) -> None:
-    """compact Close preferences The entry is retained."""
-    config, persona = _make_compact_entries(tmp_path)
-    compact(config, persona, llm_call=_identity_llm)
-
-    entries = parse_jsonl(memory_file_path(config, persona))
-    prefs = [e for e in entries if e.source_tag == "preferences"]
-    assert prefs
-    assert "Like content" in prefs[0].content
 

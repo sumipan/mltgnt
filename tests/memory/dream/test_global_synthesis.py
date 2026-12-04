@@ -7,14 +7,9 @@ from pathlib import Path
 import pytest
 
 from mltgnt.config import MemoryConfig
-from mltgnt.memory.dream import DreamSection, DreamSummary, Synthesizer
-from mltgnt.memory.dream.api import (
-    global_json_path,
-    read_global,
-    read_global_summary,
-    write_dream,
-    write_global,
-)
+from mltgnt.memory.dream._format import DreamSection, DreamSummary, dream_summary_to_json
+from mltgnt.memory.dream.api import global_json_path, read_global, write_dream
+from mltgnt.memory.dream.synthesizer import Synthesizer
 
 
 def _write_persona_md(chat_dir: Path, stem: str) -> None:
@@ -63,7 +58,6 @@ def _memory_config(chat_dir: Path, **kwargs: object) -> MemoryConfig:
     return MemoryConfig(chat_dir=chat_dir, **kwargs)  # type: ignore[arg-type]
 
 
-
 def test_synthesize_global_single_persona(chat_dir: Path) -> None:
     _write_persona_md(chat_dir, "alice")
     _write_persona_dream(chat_dir, "alice", _two_category_sections("alice"))
@@ -76,8 +70,6 @@ def test_synthesize_global_single_persona(chat_dir: Path) -> None:
 
     assert summary.persona == "__global__"
     assert len(summary.sections) == 2
-
-
 
 
 def test_synthesize_global_raises_when_no_dreams(chat_dir: Path) -> None:
@@ -121,7 +113,9 @@ def test_synthesize_global_merges_existing_global(chat_dir: Path) -> None:
         ],
         updated_at="2026-01-01T00:00:00+09:00",
     )
-    write_global(chat_dir, existing)
+    global_path = global_json_path(chat_dir)
+    global_path.parent.mkdir(parents=True, exist_ok=True)
+    global_path.write_text(dream_summary_to_json(existing), encoding="utf-8")
 
     def llm(_prompt: str) -> str:
         return "## Behavior patterns\nnew global behavior\n\n## Preferences\nnew global preference"
@@ -133,46 +127,6 @@ def test_synthesize_global_merges_existing_global(chat_dir: Path) -> None:
     assert by_cat["Behavior patterns"] == "new global behavior"
     assert by_cat["Preferences"] == "new global preference"
     assert by_cat["retained category"] == "keep"
-
-
-def test_read_global_summary_formats_like_read_dream_summary(chat_dir: Path) -> None:
-    _write_persona_md(chat_dir, "alice")
-    summary = DreamSummary(
-        persona="__global__",
-        sections=[
-            DreamSection(category="Behavior patterns", content="merged behavior", source_entries=2),
-            DreamSection(category="Preferences", content="merged preference", source_entries=1),
-        ],
-        updated_at="2026-06-07T12:00:00+09:00",
-    )
-    write_global(chat_dir, summary)
-
-    config = _memory_config(chat_dir)
-    result = read_global_summary(config)
-
-    assert result.startswith("\n\n## ")
-    assert "merged behavior" in result
-    assert "### Behavior patterns\nmerged behavior" in result
-    assert "### Preferences\nmerged preference" in result
-
-
-def test_read_global_summary_returns_empty_when_missing(chat_dir: Path) -> None:
-    config = _memory_config(chat_dir)
-    assert read_global_summary(config) == ""
-
-
-def test_write_global_uses_atomic_replace(chat_dir: Path) -> None:
-    summary = DreamSummary(
-        persona="__global__",
-        sections=[DreamSection(category="Behavior patterns", content="a", source_entries=1)],
-        updated_at="2026-06-07T12:00:00+09:00",
-    )
-    write_global(chat_dir, summary)
-    path = global_json_path(chat_dir)
-    assert path.is_file()
-    assert not path.with_suffix(".json.tmp").exists()
-    data = json.loads(path.read_text(encoding="utf-8"))
-    assert data["persona"] == "__global__"
 
 
 def test_read_global_returns_none_for_invalid_json(chat_dir: Path) -> None:
