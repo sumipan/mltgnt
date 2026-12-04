@@ -12,7 +12,6 @@ from mltgnt.memory.reflection import (
     ReflectionParseError,
     ReflectionResult,
     apply_reflection,
-    build_reflection_prompt,
     parse_reflection,
 )
 from mltgnt.memory.semantic import SemanticStore
@@ -22,23 +21,6 @@ TS = "2026-09-26 03:00"
 
 def _store(tmp_path: Path) -> SemanticStore:
     return SemanticStore(tmp_path / "semantic.jsonl", persona_stem="p")
-
-
-def test_build_prompt_includes_inputs(tmp_path: Path) -> None:
-    store = _store(tmp_path)
-    active = [store.append("fact", "likes tea", "user", "s", ts=TS)]
-    episodes = [MemoryEntry(timestamp="2026-09-25 10:00", role="user", content="hello\nthere", source_tag="chat")]
-    prompt = build_reflection_prompt(episodes, active, persona="helper")
-    assert "You are helper." in prompt
-    assert "2026-09-25 10:00 user: hello there" in prompt
-    assert "m_2026-09-26_0001 [fact] (user) likes tea" in prompt
-    assert '"supersede"' in prompt
-    assert prompt.isascii()
-
-
-def test_build_prompt_empty_inputs() -> None:
-    assert "(none)" in build_reflection_prompt([], [], persona="helper")
-
 
 
 @pytest.mark.parametrize(

@@ -5,12 +5,7 @@ import json
 from dataclasses import dataclass
 from typing import Any
 
-__all__ = [
-    "DreamSection",
-    "DreamSummary",
-    "dream_summary_to_dict",
-    "dream_summary_from_dict",
-]
+__all__: list[str] = []
 
 
 @dataclass(frozen=True)
