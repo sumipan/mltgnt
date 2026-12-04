@@ -6,7 +6,7 @@ from mltgnt.interfaces.hub import HubMessage
 from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 
-__all__ = ["to_media_event"]
+__all__: list[str] = []
 
 
 def _author_from_sender(message: HubMessage) -> str:

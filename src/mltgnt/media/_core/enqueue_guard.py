@@ -8,7 +8,7 @@ from collections.abc import Callable
 from mltgnt.config.language import LanguagePack, get_language_pack
 from mltgnt.interfaces.media import MediaClient, Status
 
-__all__ = ["enqueue_or_report"]
+__all__: list[str] = []
 
 _log = logging.getLogger(__name__)
 

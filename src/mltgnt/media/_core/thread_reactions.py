@@ -9,7 +9,7 @@ from mltgnt.conversation.thread_queue import AdmitResult
 from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.interfaces.turn import Attachment
 
-__all__ = ["acknowledge_drained", "admit", "status_for_admission"]
+__all__ = ["admit"]
 
 _ADMIT_STATUS = {
     "accepted": Status.WORKING,

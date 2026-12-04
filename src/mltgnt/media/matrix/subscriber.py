@@ -19,7 +19,7 @@ from mltgnt.media.matrix.client import MatrixClient, MatrixTransport, UrllibMatr
 from mltgnt.media.matrix.config import MatrixMediaConfig
 from mltgnt.media.matrix.inbound import to_media_event
 
-__all__ = ["MatrixSubscriber"]
+__all__: list[str] = []
 
 _log = logging.getLogger(__name__)
 _BACKOFF_SCHEDULE = (5.0, 15.0, 60.0)

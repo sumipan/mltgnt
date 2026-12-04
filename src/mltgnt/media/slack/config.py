@@ -9,7 +9,7 @@ from types import MappingProxyType
 from mltgnt.interfaces.media import Status
 from mltgnt.media._core.config import MediaConfig
 
-__all__ = ["DEFAULT_STATUS_REACTIONS", "SlackMediaConfig"]
+__all__ = ["SlackMediaConfig"]
 
 DEFAULT_STATUS_REACTIONS: Mapping[Status, str] = MappingProxyType(
     {

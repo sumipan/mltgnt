@@ -8,7 +8,7 @@ Images are attached with the + button, drag and drop or paste, and sent through
 
 from __future__ import annotations
 
-__all__ = ["INDEX_HTML"]
+__all__: list[str] = []
 
 INDEX_HTML = r"""<!doctype html>
 <html lang="en">
