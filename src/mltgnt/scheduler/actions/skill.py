@@ -394,21 +394,42 @@ def run_skill_action(
             task_timeout_sec=task_timeout_sec,
         )
 
+    from mltgnt.persona.schema import system_default_engine
+
     persona_name = aa.get("persona")
-    if not persona_name:
-        return False, f"job {job.id}: action_args.persona is not set"
+    if persona_name:
+        from mltgnt.persona import load_persona
 
-    from mltgnt.persona import load_persona
+        try:
+            persona = load_persona(persona_name, persona_dir=persona_dir)
+        except FileNotFoundError as e:
+            return False, f"Persona file not found: {e}"
+        except Exception as e:
+            return False, f"Persona load failed {persona_name}: {e}"
 
-    try:
-        persona = load_persona(persona_name, persona_dir=persona_dir)
-    except FileNotFoundError as e:
-        return False, f"Persona file not found: {e}"
-    except Exception as e:
-        return False, f"Persona load failed {persona_name}: {e}"
-
-    engine = aa.get("engine") or (persona.fm.engine or None)
-    model = aa.get("model") or (persona.fm.model or None)
+        engine = aa.get("engine") or (persona.fm.engine or None)
+        model = aa.get("model") or (persona.fm.model or None)
+        context_persona_name = persona.name
+    else:
+        if aa.get("enable_pipeline", False):
+            return (
+                False,
+                f"job {job.id}: action_args.enable_pipeline requires action_args.persona",
+            )
+        memory_max_raw = aa.get("memory_max_bytes", 0)
+        if (
+            not isinstance(memory_max_raw, bool)
+            and isinstance(memory_max_raw, (int, float))
+            and memory_max_raw > 0
+        ):
+            return (
+                False,
+                f"job {job.id}: action_args.memory_max_bytes requires action_args.persona",
+            )
+        persona = None
+        engine = aa.get("engine") or system_default_engine()
+        model = aa.get("model") or None
+        context_persona_name = ""
 
     from mltgnt.skill import load
     from mltgnt.skill.context import build_extra_context
@@ -429,7 +450,7 @@ def run_skill_action(
     extra_context = build_extra_context(
         meta,
         repo_root,
-        persona_name,
+        context_persona_name,
         knowledge_count=knowledge_count_cfg,
         memory_max_bytes=memory_max_bytes_cfg,
         memory_exclude_source_tags=memory_exclude_source_tags_cfg,
@@ -445,7 +466,7 @@ def run_skill_action(
         source="scheduler",
         session_key=job.id,
         messages=[Message(role="user", content=argv_str or "")],
-        persona_name=persona.name,
+        persona_name=context_persona_name,
         model=model,
     )
     run_output = skill_runner.run(
