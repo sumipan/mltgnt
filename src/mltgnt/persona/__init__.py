@@ -78,6 +78,7 @@ def load_persona(
     Raises:
         FileNotFoundError: Persona not found
         PersonaValidationError: Invalid frontmatter
+        PersonaValidationError: Unknown frontmatter keys (code ``PERSONA_UNKNOWN_KEY``)
     """
     pdir = persona_dir if persona_dir is not None else Path("agents")
     path = resolve_with_alias(name, pdir)
@@ -119,10 +120,6 @@ def validate_persona(
         messages.append(
             f"persona.name ({persona.fm.name!r}) does not match filename ({persona.path.stem!r})"
         )
-
-    # Warn on unknown FM keys
-    for k in persona.fm.unknown_keys:
-        messages.append(f"Undefined FM key: {k!r}")
 
     # Skill check (only when available_skills is provided)
     if available_skills is not None:
