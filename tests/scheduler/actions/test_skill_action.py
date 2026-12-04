@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mltgnt.scheduler.actions.skill import (
     _determine_exit_code,
     _extract_status_marker,
@@ -331,7 +333,7 @@ class TestScheduledSkillRun:
         runner_run.assert_not_called()
 
     def test_persona_is_optional_only_for_scheduled_run(self, tmp_path: Path) -> None:
-        """Issue #8626 AC-4: missing persona OK with run; required without run."""
+        """Issue #8626 AC-4: missing persona OK with SkillMeta.run shell jobs."""
         from unittest.mock import patch
 
         from mltgnt.scheduler.actions.skill import run_skill_action
@@ -351,13 +353,6 @@ class TestScheduledSkillRun:
             model=None,
             path=skill_md,
             run=("echo", "hi"),
-        )
-        no_run_meta = SkillMeta(
-            name="s",
-            description="d",
-            argument_hint="",
-            model=None,
-            path=skill_md,
         )
         job_no_persona = ScheduleJob.from_dict(
             {
@@ -383,18 +378,6 @@ class TestScheduledSkillRun:
             )
         assert ok is True
         mock_eq.assert_called_once()
-
-        with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq2:
-            ok, msg = run_skill_action(
-                job_no_persona,
-                persona_dir=persona_dir,
-                skill_registry={"s": no_run_meta},
-                default_tz="Asia/Tokyo",
-                repo_root=tmp_path,
-            )
-        mock_eq2.assert_not_called()
-        assert ok is False
-        assert msg == "job j1: action_args.persona is not set"
 
     def test_scheduled_run_propagates_shell_result(self, tmp_path: Path) -> None:
         """Issue #8626 AC-5: shell enqueue result passed through unchanged."""
@@ -518,3 +501,175 @@ class TestScheduledSkillRun:
             assert ok is False
             assert msg == "job j: action_args.argv must be a list of strings"
             assert not captured
+
+
+class TestLlmSkillWithoutPersona:
+    """Issue #8728: scheduled LLM skills without action_args.persona."""
+
+    def test_llm_skill_without_persona_enqueues_body_only_prompt(
+        self, tmp_path: Path
+    ) -> None:
+        """AC-1: enqueue prompt has skill body, not persona framing text."""
+        from unittest.mock import patch
+
+        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.models import ScheduleJob
+
+        from .skill_helpers import _ENQUEUE, _make_persona, _make_skill_meta
+
+        persona_dir = _make_persona(tmp_path)
+        meta = _make_skill_meta("extract-skill", tmp_path)
+        job = ScheduleJob.from_dict(
+            {
+                "id": "extract",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "extract-skill"},
+            }
+        )
+        captured: list[dict] = []
+
+        def _fake(**kwargs):
+            captured.append(kwargs)
+            return True, "llm output"
+
+        with patch(_ENQUEUE, side_effect=_fake):
+            ok, msg = run_skill_action(
+                job,
+                persona_dir=persona_dir,
+                skill_registry={"extract-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+
+        assert ok is True
+        assert msg == "llm output"
+        assert len(captured) == 1
+        prompt = captured[0]["prompt"]
+        assert "skill body" in prompt
+        assert "persona body" not in prompt
+
+    @staticmethod
+    def _llm_job_no_persona(*, engine=None, model=None):
+        from mltgnt.scheduler.models import ScheduleJob
+
+        action_args: dict = {"skill": "extract-skill"}
+        if engine is not None:
+            action_args["engine"] = engine
+        if model is not None:
+            action_args["model"] = model
+        return ScheduleJob.from_dict(
+            {
+                "id": "extract",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": action_args,
+            }
+        )
+
+    @staticmethod
+    def _run_no_persona(tmp_path: Path, job):
+        from unittest.mock import patch
+
+        from mltgnt.scheduler.actions.skill import run_skill_action
+
+        from .skill_helpers import _ENQUEUE, _make_skill_meta
+
+        meta = _make_skill_meta("extract-skill", tmp_path)
+        captured: list[dict] = []
+
+        def _fake(**kwargs):
+            captured.append(kwargs)
+            return True, "ok"
+
+        with patch(_ENQUEUE, side_effect=_fake):
+            run_skill_action(
+                job,
+                persona_dir=tmp_path / "unused-personas",
+                skill_registry={"extract-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        return captured[0]
+
+    @pytest.mark.parametrize(
+        ("engine", "model", "env_engine", "expected_engine", "expected_model"),
+        [
+            ("gemini", "m1", None, "gemini", "m1"),
+            (None, None, "codex", "codex", None),
+        ],
+        ids=["explicit", "defaults"],
+    )
+    def test_llm_skill_without_persona_resolves_engine_and_model(
+        self,
+        tmp_path: Path,
+        monkeypatch,
+        engine,
+        model,
+        env_engine,
+        expected_engine,
+        expected_model,
+    ) -> None:
+        """AC-2: engine/model come from action_args, else system default engine and None."""
+        if env_engine is not None:
+            monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", env_engine)
+        call = self._run_no_persona(
+            tmp_path, self._llm_job_no_persona(engine=engine, model=model)
+        )
+        assert call["engine"] == expected_engine
+        assert call["model"] == expected_model
+
+    @staticmethod
+    def _reject_job(tmp_path: Path, action_args: dict):
+        from unittest.mock import patch
+
+        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.models import ScheduleJob
+
+        from .skill_helpers import _ENQUEUE, _ENQUEUE_DAG, _make_skill_meta
+
+        meta = _make_skill_meta("extract-skill", tmp_path)
+        job = ScheduleJob.from_dict(
+            {
+                "id": "extract",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "extract-skill", **action_args},
+            }
+        )
+        with (
+            patch(_ENQUEUE) as mock_wait,
+            patch(_ENQUEUE_DAG) as mock_dag,
+        ):
+            ok, msg = run_skill_action(
+                job,
+                persona_dir=tmp_path / "unused",
+                skill_registry={"extract-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        mock_wait.assert_not_called()
+        mock_dag.assert_not_called()
+        return ok, msg
+
+    @pytest.mark.parametrize(
+        ("action_args", "key"),
+        [
+            ({"enable_pipeline": True}, "enable_pipeline"),
+            ({"memory_max_bytes": 100}, "memory_max_bytes"),
+        ],
+        ids=["enable_pipeline", "memory_max_bytes"],
+    )
+    def test_llm_skill_without_persona_rejects_persona_only_settings(
+        self, tmp_path: Path, action_args: dict, key: str
+    ) -> None:
+        """AC-3: persona-only settings without persona are rejected before enqueue."""
+        ok, msg = self._reject_job(tmp_path, action_args)
+        assert ok is False
+        assert msg == f"job extract: action_args.{key} requires action_args.persona"
