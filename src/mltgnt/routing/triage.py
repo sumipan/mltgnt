@@ -6,7 +6,6 @@ Moved from persona/triage.py (Issue #911).
 
 from __future__ import annotations
 
-import json
 import re
 
 from mltgnt.config.language import LanguagePack, get_language_pack
@@ -69,29 +68,3 @@ def prepare_profile_for_triage(profile_content: str | None, logger) -> str | Non
         truncated,
     )
     return text
-
-
-def extract_json_object(text: str) -> dict | None:
-    """Extract one JSON object from LLM stdout.
-
-    - None on empty string
-    - Strip fence lines if wrapped in ```
-    - Parse from the first { to the last } via json.loads
-    """
-    s = text.strip()
-    if not s:
-        return None
-    if s.startswith("```"):
-        lines = s.splitlines()
-        if lines and lines[0].startswith("```"):
-            lines = lines[1:]
-        if lines and lines[-1].strip().startswith("```"):
-            lines = lines[:-1]
-        s = "\n".join(lines).strip()
-    start, end = s.find("{"), s.rfind("}")
-    if start == -1 or end == -1 or end <= start:
-        return None
-    try:
-        return json.loads(s[start : end + 1])
-    except json.JSONDecodeError:
-        return None

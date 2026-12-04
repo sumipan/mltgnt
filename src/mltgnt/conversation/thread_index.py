@@ -17,12 +17,9 @@ _log = logging.getLogger(__name__)
 
 __all__ = [
     "append_entry",
-    "configure",
     "lookup_result_path",
     "register_bot_post",
     "set_post_content_writer",
-    "storage_key",
-    "write_post_content",
 ]
 
 _active_config: ConversationConfig | None = None

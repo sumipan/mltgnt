@@ -31,12 +31,10 @@ __all__ = [
     "load_turns",
     "lookup_ledger",
     "record_ledger_entry",
-    "record_session",
     "resume_supported",
     "session_exists",
     "session_path",
     "sessions_dir",
-    "storage_key",
 ]
 
 _JST = timezone(timedelta(hours=9))
@@ -131,10 +129,6 @@ def record_ledger_entry(key: str, engine: str, session_id: str) -> None:
             "created_at": datetime.now(UTC).isoformat(),
         },
     )
-
-
-def record_session(conversation_id: str, engine: str, session_id: str) -> None:
-    record_ledger_entry(storage_key(conversation_id), engine, session_id)
 
 
 def latest_session(conversation_id: str) -> SessionRecord | None:

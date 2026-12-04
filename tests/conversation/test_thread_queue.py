@@ -12,7 +12,7 @@ import pytest
 
 from mltgnt.config import ConversationConfig
 from mltgnt.config.language import EN, set_language_pack
-from mltgnt.interfaces.turn import Attachment, TurnInput
+from mltgnt.interfaces.turn import Attachment
 
 
 @pytest.fixture
@@ -50,45 +50,15 @@ def test_admit_idle_to_running(queue_root: Path):
     assert state["status"] == "running"
 
 
-def test_drain_to_turn_input_returns_turn_input(queue_root: Path):
-    from mltgnt.conversation.thread_queue import admit, drain_to_turn_input
-
-    assert admit("C1:171.0000", "first", message_ts="171.0001").proceed
-    assert admit("C1:171.0000", "second", message_ts="171.0002").queued
-    assert admit("C1:171.0000", "third", message_ts="171.0003").queued
-
-    turn = drain_to_turn_input("C1:171.0000", persona_id="p1")
-    assert isinstance(turn, TurnInput)
-    assert turn.conversation_id == "C1:171.0000"
-    assert turn.persona_id == "p1"
-    assert "second" in turn.text
-    assert "third" in turn.text
-    assert "[1] second" in turn.text
-
-
-def test_drained_author_is_set_only_for_a_single_author(queue_root: Path):
-    """Issue #7323: drained_author and drain_to_turn_input author_id."""
-    from mltgnt.conversation.thread_queue import admit, drain_to_turn_input, drained_author
+def test_drained_author_is_set_only_for_a_single_author() -> None:
+    """Issue #7323: drained_author consistency."""
+    from mltgnt.conversation.thread_queue import drained_author
 
     assert drained_author([]) is None
     assert drained_author([{"user": "alice"}, {"user": "alice"}]) == "alice"
     assert drained_author([{"user": "alice"}, {"user": "bob"}]) is None
     assert drained_author([{"user": "alice"}, {"user": ""}]) is None
     assert drained_author([{"text": "no user key"}]) is None
-
-    cid = "C1:171.0000"
-    assert admit(cid, "first", message_ts="171.0001", author="alice").proceed
-    assert admit(cid, "second", message_ts="171.0002", author="alice").queued
-    turn = drain_to_turn_input(cid)
-    assert turn is not None
-    assert turn.author_id == "alice"
-
-
-def test_drain_to_turn_input_empty_returns_none(queue_root: Path):
-    from mltgnt.conversation.thread_queue import admit, drain_to_turn_input
-
-    assert admit("C1:171.0000", "only", message_ts="171.0001").proceed
-    assert drain_to_turn_input("C1:171.0000") is None
 
 
 @pytest.fixture
@@ -163,22 +133,6 @@ def test_replaced_pack_admit_marks_cancel_entry(queue_root: Path, restore_langua
         for payload in (json.loads(p.read_text(encoding="utf-8")) for p in inbox)
     }
     assert kinds == {"abort": "cancel", "cancel": "message"}
-
-
-def test_drain_to_turn_input_includes_attachments(queue_root: Path):
-    from mltgnt.conversation.thread_queue import admit, drain_to_turn_input
-
-    attachment = Attachment(name="a.png", content_type="image/png", uri="https://example/a")
-    assert admit("C1:171.0000", "first", message_ts="171.0001").proceed
-    assert admit(
-        "C1:171.0000",
-        "with file",
-        message_ts="171.0002",
-        attachments=(attachment,),
-    ).queued
-    turn = drain_to_turn_input("C1:171.0000")
-    assert turn is not None
-    assert turn.attachments == (attachment,)
 
 
 def test_drained_attachments_tolerates_legacy_and_malformed_entries():

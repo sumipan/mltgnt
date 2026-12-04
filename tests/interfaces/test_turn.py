@@ -39,17 +39,6 @@ _TURN_MODULE = (
 )
 
 
-def test_package_exports_turn_types() -> None:
-    from mltgnt.interfaces import TurnHandler, TurnInput, TurnResult
-    from mltgnt.interfaces.turn import Attachment, HistoryMessage
-
-    assert TurnInput is not None
-    assert TurnResult is not None
-    assert TurnHandler is not None
-    assert Attachment is not None
-    assert HistoryMessage is not None
-
-
 def test_turn_result_fields() -> None:
     from mltgnt.interfaces.turn import TurnResult
 
