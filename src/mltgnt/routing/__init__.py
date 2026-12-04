@@ -10,55 +10,16 @@ from __future__ import annotations
 import logging
 from dataclasses import dataclass
 
-from typing import Any, Callable, Literal
+from typing import Callable, Literal
 
 from mltgnt.exceptions import ConfigError, DependencyError
 
 _log = logging.getLogger(__name__)
 
 __all__ = [
-    "RoutingRule",
     "SpacePersonaEntry",
-    "TRIAGE_PROFILE_MAX_CHARS",
-    "detect_nickname",
-    "evaluate",
-    "extract_json_object",
-    "extract_triage_section",
-    "find_observers_in_space",
     "load_channel_persona_map",
-    "prepare_profile_for_triage",
-    "resolve_persona",
 ]
-
-
-@dataclass
-class RoutingRule:
-    """Generic routing rule. First rule whose detector returns True wins."""
-    name: str
-    detector: Callable[[str, dict[str, Any]], bool]
-    handler: str
-
-
-def evaluate(
-    rules: list["RoutingRule"],
-    instruction: str,
-    ctx: dict[str, Any],
-) -> "RoutingRule | None":
-    """Scan rules in order; return the first whose detector returns True.
-    Return None if no rule matches.
-
-    Args:
-        rules: Rules to evaluate (order is priority)
-        instruction: User utterance text
-        ctx: Extra context for detection (e.g. valid_personas, channel_id)
-
-    Returns:
-        Matching RoutingRule, or None
-    """
-    for rule in rules:
-        if rule.detector(instruction, ctx):
-            return rule
-    return None
 
 
 @dataclass
@@ -131,16 +92,3 @@ def load_channel_persona_map(
             )
 
     return result
-
-
-from mltgnt.routing.channel_router import (  # noqa: E402
-    detect_nickname,
-    find_observers_in_space,
-    resolve_persona,
-)
-from mltgnt.routing.triage import (  # noqa: E402
-    TRIAGE_PROFILE_MAX_CHARS,
-    extract_json_object,
-    extract_triage_section,
-    prepare_profile_for_triage,
-)

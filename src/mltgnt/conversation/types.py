@@ -8,7 +8,6 @@ from __future__ import annotations
 from mltgnt.interfaces.turn import (
     Attachment,
     HistoryMessage,
-    TurnHandler,
     TurnInput,
     TurnResult,
 )
@@ -16,7 +15,6 @@ from mltgnt.interfaces.turn import (
 __all__ = [
     "Attachment",
     "HistoryMessage",
-    "TurnHandler",
     "TurnInput",
     "TurnResult",
 ]

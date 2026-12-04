@@ -41,8 +41,6 @@ def config(tmp_path: Path) -> ConversationConfig:
 @pytest.mark.parametrize(
     "module,name",
     [
-        (thread_queue, "set_lock_registry"),
-        (thread_queue, "set_config_provider"),
         (thread_index, "set_post_content_writer"),
     ],
 )
@@ -52,36 +50,6 @@ def test_injection_points_are_public(module, name: str) -> None:
 
 
 # --- thread_queue ---------------------------------------------------------
-
-
-def test_set_config_provider_overrides_and_resets(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(thread_queue, "_active_config", None)
-    default = thread_queue.thread_queue_config()
-    try:
-        thread_queue.set_config_provider(
-            lambda: {"stale_after_sec": 1, "max_queued": 2, "cleanup_ttl_days": 3}
-        )
-        assert thread_queue.thread_queue_config()["stale_after_sec"] == 1
-    finally:
-        thread_queue.set_config_provider(None)
-    assert thread_queue.thread_queue_config() == default
-    assert default["stale_after_sec"] == 3600
-
-
-def test_config_provider_is_used_by_admit(
-    config: ConversationConfig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(thread_queue, "THREAD_QUEUE_DIR", config.queue_dir)
-    monkeypatch.setattr(thread_queue, "_locks", {})
-    monkeypatch.setattr(thread_queue, "_active_config", config)
-    try:
-        thread_queue.set_config_provider(
-            lambda: {"stale_after_sec": 3600, "max_queued": 0, "cleanup_ttl_days": 14}
-        )
-        assert thread_queue.admit("C1:1.0", "a", message_ts="1.1").status == "accepted"
-        assert thread_queue.admit("C1:1.0", "b", message_ts="1.2").status == "rejected"
-    finally:
-        thread_queue.set_config_provider(None)
 
 
 def test_config_attribute_replacement_is_used_by_admit(
@@ -96,18 +64,6 @@ def test_config_attribute_replacement_is_used_by_admit(
     )
     assert thread_queue.admit("C1:1.0", "a", message_ts="1.1").status == "accepted"
     assert thread_queue.admit("C1:1.0", "b", message_ts="1.2").status == "rejected"
-
-
-def test_set_lock_registry_is_used(
-    config: ConversationConfig, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(thread_queue, "THREAD_QUEUE_DIR", config.queue_dir)
-    monkeypatch.setattr(thread_queue, "_locks", {})
-    registry: dict[str, threading.Lock] = {}
-    thread_queue.set_lock_registry(registry)
-    thread_queue.record_job("C1:1.0", "uuid-1")
-    assert list(registry) == [thread_queue.storage_key("C1:1.0")]
-    assert thread_queue._locks is registry
 
 
 def test_read_state_and_is_stale(
