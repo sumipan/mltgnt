@@ -78,7 +78,7 @@ def _substitute(
 
 def run(
     skill: SkillFile,
-    persona: PersonaProtocol,
+    persona: PersonaProtocol | None,
     arguments: str,
     chat_input: ChatInput,
     extra_context: str | None = None,
@@ -92,10 +92,11 @@ def run(
         chat_input.messages: system prompt (persona + skill body) + original user message
     """
     skill_dir = str(skill.meta.path.parent.resolve())
+    persona_name = persona.name if persona is not None else ""
     body_substituted = _substitute(
         skill.body,
         arguments,
-        persona.name,
+        persona_name,
         skill_dir,
         passthrough_env=get_skill_config().passthrough_env,
     )
@@ -103,7 +104,10 @@ def run(
     if extra_context is not None:
         body_substituted = body_substituted + "\n\n## Context\n\n" + extra_context
 
-    system_content = persona.format_prompt(body_substituted)
+    if persona is None:
+        system_content = body_substituted
+    else:
+        system_content = persona.format_prompt(body_substituted)
     system_message: Message = {"role": "system", "content": system_content}
 
     # Keep only non-system messages from the original input
