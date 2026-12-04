@@ -107,15 +107,44 @@ def test_persona_scheduler_default_memory_config_unchanged(tmp_path: Path) -> No
     assert msg == ""
 
 
+def test_dream_without_env_uses_system_default_engine_and_no_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Issue #8544 AC2: unset env and dream fields -> claude engine, no model override."""
+    from mltgnt.scheduler.actions.dream import _resolve_dream_llm
+
+    monkeypatch.delenv("MLTGNT_DEFAULT_ENGINE", raising=False)
+    config = MemoryConfig(chat_dir=tmp_path)
+    assert _resolve_dream_llm(config) == ("claude", "")
+
+
+def test_dream_uses_host_default_engine_and_engine_default_model(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """Issue #8544 AC1: host default engine and None model for dream synthesis."""
+    agents_dir = tmp_path / "agents"
+    persona_dir = _setup_persona_with_jsonl(agents_dir, "alice")
+    monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "cursor")
+    config = MemoryConfig(chat_dir=tmp_path, use_dream_summary=True)
+    job = _dream_job()
+    llm_response = _text_result("## Behavior patterns\npattern\n\n## Preferences\npref")
+
+    with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=llm_response) as mock_call:
+        ok, msg = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
+
+    assert ok is True
+    assert "synthesized" in msg
+    _, kwargs = mock_call.call_args
+    assert kwargs.get("engine") == "cursor"
+    assert kwargs.get("model") is None
+
+
 @pytest.mark.parametrize(
     ("overrides", "expected"),
     [
-        ({}, ("claude", "claude-haiku-4-5-20251001")),
-        ({"dream_engine": ""}, ("claude", "claude-haiku-4-5-20251001")),
         ({"dream_engine": " cursor "}, ("cursor", "")),
         ({"dream_engine": "codex"}, ("codex", "")),
         ({"dream_engine": "codex", "dream_model": "X"}, ("codex", "X")),
-        ({"dream_model": "custom"}, ("claude", "custom")),
     ],
 )
 def test_resolve_dream_llm(

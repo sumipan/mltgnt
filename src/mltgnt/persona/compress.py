@@ -3,9 +3,9 @@
 Generate a light block from a heavy block via LLM compression and persist it in the persona file.
 
 Public API:
-    compress_heavy_to_light(heavy_text, *, engine, model, timeout) -> str
+    compress_heavy_to_light(heavy_text, *, engine=None, model, timeout) -> str
     compute_block_hash(text)                                         -> str
-    regenerate_light_block(persona_path, *, engine, model, timeout) -> RegenerationResult
+    regenerate_light_block(persona_path, *, engine=None, model, timeout) -> RegenerationResult
     RegenerationResult                                               (dataclass)
 """
 from __future__ import annotations
@@ -20,6 +20,7 @@ from pathlib import Path
 import yaml
 
 from mltgnt.config.language import LanguagePack, get_language_pack
+from mltgnt.persona.schema import system_default_engine
 
 logger = logging.getLogger(__name__)
 
@@ -69,7 +70,7 @@ def compute_block_hash(text: str) -> str:
 def compress_heavy_to_light(
     heavy_text: str,
     *,
-    engine: str = "claude",
+    engine: str | None = None,
     model: str | None = None,
     timeout: int = 120,
     pack: LanguagePack | None = None,
@@ -78,7 +79,7 @@ def compress_heavy_to_light(
 
     Args:
         heavy_text: Full heavy-block text (including H3 and below)
-        engine: LLM engine name (default: "claude")
+        engine: LLM engine name (default: system_default_engine())
         model: Model name. Use engine default when None
         timeout: LLM call timeout seconds
         pack: Language pack; defaults to the current pack (get_language_pack(), EN by default) when None
@@ -96,7 +97,8 @@ def compress_heavy_to_light(
 
     prompt = (pack or get_language_pack()).compress_prompt_template.format(heavy_text=heavy_text)
 
-    kwargs: dict = {"engine": engine, "timeout": timeout}
+    resolved_engine = engine if engine is not None else system_default_engine()
+    kwargs: dict = {"engine": resolved_engine, "timeout": timeout}
     if model is not None:
         kwargs["model"] = model
 
@@ -115,7 +117,7 @@ def compress_heavy_to_light(
 def regenerate_light_block(
     persona_path: Path,
     *,
-    engine: str = "claude",
+    engine: str | None = None,
     model: str | None = None,
     timeout: int = 120,
     pack: LanguagePack | None = None,

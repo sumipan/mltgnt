@@ -22,6 +22,7 @@ from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.memory import append_turn_episodes, build_memory_context
 from mltgnt.memory.api import memory_file_path
 from mltgnt.persona import load_persona
+from mltgnt.persona.schema import system_default_engine
 
 _log = logging.getLogger(__name__)
 
@@ -103,7 +104,7 @@ class PersonaTurnHandler:
         )
         prompt = self._build_prompt(persona, turn, memory_context)
         turn_id = uuid4().hex
-        engine = persona.fm.engine or "claude"
+        engine = persona.fm.engine or system_default_engine()
         model = persona.fm.model or None
 
         ok, content = self._enqueue(
