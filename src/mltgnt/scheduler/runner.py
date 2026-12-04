@@ -31,7 +31,6 @@ _log = logging.getLogger(__name__)
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig, SchedulerConfig
     from mltgnt.interfaces.media import MediaClient
-    from mltgnt.interfaces.slack import SlackClientProtocol
     from mltgnt.interfaces.turn import TurnHandler
 
 class PersonaScheduler(BaseRunner):
@@ -44,7 +43,7 @@ class PersonaScheduler(BaseRunner):
 
     def __init__(
         self,
-        slack: "MediaClient | SlackClientProtocol | None",
+        slack: "MediaClient | None",
         *,
         config: Optional["SchedulerConfig"] = None,
         state_dir: Optional[Path] = None,
@@ -99,7 +98,6 @@ class PersonaScheduler(BaseRunner):
             self._default_tz = _DEFAULT_TIMEZONE
 
         self.slack = slack
-        # SlackClientProtocol clients are wrapped here (one DeprecationWarning).
         self._media: Optional["MediaClient"] = adapt_client(slack) if slack is not None else None
         self.state_dir = self._state_dir
         self.yaml_path = self._yaml_path

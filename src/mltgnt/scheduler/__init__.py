@@ -17,7 +17,7 @@ from mltgnt.scheduler.models import (  # noqa: F401
     _to_minutes_since_midnight,
 )
 from mltgnt.scheduler.runner import PersonaScheduler
-from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_text
+from mltgnt.scheduler.state import SchedulePaths, atomic_write_text
 
 __all__ = [
     "ScheduleJob",
@@ -25,5 +25,4 @@ __all__ = [
     "SchedulePaths",
     "load_schedule_jobs",
     "atomic_write_text",
-    "_hash_offset",
 ]

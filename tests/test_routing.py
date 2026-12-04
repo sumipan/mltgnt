@@ -10,20 +10,20 @@ from unittest.mock import MagicMock
 import pytest
 
 from mltgnt.exceptions import DependencyError
-from mltgnt.routing import ChannelPersonaEntry, load_channel_persona_map
+from mltgnt.routing import SpacePersonaEntry, load_channel_persona_map
 
 
 def test_channel_persona_entry_instantiation() -> None:
-    """ChannelPersonaEntry"""
-    entry = ChannelPersonaEntry(name="Test", role="primary", nickname="test")
+    """SpacePersonaEntry"""
+    entry = SpacePersonaEntry(name="Test", role="primary", nickname="test")
     assert entry.name == "Test"
     assert entry.role == "primary"
     assert entry.nickname == "test"
 
 
 def test_channel_persona_entry_secondary() -> None:
-    """ChannelPersonaEntry secondary role."""
-    entry = ChannelPersonaEntry(name="Other", role="secondary", nickname="other_nick")
+    """SpacePersonaEntry secondary role."""
+    entry = SpacePersonaEntry(name="Other", role="secondary", nickname="other_nick")
     assert entry.role == "secondary"
 
 

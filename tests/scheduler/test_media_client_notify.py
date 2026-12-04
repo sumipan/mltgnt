@@ -1,4 +1,4 @@
-"""PersonaScheduler notifies through MediaClient and the legacy protocol (#4027)."""
+"""PersonaScheduler notifies through MediaClient (#4027)."""
 from __future__ import annotations
 
 import threading
@@ -41,15 +41,6 @@ class FakeMedia:
         return False
 
     def react(self, message_id: str, name: str) -> bool:
-        return True
-
-
-class LegacySlack:
-    def __init__(self) -> None:
-        self.posts: list[tuple[str, dict]] = []
-
-    def post_message(self, text: str, channel: str, thread_ts: str | None = None, **kwargs: object) -> bool:
-        self.posts.append((text, {"channel": channel, "thread_ts": thread_ts, **kwargs}))
         return True
 
 
@@ -136,9 +127,22 @@ def test_job_without_notify_silent_posts_without_extra_kwarg(tmp_path: Path) -> 
     assert media.post_extras == [_NO_EXTRA]
 
 
-def test_legacy_protocol_notify_and_memory(tmp_path: Path) -> None:
-    legacy = LegacySlack()
-    with pytest.warns(DeprecationWarning):
-        memory = _run(legacy, tmp_path)
-    assert legacy.posts == [("done text", {"channel": "S1", "thread_ts": None})]
-    assert ("persona-a", "assistant", "done text") in memory.rows
+def test_scheduler_rejects_post_message_only_client(tmp_path: Path) -> None:
+    """Issue #8550 AC-3."""
+
+    class PostMessageOnly:
+        def post_message(
+            self,
+            text: str,
+            channel: str,
+            thread_ts: str | None = None,
+            **kwargs: object,
+        ) -> bool:
+            return True
+
+    with pytest.raises(TypeError):
+        PersonaScheduler(
+            PostMessageOnly(),  # type: ignore[arg-type]
+            state_dir=tmp_path / "state",
+            jobs=[],
+        )
