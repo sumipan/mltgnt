@@ -5,7 +5,7 @@ Queue, session ledger, thread binding, compaction. Neck types live in mltgnt.int
 
 from __future__ import annotations
 
-from mltgnt.config import ConversationConfig
+from typing import TYPE_CHECKING
 
 from . import (
     session_compact,
@@ -14,12 +14,9 @@ from . import (
     thread_persona_store,
     thread_queue,
 )
-from .types import (
-    Attachment,
-    HistoryMessage,
-    TurnInput,
-    TurnResult,
-)
+
+if TYPE_CHECKING:
+    from mltgnt.config import ConversationConfig
 
 _active_config: ConversationConfig | None = None
 
@@ -35,21 +32,8 @@ def configure(config: ConversationConfig) -> None:
     session_compact.configure(config)
 
 
-def get_config() -> ConversationConfig:
-    """Return the active ConversationConfig. Raises RuntimeError if unset."""
-    if _active_config is None:
-        raise RuntimeError("mltgnt.conversation is not configured; call configure() first")
-    return _active_config
-
-
 __all__ = [
-    "Attachment",
-    "ConversationConfig",
-    "HistoryMessage",
-    "TurnInput",
-    "TurnResult",
     "configure",
-    "get_config",
     "session_compact",
     "session_store",
     "thread_index",

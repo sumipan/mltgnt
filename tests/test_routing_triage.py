@@ -1,4 +1,4 @@
-"""Tests for mltgnt.routing.triage — extract_json_object / extract_triage_section / prepare_profile_for_triage."""
+"""Tests for mltgnt.routing.triage — extract_triage_section / prepare_profile_for_triage."""
 from __future__ import annotations
 
 import logging
@@ -7,46 +7,11 @@ from unittest.mock import MagicMock
 
 from mltgnt.routing.triage import (
     TRIAGE_PROFILE_MAX_CHARS,
-    extract_json_object,
     extract_triage_section,
     prepare_profile_for_triage,
 )
 
 logger = logging.getLogger(__name__)
-
-
-# ---------------------------------------------------------------------------
-# extract_json_object
-# ---------------------------------------------------------------------------
-
-
-def test_extract_json_object_empty():
-    assert extract_json_object("") is None
-
-
-def test_extract_json_object_valid():
-    assert extract_json_object('{"mode": "direct"}') == {"mode": "direct"}
-
-
-def test_extract_json_object_with_fence():
-    assert extract_json_object('```json\n{"mode": "delegate"}\n```') == {"mode": "delegate"}
-
-
-def test_extract_json_object_invalid():
-    assert extract_json_object("{not json}") is None
-
-
-def test_extract_json_object_surrounded():
-    assert extract_json_object('prefix {"k": "v"} suffix') == {"k": "v"}
-
-
-def test_extract_json_object_not_json():
-    assert extract_json_object("not json") is None
-
-
-# ---------------------------------------------------------------------------
-# extract_triage_section
-# ---------------------------------------------------------------------------
 
 
 def test_extract_triage_section_v2():

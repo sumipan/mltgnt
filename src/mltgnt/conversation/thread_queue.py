@@ -16,7 +16,6 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from mltgnt.conversation.types import HistoryMessage, TurnInput
 from mltgnt.interfaces.turn import Attachment
 from mltgnt.config.language import get_language_pack
 
@@ -26,23 +25,10 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 __all__ = [
-    "AdmitResult",
     "THREAD_QUEUE_DIR",
     "admit",
-    "build_composite_instruction",
-    "configure",
-    "drain_to_turn_input",
-    "drained_author",
-    "drained_attachments",
-    "drained_entries_meta",
-    "finish_turn",
     "is_stale",
     "read_state",
-    "record_job",
-    "record_job_by_key",
-    "set_config_provider",
-    "set_lock_registry",
-    "storage_key",
     "thread_queue_config",
 ]
 
@@ -76,19 +62,6 @@ def _thread_queue_dir() -> Path:
 
 def _active_thread_queue_dir() -> Path:
     return _thread_queue_dir()
-
-
-def set_lock_registry(locks: dict[str, threading.Lock]) -> None:
-    """Replace the per-thread lock registry (shared with the host)."""
-    global _locks
-    with _locks_guard:
-        _locks = locks
-
-
-def set_config_provider(fn: Callable[[], dict[str, int]] | None) -> None:
-    """Inject a queue threshold provider. Pass None to restore the default."""
-    global _config_provider
-    _config_provider = fn
 
 
 def thread_queue_config() -> dict[str, int]:
@@ -326,24 +299,6 @@ def admit(
         return AdmitResult(proceed=False, queued=True, status="queued")
 
 
-def record_job(conversation_id: str, uuid: str) -> None:
-    thread_key = storage_key(conversation_id)
-    lock = _get_lock(thread_key)
-    with lock:
-        state = read_state(thread_key)
-        state["current_uuid"] = uuid
-        _write_state(thread_key, state)
-
-
-def record_job_by_key(thread_key: str, uuid: str) -> None:
-    """Direct storage_key (compat with former make_thread_key)."""
-    lock = _get_lock(thread_key)
-    with lock:
-        state = read_state(thread_key)
-        state["current_uuid"] = uuid
-        _write_state(thread_key, state)
-
-
 def _read_inbox_entries(thread_key: str) -> list[dict]:
     inbox = _inbox_dir(thread_key)
     if not inbox.is_dir():
@@ -407,51 +362,3 @@ def build_composite_instruction(entries: list[dict]) -> str:
     if any(entry.get("kind") == "cancel" for entry in entries):
         lines.extend(["", pack.composite_cancel_suffix])
     return "\n".join(lines)
-
-
-def drain_to_turn_input(
-    conversation_id: str,
-    *,
-    persona_id: str | None = None,
-) -> TurnInput | None:
-    """Drain inbox and return the next turn's TurnInput. None if empty. Does not start work."""
-    thread_key = storage_key(conversation_id)
-    entries = finish_turn(thread_key)
-    if entries is None:
-        return None
-    text = build_composite_instruction(entries)
-    history = tuple(
-        HistoryMessage(role="user", text=str(entry.get("text") or ""))
-        for entry in entries
-        if (entry.get("text") or "").strip()
-    )
-    return TurnInput(
-        conversation_id=conversation_id,
-        text=text,
-        attachments=drained_attachments(entries),
-        history=history,
-        persona_id=persona_id,
-        author_id=drained_author(entries),
-    )
-
-
-def drained_entries_meta(entries: list[dict]) -> dict:
-    """Ingress metrics meta (queued_count / earliest received_at)."""
-    best: datetime | None = None
-    for entry in entries:
-        raw = entry.get("received_at")
-        if not raw:
-            continue
-        try:
-            parsed = datetime.fromisoformat(str(raw))
-        except ValueError:
-            continue
-        if parsed.tzinfo is None:
-            parsed = parsed.replace(tzinfo=UTC)
-        if best is None or parsed < best:
-            best = parsed
-    return {
-        "queued_count": len(entries),
-        "earliest_received_at": best.isoformat() if best else None,
-        "entries": entries,
-    }
