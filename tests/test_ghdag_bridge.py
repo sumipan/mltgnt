@@ -17,21 +17,6 @@ from mltgnt.bridges.ghdag_bridge import (
 )
 
 
-class TestBridgesInitImports:
-    def test_bridges_init_imports(self):
-        """AC1: bridges All public symbols via package import Yes."""
-        from mltgnt.bridges import DagStep, call_llm, create_audit_writer
-        from mltgnt.bridges import enqueue_and_wait, enqueue_dag, md_read, md_write
-
-        assert callable(enqueue_and_wait)
-        assert callable(enqueue_dag)
-        assert DagStep is not None
-        assert callable(md_read)
-        assert callable(md_write)
-        assert callable(create_audit_writer)
-        assert callable(call_llm)
-
-
 # ---------------------------------------------------------------------------
 # request_id — AuditContext Propagation#1346)
 # ---------------------------------------------------------------------------

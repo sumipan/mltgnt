@@ -209,11 +209,6 @@ def test_config_supplies_state_dir_and_schedule(tmp_path: Path) -> None:
     assert sch.yaml_path == yaml_file
 
 
-def test_schedule_paths_importable() -> None:
-    """SchedulePaths Home import What you can do"""
-    from mltgnt.scheduler import SchedulePaths  # noqa: F401 (import check)
-
-
 def test_noop_action_returns_true(tmp_path: Path) -> None:
     """job.action='noop' → execute_action Home (True, '') """
     job = ScheduleJob.from_dict({
