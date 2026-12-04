@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 
 from mltgnt.agent._parse import _parse_json_response
-from mltgnt.persona.schema import parse_fm, validate_fm
+from mltgnt.persona.schema import parse_fm
 
 
 def test_parse_requires_args_key() -> None:
@@ -20,8 +20,7 @@ def test_flat_fm_keys_rejected() -> None:
         {"persona": {"name": "t"}, "chat_model": "x", "slack": {}},
         file_stem="t",
     )
-    result = validate_fm(fm)
-    assert not result.ok
+    assert fm.unknown_keys
 
 
 def test_ops_chat_model_rejected() -> None:
@@ -29,7 +28,6 @@ def test_ops_chat_model_rejected() -> None:
         {"persona": {"name": "t"}, "ops": {"chat_model": "gpt-4"}},
         file_stem="t",
     )
-    result = validate_fm(fm)
-    assert not result.ok
+    assert any("ops.chat_model" in key for key in fm.unknown_keys)
 
 
