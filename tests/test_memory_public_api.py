@@ -3,7 +3,7 @@ tests/test_memory_public_api.py — mltgnt.memory public API Expansion acceptanc
 - MemoryEntry, parse_jsonl, serialize_entry, assemble_entries_text Home __all__ More- tail_utf8_bytes public alias Add"""
 from __future__ import annotations
 
-
+import pytest
 
 # ---------------------------------------------------------------------------
 # Normal: import test
@@ -61,6 +61,26 @@ def test_private_tail_utf8_bytes_not_exported_from_package() -> None:
     assert "_tail_utf8_bytes" not in m.__all__
     with pytest.raises(ImportError):
         from mltgnt.memory import _tail_utf8_bytes  # noqa: F401
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "_ensure_jsonl",
+        "_resolve_memory_dir",
+        "_scan_tail_for_dedupe_key",
+        "_search_and_score",
+    ],
+)
+def test_private_memory_names_not_exported_from_package(name: str) -> None:
+    """Issue #8546: underscore-prefixed memory helpers are not in the package namespace."""
+    import pytest
+
+    import mltgnt.memory as m
+
+    assert name not in m.__all__
+    with pytest.raises(ImportError):
+        exec(f"from mltgnt.memory import {name}")  # noqa: S102
 
 
 # ---------------------------------------------------------------------------
