@@ -19,13 +19,8 @@ from mltgnt.memory._format import parse_jsonl
 from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
 
 __all__ = [
-    "MEMORY_TOOL_NAMES",
-    "MEMORY_TOOL_SPECS",
-    "MemoryGate",
-    "MemoryToolExecutor",
     "MigrationGuardedMemoryToolExecutor",
     "build_memory_gate",
-    "query_terms",
 ]
 
 _log = logging.getLogger(__name__)

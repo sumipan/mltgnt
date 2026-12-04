@@ -6,7 +6,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from mltgnt.memory.dream import DreamSelector, DreamSection, DreamSummary, write_dream
+from mltgnt.memory.dream import DreamSection, DreamSummary, write_dream
+from mltgnt.memory.dream.selector import DreamSelector
 
 
 def _write_jsonl(path: Path, content: str = '{"timestamp":"2026-06-01 10:00","role":"user","content":"hi","source_tag":"chat"}\n') -> None:

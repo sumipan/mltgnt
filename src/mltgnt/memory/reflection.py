@@ -1,9 +1,4 @@
-"""mltgnt.memory.reflection — reflection prompt, parser and applier.
-
-No LLM call lives here: the caller builds the prompt with
-``build_reflection_prompt``, runs it through its own ``llm_call(prompt) -> str``,
-then feeds the text to ``parse_reflection`` and ``apply_reflection``.
-"""
+"""mltgnt.memory.reflection — reflection parser and applier."""
 from __future__ import annotations
 
 import json
@@ -13,41 +8,13 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mltgnt.exceptions import MltgntError
-from mltgnt.memory._format import MemoryEntry
-from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
+from mltgnt.memory.semantic import SemanticEntry, SemanticStore, validate_entry
 
 __all__ = [
-    "ApplyReport",
-    "ReflectionAdd",
     "ReflectionParseError",
-    "ReflectionResult",
-    "apply_reflection",
-    "build_reflection_prompt",
-    "parse_reflection",
 ]
 
 _log = logging.getLogger(__name__)
-
-_PROMPT_TEMPLATE = """You are {persona}. Reflect on your recent conversations and update your long-term memory.
-
-## Recent episodes
-{episodes}
-
-## Current active memories
-{active}
-
-## Task
-1. Write a short reflection (1-3 sentences) on what you learned.
-2. List new durable memories worth keeping. Skip anything already covered above.
-3. List ids of active memories that are now wrong or outdated.
-
-Allowed kinds: {kinds}
-Allowed subjects: user | self | unresolved | person:<name> | project:<name> | skill:<name>
-
-## Output
-Reply with a single JSON object and nothing else:
-{{"reflection": "...", "add": [{{"kind": "...", "content": "...", "subject": "..."}}], "supersede": ["m_..."]}}
-"""
 
 
 class ReflectionParseError(MltgntError, ValueError):
@@ -78,28 +45,6 @@ class ApplyReport:
     rejected: list[tuple[str, str]] = field(default_factory=list)  # (content, reason)
     ignored_supersede: list[str] = field(default_factory=list)
     truncated: int = 0
-
-
-def _episode_line(entry: MemoryEntry) -> str:
-    return f"- {entry.timestamp} {entry.role}: {' '.join(entry.content.split())}"
-
-
-def _active_line(entry: SemanticEntry) -> str:
-    return f"- {entry.id} [{entry.kind}] ({entry.subject}) {' '.join(entry.content.split())}"
-
-
-def build_reflection_prompt(
-    episodes: Sequence[MemoryEntry],
-    active: Sequence[SemanticEntry],
-    *,
-    persona: str,
-) -> str:
-    return _PROMPT_TEMPLATE.format(
-        persona=persona,
-        episodes="\n".join(_episode_line(e) for e in episodes) or "(none)",
-        active="\n".join(_active_line(e) for e in active) or "(none)",
-        kinds=", ".join(KINDS),
-    )
 
 
 def _extract_object(text: str) -> Any:

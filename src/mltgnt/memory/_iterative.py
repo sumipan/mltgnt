@@ -7,8 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
@@ -17,19 +16,7 @@ _log = logging.getLogger(__name__)
 
 SkillSearchFn = Callable[[str, int], list]  # (query, max_entries) -> list[ScoredEntry]
 
-__all__ = [
-    "SearchResult",
-    "IterativeRetriever",
-    "SkillSearchFn",
-]
-
-
-@dataclass(frozen=True)
-class SearchResult:
-    """One search result."""
-
-    source: Literal["memory", "skill"]
-    entries: list  # list[ScoredEntry]
+__all__: list[str] = []
 
 
 class IterativeRetriever:

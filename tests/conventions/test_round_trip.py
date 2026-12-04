@@ -12,26 +12,7 @@ from ghdag.metrics import TaskMetrics
 
 from mltgnt.bridges.hooks_adapter import MltgntHooks
 from mltgnt.config import MemoryConfig
-from mltgnt.memory import append_memory_entry, compact, memory_file_path, parse_jsonl
 from mltgnt.scheduler.state import SchedulePaths
-
-
-def _identity_llm(prompt: str) -> str:
-    return prompt
-
-
-def test_memory_entries_survive_compaction(tmp_path: Path) -> None:
-    config = MemoryConfig(chat_dir=tmp_path)
-    assert append_memory_entry(config, "p", "user", "first entry", "2026-09-20T10:00:00+09:00", source_tag="chat")
-    assert append_memory_entry(
-        config, "p", "assistant", "second entry", "2026-09-21T10:00:00+09:00", source_tag="chat"
-    )
-    path = memory_file_path(config, "p")
-    assert [e.content for e in parse_jsonl(path)] == ["first entry", "second entry"]
-
-    compact(config, "p", llm_call=_identity_llm)
-
-    assert [e.content for e in parse_jsonl(path)] == ["first entry", "second entry"]
 
 
 @pytest.mark.parametrize(

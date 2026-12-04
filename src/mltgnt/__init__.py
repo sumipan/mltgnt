@@ -6,11 +6,8 @@ from mltgnt.agent import AgentResult, AgentRunner
 from mltgnt.bridges.ghdag_bridge import enqueue_and_wait, enqueue_dag
 from mltgnt.interfaces.persona import PersonaProtocol
 from mltgnt.interfaces.types import ChatInput, ChatOutput, Message
-from mltgnt.memory import (
-    read_memory_by_relevance,
-    read_memory_iterative,
-    read_memory_with_sufficiency_check,
-)
+from mltgnt.memory import read_memory_by_relevance
+from mltgnt.memory.search import read_memory_iterative, read_memory_with_sufficiency_check
 from mltgnt.memory.dream import DreamSection, DreamSummary, read_dream, write_dream
 from mltgnt.persona import (
     Persona,

@@ -7,13 +7,8 @@ from pathlib import Path
 import pytest
 
 from mltgnt.memory._format import MemoryEntry
-from mltgnt.memory.dream import (
-    DreamSection,
-    DreamSummary,
-    Synthesizer,
-    read_dream,
-    write_dream,
-)
+from mltgnt.memory.dream import DreamSection, DreamSummary, read_dream, write_dream
+from mltgnt.memory.dream.synthesizer import Synthesizer
 
 
 def _entry(content: str = "memory content") -> MemoryEntry:

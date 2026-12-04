@@ -11,7 +11,7 @@ from collections.abc import Iterable
 
 from mltgnt.memory.semantic import SemanticEntry
 
-__all__ = ["MANDATORY_KINDS", "OPTIONAL_KINDS", "render_core"]
+__all__ = ["render_core"]
 
 _log = logging.getLogger(__name__)
 
