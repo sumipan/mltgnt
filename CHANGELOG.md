@@ -2,10 +2,17 @@
 
 ## Unreleased
 
+## v0.150.0
+
 ### Changed
 
 - scheduler: a scheduled `skill` job for an LLM skill (no top-level `run`) no longer requires `action_args.persona`; without it the prompt is the substituted skill body (plus `## Context`) with no persona framing, the engine is `action_args.engine` or `system_default_engine()`, and the model is `action_args.model` or the engine default; `action_args.enable_pipeline` or a positive `action_args.memory_max_bytes` without a persona is rejected (`mltgnt.skill.runner.run` now accepts `persona=None`) (sumipan/nexus#8728)
 - persona: loading a persona whose frontmatter has unknown keys now raises `PersonaValidationError` (code `PERSONA_UNKNOWN_KEY`, hint lists the allowed keys per section) instead of logging a warning; `ops.phrases` is now an accepted key (sumipan/nexus#8548)
+- py311: align ruff target and drop Python 3.10 shims
+- py314: raise supported Python floor to 3.14
+- readme: set documented Python floor to >=3.14
+- refactor!(interfaces): remove deprecated public API (#8550)
+- **Breaking:** media: trim unused submodule __all__ exports (#8631)
 
 ### Removed
 
@@ -29,6 +36,28 @@
 - scheduler: drop `SchedulePaths` / `load_schedule_jobs` from `mltgnt.scheduler`; `run_dream_action` is no longer in `mltgnt.scheduler.actions.dream.__all__` (sumipan/nexus#8633)
 - daemon: drop `PidLock` from `mltgnt.daemon` and remove `mltgnt.daemon._skill_watcher` (`SkillWatcherComponent`) (sumipan/nexus#8633)
 - config: drop the `EN` import from `mltgnt.config` and `DEFAULT_WEIGHT_MAP` from `mltgnt.config.__all__`; `EN` is no longer in `mltgnt.config.language.__all__` (sumipan/nexus#8633)
+
+### Added
+
+- **Breaking:** persona: reject unknown frontmatter keys at load time
+- memory: trim unused mltgnt.memory public exports
+- conversation: trim unused public exports in conversation, interfaces, routing
+- api: trim core package public exports (#8633)
+- scheduler: allow persona-free scheduled LLM skill jobs
+
+### Fixed
+
+- py311: drop stale imports and unblock convention tests
+- engine: resolve claude fallbacks via system_default_engine (#8544)
+- memory: remove private names from mltgnt.memory __all__
+- CP2 review - add changelog entry (#8548)
+- CP2 review - add changelog entry (#8550)
+- CP2 review - add changelog entry (#8631)
+- CP2 review - add changelog entry (#8630)
+- CP2 review - add changelog entry (#8632)
+- CP2 review - add changelog entry, keep ExitStatus import in mltgnt.skill (#8633)
+- CP2 review - keep context persona name, parametrize AC tests, add changelog (sumipan/nexus#8728)
+- repair: persona-free LLM skill test in execute_skill_action (#8728)
 
 ## v0.149.0
 
