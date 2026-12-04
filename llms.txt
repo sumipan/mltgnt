@@ -48,7 +48,7 @@ Offline; uses only a temporary directory (no LLM, no network, no keys):
 import tempfile
 from pathlib import Path
 
-from mltgnt import DreamSection, DreamSummary, load_persona, read_dream, validate_persona, write_dream
+from mltgnt.persona import load_persona
 
 root = Path(tempfile.mkdtemp())
 (root / "agents").mkdir()
@@ -57,17 +57,7 @@ root = Path(tempfile.mkdtemp())
     encoding="utf-8",
 )
 persona = load_persona("guide", persona_dir=root / "agents")
-assert validate_persona(persona) == []
-
-write_dream(
-    root / "chat" / "guide",
-    DreamSummary(
-        persona="guide",
-        sections=[DreamSection(category="style", content="Prefers bullet points.", source_entries=2)],
-        updated_at="2026-01-01T00:00:00+00:00",
-    ),
-)
-print(read_dream(root / "chat" / "guide").sections[0].category)  # style
+assert persona.fm.name == "guide"
 ```
 
 ## Do not

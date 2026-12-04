@@ -5,7 +5,8 @@ from unittest.mock import MagicMock
 
 import pytest
 
-from mltgnt.daemon import DaemonComponent, DaemonRunner, PidLock
+from mltgnt.daemon import DaemonComponent, DaemonRunner
+from mltgnt.daemon._pidlock import PidLock
 
 
 # ---------------------------------------------------------------------------

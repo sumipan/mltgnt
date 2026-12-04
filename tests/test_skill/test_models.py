@@ -6,20 +6,14 @@ from pathlib import Path
 import pytest
 
 from mltgnt.interfaces.types import ChatInput
-from mltgnt.skill import (
+from mltgnt.skill.loader import build_meta
+from mltgnt.skill.models import (
     ArtifactSpec,
     ConsumesSpec,
     ProducesSpec,
+    SideEffectsSpec,
     SkillMeta,
     SkillRunResult,
-)
-from mltgnt.skill.loader import build_meta
-from mltgnt.skill.models import (
-    ArtifactSpec as ArtifactSpecFromModels,
-    ConsumesSpec as ConsumesSpecFromModels,
-    ProducesSpec as ProducesSpecFromModels,
-    SideEffectsSpec,
-    SkillRunResult as SkillRunResultFromModels,
 )
 
 
@@ -157,16 +151,3 @@ class TestBuildMetaSideEffects:
         meta = build_meta(fm, path)
         assert meta.side_effects is None
 
-
-class TestImportPaths:
-    @pytest.mark.parametrize(
-        "cls, expected",
-        [
-            (ArtifactSpecFromModels, ArtifactSpec),
-            (ProducesSpecFromModels, ProducesSpec),
-            (ConsumesSpecFromModels, ConsumesSpec),
-            (SkillRunResultFromModels, SkillRunResult),
-        ],
-    )
-    def test_models_and_package_exports_match(self, cls, expected) -> None:
-        assert cls is expected

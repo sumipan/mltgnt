@@ -63,6 +63,22 @@ def test_llms_txt_public_modules_import() -> None:
         importlib.import_module(name)
 
 
+def _minimal_use_python_block(text: str) -> str:
+    body = _section_body(text, "## Minimal use")
+    match = re.search(r"```python\n(.*?)```", body, re.DOTALL)
+    assert match is not None, "expected a ```python block under ## Minimal use"
+    return match.group(1)
+
+
+def test_llms_txt_minimal_use_runs() -> None:
+    """``llms.txt`` Minimal use example runs without importing from top-level ``mltgnt``."""
+    text = _LLMS.read_text(encoding="utf-8")
+    block = _minimal_use_python_block(text)
+    assert "from mltgnt import" not in block
+    ns: dict[str, object] = {"__builtins__": __builtins__}
+    exec(block, ns, ns)
+
+
 def test_llms_txt_cli_commands_registered() -> None:
     """Every ``mltgnt <subcommand>`` in ``llms.txt`` exits 0 with ``--help``."""
     cmds = extract_documented_commands([_LLMS.read_text(encoding="utf-8")])
