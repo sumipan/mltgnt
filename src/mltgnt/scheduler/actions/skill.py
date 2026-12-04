@@ -409,7 +409,8 @@ def run_skill_action(
 
         engine = aa.get("engine") or (persona.fm.engine or None)
         model = aa.get("model") or (persona.fm.model or None)
-        context_persona_name = persona.name
+        context_persona_name = persona_name
+        chat_persona_name = persona.name
     else:
         if aa.get("enable_pipeline", False):
             return (
@@ -430,6 +431,7 @@ def run_skill_action(
         engine = aa.get("engine") or system_default_engine()
         model = aa.get("model") or None
         context_persona_name = ""
+        chat_persona_name = ""
 
     from mltgnt.skill import load
     from mltgnt.skill.context import build_extra_context
@@ -466,7 +468,7 @@ def run_skill_action(
         source="scheduler",
         session_key=job.id,
         messages=[Message(role="user", content=argv_str or "")],
-        persona_name=context_persona_name,
+        persona_name=chat_persona_name,
         model=model,
     )
     run_output = skill_runner.run(
