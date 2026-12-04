@@ -9,6 +9,10 @@
 ### Removed
 
 - persona: remove `mltgnt.persona.schema.validate_fm` and the unknown-key warnings from `validate_persona`; unknown keys are detected once in `parse_fm` and rejected by `load` (sumipan/nexus#8548)
+- interfaces: remove `SlackClientProtocol` (`mltgnt.interfaces.slack`, deprecated in #4027); `adapt_client` / `PersonaScheduler(slack=...)` now raise `TypeError` for a client with only `post_message` instead of wrapping it with a `DeprecationWarning`; pass a `MediaClient` (sumipan/nexus#8550)
+- routing: remove the `ChannelPersonaEntry` alias (aliased to `SpacePersonaEntry` in #3285); use `SpacePersonaEntry` (sumipan/nexus#8550)
+- scheduler: remove `_hash_offset` from `mltgnt.scheduler` exports (private name, no deprecation period) (sumipan/nexus#8550)
+- conversation: remove the test-only `mltgnt.conversation.fake_media` module (`FakeMediaEvent` / `to_turn_input`; no deprecation period) (sumipan/nexus#8550)
 
 ## v0.149.0
 
