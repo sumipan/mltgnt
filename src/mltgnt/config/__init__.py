@@ -108,8 +108,8 @@ class MemoryConfig:
     preferences_section_name: str = "User’s preferences and tendencies"
     protected_layers: tuple[str, ...] = ("caveat",)
     timezone: str = "Asia/Tokyo"  # used by _redistribute_entries
-    dream_model: str = ""  # empty: engine default (claude falls back to haiku)
-    dream_engine: str = "claude"  # "claude" / "cursor" / "codex"
+    dream_model: str = ""  # empty: engine default via call_llm
+    dream_engine: str = ""  # empty: system_default_engine()
     use_dream_summary: bool = False
     dream_dir_name: str = "memory"
     commit_debounce_sec: float = 300.0  # memory git commit debounce

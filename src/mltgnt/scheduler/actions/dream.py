@@ -4,21 +4,17 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.config import MemoryConfig
+from mltgnt.persona.schema import system_default_engine
 from mltgnt.memory._format import parse_jsonl
 from mltgnt.memory.dream import DreamSelector, Synthesizer, read_dream, write_dream
 from mltgnt.scheduler.models import ScheduleJob
 
 __all__ = ["run_dream_action"]
 
-_CLAUDE_DEFAULT_DREAM_MODEL = "claude-haiku-4-5-20251001"
-
-
 def _resolve_dream_llm(memory_config: MemoryConfig) -> tuple[str, str]:
     """Return (engine, model) for the dream synthesis call."""
-    engine = memory_config.dream_engine.strip() or "claude"
+    engine = memory_config.dream_engine.strip() or system_default_engine()
     model = memory_config.dream_model.strip()
-    if not model and engine == "claude":
-        model = _CLAUDE_DEFAULT_DREAM_MODEL
     return engine, model
 
 
