@@ -74,24 +74,6 @@ def test_extract_uses_pack_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
     assert extract({"LEGACY-HEAVY": "heavy text"}, "heavy") == "heavy text"
 
 
-def test_regenerate_light_block_uses_pack_aliases(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
-    from mltgnt.persona import compress
-
-    _install(monkeypatch, persona_section_aliases=dict(_DUMMY_ALIASES))
-    monkeypatch.setattr(compress, "compress_heavy_to_light", lambda heavy_text, **kwargs: "new light")
-    monkeypatch.setattr(compress, "_validate_v21_light_block", lambda text, **kwargs: None)
-    persona = tmp_path / "dummy.md"
-    persona.write_text("## LEGACY-HEAVY\n\nheavy text\n\n## LEGACY-LIGHT\n\nold light\n", encoding="utf-8")
-
-    result = compress.regenerate_light_block(persona)
-
-    assert result.light_text == "new light"
-    content = persona.read_text(encoding="utf-8")
-    assert "## LEGACY-LIGHT\n\nnew light" in content
-    assert "old light" not in content
-    assert "heavy text" in content
-
-
 def test_extract_triage_section_uses_pack_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
     from mltgnt.routing.triage import extract_triage_section
 

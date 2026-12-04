@@ -7,7 +7,6 @@ Design: Issue #118 §3 (T4)
 """
 from __future__ import annotations
 
-from mltgnt.scheduler.loader import load_schedule_jobs
 from mltgnt.scheduler.models import (  # noqa: F401
     ActionFn,
     DAY_NAMES,
@@ -17,12 +16,10 @@ from mltgnt.scheduler.models import (  # noqa: F401
     _to_minutes_since_midnight,
 )
 from mltgnt.scheduler.runner import PersonaScheduler
-from mltgnt.scheduler.state import SchedulePaths, atomic_write_text
+from mltgnt.scheduler.state import atomic_write_text
 
 __all__ = [
     "ScheduleJob",
     "PersonaScheduler",
-    "SchedulePaths",
-    "load_schedule_jobs",
     "atomic_write_text",
 ]

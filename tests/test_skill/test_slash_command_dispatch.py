@@ -248,7 +248,7 @@ class TestResolveSkillIntegration:
         """matcher_model='custom' is passed to match() as model='custom'"""
         _write_skill(tmp_path, "persona-create/SKILL.md", PERSONA_CREATE_SKILL_MD)
         no_match = SkillMatchResult(decisive=None, candidates=[], rationale="none", arguments="hello")
-        with patch("mltgnt.skill.match", new=AsyncMock(return_value=no_match)) as mock_match:
+        with patch("mltgnt.skill.matcher.match", new=AsyncMock(return_value=no_match)) as mock_match:
             await resolve_skill("hello", [tmp_path], matcher_model="custom-model")
             mock_match.assert_called_once()
             _, kwargs = mock_match.call_args
@@ -258,7 +258,7 @@ class TestResolveSkillIntegration:
         """matcher_engine='codex' is passed to match() as engine='codex'"""
         _write_skill(tmp_path, "persona-create/SKILL.md", PERSONA_CREATE_SKILL_MD)
         no_match = SkillMatchResult(decisive=None, candidates=[], rationale="none", arguments="hello")
-        with patch("mltgnt.skill.match", new=AsyncMock(return_value=no_match)) as mock_match:
+        with patch("mltgnt.skill.matcher.match", new=AsyncMock(return_value=no_match)) as mock_match:
             await resolve_skill("hello", [tmp_path], matcher_engine="codex")
             mock_match.assert_called_once()
             _, kwargs = mock_match.call_args

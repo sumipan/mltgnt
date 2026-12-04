@@ -4,7 +4,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
-__all__ = ["LanguagePack", "EN", "get_language_pack", "set_language_pack"]
+__all__ = ["LanguagePack", "get_language_pack", "set_language_pack"]
 
 
 @dataclass(frozen=True)
