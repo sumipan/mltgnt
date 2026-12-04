@@ -1,4 +1,3 @@
-from mltgnt.interfaces.slack import SlackClientProtocol
 from mltgnt.interfaces.persona import PersonaProtocol
 from mltgnt.interfaces.types import (
     PersonaFMBase,
@@ -18,7 +17,6 @@ from mltgnt.interfaces.turn import (
 from mltgnt.interfaces.hub import HubAddress, HubMessage, HubTransport
 
 __all__ = [
-    "SlackClientProtocol",
     "PersonaProtocol",
     "PersonaFMBase",
     "Message",

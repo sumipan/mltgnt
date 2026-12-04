@@ -40,24 +40,6 @@ class FakeMedia:
         return True
 
 
-class LegacySlack:
-    """In-memory client exposing only the deprecated ``post_message``."""
-
-    def __init__(self, ok: bool = True) -> None:
-        self.ok = ok
-        self.calls: list[tuple[tuple, dict]] = []
-
-    def post_message(self, text: str, channel: str, thread_ts: str | None = None, **kwargs: object) -> bool:
-        self.calls.append(((text,), {"channel": channel, "thread_ts": thread_ts, **kwargs}))
-        return self.ok
-
-
-class LegacySlackWithTs(LegacySlack):
-    def post_message_ts(self, text: str, channel: str, thread_ts: str | None = None) -> str | None:
-        self.calls.append(((text,), {"channel": channel, "thread_ts": thread_ts}))
-        return "1700000000.000100" if self.ok else None
-
-
 def test_status_values() -> None:
     assert [s.name for s in Status] == ["RECEIVED", "WORKING", "DONE", "FAILED", "CANCELLED"]
     assert all(isinstance(s, str) for s in Status)
@@ -109,43 +91,6 @@ def test_adapt_client_returns_media_client_as_is_without_warning() -> None:
         assert adapt_client(client) is client
 
 
-def test_adapt_client_wraps_legacy_with_one_warning() -> None:
-    legacy = LegacySlack()
-    with pytest.warns(DeprecationWarning) as record:
-        adapted = adapt_client(legacy)
-    assert len([w for w in record if issubclass(w.category, DeprecationWarning)]) == 1
-
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        result = adapted.post("hi", "S1", "T1")
-
-    assert legacy.calls == [(("hi",), {"channel": "S1", "thread_ts": "T1"})]
-    assert result == ""
-
-
-def test_adapter_returns_none_on_failure() -> None:
-    with pytest.warns(DeprecationWarning):
-        adapted = adapt_client(LegacySlack(ok=False))
-    assert adapted.post("hi", "S1") is None
-
-
-def test_adapter_prefers_post_message_ts() -> None:
-    legacy = LegacySlackWithTs()
-    with pytest.warns(DeprecationWarning):
-        adapted = adapt_client(legacy)
-    assert adapted.post("hi", "S1") == "1700000000.000100"
-    assert len(legacy.calls) == 1
-
-
-def test_adapter_other_methods_report_unsupported() -> None:
-    with pytest.warns(DeprecationWarning):
-        adapted = adapt_client(LegacySlack())
-    assert adapted.update("M1", "x") is False
-    assert adapted.set_status("M1", Status.DONE) is False
-    assert adapted.upload("a.txt", "S1") is False
-    assert adapted.react("M1", "bulb") is False
-
-
 def test_adapt_client_rejects_unknown_object() -> None:
     with pytest.raises(TypeError):
         adapt_client(object())
@@ -157,24 +102,20 @@ def test_fake_media_accepts_extra_kwarg() -> None:
     assert client.posts == [("hi", "S1", None, {"username": "bot"})]
 
 
-def test_adapter_strips_silent_before_legacy_call() -> None:
-    """Issue #8287 AC10."""
-    legacy = LegacySlack()
-    with pytest.warns(DeprecationWarning):
-        adapted = adapt_client(legacy)
-    adapted.post("hi", "S1", extra={"silent": True})
-    assert legacy.calls == [(("hi",), {"channel": "S1", "thread_ts": None})]
+def test_adapt_client_rejects_post_message_only_client() -> None:
+    """Issue #8550 AC-2."""
 
-    legacy_ts = LegacySlackWithTs()
-    with pytest.warns(DeprecationWarning):
-        adapted_ts = adapt_client(legacy_ts)
-    adapted_ts.post("hi", "S1", extra={"silent": True})
-    assert legacy_ts.calls == [(("hi",), {"channel": "S1", "thread_ts": None})]
+    class PostMessageOnly:
+        def post_message(
+            self,
+            text: str,
+            channel: str,
+            thread_ts: str | None = None,
+            **kwargs: object,
+        ) -> bool:
+            return True
 
-
-def test_adapter_forwards_extra_to_legacy() -> None:
-    legacy = LegacySlack()
-    with pytest.warns(DeprecationWarning):
-        adapted = adapt_client(legacy)
-    adapted.post("hi", "S1", extra={"username": "bot"})
-    assert legacy.calls == [(("hi",), {"channel": "S1", "thread_ts": None, "username": "bot"})]
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(TypeError):
+            adapt_client(PostMessageOnly())

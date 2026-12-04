@@ -8,7 +8,7 @@ new API when the deprecated wrappers were removed (Issue #5045).
 """
 from __future__ import annotations
 
-from mltgnt.routing import ChannelPersonaEntry, SpacePersonaEntry
+from mltgnt.routing import SpacePersonaEntry
 from mltgnt.routing.channel_router import (
     detect_nickname,
     find_observers_in_space,
@@ -21,13 +21,13 @@ from mltgnt.routing.channel_router import (
 
 CHANNEL = "C_TEST"
 
-def _make_map(*entries: ChannelPersonaEntry) -> dict[str, list[ChannelPersonaEntry]]:
+def _make_map(*entries: SpacePersonaEntry) -> dict[str, list[SpacePersonaEntry]]:
     return {CHANNEL: list(entries)}
 
 
-PERSONA_A = ChannelPersonaEntry(name="persona-a", role="primary", nickname="aki")
-PERSONA_B = ChannelPersonaEntry(name="persona-b", role="secondary", nickname="yuki")
-PERSONA_C = ChannelPersonaEntry(name="persona-c", role="secondary", nickname="haru")
+PERSONA_A = SpacePersonaEntry(name="persona-a", role="primary", nickname="aki")
+PERSONA_B = SpacePersonaEntry(name="persona-b", role="secondary", nickname="yuki")
+PERSONA_C = SpacePersonaEntry(name="persona-c", role="secondary", nickname="haru")
 
 CHANNEL_MAP_MULTI = _make_map(PERSONA_A, PERSONA_B, PERSONA_C)
 CHANNEL_MAP_PRIMARY_ONLY = _make_map(PERSONA_A)
@@ -63,7 +63,7 @@ def test_detect_nickname_empty_entries():
 
 
 def test_detect_nickname_empty_nickname_entry():
-    entry = ChannelPersonaEntry(name="X", role="primary", nickname="")
+    entry = SpacePersonaEntry(name="X", role="primary", nickname="")
     result = detect_nickname("something", [entry])
     assert result is None
 
@@ -242,13 +242,6 @@ def _space_map(*entries: SpacePersonaEntry) -> dict[str, list[SpacePersonaEntry]
 
 SPACE_MAP_MULTI = _space_map(PERSONA_A, PERSONA_B, PERSONA_C)
 SPACE_MAP_PRIMARY_ONLY = _space_map(PERSONA_A)
-
-
-def test_space_persona_entry_alias():
-    """AC-7: SpacePersonaEntry is importable and identical to ChannelPersonaEntry."""
-    assert SpacePersonaEntry is ChannelPersonaEntry
-    entry = SpacePersonaEntry(name="X", role="primary", nickname="x")
-    assert isinstance(entry, ChannelPersonaEntry)
 
 
 def test_resolve_persona_nickname_overrides_pinned():

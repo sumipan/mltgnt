@@ -139,7 +139,6 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "md_write",
     ],
     "mltgnt.routing": [
-        "ChannelPersonaEntry",
         "RoutingRule",
         "SpacePersonaEntry",
         "TRIAGE_PROFILE_MAX_CHARS",
@@ -178,7 +177,6 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "Message",
         "PersonaFMBase",
         "PersonaProtocol",
-        "SlackClientProtocol",
         "TurnHandler",
         "TurnInput",
         "TurnResult",
@@ -187,7 +185,6 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "PersonaScheduler",
         "ScheduleJob",
         "SchedulePaths",
-        "_hash_offset",
         "atomic_write_text",
         "load_schedule_jobs",
     ],
@@ -211,7 +208,6 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "TurnInput",
         "TurnResult",
         "configure",
-        "fake_media",
         "get_config",
         "session_compact",
         "session_store",
@@ -311,3 +307,18 @@ def test_all_snapshot(module_path: str, expected: list[str]) -> None:
 
 def test_all_snapshot_covers_eighteen_modules() -> None:
     assert len(EXPECTED_ALL) == 18
+
+
+@pytest.mark.parametrize(
+    "import_stmt",
+    [
+        pytest.param("from mltgnt.interfaces import SlackClientProtocol", id="SlackClientProtocol"),
+        pytest.param("from mltgnt.routing import ChannelPersonaEntry", id="ChannelPersonaEntry"),
+        pytest.param("from mltgnt.scheduler import _hash_offset", id="_hash_offset"),
+        pytest.param("from mltgnt.conversation import fake_media", id="fake_media"),
+    ],
+)
+def test_removed_public_names_raise_import_error(import_stmt: str) -> None:
+    """Issue #8550 AC-1."""
+    with pytest.raises(ImportError):
+        exec(import_stmt, {"__builtins__": __builtins__}, {})
