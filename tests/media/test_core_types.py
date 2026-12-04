@@ -1,4 +1,4 @@
-"""MediaEvent / OutboundMessage / MediaConfig (#4027)."""
+"""MediaEvent / MediaConfig (#4027)."""
 from __future__ import annotations
 
 import dataclasses
@@ -7,10 +7,10 @@ from pathlib import Path
 import pytest
 
 from mltgnt.config.language import EN
+from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
-from mltgnt.media._core.client import MediaClient, Status, adapt_client
 from mltgnt.media._core.config import MediaConfig
-from mltgnt.media._core.types import MediaEvent, OutboundMessage
+from mltgnt.media._core.types import MediaEvent
 
 
 def test_media_event_fields_and_immutability() -> None:
@@ -35,13 +35,6 @@ def test_media_event_defaults() -> None:
     assert event.raw is None
 
 
-def test_outbound_message() -> None:
-    msg = OutboundMessage(text="hi", space_id="S1")
-    assert msg.thread_id is None
-    with pytest.raises(dataclasses.FrozenInstanceError):
-        msg.text = "x"  # type: ignore[misc]
-
-
 def test_media_config_requires_paths(tmp_path: Path) -> None:
     with pytest.raises(TypeError):
         MediaConfig()  # type: ignore[call-arg]
@@ -60,14 +53,6 @@ def test_media_config_is_subclassable(tmp_path: Path) -> None:
 
     cfg = SubConfig(state_dir=tmp_path, pending_dir=tmp_path, events_dir=tmp_path)
     assert cfg.token_env == "TOKEN"
-
-
-def test_client_reexports() -> None:
-    from mltgnt.interfaces import media
-
-    assert MediaClient is media.MediaClient
-    assert Status is media.Status
-    assert adapt_client is media.adapt_client
 
 
 def test_media_core_exports_nothing() -> None:
