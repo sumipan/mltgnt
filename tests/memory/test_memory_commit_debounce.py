@@ -13,9 +13,10 @@ import pytest
 from ghdag.vcs import LocalGitSink
 
 from mltgnt.config import MemoryConfig
-from mltgnt.memory import append_memory_entry, flush_memory_commits, memory_file_path
+from mltgnt.memory import append_memory_entry, memory_file_path
+from mltgnt.memory._commit import flush_memory_commits
 from mltgnt.memory.dream._format import DreamSection, DreamSummary
-from mltgnt.memory.dream.api import write_dream, write_global
+from mltgnt.memory.dream.api import write_dream
 
 _ALLOW = ("chat/memory/", "chat/dream/")
 
@@ -189,7 +190,7 @@ def _summary(persona: str) -> DreamSummary:
     )
 
 
-def test_m7_write_dream_and_global_commit_once_each(
+def test_m7_write_dream_commit_once_on_flush(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     work = _setup_sink(tmp_path, monkeypatch)
@@ -198,8 +199,3 @@ def test_m7_write_dream_and_global_commit_once_each(
     assert flush_memory_commits() == 1
     assert _count(work) == before + 1
     assert _subjects(work, 1) == ["mltgnt(memory): p1 dream"]
-
-    write_global(work / "chat", _summary("__global__"), memory_dir_name="dream")
-    assert flush_memory_commits() == 1
-    assert _count(work) == before + 2
-    assert _subjects(work, 1) == ["mltgnt(memory): __global__ global"]

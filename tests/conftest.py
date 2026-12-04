@@ -7,7 +7,7 @@ import re
 import pytest
 
 from mltgnt.config.language import LanguagePack
-from mltgnt.memory import flush_memory_commits
+from mltgnt.memory._commit import flush_memory_commits
 
 _VCS_ENV = ("ENABLE_GIT", "GHDAG_VCS_CONFIG", "GHDAG_AUDIT_PATH")
 

@@ -33,7 +33,8 @@ import textwrap
 import pytest
 
 from mltgnt.config import MemoryConfig
-from mltgnt.memory import read_memory_iterative, memory_file_path
+from mltgnt.memory import memory_file_path
+from mltgnt.memory.search import read_memory_iterative
 from mltgnt.memory._iterative import IterativeRetriever
 from mltgnt.memory._scoring import ScoredEntry
 
