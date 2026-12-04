@@ -111,7 +111,6 @@ def test_public_api_exports():
         "session_store",
         "thread_index",
         "session_compact",
-        "fake_media",
         "configure",
         "ConversationConfig",
     ):

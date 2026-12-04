@@ -17,7 +17,6 @@ from mltgnt.exceptions import ConfigError, DependencyError
 _log = logging.getLogger(__name__)
 
 __all__ = [
-    "ChannelPersonaEntry",
     "RoutingRule",
     "SpacePersonaEntry",
     "TRIAGE_PROFILE_MAX_CHARS",
@@ -68,10 +67,6 @@ class SpacePersonaEntry:
     name: str
     role: Literal["primary", "secondary"]
     nickname: str  # call name (use persona.name when slack_nickname is None)
-
-
-# Backward-compat alias
-ChannelPersonaEntry = SpacePersonaEntry
 
 
 def load_channel_persona_map(
