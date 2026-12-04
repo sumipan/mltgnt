@@ -147,10 +147,8 @@ def read_memory_with_sufficiency_check(
             config, persona_stem, max_bytes=max_bytes, max_entries=max_entries
         )
 
-    import mltgnt.memory as _memory
-
     try:
-        initial_scored = _memory._search_and_score(
+        initial_scored = _search_and_score(
             config, persona_stem, query, max_entries=max_entries
         )
     except Exception as e:
@@ -170,7 +168,7 @@ def read_memory_with_sufficiency_check(
             result = judge_sufficiency(query, excerpt, llm_call)
             if not result.sufficient and result.rewritten_query:
                 try:
-                    rewritten_scored = _memory._search_and_score(
+                    rewritten_scored = _search_and_score(
                         config, persona_stem, result.rewritten_query, max_entries=max_entries
                     )
                     seen_texts: set[str] = set()

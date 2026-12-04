@@ -11,9 +11,6 @@ from mltgnt.memory.api import (
     MEMORY_CORRUPT_THRESHOLD_BYTES,
     MEMORY_DEDUPE_SCAN_BYTES,
     MEMORY_DEDUPE_SCAN_LINES,
-    _ensure_jsonl,
-    _resolve_memory_dir,
-    _scan_tail_for_dedupe_key,
     append_memory_entry,
     memory_file_path,
     persona_memory_lock,
@@ -22,7 +19,6 @@ from mltgnt.memory.api import (
     tail_utf8_bytes,
 )
 from mltgnt.memory.search import (
-    _search_and_score,
     read_memory_by_relevance,
     read_memory_iterative,
     read_memory_with_sufficiency_check,
@@ -135,8 +131,4 @@ __all__ = [
     "MEMORY_CORRUPT_THRESHOLD_BYTES",
     "MEMORY_DEDUPE_SCAN_BYTES",
     "MEMORY_DEDUPE_SCAN_LINES",
-    "_ensure_jsonl",
-    "_resolve_memory_dir",
-    "_scan_tail_for_dedupe_key",
-    "_search_and_score",
 ]
