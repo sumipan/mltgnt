@@ -18,6 +18,7 @@ FM structure:
       engine: str
       model: str
       skills: list[str]
+      phrases: dict
 """
 
 from __future__ import annotations
@@ -34,7 +35,9 @@ from mltgnt.config.language import get_language_pack
 
 _KNOWN_PERSONA_KEYS: frozenset[str] = frozenset({"name", "aliases", "description"})
 
-_KNOWN_OPS_KEYS: frozenset[str] = frozenset({"slack", "engine", "model", "skills"})
+_KNOWN_TOP_KEYS: frozenset[str] = frozenset({"persona", "ops", "spec_version"})
+
+_KNOWN_OPS_KEYS: frozenset[str] = frozenset({"slack", "engine", "model", "skills", "phrases"})
 
 _KNOWN_OPS_SLACK_KEYS: frozenset[str] = frozenset(
     {"username", "icon_emoji", "icon_url", "channel", "secondary_channels", "nickname"}
@@ -140,9 +143,8 @@ def parse_fm(meta: dict[str, Any], file_stem: str = "") -> PersonaFM:
             if k not in _KNOWN_OPS_KEYS:
                 unknown.append(f"ops.{k}")
 
-    known_top: frozenset[str] = frozenset({"persona", "ops", "spec_version"})
     for k in meta:
-        if k not in known_top:
+        if k not in _KNOWN_TOP_KEYS:
             unknown.append(k)
 
     if not name:
@@ -178,18 +180,33 @@ class ValidationResult:
     errors: list[str] = field(default_factory=list)
 
 
-def validate_fm(fm: PersonaFM) -> ValidationResult:
-    """Check FM for schema violations and unknown keys."""
-    errors: list[str] = []
-    warns: list[str] = []
+def unknown_keys_hint(unknown_keys: list[str]) -> str:
+    """Build a hint listing allowed keys for namespaces that had unknown keys."""
+    sections_needed: set[str] = set()
+    for key in unknown_keys:
+        if key.startswith("ops.slack."):
+            sections_needed.add("ops.slack")
+        elif key.startswith("ops."):
+            sections_needed.add("ops")
+        elif key.startswith("persona."):
+            sections_needed.add("persona")
+        else:
+            sections_needed.add("top-level")
 
-    if not fm.name:
-        errors.append("persona.name is not set")
-
-    for k in fm.unknown_keys:
-        errors.append(f"Undefined FM key: {k!r} (add it to the schema before use)")
-
-    return ValidationResult(ok=len(errors) == 0, warnings=warns, errors=errors)
+    parts: list[str] = []
+    for section in ("top-level", "persona", "ops", "ops.slack"):
+        if section not in sections_needed:
+            continue
+        if section == "top-level":
+            allowed = sorted(_KNOWN_TOP_KEYS)
+        elif section == "persona":
+            allowed = sorted(_KNOWN_PERSONA_KEYS)
+        elif section == "ops":
+            allowed = sorted(_KNOWN_OPS_KEYS)
+        else:
+            allowed = sorted(_KNOWN_OPS_SLACK_KEYS)
+        parts.append(f"Allowed: {section}: {', '.join(allowed)}")
+    return "; ".join(parts)
 
 
 def validate_sections(body: str, fm: PersonaFM) -> ValidationResult:

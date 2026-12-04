@@ -20,7 +20,7 @@ import yaml
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.config import DEFAULT_WEIGHT_MAP, PersonaConfig
 from mltgnt.config.language import get_language_pack
-from mltgnt.persona.schema import PersonaFM, ValidationResult, parse_fm, validate_fm
+from mltgnt.persona.schema import PersonaFM, parse_fm, unknown_keys_hint
 
 PromptFilter = Callable[[str, dict[str, Any]], str]
 
@@ -134,6 +134,8 @@ def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
 
     Raise FileNotFoundError if the file is missing.
     Raise PersonaValidationError if YAML frontmatter parse fails.
+    Raise PersonaValidationError (code ``PERSONA_UNKNOWN_KEY``) when the
+    frontmatter contains unknown keys.
     """
     from mltgnt.persona import PersonaValidationError
 
@@ -152,10 +154,12 @@ def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
     body = md.content.strip()
     fm = parse_fm(meta, file_stem=path.stem)
 
-    # FM validation (log errors)
-    result: ValidationResult = validate_fm(fm)
-    for err in result.errors:
-        logger.warning("[persona] %s: %s", path.name, err)
+    if fm.unknown_keys:
+        raise PersonaValidationError(
+            f"Unknown persona frontmatter key(s) in {path.name}: {', '.join(fm.unknown_keys)}",
+            code="PERSONA_UNKNOWN_KEY",
+            hint=unknown_keys_hint(fm.unknown_keys),
+        )
 
     aliases = config.section_aliases if config else get_language_pack().persona_section_aliases
     sections = _parse_sections(body, section_aliases=aliases)

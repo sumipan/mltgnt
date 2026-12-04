@@ -555,6 +555,101 @@ class TestUnknownSectionWarnOnce:
         assert "Unknown content" in result
 
 
+class TestLoadUnknownFrontmatterKeys:
+    """Issue #8548: unknown FM keys fail at load with PERSONA_UNKNOWN_KEY."""
+
+    def test_load_rejects_unknown_ops_key(self, tmp_path: Path) -> None:
+        from mltgnt.persona import PersonaValidationError
+
+        p = tmp_path / "t.md"
+        p.write_text(
+            textwrap.dedent(
+                """\
+                ---
+                persona:
+                  name: t
+                ops:
+                  engine: claude
+                  modle: opus
+                ---
+
+                ## Background
+
+                content.
+                """
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(PersonaValidationError) as exc_info:
+            load(p)
+        err = exc_info.value
+        assert err.code == "PERSONA_UNKNOWN_KEY"
+        assert "ops.modle" in str(err)
+        assert err.hint == "Allowed: ops: engine, model, phrases, skills, slack"
+
+    def test_load_reports_all_unknown_key_paths(self, tmp_path: Path) -> None:
+        from mltgnt.persona import PersonaValidationError
+
+        p = tmp_path / "t.md"
+        p.write_text(
+            textwrap.dedent(
+                """\
+                ---
+                extra: 1
+                persona:
+                  name: t
+                  nick: x
+                ops:
+                  modle: y
+                  slack:
+                    icon: z
+                ---
+
+                ## Background
+
+                content.
+                """
+            ),
+            encoding="utf-8",
+        )
+        with pytest.raises(PersonaValidationError) as exc_info:
+            load(p)
+        msg = str(exc_info.value)
+        assert "extra" in msg
+        assert "persona.nick" in msg
+        assert "ops.modle" in msg
+        assert "ops.slack.icon" in msg
+        hint = exc_info.value.hint or ""
+        assert "top-level:" in hint
+        assert "persona:" in hint
+        assert "ops:" in hint
+        assert "ops.slack:" in hint
+
+    def test_load_accepts_ops_phrases(self, tmp_path: Path) -> None:
+        p = tmp_path / "t.md"
+        p.write_text(
+            textwrap.dedent(
+                """\
+                ---
+                persona:
+                  name: t
+                ops:
+                  engine: claude
+                  phrases:
+                    done: ok
+                ---
+
+                ## Background
+
+                content.
+                """
+            ),
+            encoding="utf-8",
+        )
+        persona = load(p)
+        assert persona.fm.unknown_keys == []
+
+
 class TestLoadMdRead:
     """AC: load() error handling after md_read migration."""
 

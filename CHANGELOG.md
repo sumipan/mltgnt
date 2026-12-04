@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Changed
+
+- persona: loading a persona whose frontmatter has unknown keys now raises `PersonaValidationError` (code `PERSONA_UNKNOWN_KEY`, hint lists the allowed keys per section) instead of logging a warning; `ops.phrases` is now an accepted key (sumipan/nexus#8548)
+
+### Removed
+
+- persona: remove `mltgnt.persona.schema.validate_fm` and the unknown-key warnings from `validate_persona`; unknown keys are detected once in `parse_fm` and rejected by `load` (sumipan/nexus#8548)
+
 ## v0.149.0
 
 ### Added
