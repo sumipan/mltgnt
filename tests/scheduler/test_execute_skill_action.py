@@ -279,15 +279,17 @@ def test_skill_action_missing_skill_name(tmp_path: Path) -> None:
     assert "action_args.skill" in msg
 
 
-def test_skill_action_missing_persona(tmp_path: Path) -> None:
-    """action_args.persona Not specified → (False, Error message)."""
+def test_skill_action_llm_without_persona(tmp_path: Path) -> None:
+    """Issue #8728: LLM skill (no run) without action_args.persona enqueues and returns output."""
     sch, _ = _make_skill_scheduler(tmp_path)
     job = _skill_job(action_args={"skill": "test-skill"})
 
-    ok, msg = sch.execute_action(job)
+    _capt, _fake = _enqueue_side_effect((True, "Response text"))
+    with patch(_ENQUEUE, side_effect=_fake):
+        ok, msg = sch.execute_action(job)
 
-    assert ok is False
-    assert "action_args.persona" in msg
+    assert ok is True
+    assert msg == "Response text"
 
 
 def test_skill_action_skill_not_found(tmp_path: Path) -> None:
