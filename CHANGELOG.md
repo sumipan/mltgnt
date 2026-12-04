@@ -13,6 +13,7 @@
 - routing: remove the `ChannelPersonaEntry` alias (aliased to `SpacePersonaEntry` in #3285); use `SpacePersonaEntry` (sumipan/nexus#8550)
 - scheduler: remove `_hash_offset` from `mltgnt.scheduler` exports (private name, no deprecation period) (sumipan/nexus#8550)
 - conversation: remove the test-only `mltgnt.conversation.fake_media` module (`FakeMediaEvent` / `to_turn_input`; no deprecation period) (sumipan/nexus#8550)
+- media: trim `__all__` of `mltgnt.media` submodules to the names hosts use (definitions stay importable); remove `mltgnt.media._core.client` (use `mltgnt.interfaces.media`), `CancelOutcome` / `find_pending_uids` / `handle_cancel` from `mltgnt.media._core.cancel`, `OutboundMessage` from `mltgnt.media._core.types`, and the `KINDS` / `MESSAGE_KINDS` re-export from `mltgnt.media.webchat.store` (sumipan/nexus#8631)
 
 ## v0.149.0
 
