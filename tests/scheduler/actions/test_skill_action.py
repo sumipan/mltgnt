@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from mltgnt.scheduler.actions.skill import (
     _determine_exit_code,
     _extract_status_marker,
@@ -594,25 +596,32 @@ class TestLlmSkillWithoutPersona:
             )
         return captured[0]
 
-    def test_llm_skill_without_persona_resolves_engine_and_model_explicit(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("engine", "model", "env_engine", "expected_engine", "expected_model"),
+        [
+            ("gemini", "m1", None, "gemini", "m1"),
+            (None, None, "codex", "codex", None),
+        ],
+        ids=["explicit", "defaults"],
+    )
+    def test_llm_skill_without_persona_resolves_engine_and_model(
+        self,
+        tmp_path: Path,
+        monkeypatch,
+        engine,
+        model,
+        env_engine,
+        expected_engine,
+        expected_model,
     ) -> None:
-        """AC-2: action_args.engine and action_args.model pass through to enqueue."""
+        """AC-2: engine/model come from action_args, else system default engine and None."""
+        if env_engine is not None:
+            monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", env_engine)
         call = self._run_no_persona(
-            tmp_path,
-            self._llm_job_no_persona(engine="gemini", model="m1"),
+            tmp_path, self._llm_job_no_persona(engine=engine, model=model)
         )
-        assert call["engine"] == "gemini"
-        assert call["model"] == "m1"
-
-    def test_llm_skill_without_persona_resolves_engine_and_model_defaults(
-        self, tmp_path: Path, monkeypatch
-    ) -> None:
-        """AC-2: without engine/model, use system_default_engine and model None."""
-        monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "codex")
-        call = self._run_no_persona(tmp_path, self._llm_job_no_persona())
-        assert call["engine"] == "codex"
-        assert call["model"] is None
+        assert call["engine"] == expected_engine
+        assert call["model"] == expected_model
 
     @staticmethod
     def _reject_job(tmp_path: Path, action_args: dict):
@@ -649,20 +658,18 @@ class TestLlmSkillWithoutPersona:
         mock_dag.assert_not_called()
         return ok, msg
 
-    def test_llm_skill_without_persona_rejects_enable_pipeline(
-        self, tmp_path: Path
+    @pytest.mark.parametrize(
+        ("action_args", "key"),
+        [
+            ({"enable_pipeline": True}, "enable_pipeline"),
+            ({"memory_max_bytes": 100}, "memory_max_bytes"),
+        ],
+        ids=["enable_pipeline", "memory_max_bytes"],
+    )
+    def test_llm_skill_without_persona_rejects_persona_only_settings(
+        self, tmp_path: Path, action_args: dict, key: str
     ) -> None:
-        """AC-3: enable_pipeline without persona is rejected before enqueue."""
-        ok, msg = self._reject_job(tmp_path, {"enable_pipeline": True})
+        """AC-3: persona-only settings without persona are rejected before enqueue."""
+        ok, msg = self._reject_job(tmp_path, action_args)
         assert ok is False
-        assert msg == "job extract: action_args.enable_pipeline requires action_args.persona"
-
-    def test_llm_skill_without_persona_rejects_memory_max_bytes(
-        self, tmp_path: Path
-    ) -> None:
-        """AC-3: memory_max_bytes without persona is rejected before enqueue."""
-        ok, msg = self._reject_job(tmp_path, {"memory_max_bytes": 100})
-        assert ok is False
-        assert (
-            msg == "job extract: action_args.memory_max_bytes requires action_args.persona"
-        )
+        assert msg == f"job extract: action_args.{key} requires action_args.persona"

@@ -4,6 +4,7 @@
 
 ### Changed
 
+- scheduler: a scheduled `skill` job for an LLM skill (no top-level `run`) no longer requires `action_args.persona`; without it the prompt is the substituted skill body (plus `## Context`) with no persona framing, the engine is `action_args.engine` or `system_default_engine()`, and the model is `action_args.model` or the engine default; `action_args.enable_pipeline` or a positive `action_args.memory_max_bytes` without a persona is rejected (`mltgnt.skill.runner.run` now accepts `persona=None`) (sumipan/nexus#8728)
 - persona: loading a persona whose frontmatter has unknown keys now raises `PersonaValidationError` (code `PERSONA_UNKNOWN_KEY`, hint lists the allowed keys per section) instead of logging a warning; `ops.phrases` is now an accepted key (sumipan/nexus#8548)
 
 ### Removed
