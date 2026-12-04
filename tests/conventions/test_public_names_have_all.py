@@ -15,11 +15,7 @@ import mltgnt
 
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
 
-_SCHEDULER_REASON = "#3573 known violation: private names in mltgnt.scheduler.__all__"
-
-KNOWN_PRIVATE_IN_ALL = {
-    "mltgnt.scheduler: _hash_offset": _SCHEDULER_REASON,
-}
+KNOWN_PRIVATE_IN_ALL: dict[str, str] = {}
 
 
 def _is_private(name: str) -> bool:

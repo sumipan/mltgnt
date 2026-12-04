@@ -8,7 +8,6 @@ from __future__ import annotations
 from mltgnt.config import ConversationConfig
 
 from . import (
-    fake_media,
     session_compact,
     session_store,
     thread_index,
@@ -50,7 +49,6 @@ __all__ = [
     "TurnInput",
     "TurnResult",
     "configure",
-    "fake_media",
     "get_config",
     "session_compact",
     "session_store",
