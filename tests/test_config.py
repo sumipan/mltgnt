@@ -176,10 +176,10 @@ def test_list_personas_exclude_stems_filters(tmp_path):
 
 
 def test_memory_config_dream_engine_and_model_defaults():
-    """MemoryConfig defaults: dream_engine is claude and dream_model is empty."""
+    """MemoryConfig defaults: dream_engine and dream_model are empty."""
     from mltgnt.config import MemoryConfig
     config = MemoryConfig(chat_dir=Path("/tmp/chat"))
-    assert config.dream_engine == "claude"
+    assert config.dream_engine == ""
     assert config.dream_model == ""
 
 

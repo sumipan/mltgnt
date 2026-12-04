@@ -5,6 +5,7 @@ import textwrap
 from datetime import datetime
 from pathlib import Path
 
+import pytest
 from ghdag.llm import Permission
 
 from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
@@ -237,6 +238,57 @@ def test_postprocess_can_replace_the_result(tmp_path: Path) -> None:
     assert result == TurnResult(kind="reply", text="X", reaction="eyes")
     entries = parse_jsonl(tmp_path / "memory" / "persona-a" / "episodes.jsonl")
     assert entries[1].content == "X"
+
+
+def test_handle_uses_host_default_engine_when_persona_has_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #8544 AC5."""
+    d = tmp_path / "agents"
+    d.mkdir(exist_ok=True)
+    no_engine = textwrap.dedent("""\
+        ---
+        persona:
+          name: persona-noengine
+        ---
+
+        ## Basic information
+
+        persona-noengine is a test persona.
+
+        ## Values
+
+        Curious.
+
+        ## Reaction patterns
+
+        Answers questions.
+
+        ## Tone
+
+        Friendly.
+
+        ## Output format
+
+        Be concise.
+    """)
+    (d / "persona-noengine.md").write_text(no_engine, encoding="utf-8")
+    _memory_dir(tmp_path)
+    engines: list[str] = []
+
+    def enqueue(_prompt: str, engine: str, *_args, **_kwargs) -> tuple[bool, str]:
+        engines.append(engine)
+        return True, "ok"
+
+    monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "cursor")
+    handler = PersonaTurnHandler(
+        _turn_config(tmp_path),
+        resolve_persona=lambda _turn: "persona-noengine",
+        enqueue=enqueue,
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert engines == ["cursor"]
 
 
 def test_permission_is_passed_to_enqueue(tmp_path: Path) -> None:
