@@ -12,6 +12,7 @@ import logging
 from collections.abc import Mapping, Sequence
 from typing import Any
 
+from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.conversation import session_store, thread_queue
 from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.interfaces.turn import HistoryMessage, TurnHandler, TurnInput, TurnResult
@@ -91,8 +92,9 @@ class MediaBridge:
         conversation_id = str(pending.get("conversation_id") or "")
         message_ids = [str(m) for m in pending.get("message_ids") or [] if m]
         extra = post_options if post_options is not None else pending.get("post_options")
+        posted_body = strip_leading_source_marker(body)
         try:
-            posted = self._post(body, space, thread, extra)
+            posted = self._post(posted_body, space, thread, extra)
         except ValueError:
             _log.warning("[bridge] result post rejected uid=%s", uid)
             self._pending.save(uid, pending)
@@ -102,8 +104,8 @@ class MediaBridge:
             self._pending.save(uid, pending)
             return None
         self._set_status(message_ids, Status.DONE)
-        session_store.append_turn(conversation_id, "assistant", body, pending.get("persona_id"))
-        self._hooks.run_on_result(uid, body)
+        session_store.append_turn(conversation_id, "assistant", posted_body, pending.get("persona_id"))
+        self._hooks.run_on_result(uid, posted_body)
         self.release(space, conversation_id)
         return posted
 
@@ -166,14 +168,15 @@ class MediaBridge:
             self._pending.save(result.task_ref, pending_record)
             self._set_status(message_ids, Status.WORKING)
             return result
+        reply_text = strip_leading_source_marker(result.text)
         try:
-            posted = self._post(result.text, space, thread, result.post_options)
+            posted = self._post(reply_text, space, thread, result.post_options)
         except ValueError:
             _log.warning("[bridge] reply post rejected conversation_id=%s", turn.conversation_id)
             self._set_status(message_ids, Status.FAILED)
             return result
         if posted:
-            session_store.append_turn(turn.conversation_id, "assistant", result.text, turn.persona_id)
+            session_store.append_turn(turn.conversation_id, "assistant", reply_text, turn.persona_id)
             self._set_status(message_ids, Status.DONE)
         else:
             _log.warning("[bridge] reply post failed conversation_id=%s", turn.conversation_id)

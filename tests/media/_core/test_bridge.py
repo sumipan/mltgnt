@@ -77,6 +77,38 @@ def _roles(cid: str = CID) -> list[tuple[str, str]]:
     return [(t["role"], t["content"]) for t in session_store.load_turns(cid)]
 
 
+def test_reply_strips_source_marker_before_post_and_session_store(tmp_path: Path) -> None:
+    """Issue #8825 AC-3: reply post and session use stripped text; returned TurnResult is unchanged."""
+    raw = "[[source]]\nbody"
+    handler = RecordingHandler(TurnResult(kind="reply", text=raw))
+    bridge, web = _bridge(tmp_path, handler)
+
+    result = bridge.handle_event(_event())
+
+    assert result == TurnResult(kind="reply", text=raw)
+    assert web.calls_of("chat_postMessage") == [{"channel": "C1", "text": "body", "thread_ts": "100.0"}]
+    assert _roles() == [("user", "ping"), ("assistant", "body")]
+
+
+def test_deliver_result_strips_source_marker_before_post_session_and_hook(tmp_path: Path) -> None:
+    """Issue #8825 AC-4: delegated result body is stripped for post, session, and on_result."""
+    seen: list[str] = []
+    hooks = HookRegistry()
+    hooks.on_result(lambda uid, body: seen.append(body))
+    bridge, web = _bridge(
+        tmp_path,
+        RecordingHandler(TurnResult(kind="task", task_ref=UID)),
+        hooks=hooks,
+    )
+    bridge.handle_event(_event())
+    assert bridge.deliver_result(UID, "[[source]]\nbody") == "1.000100"
+    assert web.calls_of("chat_postMessage") == [
+        {"channel": "C1", "text": "body", "thread_ts": "100.0"}
+    ]
+    assert _roles() == [("user", "ping"), ("assistant", "body")]
+    assert seen == ["body"]
+
+
 def test_reply_round_trip(tmp_path: Path) -> None:
     handler = RecordingHandler(TurnResult(kind="reply", text="pong"))
     bridge, web = _bridge(tmp_path, handler)
