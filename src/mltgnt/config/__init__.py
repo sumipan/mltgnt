@@ -23,6 +23,8 @@ __all__ = [
     "MemoryConfig",
     "PersonaConfig",
     "SchedulerConfig",
+    "SkillConfig",
+    "set_skill_config",
 ]
 
 _T = TypeVar("_T")
@@ -124,8 +126,6 @@ class SchedulerConfig:
     salt: str = ""
 
 
-# SkillConfig / get_skill_config / set_skill_config follow the same __all__ policy
-# as set_language_pack (not exported until tests/test_all_snapshot.py is updated).
 @dataclass(frozen=True)
 class SkillConfig:
     """Host settings for the skill layer.
