@@ -6,6 +6,10 @@
 
 - media: add `MediaBridge.release(space, conversation_id)` to release a conversation left `running` after a host restart and run its queued messages as the next turn; `_finalize` now delegates to it and stays until hosts migrate (sumipan/nexus#8776)
 
+### Fixed
+
+- media/memory: strip leading source-origin marker lines before posting replies or saving conversation memory (sumipan/nexus#8825)
+
 ## v0.150.0
 
 ### Changed

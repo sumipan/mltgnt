@@ -4,6 +4,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING
 
+from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.memory.api import append_memory_entry, persona_memory_lock
 from mltgnt.memory.turn_records import (
     LEGACY_DIRECT_SOURCE_TAG,
@@ -39,6 +40,7 @@ def append_turn_episodes(
     user_key = f"{dedupe_base}:user"
     assistant_key = f"{dedupe_base}:assistant"
     assistant_tool_trace = format_tool_trace_block(tool_trace) if tool_trace else None
+    stored_assistant_text = strip_leading_source_marker(assistant_text)
 
     with persona_memory_lock(config, persona_stem, timeout_sec=lock_timeout_sec) as ok:
         if not ok:
@@ -59,7 +61,7 @@ def append_turn_episodes(
             config,
             persona_stem,
             "assistant",
-            assistant_text,
+            stored_assistant_text,
             timestamp,
             source_tag=source_tag,
             dedupe_key=assistant_key,

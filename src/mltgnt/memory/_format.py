@@ -7,17 +7,14 @@ Design: Issue #823 (JSONL unification)
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.memory.turn_records import RESULT_LINE_PREFIX, TOOL_LINE_PREFIX
 
 __all__: list[str] = []
-
-_LEADING_TAG_LINE = re.compile(r"\[+[a-z0-9_-]+\]+")
-
 
 @dataclass
 class MemoryEntry:
@@ -100,19 +97,10 @@ def _strip_legacy_tool_trace_paragraphs(content: str) -> str:
     return "\n\n".join(paragraphs)
 
 
-def _strip_leading_tag_line(content: str) -> str:
-    if not content:
-        return content
-    lines = content.splitlines()
-    if lines and _LEADING_TAG_LINE.fullmatch(lines[0]):
-        lines = lines[1:]
-    return "\n".join(lines)
-
-
 def _strip_leading_markers(content: str) -> str:
     """Drop legacy tool-trace paragraphs and a leading standalone source-tag line."""
     text = _strip_legacy_tool_trace_paragraphs(content)
-    text = _strip_leading_tag_line(text)
+    text = strip_leading_source_marker(text)
     return text.strip()
 
 

@@ -66,6 +66,36 @@ def test_entries_without_peer_round_trip_unchanged(tmp_path: Path) -> None:
     assert round_tripped == original
 
 
+def test_append_turn_episodes_strips_source_marker_from_assistant_content(tmp_path: Path) -> None:
+    """Issue #8825 AC-5: assistant content is stripped; user line and metadata stay as given."""
+    config = _config(tmp_path)
+    (tmp_path / "memory" / "p").mkdir(parents=True)
+    trace = [{"tool": "search", "args": {"q": "x"}, "result": "ok"}]
+    append_turn_episodes(
+        config,
+        "p",
+        user_text="run",
+        assistant_text="[[source]]\nbody",
+        space_id="C",
+        thread_key="T",
+        message_id="M-marker",
+        timestamp="2026-09-27 10:00",
+        source_tag="[slack]",
+        tool_trace=trace,
+        peer="alice",
+    )
+    entries = parse_jsonl(tmp_path / "memory" / "p" / "episodes.jsonl")
+    user = next(e for e in entries if e.role == "user")
+    assistant = next(e for e in entries if e.role == "assistant")
+    assert user.content == "run"
+    assert user.peer == "alice"
+    assert user.source_tag == "[slack]"
+    assert assistant.content == "body"
+    assert assistant.source_tag == "[slack]"
+    assert assistant.peer == "alice"
+    assert assistant.tool_trace == "[tool: search(q='x')]\n[result: ok]"
+
+
 def test_append_turn_episodes_stores_tool_trace_separately(tmp_path: Path) -> None:
     """Issue #8824 AC-4: tool trace is stored on tool_trace, not prefixed in content."""
     config = _config(tmp_path)
