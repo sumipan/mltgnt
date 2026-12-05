@@ -2,13 +2,20 @@
 
 ## Unreleased
 
+## v0.151.0
+
 ### Added
 
 - media: add `MediaBridge.release(space, conversation_id)` to release a conversation left `running` after a host restart and run its queued messages as the next turn; `_finalize` now delegates to it and stays until hosts migrate (sumipan/nexus#8776)
+- media: add MediaBridge.release for stuck conversations
+- config: export SkillConfig and set_skill_config in __all__
 
 ### Fixed
 
 - media/memory: strip leading source-origin marker lines before posting replies or saving conversation memory (sumipan/nexus#8825)
+- memory: keep tool traces and source tags out of prompt body
+- memory,media: strip leading source markers before outbound use
+- address CP2 review feedback
 
 ## v0.150.0
 
