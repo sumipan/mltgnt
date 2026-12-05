@@ -89,6 +89,8 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "MemoryConfig",
         "PersonaConfig",
         "SchedulerConfig",
+        "SkillConfig",
+        "set_skill_config",
     ],
     "mltgnt.conversation": [
         "configure",
