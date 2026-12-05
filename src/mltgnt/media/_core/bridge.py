@@ -74,7 +74,7 @@ class MediaBridge:
         )
         result = self._run_turn(event.space_id, turn, (event.message_id,))
         if result is None or result.kind != "task" or not result.task_ref:
-            self._finalize(event.space_id, event.conversation_id)
+            self.release(event.space_id, event.conversation_id)
         return result
 
     def deliver_result(self, uid: str, body: str, *, post_options: dict[str, Any] | None = None) -> str | None:
@@ -104,7 +104,7 @@ class MediaBridge:
         self._set_status(message_ids, Status.DONE)
         session_store.append_turn(conversation_id, "assistant", body, pending.get("persona_id"))
         self._hooks.run_on_result(uid, body)
-        self._finalize(space, conversation_id)
+        self.release(space, conversation_id)
         return posted
 
     def _history(self, conversation_id: str) -> tuple[HistoryMessage, ...]:
@@ -181,8 +181,14 @@ class MediaBridge:
         self._hooks.run_after_post(result, posted)
         return result
 
-    def _finalize(self, space: str, conversation_id: str) -> None:
-        """Release the conversation, running queued messages as further turns until idle or delegated."""
+    def release(self, space: str, conversation_id: str) -> None:
+        """Release a stuck conversation after the bridge process restarts.
+
+        Call when a conversation was left in the ``running`` state (for example after
+        the host process crashed) so queued messages can be processed as the next
+        turn. Do not call while a turn is actively executing on this conversation:
+        that races with ``thread_queue.finish_turn`` and the in-flight turn.
+        """
         while True:
             entries = thread_queue.finish_turn(thread_queue.storage_key(conversation_id))
             if entries is None:
@@ -199,3 +205,7 @@ class MediaBridge:
             result = self._run_turn(space, turn, message_ids)
             if result is not None and result.kind == "task" and result.task_ref:
                 return
+
+    def _finalize(self, space: str, conversation_id: str) -> None:
+        """Kept until callers migrate to ``release``; scheduled for removal."""
+        self.release(space, conversation_id)
