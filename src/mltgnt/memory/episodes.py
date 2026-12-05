@@ -38,10 +38,7 @@ def append_turn_episodes(
     dedupe_base = direct_dedupe_base(space_id, thread_key, message_id)
     user_key = f"{dedupe_base}:user"
     assistant_key = f"{dedupe_base}:assistant"
-    if tool_trace:
-        assistant_body = f"{format_tool_trace_block(tool_trace)}\n\n{assistant_text}"
-    else:
-        assistant_body = assistant_text
+    assistant_tool_trace = format_tool_trace_block(tool_trace) if tool_trace else None
 
     with persona_memory_lock(config, persona_stem, timeout_sec=lock_timeout_sec) as ok:
         if not ok:
@@ -62,12 +59,13 @@ def append_turn_episodes(
             config,
             persona_stem,
             "assistant",
-            assistant_body,
+            assistant_text,
             timestamp,
             source_tag=source_tag,
             dedupe_key=assistant_key,
             under_lock=True,
             peer=peer,
+            tool_trace=assistant_tool_trace,
         )
         if not (user_ok and assistant_ok):
             _log.warning(

@@ -66,7 +66,8 @@ def test_entries_without_peer_round_trip_unchanged(tmp_path: Path) -> None:
     assert round_tripped == original
 
 
-def test_append_turn_episodes_prefixes_tool_trace(tmp_path: Path) -> None:
+def test_append_turn_episodes_stores_tool_trace_separately(tmp_path: Path) -> None:
+    """Issue #8824 AC-4: tool trace is stored on tool_trace, not prefixed in content."""
     config = _config(tmp_path)
     (tmp_path / "memory" / "p").mkdir(parents=True)
     append_turn_episodes(
@@ -81,9 +82,8 @@ def test_append_turn_episodes_prefixes_tool_trace(tmp_path: Path) -> None:
         tool_trace=[{"tool": "search", "args": {"q": "x"}, "result": "ok"}],
     )
     assistant = [e for e in parse_jsonl(tmp_path / "memory" / "p" / "episodes.jsonl") if e.role == "assistant"][0]
-    assert assistant.content.startswith("[tool: search")
-    assert assistant.content.endswith("done")
-    assert assistant.content.count("[tool: search") == 1
+    assert assistant.content == "done"
+    assert assistant.tool_trace == "[tool: search(q='x')]\n[result: ok]"
 
 
 def test_append_turn_episodes_returns_false_on_lock_timeout(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
