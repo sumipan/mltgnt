@@ -46,6 +46,7 @@ def test_assemble_entries_text_keeps_non_tag_brackets() -> None:
         ("[Note 1] body", "[Note 1] body"),
         ("[slack] body", "[slack] body"),
         ("see [slack] here", "see [slack] here"),
+        (" [slack] \nbody", "[slack]"),
     ]
     for content, expected_fragment in cases:
         entries = [

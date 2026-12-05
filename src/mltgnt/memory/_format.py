@@ -104,7 +104,7 @@ def _strip_leading_tag_line(content: str) -> str:
     if not content:
         return content
     lines = content.splitlines()
-    if lines and _LEADING_TAG_LINE.fullmatch(lines[0].strip()):
+    if lines and _LEADING_TAG_LINE.fullmatch(lines[0]):
         lines = lines[1:]
     return "\n".join(lines)
 
