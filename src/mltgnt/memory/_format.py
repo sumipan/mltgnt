@@ -7,11 +7,16 @@ Design: Issue #823 (JSONL unification)
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from mltgnt.memory.turn_records import RESULT_LINE_PREFIX, TOOL_LINE_PREFIX
+
 __all__: list[str] = []
+
+_LEADING_TAG_LINE = re.compile(r"\[+[a-z0-9_-]+\]+")
 
 
 @dataclass
@@ -23,6 +28,7 @@ class MemoryEntry:
     layer: str | None = None
     dedupe_key: str | None = None
     peer: str | None = None
+    tool_trace: str | None = None
 
 
 def serialize_entry(entry: MemoryEntry) -> str:
@@ -39,6 +45,8 @@ def serialize_entry(entry: MemoryEntry) -> str:
         d["dedupe_key"] = entry.dedupe_key
     if entry.peer is not None:
         d["peer"] = entry.peer
+    if entry.tool_trace is not None:
+        d["tool_trace"] = entry.tool_trace
     return json.dumps(d, ensure_ascii=False)
 
 
@@ -64,11 +72,48 @@ def parse_jsonl(path: Path) -> list[MemoryEntry]:
                     layer=data.get("layer"),
                     dedupe_key=data.get("dedupe_key"),
                     peer=data.get("peer"),
+                    tool_trace=data.get("tool_trace"),
                 )
             )
         except (json.JSONDecodeError, TypeError):
             pass
     return entries
+
+
+def _source_tag_label(source_tag: str) -> str:
+    label = source_tag
+    while label.startswith("["):
+        label = label[1:]
+    while label.endswith("]"):
+        label = label[:-1]
+    return label
+
+
+def _strip_legacy_tool_trace_paragraphs(content: str) -> str:
+    paragraphs = content.split("\n\n")
+    while paragraphs:
+        first_line = paragraphs[0].splitlines()[0] if paragraphs[0].splitlines() else ""
+        if first_line.startswith(TOOL_LINE_PREFIX) or first_line.startswith(RESULT_LINE_PREFIX):
+            paragraphs.pop(0)
+            continue
+        break
+    return "\n\n".join(paragraphs)
+
+
+def _strip_leading_tag_line(content: str) -> str:
+    if not content:
+        return content
+    lines = content.splitlines()
+    if lines and _LEADING_TAG_LINE.fullmatch(lines[0].strip()):
+        lines = lines[1:]
+    return "\n".join(lines)
+
+
+def _strip_leading_markers(content: str) -> str:
+    """Drop legacy tool-trace paragraphs and a leading standalone source-tag line."""
+    text = _strip_legacy_tool_trace_paragraphs(content)
+    text = _strip_leading_tag_line(text)
+    return text.strip()
 
 
 _PREFS_HEADING = "User’s preferences and tendencies"
@@ -82,7 +127,7 @@ def assemble_entries_text(
     """Convert a MemoryEntry list to display text.
 
     Entries with source_tag="preferences" use a `## {preferences_heading}` heading;
-    others use `## {timestamp} — {role}`.
+    others use `## {timestamp} — {role}` with an optional `[label]` from source_tag.
     Entries are separated by `---`.
     """
     parts: list[str] = []
@@ -90,10 +135,16 @@ def assemble_entries_text(
         if entry.source_tag == "preferences":
             parts.append(f"## {preferences_heading}\n\n{entry.content.strip()}")
         else:
-            body = (
-                f"[{entry.source_tag}]\n{entry.content.strip()}" if entry.content.strip() else f"[{entry.source_tag}]"
-            )
-            parts.append(f"## {entry.timestamp} — {entry.role}\n\n{body}")
+            label = _source_tag_label(entry.source_tag)
+            if label:
+                heading = f"## {entry.timestamp} — {entry.role} [{label}]"
+            else:
+                heading = f"## {entry.timestamp} — {entry.role}"
+            body = _strip_leading_markers(entry.content)
+            if body:
+                parts.append(f"{heading}\n\n{body}")
+            else:
+                parts.append(heading)
     if not parts:
         return ""
     return "\n\n---\n\n".join(parts) + "\n"

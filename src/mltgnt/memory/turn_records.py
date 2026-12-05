@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 TOOL_TRACE_RESULT_MAX_CHARS = 500
+TOOL_LINE_PREFIX = "[tool: "
+RESULT_LINE_PREFIX = "[result: "
 
 # On-disk-compatible source_tag / dedupe prefixes (keep for existing JSONL)
 DIRECT_DEDUPE_PREFIX = "direct-chat"
@@ -19,11 +21,11 @@ def format_tool_trace_block(tool_trace: list[dict]) -> str:
         args = entry.get("args", {})
         result = entry.get("result", "")
         args_str = ", ".join(f"{k}={v!r}" for k, v in args.items())
-        lines.append(f"[tool: {tool_name}({args_str})]")
+        lines.append(f"{TOOL_LINE_PREFIX}{tool_name}({args_str})]")
         result_str = str(result)
         if len(result_str) > TOOL_TRACE_RESULT_MAX_CHARS:
             result_str = result_str[:TOOL_TRACE_RESULT_MAX_CHARS] + "…(truncated)"
-        lines.append(f"[result: {result_str}]")
+        lines.append(f"{RESULT_LINE_PREFIX}{result_str}]")
     return "\n".join(lines)
 
 
