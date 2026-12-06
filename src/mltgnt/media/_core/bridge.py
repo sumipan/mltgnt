@@ -208,7 +208,3 @@ class MediaBridge:
             result = self._run_turn(space, turn, message_ids)
             if result is not None and result.kind == "task" and result.task_ref:
                 return
-
-    def _finalize(self, space: str, conversation_id: str) -> None:
-        """Kept until callers migrate to ``release``; scheduled for removal."""
-        self.release(space, conversation_id)
