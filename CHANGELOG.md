@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- scheduler: add `PersonaScheduler(declaration_context=...)` so hosts can add keys to the declaration `context` of scheduled skill jobs; the context now also carries `persona_name` (sumipan/nexus#8901)
+
 ## v0.151.0
 
 ### Added

@@ -1,13 +1,15 @@
 """execute_action skill action and fanout tests."""
 from __future__ import annotations
 
+import json
+import shlex
 from unittest.mock import MagicMock, patch
 
 import pytest
 from pathlib import Path
 
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
-from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.models import Declaration, SkillMeta
 
 
 
@@ -452,6 +454,73 @@ def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
     assert ok is True
     assert msg == "fanout Normal response without"
     mock_dag.assert_not_called()
+
+
+def test_execute_action_declaration_context_reaches_declaration_input(
+    tmp_path: Path,
+) -> None:
+    """AC-1: PersonaScheduler declaration_context supplies keys for declaration needs."""
+    skill_name = "note-skill"
+    skill_dir = tmp_path / "skills" / skill_name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\n"
+        f"name: {skill_name}\n"
+        "description: test skill\n"
+        "---\n\nbody",
+        encoding="utf-8",
+    )
+    meta = SkillMeta(
+        name=skill_name,
+        description="test skill",
+        argument_hint="",
+        model=None,
+        path=skill_file,
+        declarations=[
+            Declaration(
+                name="NOTE",
+                run=("true",),
+                payload="none",
+                needs=("note_path",),
+            )
+        ],
+    )
+
+    def decl_ctx(_job: ScheduleJob, _at) -> dict:
+        return {"note_path": "notes/today.md"}
+
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[],
+        repo_root=tmp_path,
+        declaration_context=decl_ctx,
+    )
+    sch._skill_registry = {skill_name: meta}
+    _make_persona(tmp_path, "persona-a")
+    job = _skill_job(
+        action_args={"skill": skill_name, "persona": "persona-a"},
+    )
+
+    calls: list[dict] = []
+
+    def fake_enqueue(*args, **kwargs):
+        calls.append({"args": args, "kwargs": kwargs})
+        idx = len(calls)
+        if idx == 1:
+            return True, "NOTE\n"
+        return True, '{"text": ""}'
+
+    with patch(_ENQUEUE, side_effect=fake_enqueue):
+        ok, _msg = sch.execute_action(job)
+
+    assert ok is True
+    assert len(calls) == 2
+    cmd = calls[1]["args"][0]
+    input_path = Path(shlex.split(cmd)[-1])
+    data = json.loads(input_path.read_text(encoding="utf-8"))
+    assert data["context"]["note_path"] == "notes/today.md"
 
 
 def test_fanout_disabled_does_not_call_enqueue_dag(tmp_path: Path) -> None:

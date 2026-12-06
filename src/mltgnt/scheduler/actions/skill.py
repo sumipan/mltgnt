@@ -7,6 +7,7 @@ import sys
 import uuid
 from datetime import datetime
 from pathlib import Path
+from collections.abc import Callable
 from typing import Any
 
 from zoneinfo import ZoneInfo
@@ -18,6 +19,44 @@ from mltgnt.skill.models import ExitStatus, SkillMeta
 _STATUS_MARKER_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
 
 
+def _declaration_context(
+    job: ScheduleJob,
+    fired_at: datetime,
+    host_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None,
+) -> tuple[dict[str, Any] | None, str]:
+    """Return (context, "") or (None, error message)."""
+    context: dict[str, Any] = {
+        "job_id": job.id,
+        "fired_at": fired_at.isoformat(),
+    }
+    persona_raw = job.action_args.get("persona")
+    persona_name = str(persona_raw).strip() if persona_raw else ""
+    if not persona_name and job.persona:
+        persona_name = str(job.persona).strip()
+    if persona_name:
+        context["persona_name"] = persona_name
+    if host_context is not None:
+        try:
+            host_ret = host_context(job, fired_at)
+        except Exception as e:
+            err_text = str(e)
+            first_line = (
+                err_text.splitlines()[0]
+                if err_text.strip()
+                else type(e).__name__
+            )
+            return None, (
+                f"job {job.id}: declaration_context failed: {first_line}"
+            )
+        if not isinstance(host_ret, dict):
+            return None, (
+                f"job {job.id}: declaration_context must return dict, "
+                f"got {type(host_ret).__name__}"
+            )
+        context.update(host_ret)
+    return context, ""
+
+
 def _process_scheduler_declarations(
     job: ScheduleJob,
     *,
@@ -26,6 +65,7 @@ def _process_scheduler_declarations(
     msg: str,
     fired_at: datetime,
     repo_root: Path,
+    context: dict[str, Any],
 ) -> tuple[bool, str]:
     """Run declaration handlers on LLM output; return updated job message."""
     from mltgnt.skill.declarations import run_declaration, split_declarations
@@ -33,8 +73,6 @@ def _process_scheduler_declarations(
     body, lines = split_declarations(msg, {skill_name: meta})
     if not lines:
         return True, msg
-
-    context = {"job_id": job.id, "fired_at": fired_at.isoformat()}
     jobs_dir = repo_root / "jobs"
     exec_done_dir = jobs_dir / "done"
     timeout = float(job.timeout_seconds or 120)
@@ -349,6 +387,7 @@ def run_skill_action(
     skill_registry: dict[str, Any],
     default_tz: str,
     repo_root: Path,
+    declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
 ) -> tuple[bool, str]:
     """Run the skill action; return (success, message)."""
     aa = job.action_args
@@ -380,14 +419,13 @@ def run_skill_action(
 
         from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
-        fired_at = datetime.now(ZoneInfo(default_tz))
         request_id = str(uuid.uuid4())
         return enqueue_and_wait(
             command,
             "shell",
             "bash",
             job.timeout_seconds or 120,
-            f"scheduler:{job.id}:{fired_at.isoformat()}",
+            f"scheduler:{job.id}:{datetime.now(ZoneInfo(default_tz)).isoformat()}",
             repo_root / "jobs",
             repo_root / "jobs" / "done",
             request_id=request_id,
@@ -506,21 +544,31 @@ def run_skill_action(
 
     from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
+    decl_context: dict[str, Any] | None = None
+    fired_at: datetime
     if meta.declarations:
+        fired_at = datetime.now(ZoneInfo(default_tz))
+        context, err = _declaration_context(
+            job, fired_at, declaration_context
+        )
+        if err:
+            return False, err
+        decl_context = context
         from mltgnt.skill.declarations import DeclarationError, check_declarations
 
         try:
             check_declarations(
                 {skill_name: meta},
-                provided=frozenset({"job_id", "fired_at"}),
+                provided=frozenset(decl_context),
             )
         except DeclarationError as e:
             return False, f"job {job.id}: {e}"
+    else:
+        fired_at = datetime.now(ZoneInfo(default_tz))
 
     write_patterns = meta.side_effects.writes if meta.side_effects else []
     before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
 
-    fired_at = datetime.now(ZoneInfo(default_tz))
     request_id = str(uuid.uuid4())
     ok, msg = enqueue_and_wait(
         prompt=prompt,
@@ -595,6 +643,7 @@ def run_skill_action(
     )
     if run_output.exit_code == ExitStatus.SUCCESS:
         if meta.declarations:
+            assert decl_context is not None
             ok_decl, msg = _process_scheduler_declarations(
                 job,
                 skill_name=skill_name,
@@ -602,6 +651,7 @@ def run_skill_action(
                 msg=msg,
                 fired_at=fired_at,
                 repo_root=repo_root,
+                context=decl_context,
             )
             if not ok_decl:
                 return False, msg
