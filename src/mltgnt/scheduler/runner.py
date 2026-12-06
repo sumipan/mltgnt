@@ -7,7 +7,7 @@ import threading
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from zoneinfo import ZoneInfo
 
@@ -60,6 +60,7 @@ class PersonaScheduler(BaseRunner):
         memory_config: Optional["MemoryConfig"] = None,
         turn_handler: Optional["TurnHandler"] = None,
         state_keep_days: int = 30,
+        declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
     ) -> None:
         if state_dir is not None:
             resolved_state_dir = state_dir
@@ -124,6 +125,7 @@ class PersonaScheduler(BaseRunner):
         self._default_slack_post_kwargs = default_slack_post_kwargs
         self._persona_post_kwargs_resolver = persona_post_kwargs_resolver
         self._append_memory_fn = append_memory_fn
+        self._declaration_context = declaration_context
         self._actions: dict[str, ActionFn] = dict(actions or {})
 
         from mltgnt.skill import discover
@@ -137,6 +139,7 @@ class PersonaScheduler(BaseRunner):
                 skill_registry=self._skill_registry,
                 default_tz=self._default_tz,
                 repo_root=self.repo_root,
+                declaration_context=self._declaration_context,
             ),
         )
 
