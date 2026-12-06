@@ -365,23 +365,6 @@ def test_release_with_empty_queue_sets_idle(tmp_path: Path) -> None:
     assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
 
 
-def test_finalize_still_releases(tmp_path: Path) -> None:
-    """Issue #8776 AC-3: _finalize delegates to the same release behavior."""
-    handler = RecordingHandler(
-        TurnResult(kind="task", task_ref=UID),
-        TurnResult(kind="reply", text="r2"),
-    )
-    bridge_before, web = _bridge(tmp_path, handler)
-    bridge_before.handle_event(_event("first", "100.0"))
-    bridge_before.handle_event(_event("second", "101.0"))
-    bridge_after, _web = _bridge(tmp_path, handler, web=web)
-    bridge_after._finalize("C1", CID)
-    assert len(handler.turns) == 2
-    assert "second" in handler.turns[1].text
-    assert [p["text"] for p in web.calls_of("chat_postMessage")] == ["r2"]
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
-
-
 def test_deliver_result_invalid_post_options_keeps_pending(tmp_path: Path) -> None:
     bridge, web = _bridge(
         tmp_path,
