@@ -368,7 +368,7 @@ def test_collect_new_episodes_filters_by_last_ts(tmp_path: Path) -> None:
     assert collect_new_episodes(tmp_path / "missing", T2) == []
 
 
-def test_save_reflect_state_commits_on_flush(
+def test_save_reflect_state_commits_state_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #8864: reflect-state is committed after debounced flush."""
@@ -383,7 +383,7 @@ def test_save_reflect_state_commits_on_flush(
     assert _git(work, "status", "--porcelain").strip() == ""
 
 
-def test_apply_from_payloads_commits_semantic_on_flush(
+def test_apply_from_payloads_commits_semantic_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #8864: reflection updates semantic.jsonl into git after flush."""
@@ -400,11 +400,13 @@ def test_apply_from_payloads_commits_semantic_on_flush(
         memory_dir=memory_dir,
         state_file=state_file,
         now=NOW,
+        dry_run=False,
     )
     assert ok is True and err is None
     assert _count(work) == before
-    assert flush_memory_commits() >= 1
+    assert flush_memory_commits() >= 2
     assert (persona_dir / "semantic.jsonl").exists()
-    subjects = _subjects(work, 10)
-    assert any(s == "mltgnt(memory): persona-a remember" for s in subjects)
+    subjects = _subjects(work, _count(work) - before)
+    assert "mltgnt(memory): persona-a remember" in subjects
+    assert "mltgnt(memory): reflect-state reflect" in subjects
     assert _git(work, "status", "--porcelain").strip() == ""
