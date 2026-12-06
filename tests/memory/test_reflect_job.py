@@ -2,12 +2,15 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
+from ghdag.vcs import LocalGitSink
 
+from mltgnt.memory._commit import flush_memory_commits
 from mltgnt.memory._format import serialize_entry, MemoryEntry
 from mltgnt.memory.reflect_job import (
     LLM_VERSION,
@@ -39,6 +42,53 @@ def _write_episodes(persona_dir: Path, entries: list[MemoryEntry]) -> None:
 def _memory_layout(tmp_path: Path) -> tuple[Path, Path]:
     memory_dir = tmp_path / "memory"
     memory_dir.mkdir()
+    state_file = memory_dir / ".reflect-state.json"
+    return memory_dir, state_file
+
+
+_MEMORY_ALLOW = ("chat/memory/",)
+
+
+def _git(work: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(work), *args], check=True, capture_output=True, text=True
+    ).stdout
+
+
+def _count(work: Path) -> int:
+    return int(_git(work, "rev-list", "--count", "HEAD").strip())
+
+
+def _subjects(work: Path, n: int) -> list[str]:
+    return _git(work, "log", f"-{n}", "--format=%s").splitlines()
+
+
+def _setup_git_sink(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> Path:
+    sink = LocalGitSink.create(tmp_path, owner="mltgnt", allow_prefixes=list(_MEMORY_ALLOW))
+    prefixes = ", ".join(f'"{p}"' for p in _MEMORY_ALLOW)
+    cfg = tmp_path / "vcs.yml"
+    cfg.write_text(
+        f'audit_path: "{tmp_path / "audit.jsonl"}"\n'
+        "sinks:\n"
+        "  memory:\n"
+        f'    repo_root: "{sink.repo_root}"\n'
+        "    branch: main\n"
+        "    owner: mltgnt\n"
+        f"    allow_prefixes: [{prefixes}]\n"
+        "    push: immediate\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("GHDAG_VCS_CONFIG", str(cfg))
+    monkeypatch.setenv("ENABLE_GIT", "1")
+    return sink.repo_root
+
+
+def _git_memory_layout(work: Path) -> tuple[Path, Path]:
+    memory_dir = work / "chat" / "memory"
+    memory_dir.mkdir(parents=True)
     state_file = memory_dir / ".reflect-state.json"
     return memory_dir, state_file
 
@@ -316,3 +366,47 @@ def test_collect_new_episodes_filters_by_last_ts(tmp_path: Path) -> None:
     assert collect_new_episodes(persona_dir, None) == [_episode(T1), _episode(T3)]
     assert collect_new_episodes(persona_dir, T2) == [_episode(T3)]
     assert collect_new_episodes(tmp_path / "missing", T2) == []
+
+
+def test_save_reflect_state_commits_state_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #8864: reflect-state is committed after debounced flush."""
+    work = _setup_git_sink(tmp_path, monkeypatch)
+    _memory_dir, state_file = _git_memory_layout(work)
+    before = _count(work)
+    save_reflect_state(state_file, {"persona-a": {"last_ts": T2, "failures": 0}})
+    assert _count(work) == before
+    assert flush_memory_commits() == 1
+    assert _count(work) == before + 1
+    assert _subjects(work, 1) == ["mltgnt(memory): reflect-state reflect"]
+    assert _git(work, "status", "--porcelain").strip() == ""
+
+
+def test_apply_from_payloads_commits_semantic_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #8864: reflection updates semantic.jsonl into git after flush."""
+    work = _setup_git_sink(tmp_path, monkeypatch)
+    memory_dir, state_file = _git_memory_layout(work)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir(parents=True, exist_ok=True)
+    collect = _valid_collect()
+    llm = _valid_llm()
+    before = _count(work)
+    ok, err = apply_from_payloads(
+        collect,
+        llm,
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=NOW,
+        dry_run=False,
+    )
+    assert ok is True and err is None
+    assert _count(work) == before
+    assert flush_memory_commits() >= 2
+    assert (persona_dir / "semantic.jsonl").exists()
+    subjects = _subjects(work, _count(work) - before)
+    assert "mltgnt(memory): persona-a remember" in subjects
+    assert "mltgnt(memory): reflect-state reflect" in subjects
+    assert _git(work, "status", "--porcelain").strip() == ""
