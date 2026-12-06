@@ -35,6 +35,8 @@ LLM_VERSION = 1
 
 _log = logging.getLogger(__name__)
 
+_REFLECT_STATE_COMMIT_PERSONA = "reflect-state"
+
 
 def load_reflect_state(path: Path) -> dict[str, dict[str, Any]]:
     try:
@@ -50,7 +52,7 @@ def save_reflect_state(path: Path, state: dict[str, dict[str, Any]]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
-    schedule_commit(path, "reflect-state", "reflect")
+    schedule_commit(path, _REFLECT_STATE_COMMIT_PERSONA, "reflect")
 
 
 def _persona_dirs(memory_dir: Path) -> list[Path]:
