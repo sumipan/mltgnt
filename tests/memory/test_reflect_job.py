@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
+import time
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -27,6 +29,20 @@ NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
 T1 = "2026-01-10 09:00"
 T2 = "2026-01-12 10:00"
 T3 = "2026-01-14 11:00"
+
+
+@pytest.fixture
+def tokyo_tz(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #8865: fix host local TZ for astimezone() in reflect apply."""
+    previous = os.environ.get("TZ")
+    monkeypatch.setenv("TZ", "Asia/Tokyo")
+    time.tzset()
+    yield
+    if previous is None:
+        monkeypatch.delenv("TZ", raising=False)
+    else:
+        monkeypatch.setenv("TZ", previous)
+    time.tzset()
 
 
 def _episode(ts: str, content: str = "msg") -> MemoryEntry:
@@ -207,6 +223,100 @@ def test_validate_llm_payload_accepts_valid() -> None:
     llm = _valid_llm()
     by_persona = validate_llm_payload(collect, llm)
     assert by_persona == {"persona-a": llm["items"][0]}
+
+
+def test_apply_writes_local_minute_ts_for_aware_now(
+    tmp_path: Path, tokyo_tz: None
+) -> None:
+    """Issue #8865: UTC-aware now is written in host-local minute resolution."""
+    memory_dir, state_file = _memory_layout(tmp_path)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir()
+    collect = _valid_collect()
+    llm = _valid_llm()
+    now = datetime(2026, 12, 5, 17, 4, 54, tzinfo=UTC)
+
+    ok, err = apply_from_payloads(
+        collect,
+        llm,
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=now,
+    )
+
+    assert ok is True and err is None
+    store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem="persona-a")
+    added = [e for e in store.active() if e.kind in ("fact", "reflection")]
+    assert len(added) == 2
+    for entry in added:
+        assert entry.ts == "2026-12-06 02:04"
+        assert entry.id.startswith("m_2026-12-06_")
+    reflection = next(e for e in added if e.kind == "reflection")
+    assert reflection.source == "reflection:20261206T0204-persona-a"
+
+
+def test_apply_writes_naive_now_as_is(tmp_path: Path, tokyo_tz: None) -> None:
+    """Issue #8865: naive now is formatted without timezone conversion."""
+    memory_dir, state_file = _memory_layout(tmp_path)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir()
+    collect = _valid_collect()
+    llm = _valid_llm()
+    now = datetime(2026, 12, 6, 2, 4, 54)
+
+    ok, err = apply_from_payloads(
+        collect,
+        llm,
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=now,
+    )
+
+    assert ok is True and err is None
+    store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem="persona-a")
+    for entry in store.active():
+        assert entry.ts == "2026-12-06 02:04"
+
+
+def test_apply_keeps_existing_iso_ts_rows(tmp_path: Path, tokyo_tz: None) -> None:
+    """Issue #8865: reflection apply does not rewrite pre-existing ISO ts lines."""
+    memory_dir, state_file = _memory_layout(tmp_path)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir()
+    iso_ts = "2026-12-05T17:04:54.382143+00:00"
+    existing_id = "m_2026-12-05_0001"
+    seed_line = json.dumps(
+        {
+            "id": existing_id,
+            "ts": iso_ts,
+            "kind": "fact",
+            "content": "keep verbatim",
+            "subject": "user",
+            "source": "seed",
+            "status": "active",
+        },
+        ensure_ascii=False,
+    )
+    semantic_path = persona_dir / "semantic.jsonl"
+    semantic_path.write_text(seed_line + "\n", encoding="utf-8")
+    collect = _valid_collect()
+    llm = _valid_llm()
+    now = datetime(2026, 12, 5, 17, 4, 54, tzinfo=UTC)
+
+    ok, err = apply_from_payloads(
+        collect,
+        llm,
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=now,
+    )
+
+    assert ok is True and err is None
+    assert semantic_path.read_text(encoding="utf-8").splitlines()[0] == seed_line
+    store = SemanticStore(semantic_path, persona_stem="persona-a")
+    kept = store.get(existing_id)
+    assert kept is not None
+    assert kept.ts == iso_ts
 
 
 def test_apply_writes_semantic_and_advances_last_ts(tmp_path: Path) -> None:

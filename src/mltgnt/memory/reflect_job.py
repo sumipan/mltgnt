@@ -165,8 +165,9 @@ def _apply_one_persona(
         persona_stem=stem,
         commit_debounce_sec=DEFAULT_COMMIT_DEBOUNCE_SEC,
     )
-    run_id = f"{now.strftime('%Y%m%dT%H%M')}-{stem}"
-    ts = now.isoformat()
+    local_now = now.astimezone() if now.tzinfo is not None else now
+    run_id = f"{local_now.strftime('%Y%m%dT%H%M')}-{stem}"
+    ts = local_now.strftime("%Y-%m-%d %H:%M")
     reflection_body = json.dumps(
         {
             "reflection": llm_row.get("reflection", ""),
