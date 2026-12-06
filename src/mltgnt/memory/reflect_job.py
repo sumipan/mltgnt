@@ -10,6 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC, schedule_commit
 from mltgnt.memory._format import MemoryEntry, parse_jsonl
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflection import (
@@ -49,6 +50,7 @@ def save_reflect_state(path: Path, state: dict[str, dict[str, Any]]) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
+    schedule_commit(path, "reflect-state", "reflect")
 
 
 def _persona_dirs(memory_dir: Path) -> list[Path]:
@@ -156,7 +158,11 @@ def _apply_one_persona(
         _log.info("dry-run: would reflect %d episodes for %s", len(episodes_raw), stem)
         return True, persona_state
 
-    store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem=stem)
+    store = SemanticStore(
+        persona_dir / "semantic.jsonl",
+        persona_stem=stem,
+        commit_debounce_sec=DEFAULT_COMMIT_DEBOUNCE_SEC,
+    )
     run_id = f"{now.strftime('%Y%m%dT%H%M')}-{stem}"
     ts = now.isoformat()
     reflection_body = json.dumps(
