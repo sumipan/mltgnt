@@ -2,9 +2,22 @@
 
 ## Unreleased
 
+## v0.151.1
+
 ### Added
 
 - scheduler: add `PersonaScheduler(declaration_context=...)` so hosts can add keys to the declaration `context` of scheduled skill jobs; the context now also carries `persona_name` (sumipan/nexus#8901)
+- scheduler: wire declaration_context for scheduled skill jobs
+
+### Changed
+
+- changelog: note PersonaScheduler declaration_context (#8901)
+
+### Fixed
+
+- memory: commit reflect job state and semantic updates
+- memory: align reflection timestamps with remember format
+- repair: resolve mypy no-redef for fired_at in run_skill_action (#8901)
 
 ## v0.151.0
 
