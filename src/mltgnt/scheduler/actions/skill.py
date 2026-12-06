@@ -419,14 +419,13 @@ def run_skill_action(
 
         from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
-        fired_at = datetime.now(ZoneInfo(default_tz))
         request_id = str(uuid.uuid4())
         return enqueue_and_wait(
             command,
             "shell",
             "bash",
             job.timeout_seconds or 120,
-            f"scheduler:{job.id}:{fired_at.isoformat()}",
+            f"scheduler:{job.id}:{datetime.now(ZoneInfo(default_tz)).isoformat()}",
             repo_root / "jobs",
             repo_root / "jobs" / "done",
             request_id=request_id,
