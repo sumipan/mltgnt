@@ -2,9 +2,15 @@
 
 ## Unreleased
 
+## v0.151.2
+
 ### Removed
 
 - media: remove the internal `MediaBridge._finalize` compatibility method after hosts migrated to `release` (sumipan/nexus#8956)
+
+### Changed
+
+- bridge: remove unused MediaBridge._finalize shim
 
 ## v0.151.1
 
