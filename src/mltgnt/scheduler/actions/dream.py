@@ -66,5 +66,10 @@ def run_dream_action(
     except Exception as e:
         return False, f"dream synthesis failed for {persona_stem}: {e}"
 
-    write_dream(persona_dir, summary, memory_dir_name=dir_name)
+    write_dream(
+        persona_dir,
+        summary,
+        memory_dir_name=dir_name,
+        commit_debounce_sec=memory_config.commit_debounce_sec,
+    )
     return True, f"dream: synthesized {persona_stem} ({len(summary.sections)} sections)"
