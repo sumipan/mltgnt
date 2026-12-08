@@ -20,8 +20,9 @@ private helpers, call order, source text, or documentation wording.
    permanent "X no longer exists" test.
 7. Keep the volume in check: test lines should not exceed source lines, one
    contract per test, new files under 800 lines.
-8. Do not tolerate flaky tests. A test that changes outcome on the same commit
-   without a code change is defective — delete or rewrite it deterministically.
+8. Do not tolerate flaky tests. A test that changes outcome on the same
+   commit without a code change is defective; delete it or rewrite it
+   deterministically.
 
 ## Rules
 
