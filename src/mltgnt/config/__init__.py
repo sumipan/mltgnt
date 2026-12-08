@@ -112,7 +112,7 @@ class MemoryConfig:
     dream_engine: str = ""  # empty: system_default_engine()
     use_dream_summary: bool = False
     dream_dir_name: str = "memory"
-    commit_debounce_sec: float = 300.0  # memory git commit debounce
+    commit_debounce_sec: float | None = 300.0  # None disables memory git commits
     global_dream_exclude_personas: tuple[str, ...] = ()
 
 

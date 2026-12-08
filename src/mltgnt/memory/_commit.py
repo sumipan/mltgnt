@@ -56,9 +56,14 @@ def schedule_commit(
     persona: str,
     kind: str,
     *,
-    debounce_sec: float = DEFAULT_COMMIT_DEBOUNCE_SEC,
+    debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
 ) -> None:
-    """Commit ``path`` after ``debounce_sec`` (the last call per path wins)."""
+    """Commit ``path`` after ``debounce_sec`` (the last call per path wins).
+
+    ``debounce_sec is None`` skips scheduling and immediate commit entirely.
+    """
+    if debounce_sec is None:
+        return
     global _atexit_registered
     message = f"mltgnt(memory): {persona} {kind}"
     key = str(Path(path).resolve())

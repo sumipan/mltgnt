@@ -194,6 +194,4 @@ class SemanticStore:
         return result
 
     def _schedule_commit(self, kind: str) -> None:
-        if self.commit_debounce_sec is None:
-            return
         schedule_commit(self.path, self.persona_stem, kind, debounce_sec=self.commit_debounce_sec)
