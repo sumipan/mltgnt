@@ -39,6 +39,7 @@ def append_patrol_audit(
     eligible_ids: tuple[str, ...],
     selected_ids: tuple[str, ...],
     chargeable_posts_today: int,
+    permission: str,
 ) -> None:
     entry = {
         "event_type": "patrol_decision",
@@ -48,6 +49,7 @@ def append_patrol_audit(
         "eligible_target_ids": list(eligible_ids),
         "selected_target_ids": list(selected_ids),
         "chargeable_posts_today": chargeable_posts_today,
+        "permission": permission,
     }
     try:
         audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -78,7 +80,8 @@ def _eligible_speak_payload(
     return json.dumps(payload, ensure_ascii=False)
 
 
-_SPEAK_ONLY_KEYS = ("engine", "model")
+_DEFAULT_SPEAK_PERMISSION = "text_only"
+_SPEAK_ONLY_KEYS = ("engine", "model", "permission")
 
 
 def _validate_speak_overrides(job: ScheduleJob) -> str | None:
@@ -154,6 +157,10 @@ def run_patrol_action(
         )
     cover_all = bool(job.action_args.get("cover_all", False))
 
+    speak_permission: str = job.action_args.get(
+        "permission", _DEFAULT_SPEAK_PERMISSION
+    )
+
     state = load_state(state_dir, job.id, resolved_now)
     chargeable = _chargeable_count(state.posts)
 
@@ -166,6 +173,7 @@ def run_patrol_action(
             eligible_ids=(),
             selected_ids=(),
             chargeable_posts_today=chargeable,
+            permission=speak_permission,
         )
         return True, ""
 
@@ -191,6 +199,7 @@ def run_patrol_action(
             eligible_ids=(),
             selected_ids=(),
             chargeable_posts_today=chargeable,
+            permission=speak_permission,
         )
         return True, ""
 
@@ -205,6 +214,7 @@ def run_patrol_action(
             eligible_ids=(),
             selected_ids=(),
             chargeable_posts_today=chargeable,
+            permission=speak_permission,
         )
         return True, ""
 
@@ -220,11 +230,16 @@ def run_patrol_action(
             eligible_ids=decision.eligible_ids,
             selected_ids=(),
             chargeable_posts_today=chargeable,
+            permission=speak_permission,
         )
         return True, ""
 
     speak_payload = _eligible_speak_payload(observation, decision.eligible_ids)
-    speak_args = {**job.action_args, "skill": speak_skill}
+    speak_args = {
+        **job.action_args,
+        "skill": speak_skill,
+        "permission": speak_permission,
+    }
     if job.persona and not speak_args.get("persona"):
         speak_args["persona"] = job.persona
     speak_job = replace(
@@ -270,6 +285,7 @@ def run_patrol_action(
                 eligible_ids=decision.eligible_ids,
                 selected_ids=(),
                 chargeable_posts_today=chargeable,
+                permission=speak_permission,
             )
             return True, ""
 
@@ -282,6 +298,7 @@ def run_patrol_action(
             eligible_ids=decision.eligible_ids,
             selected_ids=(),
             chargeable_posts_today=chargeable,
+            permission=speak_permission,
         )
         return True, ""
 
@@ -339,5 +356,6 @@ def run_patrol_action(
         eligible_ids=decision.eligible_ids,
         selected_ids=reply.targets,
         chargeable_posts_today=_chargeable_count(updated.posts),
+        permission=speak_permission,
     )
     return True, ""

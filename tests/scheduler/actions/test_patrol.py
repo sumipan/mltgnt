@@ -533,6 +533,119 @@ def test_non_bool_cover_all_fails_job_before_observe(
     assert calls == []
 
 
+def test_speak_skill_defaults_to_text_only_permission(tmp_path: Path) -> None:
+    """Issue #9185 AC1."""
+    speak_args: list[dict] = []
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_args.append(dict(skill_job.action_args))
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok
+    assert speak_args[0]["permission"] == "text_only"
+
+
+def test_speak_skill_receives_configured_permission(tmp_path: Path) -> None:
+    """Issue #9185 AC2."""
+    speak_args: list[dict] = []
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, "permission": "readonly_observe"},
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_args.append(dict(skill_job.action_args))
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, _ = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok
+    assert speak_args[0]["permission"] == "readonly_observe"
+
+
+def test_speak_retry_receives_same_permission(tmp_path: Path) -> None:
+    """Issue #9185 AC3."""
+    speak_permissions: list[object] = []
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, "permission": "readonly_observe"},
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_permissions.append(skill_job.action_args.get("permission"))
+        if len(speak_permissions) == 1:
+            return True, ""
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, _ = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok
+    assert speak_permissions == ["readonly_observe", "readonly_observe"]
+
+
+def test_observe_skill_does_not_receive_permission(tmp_path: Path) -> None:
+    """Issue #9185 AC4."""
+    observe_args: list[dict] = []
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, "permission": "readonly_observe"},
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            observe_args.append(dict(skill_job.action_args))
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, _ = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok
+    assert "permission" not in observe_args[0]
+
+
+@pytest.mark.parametrize("bad_value", ["", 1])
+def test_invalid_permission_fails_job_without_running_skills(
+    tmp_path: Path, bad_value: object
+) -> None:
+    """Issue #9185 AC5."""
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, "permission": bad_value},
+    )
+    calls: list[ScheduleJob] = []
+
+    def run_skill(skill_job):
+        calls.append(skill_job)
+        return True, _observation_json()
+
+    ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert (ok, msg) == (
+        False,
+        "job patrol: action_args.permission must be a non-empty string",
+    )
+    assert calls == []
+
+
+def test_patrol_decision_audit_records_permission(tmp_path: Path) -> None:
+    """Issue #9185 AC6."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["event_type"] == "patrol_decision"
+    assert line["permission"] == "text_only"
+
+
 def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
     """Legacy Slack clients with display kwargs still yield a post id."""
     calls: list[dict] = []
