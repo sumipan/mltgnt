@@ -48,17 +48,36 @@ def test_on_exit_skip_ok_false_writes_skipped(tmp_path: Path) -> None:
         "mode": "scheduled",
         "every_day_at": "10:00",
         "action": "noop",
-        "notify": "silent",
+        "notify": "slack_custom",
+        "slack_channel": "C1",
+        "memory": True,
+        "persona": "p",
         "on_exit": {"nonzero": "skip"},
     })
-    sch = make_scheduler(tmp_path, [job])
+    slack_posts: list[tuple] = []
+
+    class FakeSlack:
+        def post(self, text, channel, thread_ts=None, extra=None):
+            slack_posts.append((text, channel, thread_ts, extra))
+            return "msg-id"
+
+    memory_calls: list[tuple] = []
+
+    def append_memory_fn(*args, **kwargs):
+        memory_calls.append((args, kwargs))
+        return True
+
+    sch = PersonaScheduler(
+        FakeSlack(),
+        state_dir=tmp_path,
+        jobs=[job],
+        notify_channel_resolver=lambda _job: "C1",
+        append_memory_fn=append_memory_fn,
+    )
+    sch.reload_jobs()
     d = date(2026, 7, 21)
 
-    with (
-        patch.object(sch, "execute_action", return_value=(False, "error")) as mock_exec,
-        patch.object(sch, "_post") as mock_post,
-        patch.object(sch, "_record_to_memory") as mock_mem,
-    ):
+    with patch.object(sch, "execute_action", return_value=(False, "error")) as mock_exec:
         finished = threading.Event()
         sch._spawn_job(job, d, on_finish=finished.set)
         assert finished.wait()
@@ -67,8 +86,8 @@ def test_on_exit_skip_ok_false_writes_skipped(tmp_path: Path) -> None:
     assert not sch.paths.done_path(job.id, d).is_file()
     assert not sch.paths.failed_path(job.id, d).is_file()
     assert sch.paths.skipped_path(job.id, d).is_file()
-    mock_post.assert_not_called()
-    mock_mem.assert_not_called()
+    assert slack_posts == []
+    assert memory_calls == []
 
 
 # ---------------------------------------------------------------------------
