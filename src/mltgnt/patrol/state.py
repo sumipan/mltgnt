@@ -9,6 +9,7 @@ from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterator
 
+from mltgnt.exceptions import MltgntError
 from mltgnt.patrol.rules import (
     PatrolAck,
     PatrolAcks,
@@ -21,8 +22,17 @@ from mltgnt.patrol.rules import (
 from mltgnt.scheduler.state import atomic_write_text
 
 
-class PatrolStateError(ValueError):
+class PatrolStateError(MltgntError, ValueError):
     """Invalid or corrupt patrol state."""
+
+    code = "PATROL_STATE_INVALID"
+
+
+def _invalid(path: Path, detail: str) -> PatrolStateError:
+    hint = (
+        f"Fix or delete {path}; deleting it resets today's patrol record for this job."
+    )
+    return PatrolStateError(f"{detail}: {path}", hint=hint)
 
 
 @dataclass
@@ -63,30 +73,30 @@ def _read_json(path: Path) -> Any:
     try:
         return json.loads(path.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise PatrolStateError(f"invalid JSON at {path}: {exc}") from exc
+        raise _invalid(path, f"invalid JSON: {exc}") from exc
 
 
-def _parse_post(raw: dict[str, Any], *, day: date) -> PatrolPost | None:
+def _parse_post(raw: dict[str, Any], *, day: date, path: Path) -> PatrolPost | None:
     try:
         posted_at = datetime.fromisoformat(str(raw["posted_at"]))
         ack_until = datetime.fromisoformat(str(raw["ack_until"]))
     except (KeyError, ValueError) as exc:
-        raise PatrolStateError("post entry missing valid timestamps") from exc
+        raise _invalid(path, "post entry missing valid timestamps") from exc
     if posted_at.tzinfo is None or ack_until.tzinfo is None:
-        raise PatrolStateError("post timestamps must be timezone-aware")
+        raise _invalid(path, "post timestamps must be timezone-aware")
     if posted_at.date() != day:
         return None
     targets_raw = raw.get("targets")
     if not isinstance(targets_raw, list):
-        raise PatrolStateError("post targets must be a list")
+        raise _invalid(path, "post targets must be a list")
     targets: list[PostTargetSnapshot] = []
     for t in targets_raw:
         if not isinstance(t, dict):
-            raise PatrolStateError("post target must be an object")
+            raise _invalid(path, "post target must be an object")
         tid = t.get("id")
         sig = t.get("signature")
         if not isinstance(tid, str) or not isinstance(sig, str):
-            raise PatrolStateError("post target fields invalid")
+            raise _invalid(path, "post target fields invalid")
         targets.append(PostTargetSnapshot(id=tid, signature=sig))
     return PatrolPost(
         space=str(raw.get("space", "")),
@@ -98,18 +108,18 @@ def _parse_post(raw: dict[str, Any], *, day: date) -> PatrolPost | None:
     )
 
 
-def _parse_ack(raw: dict[str, Any], *, day: date) -> PatrolAck | None:
+def _parse_ack(raw: dict[str, Any], *, day: date, path: Path) -> PatrolAck | None:
     try:
         until = datetime.fromisoformat(str(raw["until"]))
     except (KeyError, ValueError) as exc:
-        raise PatrolStateError("ack entry missing valid until") from exc
+        raise _invalid(path, "ack entry missing valid until") from exc
     if until.tzinfo is None:
-        raise PatrolStateError("ack until must be timezone-aware")
+        raise _invalid(path, "ack until must be timezone-aware")
     if until.date() < day:
         return None
     target_id = raw.get("target_id")
     if not isinstance(target_id, str):
-        raise PatrolStateError("ack target_id invalid")
+        raise _invalid(path, "ack target_id invalid")
     return PatrolAck(target_id=target_id, until=until)
 
 
@@ -118,15 +128,15 @@ def _load_posts(path: Path, *, day: date) -> PatrolPosts:
     if data is None:
         return PatrolPosts(())
     if not isinstance(data, dict):
-        raise PatrolStateError("posts root must be an object")
+        raise _invalid(path, "posts root must be an object")
     entries = data.get("posts")
     if not isinstance(entries, list):
-        raise PatrolStateError("posts must be a list")
+        raise _invalid(path, "posts must be a list")
     posts: list[PatrolPost] = []
     for item in entries:
         if not isinstance(item, dict):
-            raise PatrolStateError("post entry must be an object")
-        parsed = _parse_post(item, day=day)
+            raise _invalid(path, "post entry must be an object")
+        parsed = _parse_post(item, day=day, path=path)
         if parsed is not None:
             posts.append(parsed)
     return PatrolPosts(tuple(posts))
@@ -137,15 +147,15 @@ def _load_acks(path: Path, *, day: date) -> PatrolAcks:
     if data is None:
         return PatrolAcks(())
     if not isinstance(data, dict):
-        raise PatrolStateError("acks root must be an object")
+        raise _invalid(path, "acks root must be an object")
     entries = data.get("acks")
     if not isinstance(entries, list):
-        raise PatrolStateError("acks must be a list")
+        raise _invalid(path, "acks must be a list")
     acks: list[PatrolAck] = []
     for item in entries:
         if not isinstance(item, dict):
-            raise PatrolStateError("ack entry must be an object")
-        parsed = _parse_ack(item, day=day)
+            raise _invalid(path, "ack entry must be an object")
+        parsed = _parse_ack(item, day=day, path=path)
         if parsed is not None:
             acks.append(parsed)
     return PatrolAcks(tuple(acks))

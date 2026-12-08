@@ -6,10 +6,50 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from mltgnt.exceptions import MltgntError
 from mltgnt.patrol.rules import QuietConfig, PostTargetSnapshot
-from mltgnt.patrol.state import ack_reply, load_state, record_post
+from mltgnt.patrol.state import PatrolStateError, ack_reply, load_state, record_post
 
 TZ = ZoneInfo("Asia/Tokyo")
+
+
+def test_patrol_state_error_is_mltgnt_error_with_code() -> None:
+    """Issue #9172 AC-1."""
+    assert issubclass(PatrolStateError, MltgntError)
+    assert issubclass(PatrolStateError, ValueError)
+    assert PatrolStateError.code == "PATROL_STATE_INVALID"
+
+
+@pytest.mark.parametrize(
+    "filename,content",
+    [
+        ("posts.json", "{not json"),
+        ("acks.json", '{"acks": "x"}\n'),
+    ],
+)
+def test_corrupt_state_file_error_names_path_and_hint(
+    tmp_path: Path,
+    filename: str,
+    content: str,
+) -> None:
+    """Issue #9172 AC-2."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    job_dir = state_dir / "patrol" / job_id
+    job_dir.mkdir(parents=True)
+    target = job_dir / filename
+    target.write_text(content, encoding="utf-8")
+    now = datetime(2026, 12, 8, 12, 0, tzinfo=TZ)
+
+    with pytest.raises(PatrolStateError) as exc_info:
+        load_state(state_dir, job_id, now)
+
+    exc = exc_info.value
+    assert str(target) in str(exc)
+    assert exc.hint
+    assert exc.code == "PATROL_STATE_INVALID"
 
 
 def test_ack_reply_selects_thread_or_latest_space_post_and_expires_next_day(
