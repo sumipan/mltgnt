@@ -609,3 +609,61 @@ class TestSkillMetaTriggers:
                 'name: test\ndescription: desc\ntriggers: "not a list"\n',
                 tmp_path,
             )
+
+
+class TestSkillMetaRequires:
+    """SKILL.md requires frontmatter (Issue #9034)."""
+
+    def test_build_meta_requires_keeps_order_and_drops_duplicates(
+        self, tmp_path: Path
+    ) -> None:
+        """AC-1: load preserves requires order and deduplicates names."""
+        content = """\
+---
+name: conn
+description: uses connectors
+requires:
+  - slack
+  - gmail
+  - slack
+---
+
+body
+"""
+        _write_skill(tmp_path, "conn/SKILL.md", content)
+        skill_file = load(discover([tmp_path])["conn"])
+        assert skill_file.meta.requires == ["slack", "gmail"]
+
+    def test_build_meta_requires_defaults_to_empty(self, tmp_path: Path) -> None:
+        """AC-2: omitted requires is an empty list."""
+        _write_skill(
+            tmp_path,
+            "plain/SKILL.md",
+            "---\nname: plain\ndescription: d\n---\nbody\n",
+        )
+        skill_file = load(discover([tmp_path])["plain"])
+        assert skill_file.meta.requires == []
+
+    @pytest.mark.parametrize(
+        "requires_yaml",
+        [
+            'requires: "slack"\n',
+            "requires: [1]\n",
+            'requires: [""]\n',
+        ],
+    )
+    def test_build_meta_requires_rejects_invalid(
+        self, tmp_path: Path, requires_yaml: str
+    ) -> None:
+        """AC-3: invalid requires values raise ValueError from build_meta."""
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.loader import build_meta
+
+        skill_path = tmp_path / "SKILL.md"
+        skill_path.write_text(
+            f"---\nname: bad\ndescription: d\n{requires_yaml}---\nbody\n",
+            encoding="utf-8",
+        )
+        md = md_read(skill_path.name, repo_root=tmp_path)
+        with pytest.raises(ValueError, match="requires"):
+            build_meta(md.frontmatter, skill_path)
