@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.152.1
+
+### Added
+
+- scheduler: optional engine and model on patrol speak skill
+- patrol: add cover_all reply contract validation
+
+### Fixed
+
+- slack: encode channel in inbound message_id for reactions
+
 ## v0.152.0
 
 ### Added
