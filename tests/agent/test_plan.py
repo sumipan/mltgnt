@@ -20,6 +20,15 @@ def test_parse_plan_default_depends_is_sequential():
     assert all(i.status == "pending" for i in plan.items)
 
 
+def test_parse_plan_reads_last_fenced_block():
+    """Ref #9189 — parse_plan reads the last fenced JSON block."""
+    first = _raw([{"id": "a", "title": "Wrong"}])
+    second = _raw([{"id": "b", "title": "Right"}])
+    raw = f"```json\n{first}\n```\n```json\n{second}\n```"
+    plan = parse_plan(raw)
+    assert [i.id for i in plan.items] == ["b"]
+
+
 def test_parse_plan_explicit_depends_and_code_block():
     raw = "text\n```json\n" + _raw([
         {"id": "a", "title": "A"},
