@@ -6,7 +6,6 @@ TC2: preferences always included
 TC3: max_entries limit
 TC4: max_bytes limit
 TC5: Japanese text support
-TC6: scoring-error fallback
 TC7: empty memory
 TC8: preferences only
 TC9: empty query
