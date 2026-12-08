@@ -1,0 +1,301 @@
+"""Scheduler patrol action: observe, decide, speak, post."""
+from __future__ import annotations
+
+import json
+import sys
+from collections.abc import Callable
+from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from mltgnt.patrol.contract import Reply, Violation, parse_reply
+from mltgnt.patrol.rules import (
+    Observation,
+    PostTargetSnapshot,
+    QuietConfig,
+    decide,
+    is_active_time,
+)
+from mltgnt.patrol.state import PatrolPosts, load_state, record_post
+from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.models import SkillMeta
+
+SkillRunner = Callable[[ScheduleJob], tuple[bool, str]]
+PostFn = Callable[[ScheduleJob, str, str | None], str | None]
+MemoryFn = Callable[..., bool]
+
+
+def _chargeable_count(posts: PatrolPosts) -> int:
+    return sum(1 for p in posts.posts if not p.urgent_only)
+
+
+def append_patrol_audit(
+    audit_path: Path,
+    *,
+    job_id: str,
+    allowed: bool,
+    reason: str,
+    eligible_ids: tuple[str, ...],
+    selected_ids: tuple[str, ...],
+    chargeable_posts_today: int,
+) -> None:
+    entry = {
+        "event_type": "patrol_decision",
+        "job_id": job_id,
+        "allowed": allowed,
+        "reason": reason,
+        "eligible_target_ids": list(eligible_ids),
+        "selected_target_ids": list(selected_ids),
+        "chargeable_posts_today": chargeable_posts_today,
+    }
+    try:
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
+        with audit_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        print(f"[patrol] audit append failed: {exc}", file=sys.stderr)
+
+
+def _eligible_speak_payload(
+    observation: Observation, eligible_ids: tuple[str, ...]
+) -> str:
+    by_id = {c.id: c for c in observation.candidates}
+    selected = [by_id[cid] for cid in eligible_ids if cid in by_id]
+    payload = {
+        "candidates": [
+            {
+                "id": c.id,
+                "title": c.title,
+                "urgent": c.urgent,
+                "signature": c.signature,
+                "detail": dict(c.detail),
+            }
+            for c in selected
+        ],
+        "context": dict(observation.context),
+    }
+    return json.dumps(payload, ensure_ascii=False)
+
+
+def _validate_skills(
+    job: ScheduleJob,
+    skill_registry: dict[str, SkillMeta],
+) -> tuple[str, str] | str:
+    aa = job.action_args
+    observe = aa.get("observe_skill")
+    speak = aa.get("speak_skill")
+    if not observe or not speak:
+        return "observe_skill and speak_skill are required"
+    if not isinstance(observe, str) or not isinstance(speak, str):
+        return "observe_skill and speak_skill must be strings"
+    obs_meta = skill_registry.get(observe)
+    sp_meta = skill_registry.get(speak)
+    if obs_meta is None or sp_meta is None:
+        return "observe_skill and speak_skill must be registered skills"
+    if not obs_meta.run:
+        return f"observe_skill {observe} must be a run skill"
+    if sp_meta.run:
+        return f"speak_skill {speak} must not be a run skill"
+    return (observe, speak)
+
+
+def run_patrol_action(
+    job: ScheduleJob,
+    *,
+    run_skill: SkillRunner,
+    post: PostFn,
+    record_memory: MemoryFn | None,
+    state_dir: Path,
+    audit_path: Path,
+    skill_registry: dict[str, SkillMeta],
+    default_tz: str,
+    space_for_job: Callable[[ScheduleJob], str],
+    now: datetime | None = None,
+) -> tuple[bool, str]:
+    resolved_now = now or datetime.now(ZoneInfo(job.timezone or default_tz))
+    tz = resolved_now.tzinfo
+    if tz is None:
+        return False, f"job {job.id}: patrol requires timezone-aware clock"
+
+    try:
+        quiet = QuietConfig.from_mapping(job.action_args.get("quiet"))
+    except ValueError as exc:
+        return False, f"job {job.id}: {exc}"
+
+    skill_check = _validate_skills(job, skill_registry)
+    if isinstance(skill_check, str):
+        return False, f"job {job.id}: {skill_check}"
+    observe_skill, speak_skill = skill_check
+
+    state = load_state(state_dir, job.id, resolved_now)
+    chargeable = _chargeable_count(state.posts)
+
+    if not is_active_time(resolved_now, quiet):
+        append_patrol_audit(
+            audit_path,
+            job_id=job.id,
+            allowed=False,
+            reason="outside_active_hours",
+            eligible_ids=(),
+            selected_ids=(),
+            chargeable_posts_today=chargeable,
+        )
+        return True, ""
+
+    observe_job = replace(
+        job,
+        action="skill",
+        action_args={**job.action_args, "skill": observe_skill},
+    )
+    ok, obs_raw = run_skill(observe_job)
+    if not ok:
+        append_patrol_audit(
+            audit_path,
+            job_id=job.id,
+            allowed=False,
+            reason="observation_error",
+            eligible_ids=(),
+            selected_ids=(),
+            chargeable_posts_today=chargeable,
+        )
+        return True, ""
+
+    try:
+        observation = Observation.from_json(obs_raw, tz=tz)  # type: ignore[arg-type]
+    except ValueError:
+        append_patrol_audit(
+            audit_path,
+            job_id=job.id,
+            allowed=False,
+            reason="observation_error",
+            eligible_ids=(),
+            selected_ids=(),
+            chargeable_posts_today=chargeable,
+        )
+        return True, ""
+
+    decision = decide(
+        observation, quiet, state.posts, state.acks, resolved_now
+    )
+    if not decision.allowed:
+        append_patrol_audit(
+            audit_path,
+            job_id=job.id,
+            allowed=False,
+            reason=decision.reason,
+            eligible_ids=decision.eligible_ids,
+            selected_ids=(),
+            chargeable_posts_today=chargeable,
+        )
+        return True, ""
+
+    speak_payload = _eligible_speak_payload(observation, decision.eligible_ids)
+    speak_args = {**job.action_args, "skill": speak_skill}
+    if job.persona and not speak_args.get("persona"):
+        speak_args["persona"] = job.persona
+    speak_job = replace(
+        job,
+        action="skill",
+        action_args=speak_args,
+        upstream_output=speak_payload,
+    )
+
+    def _run_speak(upstream: str) -> Reply | Violation:
+        sj = replace(speak_job, upstream_output=upstream)
+        ok_speak, raw_reply = run_skill(sj)
+        if not ok_speak:
+            return Violation("empty")
+        return parse_reply(
+            raw_reply, decision.eligible_ids, quiet.text_max_chars
+        )
+
+    first = _run_speak(speak_payload)
+    reply: Reply | None = None
+    if isinstance(first, Reply):
+        reply = first
+    else:
+        retry_input = speak_payload + "\n\n" + f"PATROL_VIOLATION: {first.code}\n"
+        second = _run_speak(retry_input)
+        if isinstance(second, Reply):
+            reply = second
+        else:
+            append_patrol_audit(
+                audit_path,
+                job_id=job.id,
+                allowed=False,
+                reason="reply_invalid",
+                eligible_ids=decision.eligible_ids,
+                selected_ids=(),
+                chargeable_posts_today=chargeable,
+            )
+            return True, ""
+
+    if not reply.targets:
+        append_patrol_audit(
+            audit_path,
+            job_id=job.id,
+            allowed=False,
+            reason="speaker_silent",
+            eligible_ids=decision.eligible_ids,
+            selected_ids=(),
+            chargeable_posts_today=chargeable,
+        )
+        return True, ""
+
+    by_id = {c.id: c for c in observation.candidates}
+    selected = [by_id[tid] for tid in reply.targets]
+    urgent_only = all(c.urgent for c in selected)
+
+    thread: str | None = None
+    if len(reply.targets) == 1:
+        only_id = reply.targets[0]
+        for post_rec in reversed(state.posts.posts):
+            if any(t.id == only_id for t in post_rec.targets):
+                thread = post_rec.post_id
+                break
+
+    space = space_for_job(job)
+    post_id = post(job, reply.text, thread)
+    if post_id is None:
+        return False, f"job {job.id}: patrol post failed"
+
+    snapshots = tuple(
+        PostTargetSnapshot(id=c.id, signature=c.signature) for c in selected
+    )
+    updated = record_post(
+        state_dir,
+        job.id,
+        space=space,
+        post_id=post_id,
+        posted_at=resolved_now,
+        targets=snapshots,
+        urgent_only=urgent_only,
+        config=quiet,
+        now=resolved_now,
+    )
+
+    if record_memory is not None and job.persona:
+        ts = resolved_now.strftime("%Y-%m-%d %H:%M")
+        try:
+            record_memory(
+                job.persona,
+                "assistant",
+                f"[patrol] {reply.text}",
+                ts,
+                source_tag="[scheduled]",
+                dedupe_key=f"patrol:{job.id}:{post_id}",
+            )
+        except Exception as exc:
+            print(f"[patrol] memory append failed: {exc}", file=sys.stderr)
+
+    append_patrol_audit(
+        audit_path,
+        job_id=job.id,
+        allowed=True,
+        reason="ok",
+        eligible_ids=decision.eligible_ids,
+        selected_ids=reply.targets,
+        chargeable_posts_today=_chargeable_count(updated.posts),
+    )
+    return True, ""

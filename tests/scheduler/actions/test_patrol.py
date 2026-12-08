@@ -1,0 +1,359 @@
+"""Patrol scheduler action integration tests (Issue #9006)."""
+from __future__ import annotations
+
+import json
+from dataclasses import replace
+from datetime import datetime, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from mltgnt.patrol.state import load_state
+from mltgnt.scheduler import PersonaScheduler, ScheduleJob
+from mltgnt.scheduler.actions.patrol import run_patrol_action
+from mltgnt.skill.models import SkillMeta
+
+TZ = ZoneInfo("Asia/Tokyo")
+
+
+def _meta(name: str, *, run: tuple[str, ...] = ()) -> SkillMeta:
+    return SkillMeta(
+        name=name,
+        description="",
+        argument_hint="",
+        model=None,
+        path=Path("."),
+        run=run,
+    )
+
+
+def _patrol_job() -> ScheduleJob:
+    return ScheduleJob.from_dict(
+        {
+            "id": "patrol",
+            "mode": "interval",
+            "interval_minutes": 10,
+            "action": "patrol",
+            "persona": "alice",
+            "notify": "slack_custom",
+            "slack_channel": "room-a",
+            "action_args": {
+                "observe_skill": "observe",
+                "speak_skill": "speak",
+                "quiet": {
+                    "active_hours": [7, 23],
+                    "speak_windows": ["00:00"],
+                    "speak_window_minutes": 1440,
+                },
+            },
+        },
+        default_timezone="Asia/Tokyo",
+    )
+
+
+def _observation_json() -> str:
+    return json.dumps(
+        {
+            "busy": False,
+            "last_user_at": None,
+            "candidates": [
+                {
+                    "id": "t:1",
+                    "title": "Task",
+                    "urgent": False,
+                    "signature": "sig1",
+                    "detail": {},
+                }
+            ],
+            "context": {},
+        }
+    )
+
+
+def _run_with_mocks(
+    tmp_path: Path,
+    *,
+    run_skill,
+    post=None,
+    record_memory=None,
+    now: datetime | None = None,
+) -> tuple[bool, str]:
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _meta("speak"),
+    }
+    post_calls: list[tuple[str, str | None]] = []
+
+    def _post(job, text, thread=None):
+        post_calls.append((text, thread))
+        if post is not None:
+            return post(job, text, thread)
+        return "post-1"
+
+    result = run_patrol_action(
+        _patrol_job(),
+        run_skill=run_skill,
+        post=_post,
+        record_memory=record_memory,
+        state_dir=tmp_path / "state",
+        audit_path=audit_path,
+        skill_registry=registry,
+        default_tz="Asia/Tokyo",
+        space_for_job=lambda _j: "room-a",
+        now=now or datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+    )
+    return result
+
+
+def test_invalid_reply_retries_once_then_posts_valid_reply(tmp_path: Path) -> None:
+    """Issue #9006 AC-7."""
+    speak_calls: list[str] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_calls.append(job.upstream_output or "")
+        if len(speak_calls) == 1:
+            return True, ""
+        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+
+    ok, msg = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok is True
+    assert msg == ""
+    assert len(speak_calls) == 2
+    assert "PATROL_VIOLATION: empty" in speak_calls[1]
+
+
+def test_successful_post_records_id_targets_memory_and_affects_next_decision(
+    tmp_path: Path,
+) -> None:
+    """Issue #9006 AC-8."""
+    memory: list[tuple] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+
+    def record_memory(*args, **kwargs):
+        memory.append((args, kwargs))
+        return True
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        record_memory=record_memory,
+        now=now,
+    )
+    assert ok
+    state = load_state(tmp_path / "state", "patrol", now)
+    assert state.posts.posts[0].post_id == "post-1"
+    assert state.posts.posts[0].targets[0].id == "t:1"
+    assert memory
+    assert memory[0][0][2].startswith("[patrol]")
+
+    speak_called = False
+
+    def run_skill_second(job):
+        nonlocal speak_called
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_called = True
+        return True, 'PATROL_TARGETS: []\n'
+
+    later = now + timedelta(minutes=30)
+    ok2, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill_second,
+        now=later,
+    )
+    assert ok2
+    assert speak_called is False
+    decision_block = json.loads(
+        (tmp_path / "jobs" / "audit.jsonl").read_text(encoding="utf-8").splitlines()[-1]
+    )
+    assert decision_block["reason"] == "recent_post"
+
+
+def test_silent_outcomes_return_success_and_write_redacted_audit(
+    tmp_path: Path,
+) -> None:
+    """Issue #9006 AC-9."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    observed = {"count": 0}
+
+    def run_skill(job):
+        observed["count"] += 1
+        return False, "broken"
+
+    outside = datetime(2026, 12, 8, 6, 0, tzinfo=TZ)
+    ok, msg = _run_with_mocks(tmp_path, run_skill=run_skill, now=outside)
+    assert ok and msg == ""
+    assert observed["count"] == 0
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["reason"] == "outside_active_hours"
+    assert "posted body" not in audit_path.read_text(encoding="utf-8")
+
+    observed["count"] = 0
+    ok2, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+    )
+    assert ok2
+    assert observed["count"] == 1
+    assert json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])[
+        "reason"
+    ] == "observation_error"
+
+    def run_skill_no_candidates(job):
+        if job.action_args.get("skill") == "observe":
+            return True, json.dumps(
+                {
+                    "busy": False,
+                    "last_user_at": None,
+                    "candidates": [],
+                    "context": {},
+                }
+            )
+        return True, ""
+
+    ok3, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill_no_candidates,
+        now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+    )
+    assert ok3
+
+    invalid_speaks = 0
+
+    def run_skill_invalid(job):
+        nonlocal invalid_speaks
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        invalid_speaks += 1
+        return True, "not a contract"
+
+    ok4, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill_invalid,
+        now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+    )
+    assert ok4
+    assert invalid_speaks == 2
+    assert json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])[
+        "reason"
+    ] == "reply_invalid"
+
+
+def test_scheduler_registers_patrol_and_does_not_double_post(
+    tmp_path: Path,
+) -> None:
+    """Issue #9006 AC-10."""
+    posted: list[str] = []
+
+    class FakeMedia:
+        def post(self, text, space, thread=None, *, extra=None):
+            posted.append(text)
+            return "id-1"
+
+        def update(self, message_id, text):
+            return False
+
+        def set_status(self, message_id, status):
+            return False
+
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _meta("speak"),
+    }
+    calls: list[str] = []
+
+    def fake_skill(job):
+        skill = job.action_args.get("skill")
+        calls.append(skill)
+        if skill == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nfrom scheduler'
+
+    sch = PersonaScheduler(
+        FakeMedia(),
+        state_dir=tmp_path / "state",
+        jobs=[],
+        notify_channel_resolver=lambda _j: "room-a",
+        repo_root=tmp_path,
+        persona_dir=tmp_path / "agents",
+    )
+    sch._skill_registry = registry
+    sch.register_action(
+        "skill",
+        lambda job: fake_skill(job),
+    )
+    sch.register_action(
+        "patrol",
+        lambda job: run_patrol_action(
+            job,
+            run_skill=fake_skill,
+            post=sch._post_with_id,
+            record_memory=None,
+            state_dir=sch.state_dir,
+            audit_path=tmp_path / "jobs" / "audit.jsonl",
+            skill_registry=registry,
+            default_tz="Asia/Tokyo",
+            space_for_job=sch.notify_channel,
+            now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+        ),
+    )
+
+    job = _patrol_job()
+    ok, msg = sch.execute_action(job)
+    assert ok is True
+    assert msg == ""
+    assert calls.count("observe") == 1
+    assert calls.count("speak") == 1
+    assert posted == ["from scheduler"]
+
+
+def test_speak_skill_inherits_job_persona(tmp_path: Path) -> None:
+    """The speak skill runs as a persona skill using job.persona."""
+    personas: list[object] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        personas.append(job.action_args.get("persona"))
+        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok is True
+    assert personas == ["alice"]
+
+
+def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
+    """Legacy Slack clients with display kwargs still yield a post id."""
+    calls: list[dict] = []
+
+    class LegacySlack:
+        def post(self, text, space, thread=None, *, extra=None):
+            raise AssertionError("display kwargs must use post_message")
+
+        def post_message(self, text, channel=None, **kwargs):
+            calls.append({"text": text, "channel": channel, **kwargs})
+            return {"ok": True, "ts": "123.456"}
+
+    sch = PersonaScheduler(
+        LegacySlack(),
+        state_dir=tmp_path / "state",
+        jobs=[],
+        notify_channel_resolver=lambda _j: "room-a",
+        repo_root=tmp_path,
+        persona_dir=tmp_path / "agents",
+        default_slack_post_kwargs=lambda: {"username": "bot"},
+    )
+    job = replace(_patrol_job(), persona=None)
+    assert sch._post_with_id(job, "hi", "111.000") == "123.456"
+    assert calls[-1]["thread_ts"] == "111.000"
+    assert calls[-1]["username"] == "bot"
