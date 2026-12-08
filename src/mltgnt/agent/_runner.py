@@ -166,6 +166,7 @@ class AgentRunner:
                 llm_prompt = f"{prompt}\n\n{parse_feedback}"
             raw = self._llm_call(llm_prompt, tool_result=tool_result)
             if raw is None:
+                parse_feedback = None
                 self._logger.warning(
                     "llm_call returned None at iteration %d (attempt %d)",
                     iteration,
@@ -181,11 +182,10 @@ class AgentRunner:
                 assert parse_code is not None
                 parse_feedback = _parse_error_paragraph(parse_code)
                 self._logger.warning(
-                    "failed to parse JSON response at iteration %d (attempt %d, "
-                    "code=%s): %r",
+                    "failed to parse JSON response (%s) at iteration %d (attempt %d): %r",
+                    parse_code,
                     iteration,
                     attempt,
-                    parse_code,
                     raw,
                 )
                 if attempt < max_retries:
