@@ -191,10 +191,13 @@ def run_patrol_action(
         return True, ""
 
     speak_payload = _eligible_speak_payload(observation, decision.eligible_ids)
+    speak_args = {**job.action_args, "skill": speak_skill}
+    if job.persona and not speak_args.get("persona"):
+        speak_args["persona"] = job.persona
     speak_job = replace(
         job,
         action="skill",
-        action_args={**job.action_args, "skill": speak_skill},
+        action_args=speak_args,
         upstream_output=speak_payload,
     )
 

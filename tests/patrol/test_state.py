@@ -77,3 +77,27 @@ def test_ack_reply_selects_thread_or_latest_space_post_and_expires_next_day(
     parsed = json.loads(posts_path.read_text(encoding="utf-8"))
     assert len(parsed["posts"]) == 1
     assert "posted_at" in parsed["posts"][0]
+
+
+def test_record_post_supports_active_hours_ending_at_midnight(tmp_path: Path) -> None:
+    """active_hours end 24 must not crash ack_until and must reset next day."""
+    state_dir = tmp_path / "state"
+    cfg = QuietConfig.from_mapping({"active_hours": [0, 24]})
+    t1 = datetime(2026, 12, 8, 23, 30, tzinfo=TZ)
+    record_post(
+        state_dir,
+        "patrol_job",
+        space="room-a",
+        post_id="msg-1",
+        posted_at=t1,
+        targets=(PostTargetSnapshot(id="t:1", signature="s"),),
+        urgent_only=False,
+        config=cfg,
+        now=t1,
+    )
+    assert ack_reply(state_dir, "patrol_job", "room-a", None, t1) == {"t:1"}
+    st = load_state(state_dir, "patrol_job", t1)
+    assert st.acks.acks[0].until.date() == t1.date()
+    nxt = load_state(state_dir, "patrol_job", t1 + timedelta(hours=1))
+    assert nxt.posts.posts == ()
+    assert nxt.acks.acks == ()
