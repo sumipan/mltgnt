@@ -20,6 +20,8 @@ private helpers, call order, source text, or documentation wording.
    permanent "X no longer exists" test.
 7. Keep the volume in check: test lines should not exceed source lines, one
    contract per test, new files under 800 lines.
+8. Do not tolerate flaky tests. A test that changes outcome on the same commit
+   without a code change is defective — delete or rewrite it deterministically.
 
 ## Rules
 
@@ -35,6 +37,14 @@ private helpers, call order, source text, or documentation wording.
 | T8 | Keep test files under 1,000 lines; split by module when they grow. |
 | T9 | Do not write characterization tests that freeze current behaviour before a change. Write one test per acceptance criterion. |
 | T12 | Coverage is an observation. The `--cov-fail-under` threshold stays at its current value and is never raised; do not add tests only to satisfy it. |
+| T17 | Do not fix flaky tests by extending waits, adding retries, or looser timeouts; delete or rewrite with fakes. |
+
+## Flaky tests
+
+A flaky test passes and fails on the same commit. Default action is deletion.
+Do not lengthen waits, add retries, or replace `sleep` with equivalent delays.
+Rewrites must use injected clocks and faked processes so outcomes are
+deterministic.
 
 ## Removing tests
 
