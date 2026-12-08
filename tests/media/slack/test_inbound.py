@@ -12,7 +12,7 @@ def test_app_mention_strips_bot_mention() -> None:
     assert got.text == "hello"
     assert got.space_id == "C1"
     assert got.conversation_id == "C1:1.1"
-    assert got.message_id == "1.1"
+    assert got.message_id == "C1:1.1"
     assert got.author == "U9"
     assert got.attachments == ()
     assert got.raw is event
@@ -23,6 +23,12 @@ def test_plain_message_keeps_mentions_unless_asked() -> None:
     assert inbound.to_media_event(event).text == "hi <@U1>"
     assert inbound.to_media_event(event, strip_bot_mentions=True).text == "hi"
     assert inbound.to_media_event(event).conversation_id == "C1:1.1"
+
+
+def test_message_id_without_channel_is_bare_ts() -> None:
+    """Issue #9030 AC-2: missing channel keeps a bare ts message_id."""
+    got = inbound.to_media_event({"ts": "5.5"})
+    assert got.message_id == "5.5"
 
 
 def test_text_override_and_missing_fields() -> None:
