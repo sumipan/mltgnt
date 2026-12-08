@@ -17,6 +17,7 @@ from mltgnt.skill.declarations import (
     parse_declarations_frontmatter,
     parse_run_frontmatter,
 )
+from mltgnt.skill.requires import parse_requires_frontmatter
 from mltgnt.skill.models import (
     ArtifactSpec,
     ConsumesSpec,
@@ -132,6 +133,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
 
     declarations = parse_declarations_frontmatter(fm.get("declarations"))
     skill_run = parse_run_frontmatter(fm.get("run"))
+    requires = parse_requires_frontmatter(fm.get("requires"))
 
     return SkillMeta(
         name=name,
@@ -148,6 +150,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         side_effects=side_effects,
         declarations=declarations,
         run=skill_run,
+        requires=requires,
     )
 
 

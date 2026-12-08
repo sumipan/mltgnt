@@ -10,11 +10,13 @@ from pathlib import Path
 
 from mltgnt.skill.loader import discover, load
 from mltgnt.skill.models import ExitStatus, SkillMeta  # noqa: F401
+from mltgnt.skill.requires import missing_requires
 from mltgnt.skill.runner import run
 
 __all__ = [
     "discover",
     "load",
+    "missing_requires",
     "resolve_skill",
     "run",
     "SkillMeta",
