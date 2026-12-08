@@ -2,6 +2,26 @@
 
 ## Unreleased
 
+## v0.152.2
+
+### Added
+
+- patrol: default speak permission to text_only
+- agent: parse last JSON block and report parse errors on retry (#9189)
+- patrol: record timestamp on patrol_decision audit lines
+
+### Changed
+
+- testing: add T17 flaky-test policy
+- readme: align with v0.152.1 API and empty package exports
+
+### Fixed
+
+- skill: treat scripts/ as present only when real files exist
+- repair: cast fenced JSON block candidate for mypy (#9189)
+- llm: normalize replies and mark unreadable skill/memory verdicts
+- patrol: align PatrolStateError with MltgntError hierarchy
+
 ## v0.152.1
 
 ### Added
