@@ -78,6 +78,19 @@ def _eligible_speak_payload(
     return json.dumps(payload, ensure_ascii=False)
 
 
+_SPEAK_ONLY_KEYS = ("engine", "model")
+
+
+def _validate_speak_overrides(job: ScheduleJob) -> str | None:
+    for key in _SPEAK_ONLY_KEYS:
+        if key not in job.action_args:
+            continue
+        value = job.action_args[key]
+        if not isinstance(value, str) or not value:
+            return f"action_args.{key} must be a non-empty string"
+    return None
+
+
 def _validate_skills(
     job: ScheduleJob,
     skill_registry: dict[str, SkillMeta],
@@ -128,6 +141,10 @@ def run_patrol_action(
         return False, f"job {job.id}: {skill_check}"
     observe_skill, speak_skill = skill_check
 
+    override_err = _validate_speak_overrides(job)
+    if override_err is not None:
+        return False, f"job {job.id}: {override_err}"
+
     state = load_state(state_dir, job.id, resolved_now)
     chargeable = _chargeable_count(state.posts)
 
@@ -146,7 +163,14 @@ def run_patrol_action(
     observe_job = replace(
         job,
         action="skill",
-        action_args={**job.action_args, "skill": observe_skill},
+        action_args={
+            **{
+                k: v
+                for k, v in job.action_args.items()
+                if k not in _SPEAK_ONLY_KEYS
+            },
+            "skill": observe_skill,
+        },
     )
     ok, obs_raw = run_skill(observe_job)
     if not ok:
