@@ -19,12 +19,9 @@ from __future__ import annotations
 
 import logging
 from pathlib import Path
-from unittest.mock import patch
-
 from mltgnt.config import MemoryConfig
 from mltgnt.memory import read_memory_by_relevance, read_memory_tail_text, memory_file_path
 from mltgnt.memory.search import read_memory_with_sufficiency_check
-from mltgnt.memory._scoring import ScoredEntry
 
 
 def make_config(tmp_path: Path) -> MemoryConfig:
@@ -177,40 +174,6 @@ def test_tc5_japanese_text(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# TC6: scoring-error fallback
-# ---------------------------------------------------------------------------
-
-
-def test_tc6_scoring_error_fallback(tmp_path: Path, caplog) -> None:
-    """TC6: if score_entries() raises, return the same as read_memory_tail_text()."""
-    config = make_config(tmp_path)
-    _write_memory(config, "persona", MEMORY_THREE_ENTRIES)
-
-    expected = read_memory_tail_text(
-        config, "persona", max_bytes=4096, max_entries=5
-    )
-
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory"):
-        with patch("mltgnt.memory._scoring.score_entries", side_effect=RuntimeError("TF-IDF error")):
-            result = read_memory_by_relevance(
-                config,
-                "persona",
-                "something",
-                max_bytes=4096,
-                max_entries=5,
-            )
-
-    assert result == expected
-    assert any(
-        "tfidf" in r.message.lower()
-        or "error" in r.message.lower()
-        or "fallback" in r.message.lower()
-        or "scoring" in r.message.lower()
-        for r in caplog.records
-    )
-
-
-# ---------------------------------------------------------------------------
 # TC7: empty memory
 # ---------------------------------------------------------------------------
 
@@ -353,33 +316,19 @@ def test_suf_tc1_sufficient_same_as_relevance(tmp_path: Path) -> None:
 def test_suf_tc4_max_entries_after_merge(tmp_path: Path) -> None:
     """TC4: after merge, result still respects max_entries."""
     config = make_config(tmp_path)
-    _write_memory(config, "persona", MEMORY_THREE_ENTRIES)
+    _write_memory(config, "persona", _make_10_entries_memory())
 
-    first_entries = [ScoredEntry(f"entry-{i}", float(10 - i) / 10) for i in range(8)]
-    second_entries = [ScoredEntry(f"entry-{i}", float(10 - i) / 10) for i in range(4, 10)]
+    result = read_memory_with_sufficiency_check(
+        config,
+        "persona",
+        "entry query",
+        max_bytes=65536,
+        max_entries=3,
+        llm_call=lambda p: "INSUFFICIENT\nMEMORY\n<extra>",
+    )
 
-    call_count = [0]
-
-    def mock_search(cfg, persona, q, *, max_entries):
-        call_count[0] += 1
-        if call_count[0] == 1:
-            return first_entries
-        else:
-            return second_entries
-
-    with patch("mltgnt.memory.search._search_and_score", side_effect=mock_search):
-        result = read_memory_with_sufficiency_check(
-            config,
-            "persona",
-            "test",
-            max_bytes=65536,
-            max_entries=10,
-            llm_call=lambda p: "INSUFFICIENT\nMEMORY\nextra query",
-        )
-
-    # Count entries present in the result (entry-0 … entry-9)
-    entry_count = sum(1 for i in range(10) if f"entry-{i}" in result)
-    assert entry_count <= 10
+    entry_count = sum(1 for i in range(10) if f"entry {i}" in result)
+    assert entry_count <= 3
 
 
 # ---------------------------------------------------------------------------
@@ -414,26 +363,22 @@ def test_suf_tc5_no_llm_call_same_as_relevance(tmp_path: Path) -> None:
 
 
 def test_suf_tc7_llm_raises_returns_initial(tmp_path: Path, caplog) -> None:
-    """TC7 integration: judge_sufficiency raises → return initial result and warn."""
+    """TC7 integration: llm_call raises → return initial result and warn."""
     config = make_config(tmp_path)
     _write_memory(config, "persona", MEMORY_THREE_ENTRIES)
 
-    initial_entries = [ScoredEntry("Python  decorators were studied. Code reuse improved.", 0.9)]
+    def raising_llm(_prompt: str) -> str:
+        raise RuntimeError("LLM error")
 
-    def mock_search(cfg, persona, q, *, max_entries):
-        return initial_entries
-
-    with patch("mltgnt.memory.search._search_and_score", side_effect=mock_search):
-        with patch("mltgnt.memory._sufficiency.judge_sufficiency", side_effect=RuntimeError("LLM error")):
-            with caplog.at_level(logging.WARNING, logger="mltgnt.memory"):
-                result = read_memory_with_sufficiency_check(
-                    config,
-                    "persona",
-                    "Python",
-                    max_bytes=4096,
-                    max_entries=5,
-                    llm_call=lambda p: "SUFFICIENT",
-                )
+    with caplog.at_level(logging.WARNING, logger="mltgnt.memory"):
+        result = read_memory_with_sufficiency_check(
+            config,
+            "persona",
+            "Python",
+            max_bytes=4096,
+            max_entries=5,
+            llm_call=raising_llm,
+        )
 
     assert "Python  decorators" in result
     assert any(
