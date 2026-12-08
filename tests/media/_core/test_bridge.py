@@ -393,11 +393,15 @@ def test_release_with_empty_queue_sets_idle(tmp_path: Path) -> None:
     assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
 
 
-def test_slack_inbound_message_gets_working_status_without_default_channel(tmp_path: Path) -> None:
+def test_slack_inbound_message_gets_working_status_without_default_channel(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     """Issue #9030 AC-3: composite message_id locates channel without default_channel."""
     bridge, web = _bridge_slack_inbound(tmp_path, RecordingHandler())
-    bridge.handle_event(_slack_inbound_event("ping", "111.222"))
+    with caplog.at_level("WARNING"):
+        bridge.handle_event(_slack_inbound_event("ping", "111.222"))
     assert {"channel": "C1", "name": WORKING} in _reactions_for_ts(web, "111.222")
+    assert "unknown channel for message" not in caplog.text
 
 
 def test_slack_queued_message_gets_received_then_working(tmp_path: Path) -> None:
