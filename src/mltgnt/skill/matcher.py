@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 import re
 
+from mltgnt._llm_reply import reply_lines
 from mltgnt.bridges.llm_adapter import call_llm as llm_call
 from mltgnt.routing.agentic_discover import AgenticSkillDiscoverer, DiscoverResult
 
@@ -126,7 +127,7 @@ async def _match_by_llm(
     model: str | None = None,
     *,
     engine: str,
-) -> tuple[SkillMeta, str] | None:
+) -> tuple[SkillMeta | None, str]:
     """Pass the skill list and input to an LLM for intent classification.
 
     Args:
@@ -135,12 +136,11 @@ async def _match_by_llm(
         persona_skills: Allowed skill names for the persona (None = unrestricted)
 
     Returns:
-        (SkillMeta, user_input) or None
-        None when the LLM returns "none" or a name not in registered skills
+        (SkillMeta | None, rationale fragment) for match() to place in SkillMatchResult.rationale
     """
     filtered = _filter_by_persona(skills, persona_skills)
     if not filtered:
-        return None
+        return (None, "none")
 
     skill_list = "\n".join(
         f"- {meta.name}: {meta.description}" for meta in filtered.values()
@@ -156,16 +156,31 @@ async def _match_by_llm(
         )
         if not result.ok:
             _log.warning("LLM intent classification error: %s", result.stderr)
-            return None
-        response = result.body.strip().lower()
+            return (None, "none")
+        body = str(result.body or "")
     except Exception as e:
         _log.warning("LLM intent classification error: %s", e)
-        return None
+        return (None, "none")
 
-    if response == "none" or response not in filtered:
-        return None
+    lines = reply_lines(body)
+    if not lines:
+        _log.warning(
+            "LLM intent classification: unreadable reply (prefix): %.200s",
+            body,
+        )
+        return (None, "llm:unreadable")
 
-    return (filtered[response], user_input)
+    answer = lines[-1].lower()
+    if answer == "none":
+        return (None, "none")
+    if answer in filtered:
+        return (filtered[answer], f"llm:{answer}")
+
+    _log.warning(
+        "LLM intent classification: unreadable reply (prefix): %.200s",
+        body,
+    )
+    return (None, "llm:unreadable")
 
 
 def split_pipe_segments(user_input: str) -> list[str]:
@@ -304,16 +319,22 @@ async def match(
             arguments=user_input,
         )
 
-    llm_result = await _match_by_llm(
+    llm_meta, llm_rationale = await _match_by_llm(
         user_input, skills, persona_skills, model=model, engine=engine
     )
-    if llm_result is not None:
-        meta, arguments = llm_result
+    if llm_meta is not None:
         return SkillMatchResult(
-            decisive=meta,
+            decisive=llm_meta,
             candidates=[],
-            rationale=f"llm:{meta.name}",
-            arguments=arguments,
+            rationale=llm_rationale,
+            arguments=user_input,
+        )
+    if llm_rationale == "llm:unreadable":
+        return SkillMatchResult(
+            decisive=None,
+            candidates=[],
+            rationale=llm_rationale,
+            arguments=user_input,
         )
 
     return SkillMatchResult(

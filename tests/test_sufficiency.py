@@ -213,3 +213,31 @@ def test_judge_for_discover_llm_exception():
 
     with pytest.raises(RuntimeError, match="API error"):
         judge_for_discover("question", "candidate", ["calendar"], failing_llm)
+
+
+# ---------------------------------------------------------------------------
+# Ref #9190 — fenced / marked sufficiency replies
+# ---------------------------------------------------------------------------
+
+
+def test_fenced_sufficiency_reply_is_read():
+    sufficient = judge_sufficiency("question", "info", _llm("```\nSUFFICIENT\n```"))
+    assert sufficient.sufficient is True
+    assert sufficient.reason is None
+
+    insufficient = judge_sufficiency(
+        "question",
+        "info",
+        _llm("```\nINSUFFICIENT\nMEMORY\nproject progress\n```"),
+    )
+    assert insufficient.sufficient is False
+    assert insufficient.action is not None
+    assert insufficient.action.source == "memory"
+    assert insufficient.action.query == "project progress"
+
+
+def test_unreadable_sufficiency_reply_is_marked():
+    result = judge_sufficiency("question", "info", _llm("MAYBE"))
+    assert result.sufficient is True
+    assert result.action is None
+    assert result.reason == "parse_error"

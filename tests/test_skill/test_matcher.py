@@ -635,3 +635,69 @@ class TestHybridSkillMatching:
         skills = {"persona": _meta("persona", triggers=["make a character profile"])}
         assert _match_by_triggers("what is the weather today?", skills, None) is None
 
+
+class TestLlmReplyParsing:
+    """Ref #9190 — tolerate wrapped LLM skill-classification replies."""
+
+    @pytest.mark.asyncio
+    @pytest.mark.parametrize(
+        "llm_body",
+        [
+            "```\nreview\n```",
+            '"review"',
+            "Answer below\nreview.",
+        ],
+    )
+    async def test_llm_reply_with_wrapping_selects_skill(self, llm_body: str) -> None:
+        skills = {"review": _meta("review", triggers=[])}
+        agentic_patcher, _, _ = _mock_agentic_unresolved()
+        try:
+            with patch(
+                "mltgnt.skill.matcher.llm_call",
+                side_effect=lambda *a, **k: _fake_result(llm_body),
+            ):
+                result = await match(
+                    "look this over",
+                    skills,
+                    persona_skills=None,
+                    engine="claude",
+                )
+            assert result.decisive is not None
+            assert result.decisive.name == "review"
+            assert result.rationale == "llm:review"
+        finally:
+            agentic_patcher.stop()
+
+    @pytest.mark.asyncio
+    async def test_llm_unreadable_reply_has_distinct_rationale(self) -> None:
+        skills = {"review": _meta("review", triggers=[])}
+        agentic_patcher, _, _ = _mock_agentic_unresolved()
+        try:
+            with patch(
+                "mltgnt.skill.matcher.llm_call",
+                side_effect=lambda *a, **k: _fake_result("none"),
+            ):
+                none_result = await match(
+                    "ambiguous request",
+                    skills,
+                    persona_skills=None,
+                    engine="claude",
+                )
+            assert none_result.decisive is None
+            assert none_result.rationale == "none"
+
+            with patch(
+                "mltgnt.skill.matcher.llm_call",
+                side_effect=lambda *a, **k: _fake_result("I cannot decide"),
+            ):
+                unreadable = await match(
+                    "ambiguous request",
+                    skills,
+                    persona_skills=None,
+                    engine="claude",
+                )
+            assert unreadable.decisive is None
+            assert unreadable.rationale == "llm:unreadable"
+        finally:
+            agentic_patcher.stop()
+
