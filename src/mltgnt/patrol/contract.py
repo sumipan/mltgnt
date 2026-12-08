@@ -14,12 +14,15 @@ class Reply:
 @dataclass(frozen=True)
 class Violation:
     code: str
+    missing: tuple[str, ...] = ()
 
 
 def parse_reply(
     raw: str,
     eligible_ids: tuple[str, ...],
     text_max_chars: int,
+    *,
+    cover_all: bool = False,
 ) -> Reply | Violation:
     if not raw or not raw.strip():
         return Violation("empty")
@@ -54,11 +57,18 @@ def parse_reply(
     if not target_ids:
         if body:
             return Violation("silent_with_text")
+        if cover_all and eligible_ids:
+            return Violation("targets_incomplete", missing=eligible_ids)
         return Reply(targets=(), text="")
 
     for tid in target_ids:
         if tid not in eligible:
             return Violation("target_not_allowed")
+
+    if cover_all and eligible_ids:
+        missing = tuple(tid for tid in eligible_ids if tid not in set(target_ids))
+        if missing:
+            return Violation("targets_incomplete", missing=missing)
 
     if not body:
         return Violation("text_empty")

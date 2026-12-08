@@ -145,6 +145,15 @@ def run_patrol_action(
     if override_err is not None:
         return False, f"job {job.id}: {override_err}"
 
+    if "cover_all" in job.action_args and not isinstance(
+        job.action_args["cover_all"], bool
+    ):
+        return (
+            False,
+            f"job {job.id}: action_args.cover_all must be a boolean",
+        )
+    cover_all = bool(job.action_args.get("cover_all", False))
+
     state = load_state(state_dir, job.id, resolved_now)
     chargeable = _chargeable_count(state.posts)
 
@@ -231,7 +240,10 @@ def run_patrol_action(
         if not ok_speak:
             return Violation("empty")
         return parse_reply(
-            raw_reply, decision.eligible_ids, quiet.text_max_chars
+            raw_reply,
+            decision.eligible_ids,
+            quiet.text_max_chars,
+            cover_all=cover_all,
         )
 
     first = _run_speak(speak_payload)
@@ -240,6 +252,12 @@ def run_patrol_action(
         reply = first
     else:
         retry_input = speak_payload + "\n\n" + f"PATROL_VIOLATION: {first.code}\n"
+        if first.missing:
+            retry_input += (
+                "PATROL_MISSING_TARGETS: "
+                + json.dumps(list(first.missing), ensure_ascii=False)
+                + "\n"
+            )
         second = _run_speak(retry_input)
         if isinstance(second, Reply):
             reply = second
