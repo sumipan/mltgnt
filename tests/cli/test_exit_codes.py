@@ -56,26 +56,26 @@ def test_valid_os_getcwd_resolves(capsys, tmp_path):
         mock_runner.run.assert_called_once()
 
 
-def test_pid_lock_failure_exits_3(capsys, tmp_path):
-    mock_components = [MagicMock()]
-    mock_factory = MagicMock(return_value=mock_components)
+def test_pid_lock_failure_exits_3(capsys, tmp_path, monkeypatch):
+    mod_path = tmp_path / "empty_components.py"
+    mod_path.write_text(
+        "def build():\n"
+        "    return []\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    pid_file = tmp_path / "daemon.pid"
+    pid_file.write_text(str(os.getpid()), encoding="utf-8")
 
-    with patch("mltgnt.cli.run.importlib") as mock_importlib, \
-         patch("mltgnt.daemon._pidlock.PidLock") as mock_pidlock_cls:
-        mock_module = MagicMock()
-        mock_module.build = mock_factory
-        mock_importlib.import_module.return_value = mock_module
-        mock_pidlock_cls.return_value.acquire.return_value = False
-
-        with pytest.raises(SystemExit) as exc_info:
-            main([
-                "run",
-                "--components", "mymod:build",
-                "--pid-file", str(tmp_path / "daemon.pid"),
-            ])
-        assert exc_info.value.code == 3
-        err = capsys.readouterr().err
-        assert "error[DEPENDENCY_FAILED]:" in err
+    with pytest.raises(SystemExit) as exc_info:
+        main([
+            "run",
+            "--components", "empty_components:build",
+            "--pid-file", str(pid_file),
+        ])
+    assert exc_info.value.code == 3
+    err = capsys.readouterr().err
+    assert "error[DEPENDENCY_FAILED]:" in err
 
 
 def test_mltgnt_error_exits_1(capsys, tmp_path, monkeypatch):
