@@ -62,7 +62,7 @@ def _setup_sink(
     return sink.repo_root
 
 
-def _config(work: Path, debounce: float) -> MemoryConfig:
+def _config(work: Path, debounce: float | None) -> MemoryConfig:
     return MemoryConfig(chat_dir=work / "chat", commit_debounce_sec=debounce)
 
 
@@ -199,3 +199,36 @@ def test_m7_write_dream_commit_once_on_flush(
     assert flush_memory_commits() == 1
     assert _count(work) == before + 1
     assert _subjects(work, 1) == ["mltgnt(memory): p1 dream"]
+
+
+def test_append_with_commit_disabled_schedules_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9218: MemoryConfig(commit_debounce_sec=None) must not schedule commits."""
+    work = _setup_sink(tmp_path, monkeypatch)
+    config = _config(work, None)
+    before = _count(work)
+    assert _append(config, "p1", 0) is True
+    assert _lines(config, "p1") == 1
+    assert flush_memory_commits() == 0
+    assert _count(work) == before
+
+
+def test_write_dream_with_commit_disabled_schedules_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9218: write_dream(commit_debounce_sec=None) must not schedule commits."""
+    work = _setup_sink(tmp_path, monkeypatch)
+    persona_dir = work / "chat" / "agents" / "p1"
+    persona_dir.mkdir(parents=True)
+    before = _count(work)
+    write_dream(
+        persona_dir,
+        _summary("p1"),
+        memory_dir_name="dream",
+        commit_debounce_sec=None,
+    )
+    dream_path = persona_dir / "dream" / "dream.json"
+    assert dream_path.is_file()
+    assert flush_memory_commits() == 0
+    assert _count(work) == before

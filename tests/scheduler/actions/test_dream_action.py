@@ -7,6 +7,8 @@ from unittest.mock import patch
 import pytest
 
 from mltgnt.config import MemoryConfig
+from mltgnt.memory._commit import flush_memory_commits
+from mltgnt.memory.dream.api import dream_json_path
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.scheduler.actions.dream import run_dream_action
 
@@ -154,3 +156,25 @@ def test_resolve_dream_llm(
 
     config = MemoryConfig(chat_dir=tmp_path, **overrides)
     assert _resolve_dream_llm(config) == expected
+
+
+def test_run_dream_action_with_commit_disabled_schedules_nothing(tmp_path: Path) -> None:
+    """Issue #9218: dream action must pass commit_debounce_sec=None to write_dream."""
+    agents_dir = tmp_path / "agents"
+    persona_dir = _setup_persona_with_jsonl(agents_dir, "alice")
+    config = MemoryConfig(
+        chat_dir=tmp_path,
+        use_dream_summary=True,
+        dream_model="test-model",
+        commit_debounce_sec=None,
+    )
+    job = _dream_job()
+    llm_response = _text_result("## Behavior patterns\npattern\n\n## Preferences\npref")
+
+    with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=llm_response):
+        ok, msg = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
+
+    assert ok is True
+    assert "synthesized" in msg
+    assert dream_json_path(persona_dir).is_file()
+    assert flush_memory_commits() == 0
