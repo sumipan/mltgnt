@@ -1,5 +1,6 @@
 """tests/agent/test_runner.py — AgentRunner acceptance tests (#287)"""
 from mltgnt.agent import AgentRunner
+from mltgnt.agent._runner import RetryConfig
 
 
 # ---- helpers ----
@@ -79,6 +80,28 @@ def test_json_parse_failure():
         terminal_tools=frozenset({"slack_reply"}),
     )
     assert runner.run("prompt") is None
+
+
+def test_runner_appends_parse_error_before_retry():
+    """Ref #9189 — parse failure feedback is sent on the next LLM call."""
+    calls = iter(["not json at all", '{"tool": "done", "args": {}}'])
+    prompts: list[str] = []
+
+    def llm_call(prompt: str, *, tool_result: str | None = None) -> str | None:
+        prompts.append(prompt)
+        return next(calls)
+
+    runner = AgentRunner(
+        llm_call=llm_call,
+        tool_executor=make_executor({}),
+        terminal_tools=frozenset({"done"}),
+        retry_config=RetryConfig(max_retries=1, base_delay_s=0, max_delay_s=0),
+    )
+    result = runner.run("base prompt")
+    assert result is not None and result.tool == "done"
+    assert len(prompts) == 2
+    assert prompts[0] == "base prompt"
+    assert "[PARSE_ERROR] no_json:" in prompts[1]
 
 
 def test_missing_tool_key():

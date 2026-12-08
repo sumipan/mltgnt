@@ -10,7 +10,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from mltgnt.agent._parse import _parse_json_response
+from mltgnt.agent._parse import _parse_error_paragraph, _parse_tool_call
 from mltgnt.agent.action_classifier import ActionClassifier
 from mltgnt.agent.plan import Plan
 
@@ -158,9 +158,13 @@ class AgentRunner:
         iteration: int,
     ) -> tuple[str, dict | list[dict]] | None:
         max_retries = self._retry_config.max_retries if self._retry_config else 0
+        parse_feedback: str | None = None
 
         for attempt in range(max_retries + 1):
-            raw = self._llm_call(prompt, tool_result=tool_result)
+            llm_prompt = prompt
+            if parse_feedback is not None:
+                llm_prompt = f"{prompt}\n\n{parse_feedback}"
+            raw = self._llm_call(llm_prompt, tool_result=tool_result)
             if raw is None:
                 self._logger.warning(
                     "llm_call returned None at iteration %d (attempt %d)",
@@ -172,12 +176,16 @@ class AgentRunner:
                     continue
                 return None
 
-            data = _parse_json_response(raw)
+            data, parse_code = _parse_tool_call(raw)
             if data is None:
+                assert parse_code is not None
+                parse_feedback = _parse_error_paragraph(parse_code)
                 self._logger.warning(
-                    "failed to parse JSON response at iteration %d (attempt %d): %r",
+                    "failed to parse JSON response at iteration %d (attempt %d, "
+                    "code=%s): %r",
                     iteration,
                     attempt,
+                    parse_code,
                     raw,
                 )
                 if attempt < max_retries:
