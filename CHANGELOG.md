@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- skill: add SKILL.md `requires` and `missing_requires(skills, *, provided)` to report missing host capabilities (sumipan/nexus#9034)
+
 ## v0.151.2
 
 ### Removed
