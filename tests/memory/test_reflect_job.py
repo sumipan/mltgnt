@@ -493,6 +493,33 @@ def test_save_reflect_state_commits_state_file(
     assert _git(work, "status", "--porcelain").strip() == ""
 
 
+def test_apply_from_payloads_with_commit_disabled_schedules_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9218: commit_debounce_sec=None writes state and semantic without commits."""
+    work = _setup_git_sink(tmp_path, monkeypatch)
+    memory_dir, state_file = _git_memory_layout(work)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir(parents=True, exist_ok=True)
+    collect = _valid_collect()
+    llm = _valid_llm()
+    before = _count(work)
+    ok, err = apply_from_payloads(
+        collect,
+        llm,
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=NOW,
+        dry_run=False,
+        commit_debounce_sec=None,
+    )
+    assert ok is True and err is None
+    assert state_file.is_file()
+    assert (persona_dir / "semantic.jsonl").is_file()
+    assert flush_memory_commits() == 0
+    assert _count(work) == before
+
+
 def test_apply_from_payloads_commits_semantic_file(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

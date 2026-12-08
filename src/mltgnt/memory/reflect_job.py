@@ -48,11 +48,21 @@ def load_reflect_state(path: Path) -> dict[str, dict[str, Any]]:
     return data
 
 
-def save_reflect_state(path: Path, state: dict[str, dict[str, Any]]) -> None:
+def save_reflect_state(
+    path: Path,
+    state: dict[str, dict[str, Any]],
+    *,
+    commit_debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
+) -> None:
     tmp = path.with_name(path.name + ".tmp")
     tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     os.replace(tmp, path)
-    schedule_commit(path, _REFLECT_STATE_COMMIT_PERSONA, "reflect")
+    schedule_commit(
+        path,
+        _REFLECT_STATE_COMMIT_PERSONA,
+        "reflect",
+        debounce_sec=commit_debounce_sec,
+    )
 
 
 def _persona_dirs(memory_dir: Path) -> list[Path]:
@@ -150,6 +160,7 @@ def _apply_one_persona(
     dry_run: bool,
     failure_threshold: int,
     on_failure: Callable[[str, int, str], None] | None,
+    commit_debounce_sec: float | None,
 ) -> tuple[bool, dict[str, Any]]:
     last_ts = persona_state.get("last_ts")
     episodes_raw = collect_row.get("episodes") or []
@@ -163,7 +174,7 @@ def _apply_one_persona(
     store = SemanticStore(
         persona_dir / "semantic.jsonl",
         persona_stem=stem,
-        commit_debounce_sec=DEFAULT_COMMIT_DEBOUNCE_SEC,
+        commit_debounce_sec=commit_debounce_sec,
     )
     local_now = now.astimezone() if now.tzinfo is not None else now
     run_id = f"{local_now.strftime('%Y%m%dT%H%M')}-{stem}"
@@ -208,6 +219,7 @@ def apply_from_payloads(
     dry_run: bool = False,
     failure_threshold: int = 3,
     on_failure: Callable[[str, int, str], None] | None = None,
+    commit_debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
 ) -> tuple[bool, str | None]:
     try:
         by_persona = validate_llm_payload(collect, llm)
@@ -235,12 +247,13 @@ def apply_from_payloads(
             dry_run=dry_run,
             failure_threshold=failure_threshold,
             on_failure=on_failure,
+            commit_debounce_sec=commit_debounce_sec,
         )
         state[stem] = updated
         if not success:
             any_failure = True
 
     if not dry_run:
-        save_reflect_state(state_file, state)
+        save_reflect_state(state_file, state, commit_debounce_sec=commit_debounce_sec)
 
     return not any_failure, None
