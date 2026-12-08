@@ -4,8 +4,41 @@ from __future__ import annotations
 import json
 import logging
 import re
+from typing import Literal
 
 _logger = logging.getLogger(__name__)
+
+ParseErrorCode = Literal[
+    "no_json",
+    "invalid_json",
+    "tools_not_list",
+    "missing_tool_or_args",
+]
+
+_PARSE_ERROR_MESSAGES: dict[str, str] = {
+    "no_json": "Response contains no JSON object.",
+    "invalid_json": "Response is not valid JSON.",
+    "tools_not_list": "The tools field must be a list.",
+    "missing_tool_or_args": "Each tool call must include tool and args.",
+}
+
+_FENCED_JSON_RE = re.compile(r"```(?:json)?\s*(\{.*?\})\s*```", re.DOTALL)
+
+
+def _find_json_candidate(raw: str) -> str | None:
+    """Return JSON text from the last fenced block, or first ``{`` through last ``}``."""
+    blocks = _FENCED_JSON_RE.findall(raw)
+    if blocks:
+        return blocks[-1]
+    start = raw.find("{")
+    end = raw.rfind("}")
+    if start == -1 or end == -1 or end < start:
+        return None
+    return raw[start : end + 1]
+
+
+def _parse_error_paragraph(code: ParseErrorCode) -> str:
+    return f"[PARSE_ERROR] {code}: {_PARSE_ERROR_MESSAGES[code]}"
 
 
 def _validate_tool_entry(item: dict) -> dict | None:
@@ -18,49 +51,53 @@ def _validate_tool_entry(item: dict) -> dict | None:
     return item
 
 
+def _parse_tool_call(raw: str) -> tuple[dict | list[dict] | None, ParseErrorCode | None]:
+    """Parse tool-call JSON from raw LLM text.
+
+    Returns ``(data, error_code)`` where ``error_code`` is set when ``data`` is ``None``.
+    """
+    candidate = _find_json_candidate(raw)
+    if candidate is None:
+        return None, "no_json"
+
+    try:
+        data = json.loads(candidate)
+    except json.JSONDecodeError:
+        return None, "invalid_json"
+
+    if not isinstance(data, dict):
+        return None, "missing_tool_or_args"
+
+    if "tools" in data:
+        tools = data["tools"]
+        if not isinstance(tools, list):
+            return None, "tools_not_list"
+        validated: list[dict] = []
+        for item in tools:
+            if not isinstance(item, dict):
+                return None, "missing_tool_or_args"
+            entry = _validate_tool_entry(item)
+            if entry is None:
+                return None, "missing_tool_or_args"
+            validated.append(entry)
+        return validated, None
+
+    entry = _validate_tool_entry(data)
+    if entry is None:
+        return None, "missing_tool_or_args"
+    return entry, None
+
+
 def _parse_json_response(raw: str) -> dict | list[dict] | None:
     """Extract tool-call JSON from raw LLM text.
 
     Parse priority:
-      1. JSON inside a ```json {...} ``` code block
+      1. JSON inside the last ```json {...} ``` code block
       2. Substring from the first { to the last }
 
     Single form: {"tool": str, "args": dict} → dict
     Multi form: {"tools": [{"tool": str, "args": dict}, ...]} → list[dict]
     "args" is required. "thought" is optional (WARN log when missing).
     """
-    # 1. JSON inside a code block
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.DOTALL)
-    if m:
-        candidate = m.group(1)
-    else:
-        # 2. From the first { to the last }
-        start = raw.find("{")
-        end = raw.rfind("}")
-        if start == -1 or end == -1 or end < start:
-            return None
-        candidate = raw[start : end + 1]
-
-    try:
-        data = json.loads(candidate)
-    except json.JSONDecodeError:
-        return None
-
-    if not isinstance(data, dict):
-        return None
-
-    if "tools" in data:
-        tools = data["tools"]
-        if not isinstance(tools, list):
-            return None
-        validated: list[dict] = []
-        for item in tools:
-            if not isinstance(item, dict):
-                return None
-            entry = _validate_tool_entry(item)
-            if entry is None:
-                return None
-            validated.append(entry)
-        return validated
-
-    return _validate_tool_entry(data)
+    data, _code = _parse_tool_call(raw)
+    return data
