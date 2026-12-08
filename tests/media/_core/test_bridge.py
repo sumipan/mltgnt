@@ -14,6 +14,7 @@ from mltgnt.media._core.pending import PendingStore
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.slack.client import SlackClient
 from mltgnt.media.slack.config import SlackMediaConfig
+from mltgnt.media.slack.inbound import to_media_event
 from tests.media.slack.fakes import FakeSlackApiError, FakeWebClient
 
 UID = "11111111-1111-1111-1111-111111111111"
@@ -63,6 +64,33 @@ def _bridge(
     config = _config(tmp_path)
     client = SlackClient(web, config, default_channel="C1")
     return MediaBridge(client, handler, config, hooks or HookRegistry()), web
+
+
+def _bridge_slack_inbound(
+    tmp_path: Path,
+    handler: TurnHandler,
+    web: FakeWebClient | None = None,
+) -> tuple[MediaBridge, FakeWebClient]:
+    """SlackClient without default_channel; events from ``to_media_event`` (#9030)."""
+    web = web or FakeWebClient()
+    config = _config(tmp_path)
+    client = SlackClient(web, config)
+    return MediaBridge(client, handler, config), web
+
+
+def _slack_inbound_event(text: str, ts: str, *, thread_ts: str | None = None) -> MediaEvent:
+    event: dict[str, str] = {"type": "message", "channel": "C1", "user": "U1", "text": text, "ts": ts}
+    if thread_ts is not None:
+        event["thread_ts"] = thread_ts
+    return to_media_event(event)
+
+
+def _reactions_for_ts(web: FakeWebClient, ts: str) -> list[dict[str, str]]:
+    out: list[dict[str, str]] = []
+    for call in web.calls_of("reactions_add"):
+        if call.get("timestamp") == ts:
+            out.append({"channel": str(call.get("channel") or ""), "name": str(call.get("name") or "")})
+    return out
 
 
 def _event(text: str = "ping", ts: str = "100.0", cid: str = CID) -> MediaEvent:
@@ -363,6 +391,38 @@ def test_release_with_empty_queue_sets_idle(tmp_path: Path) -> None:
     assert handler_after.turns == []
     assert web.calls_of("chat_postMessage") == []
     assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+
+
+def test_slack_inbound_message_gets_working_status_without_default_channel(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #9030 AC-3: composite message_id locates channel without default_channel."""
+    bridge, web = _bridge_slack_inbound(tmp_path, RecordingHandler())
+    with caplog.at_level("WARNING"):
+        bridge.handle_event(_slack_inbound_event("ping", "111.222"))
+    assert {"channel": "C1", "name": WORKING} in _reactions_for_ts(web, "111.222")
+    assert "unknown channel for message" not in caplog.text
+
+
+def test_slack_queued_message_gets_received_then_working(tmp_path: Path) -> None:
+    """Issue #9030 AC-4: queued inbound message gets received, then working when drained."""
+    handler = RecordingHandler(TurnResult(kind="task", task_ref=UID), TurnResult(kind="reply", text="r2"))
+    bridge, web = _bridge_slack_inbound(tmp_path, handler)
+    bridge.handle_event(_slack_inbound_event("first", "111.222"))
+    bridge.handle_event(_slack_inbound_event("second", "111.333", thread_ts="111.222"))
+    assert {"channel": "C1", "name": DONE} in _reactions_for_ts(web, "111.333")
+    bridge.deliver_result(UID, "job done")
+    assert {"channel": "C1", "name": WORKING} in _reactions_for_ts(web, "111.333")
+
+
+def test_slack_delegated_result_marks_done_on_inbound_message(tmp_path: Path) -> None:
+    """Issue #9030 AC-5: deliver_result stamps DONE on the delegated inbound message."""
+    bridge, web = _bridge_slack_inbound(tmp_path, RecordingHandler(TurnResult(kind="task", task_ref=UID)))
+    bridge.handle_event(_slack_inbound_event("do it", "111.222"))
+    bridge.deliver_result(UID, "job done")
+    names = [c["name"] for c in _reactions_for_ts(web, "111.222")]
+    assert WORKING in names
+    assert DONE in names
 
 
 def test_deliver_result_invalid_post_options_keeps_pending(tmp_path: Path) -> None:
