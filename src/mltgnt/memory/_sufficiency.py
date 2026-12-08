@@ -10,6 +10,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
+from mltgnt._llm_reply import reply_lines
+
 _log = logging.getLogger(__name__)
 
 SUFFICIENT_TOKEN = "SUFFICIENT"
@@ -49,6 +51,7 @@ class SufficiencyResult:
 
     sufficient: bool
     action: SearchAction | None  # None when sufficient=True
+    reason: str | None = None  # "parse_error" when the reply could not be read
 
     @property
     def rewritten_query(self) -> str | None:
@@ -96,46 +99,59 @@ def judge_sufficiency(
     prompt = _build_prompt(query, collected_text)
     response = llm_call(prompt)
 
-    lines = [line.strip() for line in response.strip().splitlines()]
+    lines = reply_lines(response)
     if not lines:
         _log.warning("judge_sufficiency: empty response, treating as SUFFICIENT")
-        return SufficiencyResult(sufficient=True, action=None)
+        return SufficiencyResult(sufficient=True, action=None, reason="parse_error")
 
-    first = lines[0]
+    verdict_index: int | None = None
+    verdict_token: str | None = None
+    for index, line in enumerate(lines):
+        upper = line.upper()
+        if upper == SUFFICIENT_TOKEN:
+            verdict_index = index
+            verdict_token = SUFFICIENT_TOKEN
+            break
+        if upper == INSUFFICIENT_TOKEN:
+            verdict_index = index
+            verdict_token = INSUFFICIENT_TOKEN
+            break
 
-    if first == SUFFICIENT_TOKEN:
-        return SufficiencyResult(sufficient=True, action=None)
-
-    if first == INSUFFICIENT_TOKEN:
-        if len(lines) < 3:
-            _log.warning(
-                "judge_sufficiency: INSUFFICIENT response missing source/query lines, "
-                "treating as SUFFICIENT"
-            )
-            return SufficiencyResult(sufficient=True, action=None)
-        source_raw = lines[1].upper()
-        requery = lines[2]
-        if source_raw == MEMORY_TOKEN:
-            source: Literal["memory", "skill"] = "memory"
-        elif source_raw == SKILL_TOKEN:
-            source = "skill"
-        else:
-            _log.warning(
-                "judge_sufficiency: unknown source '%s', treating as SUFFICIENT",
-                source_raw,
-            )
-            return SufficiencyResult(sufficient=True, action=None)
-        return SufficiencyResult(
-            sufficient=False,
-            action=SearchAction(source=source, query=requery),
+    if verdict_index is None or verdict_token is None:
+        first = lines[0]
+        _log.warning(
+            "judge_sufficiency: unexpected response format '%s', treating as SUFFICIENT",
+            first,
         )
+        return SufficiencyResult(sufficient=True, action=None, reason="parse_error")
 
-    # Unknown format → fail-safe
-    _log.warning(
-        "judge_sufficiency: unexpected response format '%s', treating as SUFFICIENT",
-        first,
+    if verdict_token == SUFFICIENT_TOKEN:
+        return SufficiencyResult(sufficient=True, action=None)
+
+    after = verdict_index + 1
+    if len(lines) < after + 2:
+        _log.warning(
+            "judge_sufficiency: INSUFFICIENT response missing source/query lines, "
+            "treating as SUFFICIENT"
+        )
+        return SufficiencyResult(sufficient=True, action=None, reason="parse_error")
+
+    source_raw = lines[after].upper()
+    requery = lines[after + 1]
+    if source_raw == MEMORY_TOKEN:
+        source: Literal["memory", "skill"] = "memory"
+    elif source_raw == SKILL_TOKEN:
+        source = "skill"
+    else:
+        _log.warning(
+            "judge_sufficiency: unknown source '%s', treating as SUFFICIENT",
+            source_raw,
+        )
+        return SufficiencyResult(sufficient=True, action=None, reason="parse_error")
+    return SufficiencyResult(
+        sufficient=False,
+        action=SearchAction(source=source, query=requery),
     )
-    return SufficiencyResult(sufficient=True, action=None)
 
 
 def _build_discover_prompt(
