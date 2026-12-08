@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -314,3 +315,45 @@ def test_scheduler_registers_patrol_and_does_not_double_post(
     assert calls.count("observe") == 1
     assert calls.count("speak") == 1
     assert posted == ["from scheduler"]
+
+
+def test_speak_skill_inherits_job_persona(tmp_path: Path) -> None:
+    """The speak skill runs as a persona skill using job.persona."""
+    personas: list[object] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        personas.append(job.action_args.get("persona"))
+        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok is True
+    assert personas == ["alice"]
+
+
+def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
+    """Legacy Slack clients with display kwargs still yield a post id."""
+    calls: list[dict] = []
+
+    class LegacySlack:
+        def post(self, text, space, thread=None, *, extra=None):
+            raise AssertionError("display kwargs must use post_message")
+
+        def post_message(self, text, channel=None, **kwargs):
+            calls.append({"text": text, "channel": channel, **kwargs})
+            return {"ok": True, "ts": "123.456"}
+
+    sch = PersonaScheduler(
+        LegacySlack(),
+        state_dir=tmp_path / "state",
+        jobs=[],
+        notify_channel_resolver=lambda _j: "room-a",
+        repo_root=tmp_path,
+        persona_dir=tmp_path / "agents",
+        default_slack_post_kwargs=lambda: {"username": "bot"},
+    )
+    job = replace(_patrol_job(), persona=None)
+    assert sch._post_with_id(job, "hi", "111.000") == "123.456"
+    assert calls[-1]["thread_ts"] == "111.000"
+    assert calls[-1]["username"] == "bot"

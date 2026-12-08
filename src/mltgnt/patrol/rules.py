@@ -71,7 +71,7 @@ class QuietConfig:
             if (
                 not isinstance(value, list)
                 or len(value) != 2
-                or not all(isinstance(x, int) for x in value)
+                or not all(isinstance(x, int) and not isinstance(x, bool) for x in value)
             ):
                 raise ValueError("active_hours must be a list of two integers")
             start, end = value
@@ -83,7 +83,7 @@ class QuietConfig:
             if key not in raw or raw[key] is None:
                 return default
             val = raw[key]
-            if not isinstance(val, int) or val < 0:
+            if not isinstance(val, int) or isinstance(val, bool) or val < 0:
                 raise ValueError(f"{key} must be a non-negative integer")
             return val
 
@@ -94,7 +94,11 @@ class QuietConfig:
                 raise ValueError("active_weekdays must be a non-empty list")
             out: set[int] = set()
             for item in value:
-                if not isinstance(item, int) or not (1 <= item <= 7):
+                if (
+                    not isinstance(item, int)
+                    or isinstance(item, bool)
+                    or not (1 <= item <= 7)
+                ):
                     raise ValueError("active_weekdays entries must be integers 1-7")
                 out.add(item)
             return frozenset(out)
@@ -419,9 +423,12 @@ def compute_ack_until(now: datetime, config: QuietConfig) -> datetime:
     tz = now.tzinfo
     if tz is None:
         raise ValueError("now must be timezone-aware")
-    _end_hour = config.active_hours[1]
+    end_hour = config.active_hours[1]
     local_day = now.date()
-    return datetime.combine(local_day, time(_end_hour, 0), tzinfo=tz)
+    if end_hour >= 24:
+        # Keep the ack on the same local day so the next-day reset drops it.
+        return datetime.combine(local_day, time.max, tzinfo=tz)
+    return datetime.combine(local_day, time(end_hour, 0), tzinfo=tz)
 
 
 def is_active_time(now: datetime, config: QuietConfig) -> bool:
