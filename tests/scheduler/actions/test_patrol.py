@@ -465,6 +465,74 @@ def test_invalid_engine_or_model_fails_job_before_observe(
     assert calls == []
 
 
+def test_cover_all_violation_retries_once_with_missing_ids(tmp_path: Path) -> None:
+    """Issue #9081 AC-5."""
+    speak_calls: list[str] = []
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, "cover_all": True},
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, json.dumps(
+                {
+                    "busy": False,
+                    "last_user_at": None,
+                    "candidates": [
+                        {
+                            "id": "t:1",
+                            "title": "A",
+                            "urgent": False,
+                            "signature": "s1",
+                            "detail": {},
+                        },
+                        {
+                            "id": "t:2",
+                            "title": "B",
+                            "urgent": False,
+                            "signature": "s2",
+                            "detail": {},
+                        },
+                    ],
+                    "context": {},
+                }
+            )
+        speak_calls.append(skill_job.upstream_output or "")
+        if len(speak_calls) == 1:
+            return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+        return True, 'PATROL_TARGETS: ["t:1", "t:2"]\nhello'
+
+    ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok and msg == ""
+    assert len(speak_calls) == 2
+    assert "PATROL_VIOLATION: targets_incomplete" in speak_calls[1]
+    assert 'PATROL_MISSING_TARGETS: ["t:2"]' in speak_calls[1]
+
+
+@pytest.mark.parametrize("bad_value", ["true", 1, None])
+def test_non_bool_cover_all_fails_job_before_observe(
+    tmp_path: Path, bad_value: object
+) -> None:
+    """Issue #9081 AC-6."""
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, "cover_all": bad_value},
+    )
+    calls: list[ScheduleJob] = []
+
+    def run_skill(skill_job):
+        calls.append(skill_job)
+        return True, _observation_json()
+
+    ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert (ok, msg) == (
+        False,
+        "job patrol: action_args.cover_all must be a boolean",
+    )
+    assert calls == []
+
+
 def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
     """Legacy Slack clients with display kwargs still yield a post id."""
     calls: list[dict] = []
