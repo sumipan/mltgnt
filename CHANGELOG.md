@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+## v0.152.0
+
 ### Added
 
 - skill: add SKILL.md `requires` and `missing_requires(skills, *, provided)` to report missing host capabilities (sumipan/nexus#9034)
+- scheduler: add patrol action with rules, state, and reply contract
+- skill: add requires frontmatter and missing_requires
 
 ## v0.151.2
 
