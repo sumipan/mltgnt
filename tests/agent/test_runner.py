@@ -1,5 +1,6 @@
 """tests/agent/test_runner.py — AgentRunner acceptance tests (#287)"""
 from mltgnt.agent import AgentRunner
+from mltgnt.agent._runner import RetryConfig
 
 
 # ---- helpers ----
@@ -79,6 +80,71 @@ def test_json_parse_failure():
         terminal_tools=frozenset({"slack_reply"}),
     )
     assert runner.run("prompt") is None
+
+
+def test_retry_prompt_includes_parse_error_code():
+    """AC5 (#9189): parse failure feedback is sent on the next LLM call."""
+    calls = iter(['{"tool": "t"}', '{"tool": "done", "args": {}}'])
+    prompts: list[str] = []
+
+    def llm_call(prompt: str, *, tool_result: str | None = None) -> str | None:
+        prompts.append(prompt)
+        return next(calls)
+
+    runner = AgentRunner(
+        llm_call=llm_call,
+        tool_executor=make_executor({}),
+        terminal_tools=frozenset({"done"}),
+        retry_config=RetryConfig(max_retries=1, base_delay_s=0.0, max_delay_s=0.0),
+    )
+    result = runner.run("base prompt")
+    assert result is not None and result.tool == "done"
+    assert len(prompts) == 2
+    assert prompts[0] == "base prompt"
+    assert prompts[1].startswith("base prompt\n\n")
+    assert "[PARSE_ERROR] missing_tool_or_args" in prompts[1]
+
+
+def test_retry_after_none_uses_original_prompt():
+    """#9189: a retry after llm_call returned None sends the original prompt."""
+    calls = iter(["no json here", None, '{"tool": "done", "args": {}}'])
+    prompts: list[str] = []
+
+    def llm_call(prompt: str, *, tool_result: str | None = None) -> str | None:
+        prompts.append(prompt)
+        return next(calls)
+
+    runner = AgentRunner(
+        llm_call=llm_call,
+        tool_executor=make_executor({}),
+        terminal_tools=frozenset({"done"}),
+        retry_config=RetryConfig(max_retries=2, base_delay_s=0.0, max_delay_s=0.0),
+    )
+    result = runner.run("base prompt")
+    assert result is not None and result.tool == "done"
+    assert "[PARSE_ERROR] no_json" in prompts[1]
+    assert prompts[2] == "base prompt"
+
+
+def test_parse_failure_warning_includes_code(caplog):
+    """AC6 (#9189): final parse failure returns None and logs the reason code."""
+    def llm_call(prompt: str, *, tool_result: str | None = None) -> str | None:
+        return "no json here"
+
+    runner = AgentRunner(
+        llm_call=llm_call,
+        tool_executor=make_executor({}),
+        terminal_tools=frozenset({"done"}),
+        retry_config=RetryConfig(max_retries=1, base_delay_s=0.0, max_delay_s=0.0),
+    )
+    with caplog.at_level("WARNING", logger="mltgnt"):
+        assert runner.run("base prompt") is None
+    messages = [
+        r.getMessage() for r in caplog.records
+        if r.name.startswith("mltgnt") and "failed to parse JSON response" in r.getMessage()
+    ]
+    assert len(messages) == 2
+    assert all("(no_json)" in m for m in messages)
 
 
 def test_missing_tool_key():

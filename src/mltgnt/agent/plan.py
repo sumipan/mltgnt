@@ -6,9 +6,10 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 from dataclasses import dataclass, field
 from typing import Literal
+
+from mltgnt.agent._parse import _find_json_candidate
 
 _logger = logging.getLogger(__name__)
 
@@ -64,16 +65,9 @@ class Plan:
 
 
 def _extract_json(raw: str) -> object:
-    # Same order as _parse_json_response: ```json block, then first { .. last }.
-    m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.DOTALL)
-    if m:
-        candidate = m.group(1)
-    else:
-        start = raw.find("{")
-        end = raw.rfind("}")
-        if start == -1 or end == -1 or end < start:
-            raise ValueError("plan response contains no JSON object")
-        candidate = raw[start : end + 1]
+    candidate = _find_json_candidate(raw)
+    if candidate is None:
+        raise ValueError("plan response contains no JSON object")
     try:
         return json.loads(candidate)
     except json.JSONDecodeError as exc:
