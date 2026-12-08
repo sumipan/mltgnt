@@ -89,7 +89,7 @@ class SkillMatchResult:
 
     decisive: SkillMeta | None
     candidates: list[SkillMeta]
-    rationale: str  # "slash:<name>" | "literal:<name>" | "trigger:<keyword>" | "llm:<name>" | "none"
+    rationale: str  # "slash:<name>" | "literal:<name>" | "trigger:<keyword>" | "llm:<name>" | "llm:unreadable" | "none"
     arguments: str
 
 
