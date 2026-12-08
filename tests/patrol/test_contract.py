@@ -41,3 +41,51 @@ def test_parse_reply_returns_reply_or_each_violation_code() -> None:
         result = parse_reply(raw, ELIGIBLE, 400)
         assert isinstance(result, Violation), raw
         assert result.code == code
+
+
+def test_cover_all_partial_targets_is_targets_incomplete() -> None:
+    """Issue #9081 AC-1."""
+    result = parse_reply(
+        'PATROL_TARGETS: ["t:1"]\nhi',
+        ("t:1", "t:2"),
+        400,
+        cover_all=True,
+    )
+    assert result == Violation("targets_incomplete", missing=("t:2",))
+
+
+def test_cover_all_silent_reply_is_targets_incomplete() -> None:
+    """Issue #9081 AC-2."""
+    result = parse_reply(
+        "PATROL_TARGETS: []\n",
+        ("t:1", "t:2"),
+        400,
+        cover_all=True,
+    )
+    assert result == Violation(
+        "targets_incomplete", missing=("t:1", "t:2")
+    )
+
+
+def test_cover_all_all_targets_passes() -> None:
+    """Issue #9081 AC-3."""
+    result = parse_reply(
+        'PATROL_TARGETS: ["t:2", "t:1"]\nhi',
+        ("t:1", "t:2"),
+        400,
+        cover_all=True,
+    )
+    assert isinstance(result, Reply)
+    assert result.targets == ("t:2", "t:1")
+    assert result.text == "hi"
+
+
+def test_without_cover_all_partial_and_silent_replies_pass() -> None:
+    """Issue #9081 AC-4."""
+    partial = parse_reply('PATROL_TARGETS: ["t:1"]\nhi', ("t:1", "t:2"), 400)
+    assert isinstance(partial, Reply)
+    assert partial.targets == ("t:1",)
+
+    silent = parse_reply("PATROL_TARGETS: []\n", ("t:1", "t:2"), 400)
+    assert isinstance(silent, Reply)
+    assert silent.targets == ()
