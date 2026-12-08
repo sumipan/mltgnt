@@ -118,6 +118,7 @@ class SkillMeta:
     knowledge_paths: list[Path] = field(default_factory=list)
     declarations: list[Declaration] = field(default_factory=list)
     run: tuple[str, ...] = ()
+    requires: list[str] = field(default_factory=list)
 
 
 @dataclass

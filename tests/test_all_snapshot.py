@@ -32,6 +32,7 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "SkillMeta",
         "discover",
         "load",
+        "missing_requires",
         "resolve_skill",
         "run",
     ],
