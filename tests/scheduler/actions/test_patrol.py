@@ -646,6 +646,137 @@ def test_patrol_decision_audit_records_permission(tmp_path: Path) -> None:
     assert line["permission"] == "text_only"
 
 
+def test_patrol_decision_audit_records_timestamp(tmp_path: Path) -> None:
+    """Issue #9203."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill, now=now)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["timestamp"] == now.isoformat()
+
+
+def test_patrol_decision_audit_timestamp_on_every_outcome(tmp_path: Path) -> None:
+    """Issue #9203."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    active = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    outside = datetime(2026, 12, 8, 6, 0, tzinfo=TZ)
+
+    def last_audit_line() -> dict:
+        rows = audit_path.read_text(encoding="utf-8").splitlines()
+        return json.loads(rows[-1])
+
+    def run_skill_observe_fail(skill_job):
+        return False, "broken"
+
+    ok, _ = _run_with_mocks(
+        tmp_path, run_skill=run_skill_observe_fail, now=outside
+    )
+    assert ok
+    assert last_audit_line()["timestamp"] == outside.isoformat()
+
+    def run_skill_observe_fail_active(skill_job):
+        return False, "broken"
+
+    ok, _ = _run_with_mocks(
+        tmp_path, run_skill=run_skill_observe_fail_active, now=active
+    )
+    assert ok
+    assert last_audit_line()["timestamp"] == active.isoformat()
+
+    def run_skill_no_candidates(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, json.dumps(
+                {
+                    "busy": False,
+                    "last_user_at": None,
+                    "candidates": [],
+                    "context": {},
+                }
+            )
+        return True, ""
+
+    ok, _ = _run_with_mocks(
+        tmp_path, run_skill=run_skill_no_candidates, now=active
+    )
+    assert ok
+    assert last_audit_line()["timestamp"] == active.isoformat()
+
+    invalid_speaks = 0
+
+    def run_skill_invalid(skill_job):
+        nonlocal invalid_speaks
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        invalid_speaks += 1
+        return True, "not a contract"
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill_invalid, now=active)
+    assert ok
+    assert invalid_speaks == 2
+    assert last_audit_line()["timestamp"] == active.isoformat()
+
+    def run_skill_silent(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, "PATROL_TARGETS: []\n"
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill_silent, now=active)
+    assert ok
+    assert last_audit_line()["timestamp"] == active.isoformat()
+
+    def run_skill_post(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill_post, now=active)
+    assert ok
+    assert last_audit_line()["timestamp"] == active.isoformat()
+
+
+def test_patrol_decision_audit_other_fields_unchanged(tmp_path: Path) -> None:
+    """Issue #9203."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill, now=now)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    without_ts = {k: v for k, v in line.items() if k != "timestamp"}
+    assert set(without_ts) == {
+        "event_type",
+        "job_id",
+        "allowed",
+        "reason",
+        "eligible_target_ids",
+        "selected_target_ids",
+        "chargeable_posts_today",
+        "permission",
+    }
+    assert without_ts == {
+        "event_type": "patrol_decision",
+        "job_id": "patrol",
+        "allowed": True,
+        "reason": "ok",
+        "eligible_target_ids": ["t:1"],
+        "selected_target_ids": ["t:1"],
+        "chargeable_posts_today": 1,
+        "permission": "text_only",
+    }
+
+
 def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
     """Legacy Slack clients with display kwargs still yield a post id."""
     calls: list[dict] = []
