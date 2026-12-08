@@ -78,6 +78,7 @@ def _run_with_mocks(
     post=None,
     record_memory=None,
     now: datetime | None = None,
+    job: ScheduleJob | None = None,
 ) -> tuple[bool, str]:
     audit_path = tmp_path / "jobs" / "audit.jsonl"
     registry = {
@@ -93,7 +94,7 @@ def _run_with_mocks(
         return "post-1"
 
     result = run_patrol_action(
-        _patrol_job(),
+        job or _patrol_job(),
         run_skill=run_skill,
         post=_post,
         record_memory=record_memory,
@@ -330,6 +331,133 @@ def test_speak_skill_inherits_job_persona(tmp_path: Path) -> None:
     ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
     assert ok is True
     assert personas == ["alice"]
+
+
+def test_patrol_passes_engine_and_model_to_speak_skill(tmp_path: Path) -> None:
+    """Issue #9015."""
+    speak_args: list[dict] = []
+    job = replace(
+        _patrol_job(),
+        action_args={
+            **_patrol_job().action_args,
+            "engine": "patrol-engine",
+            "model": "patrol-model",
+        },
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_args.append(dict(skill_job.action_args))
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok and msg == ""
+    assert speak_args[0]["engine"] == "patrol-engine"
+    assert speak_args[0]["model"] == "patrol-model"
+
+
+def test_patrol_retry_speak_keeps_engine_and_model(tmp_path: Path) -> None:
+    """Issue #9015."""
+    speak_pairs: list[tuple[object, object]] = []
+    job = replace(
+        _patrol_job(),
+        action_args={
+            **_patrol_job().action_args,
+            "engine": "patrol-engine",
+            "model": "patrol-model",
+        },
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_pairs.append(
+            (
+                skill_job.action_args.get("engine"),
+                skill_job.action_args.get("model"),
+            )
+        )
+        if len(speak_pairs) == 1:
+            return True, ""
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok and msg == ""
+    assert speak_pairs == [
+        ("patrol-engine", "patrol-model"),
+        ("patrol-engine", "patrol-model"),
+    ]
+
+
+def test_patrol_omits_engine_and_model_from_speak_when_unspecified(
+    tmp_path: Path,
+) -> None:
+    """Issue #9015."""
+    speak_args: list[dict] = []
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_args.append(dict(skill_job.action_args))
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok
+    assert "engine" not in speak_args[0]
+    assert "model" not in speak_args[0]
+
+
+def test_patrol_does_not_pass_engine_or_model_to_observe_skill(
+    tmp_path: Path,
+) -> None:
+    """Issue #9015."""
+    observe_args: list[dict] = []
+    job = replace(
+        _patrol_job(),
+        action_args={
+            **_patrol_job().action_args,
+            "engine": "patrol-engine",
+            "model": "patrol-model",
+        },
+    )
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            observe_args.append(dict(skill_job.action_args))
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+
+    ok, _ = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok
+    assert "engine" not in observe_args[0]
+    assert "model" not in observe_args[0]
+
+
+@pytest.mark.parametrize(
+    "extra_args",
+    [
+        {"engine": ""},
+        {"model": ""},
+        {"engine": 1},
+        {"model": ["x"]},
+    ],
+)
+def test_patrol_rejects_invalid_engine_or_model(
+    tmp_path: Path, extra_args: dict
+) -> None:
+    """Issue #9015."""
+    job = replace(
+        _patrol_job(),
+        action_args={**_patrol_job().action_args, **extra_args},
+    )
+
+    def run_skill(_skill_job):
+        raise AssertionError("run_skill must not be called")
+
+    ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok is False
+    assert msg.startswith("job patrol:")
 
 
 def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:

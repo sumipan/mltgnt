@@ -78,6 +78,26 @@ def _eligible_speak_payload(
     return json.dumps(payload, ensure_ascii=False)
 
 
+def _validate_patrol_engine_model(action_args: dict) -> str | None:
+    for key in ("engine", "model"):
+        if key not in action_args:
+            continue
+        value = action_args[key]
+        if not isinstance(value, str) or not value:
+            return f"{key} must be a non-empty string"
+    return None
+
+
+def _observe_action_args(action_args: dict, observe_skill: str) -> dict:
+    filtered = {
+        key: value
+        for key, value in action_args.items()
+        if key not in ("engine", "model")
+    }
+    filtered["skill"] = observe_skill
+    return filtered
+
+
 def _validate_skills(
     job: ScheduleJob,
     skill_registry: dict[str, SkillMeta],
@@ -123,6 +143,10 @@ def run_patrol_action(
     except ValueError as exc:
         return False, f"job {job.id}: {exc}"
 
+    engine_model_err = _validate_patrol_engine_model(job.action_args)
+    if engine_model_err is not None:
+        return False, f"job {job.id}: {engine_model_err}"
+
     skill_check = _validate_skills(job, skill_registry)
     if isinstance(skill_check, str):
         return False, f"job {job.id}: {skill_check}"
@@ -146,7 +170,7 @@ def run_patrol_action(
     observe_job = replace(
         job,
         action="skill",
-        action_args={**job.action_args, "skill": observe_skill},
+        action_args=_observe_action_args(job.action_args, observe_skill),
     )
     ok, obs_raw = run_skill(observe_job)
     if not ok:
