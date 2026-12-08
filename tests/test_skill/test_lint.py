@@ -1,5 +1,7 @@
 """
 tests/test_skill/test_lint.py — lint_skill_meta V1–V12, V13 unit tests (Issue #1383 U3, #1832, #1828).
+
+Issue #9183: scripts/ presence ignores __pycache__-only and empty scripts/.
 """
 from __future__ import annotations
 
@@ -12,6 +14,11 @@ from mltgnt.skill.lint import lint_skill_meta
 
 def _path(name: str = "review") -> Path:
     return Path(f"/skills/{name}/SKILL.md")
+
+
+def _touch_script(scripts_dir: Path) -> None:
+    scripts_dir.mkdir(parents=True, exist_ok=True)
+    (scripts_dir / "run.py").write_text("pass\n")
 
 
 class TestLintV1V2:
@@ -247,7 +254,7 @@ class TestLintV14:
     def test_v14_scripts_without_side_effects(self, tmp_path: Path) -> None:
         skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
-        (skill_dir / "scripts").mkdir()
+        _touch_script(skill_dir / "scripts")
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
             {"name": "journal-draft", "description": "desc"},
@@ -260,7 +267,7 @@ class TestLintV14:
     def test_v14_scripts_with_side_effects(self, tmp_path: Path) -> None:
         skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
-        (skill_dir / "scripts").mkdir()
+        _touch_script(skill_dir / "scripts")
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
             {
@@ -282,12 +289,36 @@ class TestLintV14:
         )
         assert not any(e.startswith("V14:") for e in errors)
 
+    def test_empty_scripts_dir_no_v13_v14(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "empty-scripts-skill"
+        skill_dir.mkdir()
+        (skill_dir / "scripts").mkdir()
+        (skill_dir / "SKILL.md").touch()
+        errors = lint_skill_meta(
+            {"name": "empty-scripts-skill", "description": "desc"},
+            skill_dir / "SKILL.md",
+        )
+        assert not any(e.startswith(("V13:", "V14:")) for e in errors)
+
+    def test_scripts_with_only_pycache_no_v13_v14(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "pycache-only-skill"
+        skill_dir.mkdir()
+        pycache = skill_dir / "scripts" / "__pycache__"
+        pycache.mkdir(parents=True)
+        (pycache / "mod.pyc").write_bytes(b"\x00")
+        (skill_dir / "SKILL.md").touch()
+        errors = lint_skill_meta(
+            {"name": "pycache-only-skill", "description": "desc"},
+            skill_dir / "SKILL.md",
+        )
+        assert not any(e.startswith(("V13:", "V14:")) for e in errors)
+
 
 class TestLintV13:
     def test_v13_scripts_without_readme(self, tmp_path: Path) -> None:
         skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
-        (skill_dir / "scripts").mkdir()
+        _touch_script(skill_dir / "scripts")
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
             {"name": "journal-draft", "description": "desc"},
@@ -298,7 +329,7 @@ class TestLintV13:
     def test_v13_scripts_with_readme(self, tmp_path: Path) -> None:
         skill_dir = tmp_path / "journal-draft"
         skill_dir.mkdir()
-        (skill_dir / "scripts").mkdir()
+        _touch_script(skill_dir / "scripts")
         (skill_dir / "README.md").write_text("# NAME\n")
         (skill_dir / "SKILL.md").touch()
         errors = lint_skill_meta(
