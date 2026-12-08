@@ -40,6 +40,7 @@ def append_patrol_audit(
     selected_ids: tuple[str, ...],
     chargeable_posts_today: int,
     permission: str,
+    timestamp: datetime,
 ) -> None:
     entry = {
         "event_type": "patrol_decision",
@@ -50,6 +51,7 @@ def append_patrol_audit(
         "selected_target_ids": list(selected_ids),
         "chargeable_posts_today": chargeable_posts_today,
         "permission": permission,
+        "timestamp": timestamp.isoformat(),
     }
     try:
         audit_path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +176,7 @@ def run_patrol_action(
             selected_ids=(),
             chargeable_posts_today=chargeable,
             permission=speak_permission,
+            timestamp=resolved_now,
         )
         return True, ""
 
@@ -200,6 +203,7 @@ def run_patrol_action(
             selected_ids=(),
             chargeable_posts_today=chargeable,
             permission=speak_permission,
+            timestamp=resolved_now,
         )
         return True, ""
 
@@ -215,6 +219,7 @@ def run_patrol_action(
             selected_ids=(),
             chargeable_posts_today=chargeable,
             permission=speak_permission,
+            timestamp=resolved_now,
         )
         return True, ""
 
@@ -231,6 +236,7 @@ def run_patrol_action(
             selected_ids=(),
             chargeable_posts_today=chargeable,
             permission=speak_permission,
+            timestamp=resolved_now,
         )
         return True, ""
 
@@ -286,6 +292,7 @@ def run_patrol_action(
                 selected_ids=(),
                 chargeable_posts_today=chargeable,
                 permission=speak_permission,
+                timestamp=resolved_now,
             )
             return True, ""
 
@@ -299,6 +306,7 @@ def run_patrol_action(
             selected_ids=(),
             chargeable_posts_today=chargeable,
             permission=speak_permission,
+            timestamp=resolved_now,
         )
         return True, ""
 
@@ -357,5 +365,6 @@ def run_patrol_action(
         selected_ids=reply.targets,
         chargeable_posts_today=_chargeable_count(updated.posts),
         permission=speak_permission,
+        timestamp=resolved_now,
     )
     return True, ""
