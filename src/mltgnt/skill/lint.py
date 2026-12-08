@@ -1,7 +1,8 @@
 """
 mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V14).
 
-Design: Issue #1383 U3, Issue #1832 (V10–V12), Issue #1828 V13, Issue #2066 (V14)
+Design: Issue #1383 U3, Issue #1832 (V10–V12), Issue #1828 V13, Issue #2066 (V14),
+Issue #9183 (scripts/ detection ignores __pycache__ and dotfiles only)
 """
 from __future__ import annotations
 
@@ -9,6 +10,20 @@ from pathlib import Path
 
 
 _ALLOWED_MUTATES = frozenset({"config", "env", "git", "github", "process"})
+
+
+def _has_scripts(scripts_dir: Path) -> bool:
+    """True when scripts_dir exists and has at least one non-cache, non-hidden file."""
+    if not scripts_dir.is_dir():
+        return False
+    for entry in scripts_dir.rglob("*"):
+        if not entry.is_file():
+            continue
+        rel = entry.relative_to(scripts_dir)
+        if any(part == "__pycache__" or part.startswith(".") for part in rel.parts):
+            continue
+        return True
+    return False
 
 
 def lint_skill_meta(fm: dict, path: Path) -> list[str]:
@@ -103,13 +118,14 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
                             break
 
     scripts_dir = path.parent / "scripts"
+    has_scripts = _has_scripts(scripts_dir)
 
     # V14: scripts/ present + side_effects undeclared → error
-    if scripts_dir.is_dir() and "side_effects" not in fm:
+    if has_scripts and "side_effects" not in fm:
         errors.append("V14: skills with scripts/ must declare side_effects")
 
     # V13: scripts/ present + no README.md → warning
-    if scripts_dir.is_dir() and not (path.parent / "README.md").is_file():
+    if has_scripts and not (path.parent / "README.md").is_file():
         errors.append("V13: skills with scripts/ should have README.md (warning)")
 
     return errors
