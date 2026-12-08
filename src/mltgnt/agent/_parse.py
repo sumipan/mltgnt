@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Literal
+from typing import Literal, cast
 
 _logger = logging.getLogger(__name__)
 
@@ -29,7 +29,7 @@ def _find_json_candidate(raw: str) -> str | None:
     """Return JSON text from the last fenced block, or first ``{`` through last ``}``."""
     blocks = _FENCED_JSON_RE.findall(raw)
     if blocks:
-        return blocks[-1]
+        return cast(str, blocks[-1])
     start = raw.find("{")
     end = raw.rfind("}")
     if start == -1 or end == -1 or end < start:
