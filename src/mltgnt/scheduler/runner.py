@@ -171,6 +171,30 @@ class PersonaScheduler(BaseRunner):
 
             self.register_action("turn", _turn_action)
 
+        from mltgnt.scheduler.actions.patrol import run_patrol_action
+
+        def _patrol_action(job: ScheduleJob) -> tuple[bool, str]:
+            return run_patrol_action(
+                job,
+                run_skill=lambda skill_job: run_skill_action(
+                    skill_job,
+                    persona_dir=self.persona_dir,
+                    skill_registry=self._skill_registry,
+                    default_tz=self._default_tz,
+                    repo_root=self.repo_root,
+                    declaration_context=self._declaration_context,
+                ),
+                post=self._post_with_id,
+                record_memory=self._append_memory_fn,
+                state_dir=self._state_dir,
+                audit_path=self.repo_root / "jobs" / "audit.jsonl",
+                skill_registry=self._skill_registry,
+                default_tz=self._default_tz,
+                space_for_job=self.notify_channel,
+            )
+
+        self.register_action("patrol", _patrol_action)
+
     def register_action(self, name: str, fn: "ActionFn") -> None:
         self._actions[name] = fn
 
@@ -274,34 +298,53 @@ class PersonaScheduler(BaseRunner):
             _log.warning("Memory record failed %s: %s", job.id, e)
 
 
-    def _post(self, job: ScheduleJob, text: str) -> None:
+    def _post_with_id(
+        self,
+        job: ScheduleJob,
+        text: str,
+        thread: str | None = None,
+    ) -> str | None:
         if not self._should_notify_slack(job):
-            return
+            return None
         if self.slack is None:
             _log.warning("Slack not initialized; skip notify: %s", text)
-            return
+            return None
         if job.persona and self._persona_post_kwargs_resolver is not None:
             try:
-                post_kwargs, resolved_text = self._persona_post_kwargs_resolver(job.persona, self.repo_root)
+                post_kwargs, resolved_text = self._persona_post_kwargs_resolver(
+                    job.persona, self.repo_root
+                )
                 if not text and resolved_text:
                     text = resolved_text
             except Exception as e:
                 _log.warning("Persona load failed %s: %s", job.persona, e)
-                post_kwargs = self._default_slack_post_kwargs() if self._default_slack_post_kwargs else {}
+                post_kwargs = (
+                    self._default_slack_post_kwargs()
+                    if self._default_slack_post_kwargs
+                    else {}
+                )
         else:
-            post_kwargs = self._default_slack_post_kwargs() if self._default_slack_post_kwargs else {}
+            post_kwargs = (
+                self._default_slack_post_kwargs()
+                if self._default_slack_post_kwargs
+                else {}
+            )
         legacy_post = getattr(self.slack, "post_message", None)
         if callable(legacy_post) and any(k != "thread_ts" for k in post_kwargs):
-            # Slack display options (username / icon_emoji ...) have no MediaClient equivalent.
             legacy_post(text, channel=self.notify_channel(job), **post_kwargs)
-            return
+            return None
         if self._media is not None:
             channel = self.notify_channel(job)
-            thread_ts = post_kwargs.get("thread_ts")
+            thread_ts = thread if thread is not None else post_kwargs.get("thread_ts")
             if job.notify_silent:
-                self._media.post(text, channel, thread_ts, extra={"silent": True})
-            else:
-                self._media.post(text, channel, thread_ts)
+                return self._media.post(
+                    text, channel, thread_ts, extra={"silent": True}
+                )
+            return self._media.post(text, channel, thread_ts)
+        return None
+
+    def _post(self, job: ScheduleJob, text: str) -> None:
+        self._post_with_id(job, text)
 
     def _mark_done(self, job: ScheduleJob, d: date) -> None:
         p = self.paths.done_path(job.id, d)
