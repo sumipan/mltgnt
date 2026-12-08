@@ -333,7 +333,7 @@ def test_speak_skill_inherits_job_persona(tmp_path: Path) -> None:
     assert personas == ["alice"]
 
 
-def test_patrol_passes_engine_and_model_to_speak_skill(tmp_path: Path) -> None:
+def test_speak_skill_receives_engine_and_model_overrides(tmp_path: Path) -> None:
     """Issue #9015."""
     speak_args: list[dict] = []
     job = replace(
@@ -357,7 +357,7 @@ def test_patrol_passes_engine_and_model_to_speak_skill(tmp_path: Path) -> None:
     assert speak_args[0]["model"] == "patrol-model"
 
 
-def test_patrol_retry_speak_keeps_engine_and_model(tmp_path: Path) -> None:
+def test_speak_retry_receives_same_engine_and_model(tmp_path: Path) -> None:
     """Issue #9015."""
     speak_pairs: list[tuple[object, object]] = []
     job = replace(
@@ -390,7 +390,7 @@ def test_patrol_retry_speak_keeps_engine_and_model(tmp_path: Path) -> None:
     ]
 
 
-def test_patrol_omits_engine_and_model_from_speak_when_unspecified(
+def test_speak_skill_omits_engine_and_model_when_not_configured(
     tmp_path: Path,
 ) -> None:
     """Issue #9015."""
@@ -408,7 +408,7 @@ def test_patrol_omits_engine_and_model_from_speak_when_unspecified(
     assert "model" not in speak_args[0]
 
 
-def test_patrol_does_not_pass_engine_or_model_to_observe_skill(
+def test_observe_skill_does_not_receive_engine_and_model(
     tmp_path: Path,
 ) -> None:
     """Issue #9015."""
@@ -435,29 +435,34 @@ def test_patrol_does_not_pass_engine_or_model_to_observe_skill(
 
 
 @pytest.mark.parametrize(
-    "extra_args",
+    ("key", "value"),
     [
-        {"engine": ""},
-        {"model": ""},
-        {"engine": 1},
-        {"model": ["x"]},
+        ("engine", ""),
+        ("model", ""),
+        ("engine", 1),
+        ("model", None),
     ],
 )
-def test_patrol_rejects_invalid_engine_or_model(
-    tmp_path: Path, extra_args: dict
+def test_invalid_engine_or_model_fails_job_before_observe(
+    tmp_path: Path, key: str, value: object
 ) -> None:
     """Issue #9015."""
     job = replace(
         _patrol_job(),
-        action_args={**_patrol_job().action_args, **extra_args},
+        action_args={**_patrol_job().action_args, key: value},
     )
+    calls: list[ScheduleJob] = []
 
-    def run_skill(_skill_job):
-        raise AssertionError("run_skill must not be called")
+    def run_skill(skill_job):
+        calls.append(skill_job)
+        return True, _observation_json()
 
     ok, msg = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
-    assert ok is False
-    assert msg.startswith("job patrol:")
+    assert (ok, msg) == (
+        False,
+        f"job patrol: action_args.{key} must be a non-empty string",
+    )
+    assert calls == []
 
 
 def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
