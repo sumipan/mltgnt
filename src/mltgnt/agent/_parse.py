@@ -15,7 +15,7 @@ ParseErrorCode = Literal[
     "missing_tool_or_args",
 ]
 
-_PARSE_ERROR_MESSAGES: dict[str, str] = {
+_REASON_MESSAGES: dict[str, str] = {
     "no_json": "Response contains no JSON object.",
     "invalid_json": "Response is not valid JSON.",
     "tools_not_list": "The tools field must be a list.",
@@ -38,7 +38,11 @@ def _find_json_candidate(raw: str) -> str | None:
 
 
 def _parse_error_paragraph(code: ParseErrorCode) -> str:
-    return f"[PARSE_ERROR] {code}: {_PARSE_ERROR_MESSAGES[code]}"
+    return (
+        f"[PARSE_ERROR] {code}: {_REASON_MESSAGES[code]} "
+        "Reply with exactly one fenced json block at the end of your reply, "
+        'for example: {"tool": "<name>", "args": {}}'
+    )
 
 
 def _validate_tool_entry(item: dict) -> dict | None:
@@ -64,9 +68,6 @@ def _parse_tool_call(raw: str) -> tuple[dict | list[dict] | None, ParseErrorCode
         data = json.loads(candidate)
     except json.JSONDecodeError:
         return None, "invalid_json"
-
-    if not isinstance(data, dict):
-        return None, "missing_tool_or_args"
 
     if "tools" in data:
         tools = data["tools"]
