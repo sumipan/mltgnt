@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mltgnt.config.language import EN, LanguagePack, set_language_pack
+from mltgnt.config.language import EN
 from mltgnt.patrol.state import load_approvals, load_state
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.scheduler.actions.patrol import run_patrol_action
@@ -1015,11 +1015,16 @@ def _speak_with_approval() -> SkillMeta:
     )
 
 
-def test_approval_declaration_is_proposed_not_run(tmp_path: Path) -> None:
+def test_approval_declaration_is_proposed_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """Issue #9313."""
     posted: list[str] = []
     hint = "CUSTOM HINT FOR APPROVAL"
-    set_language_pack(replace(EN, patrol_approval_hint=hint))
+    monkeypatch.setattr(
+        "mltgnt.config.language._current",
+        replace(EN, patrol_approval_hint=hint),
+    )
     registry = {
         "observe": _meta("observe", run=("python",)),
         "speak": _speak_with_approval(),
