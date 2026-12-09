@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 
+from mltgnt.config import get_skill_config
 from mltgnt.skill.models import SkillMeta
 
 
@@ -40,3 +41,29 @@ def missing_requires(
         if missing:
             out[name] = missing
     return out
+
+
+def unmet_requires(meta: SkillMeta) -> list[str]:
+    """Return ``meta.requires`` names not provided by ``SkillConfig``.
+
+    Returns ``[]`` when no provider is configured or ``meta.requires`` is empty
+    (the provider is not called in that case). Exceptions from the provider propagate.
+    """
+    if not meta.requires:
+        return []
+    provider = get_skill_config().provided_capabilities
+    if provider is None:
+        return []
+    missing = missing_requires({meta.name: meta}, provided=provider())
+    return missing.get(meta.name, [])
+
+
+def requires_skip_message(skill_name: str, missing: list[str]) -> str:
+    """Format the notification text when a scheduled skill is skipped."""
+    custom = get_skill_config().requires_skip_message
+    if custom is not None:
+        return custom(skill_name, missing)
+    joined = ", ".join(missing)
+    return (
+        f"Skipped skill '{skill_name}': missing required capabilities: {joined}"
+    )
