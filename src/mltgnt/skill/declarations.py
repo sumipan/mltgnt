@@ -33,6 +33,8 @@ class DeclaredLine:
 
 @dataclass(frozen=True)
 class DeclarationResult:
+    """Outcome of run_declaration; status is one of done, failed, not_allowed, unreadable, needs_approval."""
+
     status: str
     text: str = ""
     artifacts: tuple[str, ...] = ()
@@ -263,12 +265,18 @@ def run_declaration(
     exec_done_dir: Path,
     timeout: float,
     idempotency_key: str,
+    approved: bool = False,
 ) -> DeclarationResult:
     """Enqueue one declaration handler as a shell job and return the parsed outcome."""
     if line.mark == "not_allowed":
         return DeclarationResult(status="not_allowed")
     if line.mark == "unreadable":
         return DeclarationResult(status="unreadable", detail="unreadable payload")
+    if line.declaration.approval and not approved:
+        return DeclarationResult(
+            status="needs_approval",
+            detail="approval required",
+        )
 
     input_dir = jobs_dir / "declarations"
     input_path = input_dir / f"{idempotency_key}.json"
@@ -355,11 +363,17 @@ def parse_declaration_item(item: dict) -> Declaration:
         needs_raw = []
     if not isinstance(needs_raw, list) or not all(isinstance(x, str) for x in needs_raw):
         raise ValueError(f"declaration needs must be a list of strings: {needs_raw!r}")
+    approval_raw = item.get("approval", False)
+    if not isinstance(approval_raw, bool):
+        raise ValueError(
+            f"declaration approval must be true or false: {approval_raw!r}"
+        )
     return Declaration(
         name=name,
         run=run_tuple,
         payload=payload,
         needs=tuple(needs_raw),
+        approval=approval_raw,
     )
 
 

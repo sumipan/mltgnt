@@ -14,6 +14,7 @@ from mltgnt.skill.declarations import (
     DeclarationError,
     DeclaredLine,
     check_declarations,
+    parse_declaration_item,
     run_declaration,
     split_declarations,
 )
@@ -364,6 +365,100 @@ class TestRunDeclaration:
             assert result.detail
         if expected_status == "done":
             assert result.artifacts == (("a",) if "artifacts" in enqueue_ret[1] else ())
+
+
+def test_parse_declaration_item_reads_approval_true() -> None:
+    """Issue #9312 AC-1."""
+    decl = parse_declaration_item(
+        {"name": "POST_OUT", "run": ["echo", "hi"], "approval": True}
+    )
+    assert decl.approval is True
+
+
+def test_parse_declaration_item_approval_defaults_false() -> None:
+    """Issue #9312 AC-2."""
+    decl = parse_declaration_item({"name": "POST_OUT", "run": ["echo", "hi"]})
+    assert decl.approval is False
+
+
+@pytest.mark.parametrize("bad_approval", ["yes", 1, None])
+def test_parse_declaration_item_rejects_non_bool_approval(bad_approval: object) -> None:
+    """Issue #9312 AC-3."""
+    with pytest.raises(ValueError, match="approval"):
+        parse_declaration_item(
+            {
+                "name": "POST_OUT",
+                "run": ["echo", "hi"],
+                "approval": bad_approval,
+            }
+        )
+
+
+def test_run_declaration_needs_approval_when_not_approved(tmp_path: Path) -> None:
+    """Issue #9312 AC-4."""
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    decl = Declaration(
+        name="POST_OUT",
+        run=("echo", "hi"),
+        approval=True,
+    )
+    line = DeclaredLine(
+        skill="skill",
+        skill_dir=skill_dir,
+        declaration=decl,
+        payload=None,
+        raw="POST_OUT",
+    )
+    jobs_dir = tmp_path / "jobs"
+    with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq:
+        result = run_declaration(
+            line,
+            context={},
+            jobs_dir=jobs_dir,
+            exec_done_dir=tmp_path / "done",
+            timeout=1.0,
+            idempotency_key="k-approval",
+            approved=False,
+        )
+        mock_eq.assert_not_called()
+    assert result.status == "needs_approval"
+    assert not (jobs_dir / "declarations" / "k-approval.json").exists()
+
+
+def test_run_declaration_enqueues_approval_declaration_when_approved(
+    tmp_path: Path,
+) -> None:
+    """Issue #9312 AC-5."""
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    decl = Declaration(
+        name="POST_OUT",
+        run=("echo", "hi"),
+        approval=True,
+    )
+    line = DeclaredLine(
+        skill="skill",
+        skill_dir=skill_dir,
+        declaration=decl,
+        payload=None,
+        raw="POST_OUT",
+    )
+    with patch(
+        "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+        return_value=(True, '{"text": ""}'),
+    ) as mock_eq:
+        result = run_declaration(
+            line,
+            context={},
+            jobs_dir=tmp_path / "jobs",
+            exec_done_dir=tmp_path / "done",
+            timeout=1.0,
+            idempotency_key="k-approved",
+            approved=True,
+        )
+        mock_eq.assert_called_once()
+    assert result.status == "done"
 
 
 class TestBuildRunCommand:
