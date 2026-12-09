@@ -777,6 +777,193 @@ def test_patrol_decision_audit_other_fields_unchanged(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("first_reply", "job_kwargs", "expected_code"),
+    [
+        ("", {}, "empty"),
+        ("no targets line", {}, "targets_count"),
+        ("PATROL_TARGETS: junk\nhi", {}, "targets_json"),
+        ('PATROL_TARGETS: ["t:1", "t:1"]\nhi', {}, "targets_duplicate"),
+        ("PATROL_TARGETS: []\nextra", {}, "silent_with_text"),
+        ('PATROL_TARGETS: ["t:9"]\nhi', {}, "target_not_allowed"),
+        (
+            'PATROL_TARGETS: ["t:1"]\nhi',
+            {"cover_all": True, "two_candidates": True},
+            "targets_incomplete",
+        ),
+        ('PATROL_TARGETS: ["t:1"]\n', {}, "text_empty"),
+        ('PATROL_TARGETS: ["t:1"]\n' + ("x" * 401), {}, "text_too_long"),
+    ],
+)
+def test_retry_includes_code_guidance_and_candidate_example_for_each_violation(
+    tmp_path: Path,
+    first_reply: str,
+    job_kwargs: dict,
+    expected_code: str,
+) -> None:
+    """Issue #9242 AC-7."""
+    speak_inputs: list[str] = []
+    ok_reply = 'PATROL_TARGETS: ["t:1", "t:2"]\nok' if job_kwargs.get(
+        "two_candidates"
+    ) else 'PATROL_TARGETS: ["t:1"]\nok'
+
+    def observation() -> str:
+        candidates = [
+            {
+                "id": "t:1",
+                "title": "A",
+                "urgent": False,
+                "signature": "s1",
+                "detail": {},
+            },
+        ]
+        if job_kwargs.get("two_candidates"):
+            candidates.append(
+                {
+                    "id": "t:2",
+                    "title": "B",
+                    "urgent": False,
+                    "signature": "s2",
+                    "detail": {},
+                }
+            )
+        return json.dumps(
+            {
+                "busy": False,
+                "last_user_at": None,
+                "candidates": candidates,
+                "context": {},
+            }
+        )
+
+    action_args = {**_patrol_job().action_args}
+    if job_kwargs.get("cover_all"):
+        action_args["cover_all"] = True
+    job = replace(_patrol_job(), action_args=action_args)
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, observation()
+        speak_inputs.append(skill_job.upstream_output or "")
+        if len(speak_inputs) == 1:
+            return True, first_reply
+        return True, ok_reply
+
+    ok, _ = _run_with_mocks(tmp_path, job=job, run_skill=run_skill)
+    assert ok
+    assert len(speak_inputs) == 2
+    retry_input = speak_inputs[1]
+    assert f"PATROL_VIOLATION: {expected_code}" in retry_input
+    assert "PATROL_GUIDANCE:" in retry_input
+    assert "PATROL_EXAMPLE: PATROL_TARGETS:" in retry_input
+    if expected_code == "targets_incomplete":
+        assert "PATROL_MISSING_TARGETS:" in retry_input
+
+
+def test_success_after_retry_records_first_violation(tmp_path: Path) -> None:
+    """Issue #9242 AC-8."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    speak_n = 0
+
+    def run_skill(skill_job):
+        nonlocal speak_n
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_n += 1
+        if speak_n == 1:
+            return True, "PATROL_TARGETS: not-matching\nhello"
+        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok
+    assert speak_n == 2
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["reason"] == "ok"
+    assert line["violation"] == ["targets_json"]
+
+
+def test_failed_retry_records_both_violations_in_order(tmp_path: Path) -> None:
+    """Issue #9242 AC-9."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+
+    def run_skill(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, "not a contract"
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["reason"] == "reply_invalid"
+    assert line["violation"] == ["targets_count", "targets_count"]
+
+
+def test_reported_observation_error_is_silent_and_audited(
+    tmp_path: Path,
+) -> None:
+    """Issue #9242 AC-11."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    speak_called = False
+    post_called = False
+    msg = "  source unavailable  "
+
+    def run_skill(skill_job):
+        nonlocal speak_called
+        if skill_job.action_args.get("skill") == "observe":
+            return True, json.dumps({"error": msg})
+        speak_called = True
+        return True, ""
+
+    def post(job, text, thread=None):
+        nonlocal post_called
+        post_called = True
+        return "p1"
+
+    ok, err = _run_with_mocks(tmp_path, run_skill=run_skill, post=post)
+    assert ok and err == ""
+    assert speak_called is False
+    assert post_called is False
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["reason"] == "observation_error"
+    assert line["detail"] == "source unavailable"
+
+
+def test_observation_runner_and_parse_failures_record_deterministic_detail(
+    tmp_path: Path,
+) -> None:
+    """Issue #9242 AC-12."""
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    active = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    def run_fail(skill_job):
+        return False, ""
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_fail, now=active)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["detail"] == "exit_nonzero"
+
+    long_err = "x" * 400
+
+    def run_fail_msg(skill_job):
+        return False, long_err
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_fail_msg, now=active)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["detail"] == f"exit_nonzero: {long_err}"[:300]
+
+    def run_bad_json(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return True, "not-json"
+        return True, ""
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_bad_json, now=active)
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["detail"].startswith("invalid_json: ")
+
+
 def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
     """Legacy Slack clients with display kwargs still yield a post id."""
     calls: list[dict] = []
