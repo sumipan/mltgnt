@@ -21,11 +21,11 @@ NotifyCallback = Callable[["TaskNotice"], None]
 
 @dataclass(frozen=True)
 class TaskNotice:
-    job_id: str
+    uuid: str
     kind: Literal["failure", "empty_result"]
     returncode: int | None
     command: str
-    stderr_location: str | None
+    stderr_path: str | None
 
 
 class RunnerHooks(AuditHooks):
@@ -33,7 +33,7 @@ class RunnerHooks(AuditHooks):
 
     def __init__(
         self,
-        audit_path: Path | None,
+        audit_path: Path | None = None,
         *,
         tz_name: str | None = "UTC",
         notify: NotifyCallback | None = None,
@@ -58,11 +58,11 @@ class RunnerHooks(AuditHooks):
         super().on_task_failure(uuid, task, returncode, stderr_text, metrics)
         self._deliver_notice(
             TaskNotice(
-                job_id=uuid,
+                uuid=uuid,
                 kind="failure",
                 returncode=returncode,
                 command=task.command,
-                stderr_location=metrics.stderr_path,
+                stderr_path=metrics.stderr_path,
             ),
         )
 
@@ -76,11 +76,11 @@ class RunnerHooks(AuditHooks):
         super().on_task_empty_result(uuid, task, stderr_text, metrics)
         self._deliver_notice(
             TaskNotice(
-                job_id=uuid,
+                uuid=uuid,
                 kind="empty_result",
                 returncode=None,
                 command=task.command,
-                stderr_location=metrics.stderr_path,
+                stderr_path=metrics.stderr_path,
             ),
         )
 
