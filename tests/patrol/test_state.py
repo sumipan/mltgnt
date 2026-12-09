@@ -9,8 +9,16 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mltgnt.exceptions import MltgntError
-from mltgnt.patrol.rules import QuietConfig, PostTargetSnapshot
-from mltgnt.patrol.state import PatrolStateError, ack_reply, load_state, record_post
+from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot, QuietConfig
+from mltgnt.patrol.state import (
+    PatrolStateError,
+    ack_reply,
+    expire_approvals,
+    load_approvals,
+    load_state,
+    record_approval,
+    record_post,
+)
 
 TZ = ZoneInfo("Asia/Tokyo")
 
@@ -141,3 +149,173 @@ def test_record_post_supports_active_hours_ending_at_midnight(tmp_path: Path) ->
     nxt = load_state(state_dir, "patrol_job", t1 + timedelta(hours=1))
     assert nxt.posts.posts == ()
     assert nxt.acks.acks == ()
+
+
+def _pending_approval(
+    *,
+    post_id: str = "msg-1",
+    expires_at: datetime,
+    created_at: datetime,
+) -> PatrolApproval:
+    return PatrolApproval(
+        post_id=post_id,
+        space="room-a",
+        skill="speak",
+        declaration="RUN",
+        payload="x",
+        targets=(PostTargetSnapshot("t:1", "sig1"),),
+        created_at=created_at,
+        expires_at=expires_at,
+        status="pending",
+    )
+
+
+def test_ack_reply_text_approves_rejects_or_keeps_pending(tmp_path: Path) -> None:
+    """Issue #9313."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    cfg = QuietConfig.defaults()
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id="msg-1",
+        posted_at=t1,
+        targets=(PostTargetSnapshot("t:1", "s1"),),
+        urgent_only=False,
+        config=cfg,
+        now=t1,
+    )
+    expires = t1.replace(hour=23)
+    record_approval(
+        state_dir,
+        job_id,
+        _pending_approval(expires_at=expires, created_at=t1),
+        t1,
+    )
+
+    approved = ack_reply(state_dir, job_id, "room-a", "msg-1", t1, text="ok")
+    assert approved == {"t:1"}
+    st = load_approvals(state_dir, job_id, t1)
+    assert st[0].status == "approved"
+    assert json.loads(
+        (state_dir / "patrol" / job_id / "acks.json").read_text(encoding="utf-8")
+    )["acks"]
+
+    record_approval(
+        state_dir,
+        job_id,
+        _pending_approval(expires_at=expires, created_at=t1, post_id="msg-2"),
+        t1,
+    )
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id="msg-2",
+        posted_at=t1,
+        targets=(PostTargetSnapshot("t:2", "s2"),),
+        urgent_only=False,
+        config=cfg,
+        now=t1,
+    )
+    rejected = ack_reply(state_dir, job_id, "room-a", "msg-2", t1, text="cancel")
+    assert rejected == {"t:2"}
+    st2 = load_approvals(state_dir, job_id, t1)
+    by_post = {a.post_id: a for a in st2}
+    assert by_post["msg-2"].status == "rejected"
+
+    record_approval(
+        state_dir,
+        job_id,
+        _pending_approval(expires_at=expires, created_at=t1, post_id="msg-3"),
+        t1,
+    )
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id="msg-3",
+        posted_at=t1,
+        targets=(PostTargetSnapshot("t:3", "s3"),),
+        urgent_only=False,
+        config=cfg,
+        now=t1,
+    )
+    pending = ack_reply(state_dir, job_id, "room-a", "msg-3", t1, text="thanks")
+    assert pending == {"t:3"}
+    st3 = load_approvals(state_dir, job_id, t1)
+    assert {a.post_id: a.status for a in st3 if a.post_id == "msg-3"} == {
+        "msg-3": "pending"
+    }
+
+
+def test_expired_proposal_ignores_later_approval(tmp_path: Path) -> None:
+    """Issue #9313."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    cfg = QuietConfig.defaults()
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    expires = t1.replace(hour=14)
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id="msg-1",
+        posted_at=t1,
+        targets=(PostTargetSnapshot("t:1", "s1"),),
+        urgent_only=False,
+        config=cfg,
+        now=t1,
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _pending_approval(expires_at=expires, created_at=t1),
+        t1,
+    )
+    late = datetime(2026, 12, 8, 15, 0, tzinfo=TZ)
+    expired = expire_approvals(state_dir, job_id, late)
+    assert len(expired) == 1
+    assert expired[0].status == "expired"
+    ack_reply(state_dir, job_id, "room-a", "msg-1", late, text="ok")
+    st = load_approvals(state_dir, job_id, late)
+    assert st[0].status == "expired"
+
+
+def test_load_approvals_drops_finished_after_seven_days(tmp_path: Path) -> None:
+    """Issue #9313."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    base = datetime(2026, 12, 1, 12, 0, tzinfo=TZ)
+    now = datetime(2026, 12, 8, 12, 0, tzinfo=TZ)
+
+    def appr(status: str, *, day_offset: int, post_id: str) -> PatrolApproval:
+        created = base + timedelta(days=day_offset)
+        return PatrolApproval(
+            post_id=post_id,
+            space="room-a",
+            skill="speak",
+            declaration="RUN",
+            payload=None,
+            targets=(),
+            created_at=created,
+            expires_at=created.replace(hour=23),
+            status=status,
+        )
+
+    for status, offset, pid in [
+        ("rejected", 0, "old-rej"),
+        ("expired", 0, "old-exp"),
+        ("done", 0, "old-done"),
+        ("failed", 0, "old-fail"),
+        ("pending", 0, "keep-pend"),
+        ("approved", 1, "keep-appr"),
+        ("rejected", 1, "young-rej"),
+    ]:
+        record_approval(state_dir, job_id, appr(status, day_offset=offset, post_id=pid), base)
+
+    loaded = load_approvals(state_dir, job_id, now)
+    kept = {a.post_id for a in loaded}
+    assert kept == {"keep-pend", "keep-appr", "young-rej"}

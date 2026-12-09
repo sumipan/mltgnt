@@ -74,6 +74,7 @@ def parse_reply(
     text_max_chars: int,
     *,
     cover_all: bool = False,
+    proposal_count: int = 0,
 ) -> Reply | Violation:
     if not raw or not raw.strip():
         return Violation("empty")
@@ -110,6 +111,11 @@ def parse_reply(
         return Violation("targets_duplicate")
 
     eligible = set(eligible_ids)
+
+    if proposal_count > 1:
+        return Violation("approval_count")
+    if not target_ids and proposal_count >= 1:
+        return Violation("approval_silent")
 
     if not target_ids:
         if body:
