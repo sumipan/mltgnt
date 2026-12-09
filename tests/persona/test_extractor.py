@@ -23,8 +23,13 @@ _LEGACY_PACK = dataclasses.replace(
 
 
 @pytest.fixture(autouse=True)
-def _legacy_pack(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mltgnt.config.language._current", _LEGACY_PACK)
+def _legacy_pack() -> None:
+    from mltgnt.config.language import get_language_pack, set_language_pack
+
+    previous = get_language_pack()
+    set_language_pack(_LEGACY_PACK)
+    yield
+    set_language_pack(previous)
 
 
 def test_parse_sections_basic() -> None:

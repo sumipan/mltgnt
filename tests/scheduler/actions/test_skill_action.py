@@ -333,7 +333,10 @@ class TestScheduledSkillRun:
         runner_run.assert_not_called()
 
     def test_persona_is_optional_only_for_scheduled_run(self, tmp_path: Path) -> None:
-        """Issue #8626 AC-4: missing persona OK with SkillMeta.run shell jobs."""
+        """Issue #8626 AC-4: missing persona OK with SkillMeta.run shell jobs.
+
+        ``enqueue_and_wait`` to ghdag is the external execution effect under test.
+        """
         from unittest.mock import patch
 
         from mltgnt.scheduler.actions.skill import run_skill_action

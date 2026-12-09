@@ -70,13 +70,12 @@ def test_reply_block_children_are_left_to_ghdag(tmp_path: Path) -> None:
         return True, _FANOUT_RESPONSE
 
     with (
-        patch(_ENQUEUE, side_effect=_fake_enqueue) as mock_wait,
+        patch(_ENQUEUE, side_effect=_fake_enqueue),
         patch(_ENQUEUE_DAG) as mock_dag,
     ):
         ok, msg = sch.execute_action(job)
 
     assert len(enqueue_calls) == 1
-    mock_wait.assert_called_once()
     mock_dag.assert_not_called()
     assert ok is True
     assert msg == _FANOUT_RESPONSE

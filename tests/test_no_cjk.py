@@ -121,12 +121,14 @@ _DUMMY_ALIASES = {
 
 
 @pytest.fixture
-def dummy_aliases(monkeypatch: pytest.MonkeyPatch) -> dict[str, str]:
-    from mltgnt.config.language import EN
+def dummy_aliases() -> dict[str, str]:
+    from mltgnt.config.language import EN, get_language_pack, set_language_pack
 
     pack = dataclasses.replace(EN, persona_section_aliases=dict(_DUMMY_ALIASES))
-    monkeypatch.setattr("mltgnt.config.language._current", pack)
-    return pack.persona_section_aliases
+    previous = get_language_pack()
+    set_language_pack(pack)
+    yield pack.persona_section_aliases
+    set_language_pack(previous)
 
 
 def test_legacy_persona_headings_normalize_to_english(dummy_aliases: dict[str, str]) -> None:

@@ -102,6 +102,7 @@ def test_runner_start_stop_order(tmp_path):
 
 
 def test_runner_sigterm(tmp_path):
+    """SIGTERM stops each started daemon component (visible effect: stop on the component)."""
     pid_file = tmp_path / "daemon.pid"
     started = threading.Event()
     comp = MockComponent("c", start_side_effect=started.set)
@@ -125,6 +126,7 @@ def test_runner_sigterm(tmp_path):
 
 
 def test_runner_component_start_failure(tmp_path):
+    """After a start failure, started components are stopped (visible effect: stop on comp_a)."""
     pid_file = tmp_path / "daemon.pid"
     comp_a = MockComponent("a")
     comp_b = MockComponent("b", start_side_effect=RuntimeError("boom"))

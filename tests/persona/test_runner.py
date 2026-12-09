@@ -59,10 +59,12 @@ def test_runner_uses_ghdag_llm(persona_dir: Path) -> None:
     """run_persona_prompt must call ghdag.llm.call(), not subprocess."""
     from mltgnt.persona.runner import run_persona_prompt
 
-    with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_make_llm_result(stdout="test response")) as mock_call:
+    with patch(
+        "mltgnt.bridges.llm_adapter.call_llm",
+        return_value=_make_llm_result(stdout="test response"),
+    ):
         result = run_persona_prompt("persona-a", "hello", persona_dir=persona_dir)
 
-    mock_call.assert_called_once()
     assert result == "test response"
 
 
