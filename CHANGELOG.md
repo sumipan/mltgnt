@@ -2,6 +2,25 @@
 
 ## Unreleased
 
+## v0.152.5
+
+### Added
+
+- skill: gate declaration handlers behind approval flag
+- patrol: propose approval-gated declarations and run on next tick
+- agent: add host hooks to PersonaTurnHandler
+- bridges: add RunnerHooks with TaskNotice notifications
+
+### Changed
+
+- llms: add patrol module and Host hooks section
+
+### Fixed
+
+- repair: narrow approval metadata types for mypy (#9313)
+- keep legacy flat memory layout when creating persona memory dir
+- align TaskNotice fields and runner hooks tests with design
+
 ## v0.152.4
 
 ### Added
