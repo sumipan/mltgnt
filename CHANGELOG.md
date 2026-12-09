@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.152.3
+
+### Added
+
+- memory: honor commit_debounce_sec=None across memory writes
+
 ## v0.152.2
 
 ### Added
