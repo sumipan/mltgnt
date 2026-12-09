@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import logging
 import subprocess
+import threading
 from collections.abc import Callable
 from pathlib import Path
 
@@ -118,7 +119,7 @@ def test_m2_timer_fires_after_debounce(tmp_path: Path, monkeypatch: pytest.Monke
 
     scheduled: list[SignalTimer] = []
 
-    monkeypatch.setattr("mltgnt.memory._commit.threading.Timer", SignalTimer)
+    monkeypatch.setattr(threading, "Timer", SignalTimer)
     assert _append(config, "p1", 0) is True
     assert len(scheduled) == 1
     assert scheduled[0].started is True

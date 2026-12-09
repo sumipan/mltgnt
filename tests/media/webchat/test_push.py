@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import json
+import sys
 import threading
+import types
 from datetime import date, timedelta, UTC
 from pathlib import Path
 from typing import Any
@@ -65,7 +67,7 @@ def _enabled_push(**kwargs: Any) -> WebPushConfig:
 
 @pytest.fixture
 def enable_pywebpush(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mltgnt.media.webchat.push._pywebpush_available", lambda: True)
+    monkeypatch.setitem(sys.modules, "pywebpush", types.ModuleType("pywebpush"))
 
 
 def test_push_enabled_requires_all_conditions(tmp_path: Path, enable_pywebpush: None) -> None:
@@ -484,5 +486,5 @@ def test_worker_notifies_with_the_row_channel_slug(tmp_path: Path) -> None:
 
 
 def test_push_disabled_when_pywebpush_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("mltgnt.media.webchat.push._pywebpush_available", lambda: False)
+    monkeypatch.setitem(sys.modules, "pywebpush", None)
     assert push_enabled(_base_config(tmp_path, push=_enabled_push())) is False
