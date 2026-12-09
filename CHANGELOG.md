@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+## v0.152.4
+
+### Added
+
+- skill: skip scheduled jobs when requires are unmet
+
+### Fixed
+
+- issuesmith: pass junit_family=xunit1 for junit file attributes
+- drop wall-clock timeouts from skill requires tests
+
 ## v0.152.3
 
 ### Added
