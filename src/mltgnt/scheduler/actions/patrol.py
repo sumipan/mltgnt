@@ -9,16 +9,28 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from mltgnt.config.language import get_language_pack
 from mltgnt.patrol.contract import Reply, Violation, parse_reply
 from mltgnt.patrol.rules import (
     Observation,
+    PatrolApproval,
     PostTargetSnapshot,
     QuietConfig,
+    compute_ack_until,
     decide,
     is_active_time,
 )
-from mltgnt.patrol.state import PatrolPosts, load_state, record_post
+from mltgnt.patrol.state import (
+    PatrolPosts,
+    expire_approvals,
+    load_approvals,
+    load_state,
+    record_approval,
+    record_post,
+    set_approval_status,
+)
 from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.declarations import DeclaredLine, DeclarationResult
 from mltgnt.skill.models import SkillMeta
 
 SkillRunner = Callable[[ScheduleJob], tuple[bool, str]]
@@ -59,6 +71,12 @@ _VIOLATION_GUIDANCE: dict[str, str] = {
     "text_empty": "Add non-empty post text after the PATROL_TARGETS line.",
     "text_too_long": (
         "Shorten the post text to fit within the configured character limit."
+    ),
+    "approval_count": (
+        "Declare at most one approval-required action per reply."
+    ),
+    "approval_silent": (
+        "Do not declare an approval-required action when PATROL_TARGETS is empty."
     ),
 }
 
@@ -149,6 +167,116 @@ def append_patrol_audit(
         print(f"[patrol] audit append failed: {exc}", file=sys.stderr)
 
 
+def append_patrol_approval_audit(
+    audit_path: Path,
+    *,
+    job_id: str,
+    action: str,
+    declaration: str,
+    target_ids: tuple[str, ...],
+    post_id: str,
+    timestamp: datetime,
+) -> None:
+    entry: dict[str, object] = {
+        "event_type": "patrol_approval",
+        "job_id": job_id,
+        "action": action,
+        "declaration": declaration,
+        "target_ids": list(target_ids),
+        "post_id": post_id,
+        "timestamp": timestamp.isoformat(),
+    }
+    try:
+        audit_path.parent.mkdir(parents=True, exist_ok=True)
+        with audit_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    except OSError as exc:
+        print(f"[patrol] approval audit append failed: {exc}", file=sys.stderr)
+
+
+def _run_approved_proposals(
+    job: ScheduleJob,
+    *,
+    state_dir: Path,
+    audit_path: Path,
+    skill_registry: dict[str, SkillMeta],
+    post: PostFn,
+    run_approved: Callable[[ScheduleJob, DeclaredLine, str], DeclarationResult],
+    now: datetime,
+) -> None:
+    expired = expire_approvals(state_dir, job.id, now)
+    for appr in expired:
+        append_patrol_approval_audit(
+            audit_path,
+            job_id=job.id,
+            action="expired",
+            declaration=appr.declaration,
+            target_ids=tuple(t.id for t in appr.targets),
+            post_id=appr.post_id,
+            timestamp=now,
+        )
+
+    approvals = load_approvals(state_dir, job.id, now)
+    for appr in approvals:
+        if appr.status != "approved":
+            continue
+        meta = skill_registry.get(appr.skill)
+        decl = None
+        if meta is not None:
+            for candidate_decl in meta.declarations:
+                if candidate_decl.name == appr.declaration:
+                    decl = candidate_decl
+                    break
+        if decl is None:
+            set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
+            post(job, f"{appr.declaration}: failed", appr.post_id)
+            append_patrol_approval_audit(
+                audit_path,
+                job_id=job.id,
+                action="failed",
+                declaration=appr.declaration,
+                target_ids=tuple(t.id for t in appr.targets),
+                post_id=appr.post_id,
+                timestamp=now,
+            )
+            continue
+
+        line = DeclaredLine(
+            skill=appr.skill,
+            skill_dir=meta.path.parent,
+            declaration=decl,
+            payload=appr.payload,
+            raw="",
+        )
+        idem = f"patrol:{job.id}:approval:{appr.post_id}"
+        result = run_approved(job, line, idem)
+        if result.status == "done":
+            body = result.text or f"{appr.declaration}: done"
+            post(job, body, appr.post_id)
+            set_approval_status(state_dir, job.id, appr.post_id, "done", now)
+            append_patrol_approval_audit(
+                audit_path,
+                job_id=job.id,
+                action="done",
+                declaration=appr.declaration,
+                target_ids=tuple(t.id for t in appr.targets),
+                post_id=appr.post_id,
+                timestamp=now,
+            )
+        else:
+            post(job, f"{appr.declaration}: failed", appr.post_id)
+            set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
+            append_patrol_approval_audit(
+                audit_path,
+                job_id=job.id,
+                action="failed",
+                declaration=appr.declaration,
+                target_ids=tuple(t.id for t in appr.targets),
+                post_id=appr.post_id,
+                timestamp=now,
+            )
+
+
 def _eligible_speak_payload(
     observation: Observation, eligible_ids: tuple[str, ...]
 ) -> str:
@@ -217,6 +345,7 @@ def run_patrol_action(
     skill_registry: dict[str, SkillMeta],
     default_tz: str,
     space_for_job: Callable[[ScheduleJob], str],
+    run_approved: Callable[[ScheduleJob, DeclaredLine, str], DeclarationResult],
     now: datetime | None = None,
 ) -> tuple[bool, str]:
     resolved_now = now or datetime.now(ZoneInfo(job.timezone or default_tz))
@@ -249,6 +378,16 @@ def run_patrol_action(
 
     speak_permission: str = job.action_args.get(
         "permission", _DEFAULT_SPEAK_PERMISSION
+    )
+
+    _run_approved_proposals(
+        job,
+        state_dir=state_dir,
+        audit_path=audit_path,
+        skill_registry=skill_registry,
+        post=post,
+        run_approved=run_approved,
+        now=resolved_now,
     )
 
     state = load_state(state_dir, job.id, resolved_now)
@@ -332,8 +471,14 @@ def run_patrol_action(
         )
         return True, ""
 
+    approvals = load_approvals(state_dir, job.id, resolved_now)
     decision = decide(
-        observation, quiet, state.posts, state.acks, resolved_now
+        observation,
+        quiet,
+        state.posts,
+        state.acks,
+        resolved_now,
+        approvals,
     )
     if not decision.allowed:
         append_patrol_audit(
@@ -364,34 +509,48 @@ def run_patrol_action(
         upstream_output=speak_payload,
     )
 
-    def _run_speak(upstream: str) -> Reply | Violation:
+    sp_meta = skill_registry[speak_skill]
+
+    def _run_speak(upstream: str) -> tuple[Reply | Violation, DeclaredLine | None]:
+        from mltgnt.skill.declarations import split_declarations
+
         sj = replace(speak_job, upstream_output=upstream)
         ok_speak, raw_reply = run_skill(sj)
         if not ok_speak:
-            return Violation("empty")
-        return parse_reply(
-            raw_reply,
+            return Violation("empty"), None
+        body, decl_lines = split_declarations(raw_reply, {speak_skill: sp_meta})
+        proposals = tuple(
+            line for line in decl_lines if line.declaration.approval
+        )
+        parsed = parse_reply(
+            body,
             decision.eligible_ids,
             quiet.text_max_chars,
             cover_all=cover_all,
+            proposal_count=len(proposals),
         )
+        proposal_line = proposals[0] if len(proposals) == 1 else None
+        return parsed, proposal_line
 
-    first = _run_speak(speak_payload)
+    first_reply, first_proposal = _run_speak(speak_payload)
     reply: Reply | None = None
+    proposal_line: DeclaredLine | None = None
     retry_violations: tuple[str, ...] = ()
-    if isinstance(first, Reply):
-        reply = first
+    if isinstance(first_reply, Reply):
+        reply = first_reply
+        proposal_line = first_proposal
     else:
         retry_input = _build_speak_retry_input(
             speak_payload,
-            first,
+            first_reply,
             decision.eligible_ids,
             cover_all=cover_all,
         )
-        second = _run_speak(retry_input)
-        if isinstance(second, Reply):
-            reply = second
-            retry_violations = (first.code,)
+        second_reply, second_proposal = _run_speak(retry_input)
+        if isinstance(second_reply, Reply):
+            reply = second_reply
+            proposal_line = second_proposal
+            retry_violations = (first_reply.code,)
         else:
             append_patrol_audit(
                 audit_path,
@@ -403,7 +562,7 @@ def run_patrol_action(
                 chargeable_posts_today=chargeable,
                 permission=speak_permission,
                 timestamp=resolved_now,
-                violations=(first.code, second.code),
+                violations=(first_reply.code, second_reply.code),
             )
             return True, ""
 
@@ -435,13 +594,45 @@ def run_patrol_action(
                 break
 
     space = space_for_job(job)
-    post_id = post(job, reply.text, thread)
+    post_text = reply.text
+    if proposal_line is not None:
+        hint = get_language_pack().patrol_approval_hint
+        post_text = f"{reply.text}\n\n{hint}"
+    post_id = post(job, post_text, thread)
     if post_id is None:
         return False, f"job {job.id}: patrol post failed"
 
     snapshots = tuple(
         PostTargetSnapshot(id=c.id, signature=c.signature) for c in selected
     )
+    ack_until = compute_ack_until(resolved_now, quiet)
+    if proposal_line is not None:
+        record_approval(
+            state_dir,
+            job.id,
+            PatrolApproval(
+                post_id=post_id,
+                space=space,
+                skill=speak_skill,
+                declaration=proposal_line.declaration.name,
+                payload=proposal_line.payload,
+                targets=snapshots,
+                created_at=resolved_now,
+                expires_at=ack_until,
+                status="pending",
+            ),
+            resolved_now,
+        )
+        append_patrol_approval_audit(
+            audit_path,
+            job_id=job.id,
+            action="proposed",
+            declaration=proposal_line.declaration.name,
+            target_ids=reply.targets,
+            post_id=post_id,
+            timestamp=resolved_now,
+        )
+
     updated = record_post(
         state_dir,
         job.id,

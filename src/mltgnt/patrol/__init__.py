@@ -15,6 +15,8 @@ def ack_reply(
     space: str,
     thread: str | None,
     now: datetime,
+    *,
+    text: str | None = None,
 ) -> set[str]:
     """Record same-day ack for targets linked to a patrol post."""
-    return _ack_reply(state_dir, job_id, space, thread, now)
+    return _ack_reply(state_dir, job_id, space, thread, now, text=text)

@@ -11,6 +11,7 @@ from mltgnt.patrol.rules import (
     Observation,
     PatrolAck,
     PatrolAcks,
+    PatrolApproval,
     PatrolPost,
     PatrolPosts,
     PostTargetSnapshot,
@@ -204,6 +205,75 @@ def test_quiet_config_rejects_unknown_or_invalid_values(raw: dict) -> None:
     """Issue #9006 AC-4."""
     with pytest.raises(ValueError):
         QuietConfig.from_mapping(raw)
+
+
+def test_decide_holds_pending_and_rejected_same_signature() -> None:
+    """Issue #9313."""
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    pending = PatrolApproval(
+        post_id="p1",
+        space="C1",
+        skill="speak",
+        declaration="RUN",
+        payload=None,
+        targets=(PostTargetSnapshot("t:1", "sig1"),),
+        created_at=now,
+        expires_at=now.replace(hour=23),
+        status="pending",
+    )
+    held = decide(
+        _obs(candidates=(Candidate("t:1", "x", False, "sig1", {}),)),
+        _cfg(),
+        PatrolPosts(()),
+        PatrolAcks(()),
+        now,
+        (pending,),
+    )
+    assert held.reason == "approval_held"
+    assert held.eligible_ids == ()
+
+    rejected_same = PatrolApproval(
+        post_id="p2",
+        space="C1",
+        skill="speak",
+        declaration="RUN",
+        payload=None,
+        targets=(PostTargetSnapshot("t:1", "sig1"),),
+        created_at=now,
+        expires_at=now.replace(hour=23),
+        status="rejected",
+    )
+    held_rej = decide(
+        _obs(candidates=(Candidate("t:1", "x", False, "sig1", {}),)),
+        _cfg(),
+        PatrolPosts(()),
+        PatrolAcks(()),
+        now,
+        (rejected_same,),
+    )
+    assert held_rej.reason == "approval_held"
+
+    rejected_new_sig = PatrolApproval(
+        post_id="p3",
+        space="C1",
+        skill="speak",
+        declaration="RUN",
+        payload=None,
+        targets=(PostTargetSnapshot("t:1", "old"),),
+        created_at=now,
+        expires_at=now.replace(hour=23),
+        status="rejected",
+    )
+    freed = decide(
+        _obs(candidates=(Candidate("t:1", "x", False, "sig1", {}),)),
+        _cfg(),
+        PatrolPosts(()),
+        PatrolAcks(()),
+        now,
+        (rejected_new_sig,),
+    )
+    assert freed.eligible_ids == ("t:1",)
+    assert freed.reason == "ok"
 
 
 def test_observation_error_only_payload_and_empty_error_validation() -> None:

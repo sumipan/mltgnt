@@ -339,3 +339,86 @@ class TestScheduledSkillDeclarations:
       record = matches[0]
       assert record["declaration"] == "POST_OUT"
       assert record["job_id"] == "skill_job"
+
+  def test_keep_approval_lines_leaves_raw_line_for_patrol(
+      self, tmp_path: Path
+  ) -> None:
+      """Issue #9313."""
+      from mltgnt.scheduler.actions.skill import _process_scheduler_declarations
+      from mltgnt.skill.models import Declaration
+
+      decl_approval = Declaration(
+          name="POST_OUT", run=("true",), payload="none", approval=True
+      )
+      decl_plain = Declaration(name="PLAIN", run=("true",), payload="none")
+      meta = _meta_with_declarations(
+          tmp_path, "job-skill", [decl_approval, decl_plain]
+      )
+      job = _skill_job(action_args={"skill": meta.name, "persona": "persona-a"})
+      fired_at = datetime.now()
+      context = {"job_id": job.id, "fired_at": fired_at.isoformat()}
+
+      with patch(
+          "mltgnt.skill.declarations.run_declaration"
+      ) as run_decl:
+          from mltgnt.skill.declarations import DeclarationResult
+
+          run_decl.side_effect = [
+              DeclarationResult(status="needs_approval"),
+              DeclarationResult(status="done", text="plain ran"),
+          ]
+          ok, out = _process_scheduler_declarations(
+              job,
+              skill_name=meta.name,
+              meta=meta,
+              msg="POST_OUT\nPLAIN: x",
+              fired_at=fired_at,
+              repo_root=tmp_path,
+              context=context,
+              keep_approval_lines=True,
+          )
+      assert ok is True
+      assert "POST_OUT" in out
+      assert "not run (approval required)" not in out
+      assert "plain ran" in out
+      audit_path = tmp_path / "jobs" / "audit.jsonl"
+      assert not audit_path.exists()
+
+  def test_run_approved_declaration_runs_with_approval_and_context(
+      self, tmp_path: Path
+  ) -> None:
+      """Issue #9313."""
+      from mltgnt.scheduler.actions.skill import run_approved_declaration
+      from mltgnt.skill.declarations import DeclaredLine, DeclarationResult
+      from mltgnt.skill.models import Declaration
+
+      decl = Declaration(name="RUN", run=("true",), payload="text", approval=True)
+      meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
+      line = DeclaredLine(
+          skill=meta.name,
+          skill_dir=meta.path.parent,
+          declaration=decl,
+          payload="payload",
+          raw="RUN: payload",
+      )
+      job = _skill_job(action_args={"skill": meta.name, "persona": "persona-a"})
+      captured: dict = {}
+
+      def fake_run(line, **kwargs):
+          captured.update(kwargs)
+          return DeclarationResult(status="done", text="ok")
+
+      with patch(
+          "mltgnt.skill.declarations.run_declaration", side_effect=fake_run
+      ):
+          result = run_approved_declaration(
+              job,
+              line,
+              idempotency_key="patrol:patrol:approval:post-1",
+              repo_root=tmp_path,
+              default_tz="Asia/Tokyo",
+          )
+      assert result.status == "done"
+      assert captured["approved"] is True
+      assert captured["idempotency_key"] == "patrol:patrol:approval:post-1"
+      assert captured["context"]["job_id"] == "skill_job"

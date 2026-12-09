@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 
 __all__ = ["LanguagePack", "get_language_pack", "set_language_pack"]
@@ -63,6 +65,9 @@ class LanguagePack:
     # Compaction Phase 1 meta lines to drop, in addition to the English ones
     phase1_meta_prefixes: tuple[str, ...] = ()
     phase1_meta_markers: tuple[str, ...] = ()
+    patrol_approval_hint: str = (
+        "Reply OK in this thread to run this, or reply cancel to skip it."
+    )
 
 
 _EN_WORK_REQUEST_MARKERS: tuple[str, ...] = (
@@ -158,9 +163,49 @@ EN = LanguagePack(
     persona_section_aliases={},
     phase1_meta_prefixes=(),
     phase1_meta_markers=(),
+    patrol_approval_hint=(
+        "Reply OK in this thread to run this, or reply cancel to skip it."
+    ),
 )
 
 _current: LanguagePack = EN
+
+
+def _normalize(text: str) -> str:
+    """Casefold and turn punctuation / symbols (emoji included) into spaces."""
+    out: list[str] = []
+    for ch in (text or "").casefold():
+        cat = unicodedata.category(ch)
+        out.append(
+            " " if cat.startswith(("P", "Z")) or cat in ("Sm", "Sc", "Sk", "So") else ch
+        )
+    return " ".join("".join(out).split())
+
+
+def _contains_word(normalized: str, words: Iterable[str]) -> bool:
+    for word in words:
+        w = _normalize(word)
+        if w and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", normalized):
+            return True
+    return False
+
+
+def has_cancel_word(text: str, language: LanguagePack | None = None) -> bool:
+    """True when ``text`` contains a cancel word from the language pack."""
+    if language is None:
+        language = get_language_pack()
+    normalized = _normalize(text)
+    return _contains_word(normalized, language.cancel_words)
+
+
+def is_approval(text: str, language: LanguagePack | None = None) -> bool:
+    """True when ``text`` contains an approval word and no cancel word."""
+    if language is None:
+        language = get_language_pack()
+    normalized = _normalize(text)
+    return _contains_word(
+        normalized, language.approval_words
+    ) and not has_cancel_word(text, language)
 
 
 def get_language_pack() -> LanguagePack:
