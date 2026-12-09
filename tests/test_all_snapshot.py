@@ -55,6 +55,10 @@ EXPECTED_ALL: dict[str, list[str]] = {
     "mltgnt.bridges": [
         "ghdag_bridge",
     ],
+    "mltgnt.bridges.runner_hooks": [
+        "RunnerHooks",
+        "TaskNotice",
+    ],
     "mltgnt.routing": [
         "SpacePersonaEntry",
         "load_channel_persona_map",
