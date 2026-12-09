@@ -94,7 +94,17 @@ def _process_scheduler_declarations(
                 f"job {job.id}: declaration {line.declaration.name} "
                 f"failed: {result.detail}",
             )
-        if result.status == "unreadable":
+        if result.status == "needs_approval":
+            extras.append(
+                f"{line.declaration.name}: not run (approval required)"
+            )
+            _write_declaration_approval_audit(
+                repo_root / "jobs" / "audit.jsonl",
+                skill_name=skill_name,
+                job_id=job.id,
+                declaration=line.declaration.name,
+            )
+        elif result.status == "unreadable":
             extras.append(f"{line.declaration.name}: unreadable payload")
         elif result.status == "done" and result.text:
             extras.append(result.text)
@@ -136,6 +146,28 @@ def _compute_write_diff(
         if key not in before or before[key] != mtime:
             changed.append(key)
     return changed
+
+
+def _write_declaration_approval_audit(
+    audit_path: Path,
+    *,
+    skill_name: str,
+    job_id: str,
+    declaration: str,
+) -> None:
+    record = {
+        "schema_version": 1,
+        "event_type": "declaration_needs_approval",
+        "timestamp": datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(),
+        "skill_name": skill_name,
+        "job_id": job_id,
+        "declaration": declaration,
+    }
+    try:
+        with audit_path.open("a", encoding="utf-8") as f:
+            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except OSError as e:
+        print(f"declaration_approval_audit: write failed: {e}", file=sys.stderr)
 
 
 def _write_side_effect_audit(
