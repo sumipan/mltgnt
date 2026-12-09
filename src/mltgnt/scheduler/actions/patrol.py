@@ -221,12 +221,24 @@ def _run_approved_proposals(
         if appr.status != "approved":
             continue
         meta = skill_registry.get(appr.skill)
+        if meta is None:
+            set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
+            post(job, f"{appr.declaration}: failed", appr.post_id)
+            append_patrol_approval_audit(
+                audit_path,
+                job_id=job.id,
+                action="failed",
+                declaration=appr.declaration,
+                target_ids=tuple(t.id for t in appr.targets),
+                post_id=appr.post_id,
+                timestamp=now,
+            )
+            continue
         decl = None
-        if meta is not None:
-            for candidate_decl in meta.declarations:
-                if candidate_decl.name == appr.declaration:
-                    decl = candidate_decl
-                    break
+        for candidate_decl in meta.declarations:
+            if candidate_decl.name == appr.declaration:
+                decl = candidate_decl
+                break
         if decl is None:
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
             post(job, f"{appr.declaration}: failed", appr.post_id)

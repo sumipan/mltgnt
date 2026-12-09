@@ -192,8 +192,11 @@ def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> Patrol
     space = raw.get("space")
     skill = raw.get("skill")
     declaration = raw.get("declaration")
-    if not all(
-        isinstance(x, str) for x in (post_id, space, skill, declaration)
+    if not (
+        isinstance(post_id, str)
+        and isinstance(space, str)
+        and isinstance(skill, str)
+        and isinstance(declaration, str)
     ):
         raise _invalid(path, "approval metadata invalid")
     targets_raw = raw.get("targets")
