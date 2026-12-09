@@ -66,6 +66,7 @@ def _process_scheduler_declarations(
     fired_at: datetime,
     repo_root: Path,
     context: dict[str, Any],
+    keep_approval_lines: bool = False,
 ) -> tuple[bool, str]:
     """Run declaration handlers on LLM output; return updated job message."""
     from mltgnt.skill.declarations import run_declaration, split_declarations
@@ -95,15 +96,18 @@ def _process_scheduler_declarations(
                 f"failed: {result.detail}",
             )
         if result.status == "needs_approval":
-            extras.append(
-                f"{line.declaration.name}: not run (approval required)"
-            )
-            _write_declaration_approval_audit(
-                repo_root / "jobs" / "audit.jsonl",
-                skill_name=skill_name,
-                job_id=job.id,
-                declaration=line.declaration.name,
-            )
+            if keep_approval_lines:
+                extras.append(line.raw)
+            else:
+                extras.append(
+                    f"{line.declaration.name}: not run (approval required)"
+                )
+                _write_declaration_approval_audit(
+                    repo_root / "jobs" / "audit.jsonl",
+                    skill_name=skill_name,
+                    job_id=job.id,
+                    declaration=line.declaration.name,
+                )
         elif result.status == "unreadable":
             extras.append(f"{line.declaration.name}: unreadable payload")
         elif result.status == "done" and result.text:
@@ -412,6 +416,32 @@ def _resolve_task_timeout_sec(job_id: str, raw: object) -> float | None:
     return None
 
 
+def run_approved_declaration(
+    job: ScheduleJob,
+    line: Any,
+    *,
+    idempotency_key: str,
+    repo_root: Path,
+    default_tz: str,
+    declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
+) -> Any:
+    from mltgnt.skill.declarations import DeclarationResult, run_declaration
+
+    fired_at = datetime.now(ZoneInfo(default_tz))
+    context, err = _declaration_context(job, fired_at, declaration_context)
+    if err:
+        return DeclarationResult(status="failed", detail=err)
+    return run_declaration(
+        line,
+        context=context,
+        jobs_dir=repo_root / "jobs",
+        exec_done_dir=repo_root / "jobs" / "done",
+        timeout=float(job.timeout_seconds or 120),
+        idempotency_key=idempotency_key,
+        approved=True,
+    )
+
+
 def run_skill_action(
     job: ScheduleJob,
     *,
@@ -420,6 +450,7 @@ def run_skill_action(
     default_tz: str,
     repo_root: Path,
     declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
+    keep_approval_lines: bool = False,
 ) -> tuple[bool, str]:
     """Run the skill action; return (success, message)."""
     aa = job.action_args
@@ -684,6 +715,7 @@ def run_skill_action(
                 fired_at=fired_at,
                 repo_root=repo_root,
                 context=decl_context,
+                keep_approval_lines=keep_approval_lines,
             )
             if not ok_decl:
                 return False, msg
