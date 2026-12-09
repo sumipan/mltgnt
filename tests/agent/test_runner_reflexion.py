@@ -1,7 +1,10 @@
 """tests/agent/test_runner_reflexion.py — Reflexion / dynamic max_iterations / retry (#2085)"""
 from __future__ import annotations
 
-from unittest.mock import patch
+import random
+import time
+
+import pytest
 
 from mltgnt.agent._runner import AgentRunner, RetryConfig
 
@@ -112,10 +115,11 @@ def test_max_iterations_fn_none_uses_default():
 
 # ---- exponential backoff retry ----
 
-@patch("mltgnt.agent._runner.time.sleep")
-@patch("mltgnt.agent._runner.random.uniform", return_value=0.0)
-def test_retry_llm_none_all_fail(mock_uniform, mock_sleep):
+def test_retry_llm_none_all_fail(monkeypatch: pytest.MonkeyPatch) -> None:
     """With retry_config and continuous LLM None: return None."""
+    delays: list[float] = []
+    monkeypatch.setattr(time, "sleep", delays.append)
+    monkeypatch.setattr(random, "uniform", lambda _a, _b: 0.0)
     runner = AgentRunner(
         llm_call=make_llm([None, None, None]),
         tool_executor=make_executor({}),
@@ -123,13 +127,14 @@ def test_retry_llm_none_all_fail(mock_uniform, mock_sleep):
         retry_config=RetryConfig(max_retries=2),
     )
     assert runner.run("prompt") is None
-    assert mock_sleep.call_count == 2
+    assert len(delays) == 2
 
 
-@patch("mltgnt.agent._runner.time.sleep")
-@patch("mltgnt.agent._runner.random.uniform", return_value=0.0)
-def test_backoff_capped_at_max_delay(mock_uniform, mock_sleep):
+def test_backoff_capped_at_max_delay(monkeypatch: pytest.MonkeyPatch) -> None:
     """Backoff delay does not exceed max_delay_s."""
+    delays: list[float] = []
+    monkeypatch.setattr(time, "sleep", delays.append)
+    monkeypatch.setattr(random, "uniform", lambda _a, _b: 0.0)
     runner = AgentRunner(
         llm_call=make_llm([None, None, None]),
         tool_executor=make_executor({}),
@@ -137,5 +142,4 @@ def test_backoff_capped_at_max_delay(mock_uniform, mock_sleep):
         retry_config=RetryConfig(max_retries=2, base_delay_s=10.0, max_delay_s=15.0),
     )
     runner.run("prompt")
-    for call_args in mock_sleep.call_args_list:
-        assert call_args[0][0] <= 15.0
+    assert all(delay <= 15.0 for delay in delays)

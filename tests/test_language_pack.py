@@ -17,9 +17,20 @@ _DUMMY_ALIASES = {
 }
 
 
-def _install(monkeypatch: pytest.MonkeyPatch, **changes: object) -> LanguagePack:
+@pytest.fixture(autouse=True)
+def _restore_language_pack() -> None:
+    from mltgnt.config.language import get_language_pack, set_language_pack
+
+    previous = get_language_pack()
+    yield
+    set_language_pack(previous)
+
+
+def _install(**changes: object) -> LanguagePack:
+    from mltgnt.config.language import EN, set_language_pack
+
     pack = dataclasses.replace(EN, **changes)
-    monkeypatch.setattr("mltgnt.config.language._current", pack)
+    set_language_pack(pack)
     return pack
 
 
@@ -58,7 +69,7 @@ def test_en_strings_are_ascii() -> None:
 def test_config_reads_aliases_from_current_pack(monkeypatch: pytest.MonkeyPatch) -> None:
     from mltgnt.config import DEFAULT_WEIGHT_MAP, PersonaConfig
 
-    _install(monkeypatch, persona_section_aliases=dict(_DUMMY_ALIASES))
+    _install(persona_section_aliases=dict(_DUMMY_ALIASES))
 
     assert DEFAULT_WEIGHT_MAP.get("LEGACY-LIGHT") == "light"
     assert PersonaConfig().section_aliases == _DUMMY_ALIASES
@@ -67,17 +78,17 @@ def test_config_reads_aliases_from_current_pack(monkeypatch: pytest.MonkeyPatch)
 def test_extract_uses_pack_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
     from mltgnt.persona.extractor import extract
 
-    _install(monkeypatch, persona_section_aliases={"LEGACY-LIGHT": "Light"})
+    _install(persona_section_aliases={"LEGACY-LIGHT": "Light"})
     assert extract({"LEGACY-LIGHT": "light text"}, "light") == "light text"
 
-    _install(monkeypatch, persona_section_aliases={"LEGACY-HEAVY": "Heavy"})
+    _install(persona_section_aliases={"LEGACY-HEAVY": "Heavy"})
     assert extract({"LEGACY-HEAVY": "heavy text"}, "heavy") == "heavy text"
 
 
 def test_extract_triage_section_uses_pack_aliases(monkeypatch: pytest.MonkeyPatch) -> None:
     from mltgnt.routing.triage import extract_triage_section
 
-    _install(monkeypatch, persona_section_aliases={"LEGACY-TRIAGE": "Triage"})
+    _install(persona_section_aliases={"LEGACY-TRIAGE": "Triage"})
 
     assert extract_triage_section("## LEGACY-TRIAGE\n\nbody\n\n## Other\n\nx") == "body"
 
@@ -86,7 +97,7 @@ def test_pack_argument_overrides_current_pack(monkeypatch: pytest.MonkeyPatch) -
     from mltgnt.persona.extractor import extract
     from mltgnt.routing.triage import extract_triage_section
 
-    _install(monkeypatch, persona_section_aliases={"OTHER": "Triage"})
+    _install(persona_section_aliases={"OTHER": "Triage"})
     explicit = dataclasses.replace(EN, persona_section_aliases={"LEGACY-TRIAGE": "Triage"})
 
     assert extract_triage_section("## LEGACY-TRIAGE\n\nbody", pack=explicit) == "body"
