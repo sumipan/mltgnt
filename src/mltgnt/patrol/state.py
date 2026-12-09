@@ -10,9 +10,11 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mltgnt.exceptions import MltgntError
+from mltgnt.config.language import has_cancel_word, is_approval
 from mltgnt.patrol.rules import (
     PatrolAck,
     PatrolAcks,
+    PatrolApproval,
     PatrolPost,
     PatrolPosts,
     PostTargetSnapshot,
@@ -161,6 +163,200 @@ def _load_acks(path: Path, *, day: date) -> PatrolAcks:
     return PatrolAcks(tuple(acks))
 
 
+_FINISHED_APPROVAL_STATUSES = frozenset(
+    {"rejected", "expired", "done", "failed"}
+)
+_APPROVAL_RETENTION_DAYS = 7
+
+
+def _parse_approval_target(raw: dict[str, Any], path: Path) -> PostTargetSnapshot:
+    tid = raw.get("id")
+    sig = raw.get("signature")
+    if not isinstance(tid, str) or not isinstance(sig, str):
+        raise _invalid(path, "approval target fields invalid")
+    return PostTargetSnapshot(id=tid, signature=sig)
+
+
+def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> PatrolApproval | None:
+    try:
+        created_at = datetime.fromisoformat(str(raw["created_at"]))
+        expires_at = datetime.fromisoformat(str(raw["expires_at"]))
+    except (KeyError, ValueError) as exc:
+        raise _invalid(path, "approval entry missing valid timestamps") from exc
+    if created_at.tzinfo is None or expires_at.tzinfo is None:
+        raise _invalid(path, "approval timestamps must be timezone-aware")
+    status = raw.get("status")
+    if not isinstance(status, str):
+        raise _invalid(path, "approval status invalid")
+    post_id = raw.get("post_id")
+    space = raw.get("space")
+    skill = raw.get("skill")
+    declaration = raw.get("declaration")
+    if not (
+        isinstance(post_id, str)
+        and isinstance(space, str)
+        and isinstance(skill, str)
+        and isinstance(declaration, str)
+    ):
+        raise _invalid(path, "approval metadata invalid")
+    targets_raw = raw.get("targets")
+    if not isinstance(targets_raw, list):
+        raise _invalid(path, "approval targets must be a list")
+    targets_list: list[PostTargetSnapshot] = []
+    for t in targets_raw:
+        if not isinstance(t, dict):
+            raise _invalid(path, "approval target must be an object")
+        targets_list.append(_parse_approval_target(t, path))
+    targets = tuple(targets_list)
+    if status in _FINISHED_APPROVAL_STATUSES:
+        age_days = (now - created_at).total_seconds() / 86400.0
+        if age_days >= _APPROVAL_RETENTION_DAYS:
+            return None
+    return PatrolApproval(
+        post_id=post_id,
+        space=space,
+        skill=skill,
+        declaration=declaration,
+        payload=raw.get("payload"),
+        targets=targets,
+        created_at=created_at,
+        expires_at=expires_at,
+        status=status,
+    )
+
+
+def _load_approvals_unlocked(path: Path, *, now: datetime) -> tuple[PatrolApproval, ...]:
+    data = _read_json(path)
+    if data is None:
+        return ()
+    if not isinstance(data, dict):
+        raise _invalid(path, "approvals root must be an object")
+    entries = data.get("approvals")
+    if not isinstance(entries, list):
+        raise _invalid(path, "approvals must be a list")
+    out: list[PatrolApproval] = []
+    for item in entries:
+        if not isinstance(item, dict):
+            raise _invalid(path, "approval entry must be an object")
+        parsed = _parse_approval(item, now=now, path=path)
+        if parsed is not None:
+            out.append(parsed)
+    return tuple(out)
+
+
+def load_approvals(state_dir: Path, job_id: str, now: datetime) -> tuple[PatrolApproval, ...]:
+    job_dir = _job_state_dir(state_dir, job_id)
+    path = job_dir / "approvals.json"
+    if not path.is_file():
+        return ()
+    with _exclusive_lock(job_dir):
+        return _load_approvals_unlocked(path, now=now)
+
+
+def _dump_approvals(approvals: tuple[PatrolApproval, ...]) -> dict[str, Any]:
+    return {
+        "approvals": [
+            {
+                "post_id": a.post_id,
+                "space": a.space,
+                "skill": a.skill,
+                "declaration": a.declaration,
+                "payload": a.payload,
+                "targets": [{"id": t.id, "signature": t.signature} for t in a.targets],
+                "created_at": a.created_at.isoformat(),
+                "expires_at": a.expires_at.isoformat(),
+                "status": a.status,
+            }
+            for a in approvals
+        ]
+    }
+
+
+def _write_approvals(job_dir: Path, approvals: tuple[PatrolApproval, ...]) -> None:
+    atomic_write_text(
+        job_dir / "approvals.json",
+        json.dumps(_dump_approvals(approvals), ensure_ascii=False, indent=2) + "\n",
+    )
+
+
+def record_approval(
+    state_dir: Path,
+    job_id: str,
+    approval: PatrolApproval,
+    now: datetime,
+) -> PatrolApproval:
+    job_dir = _job_state_dir(state_dir, job_id)
+    with _exclusive_lock(job_dir):
+        existing = _load_approvals_unlocked(job_dir / "approvals.json", now=now)
+        updated = existing + (approval,)
+        _write_approvals(job_dir, updated)
+        return approval
+
+
+def expire_approvals(
+    state_dir: Path, job_id: str, now: datetime
+) -> tuple[PatrolApproval, ...]:
+    job_dir = _job_state_dir(state_dir, job_id)
+    path = job_dir / "approvals.json"
+    expired: list[PatrolApproval] = []
+    with _exclusive_lock(job_dir):
+        current = _load_approvals_unlocked(path, now=now) if path.is_file() else ()
+        by_post = {a.post_id: a for a in current}
+        for post_id, appr in list(by_post.items()):
+            if appr.status == "pending" and now >= appr.expires_at:
+                replaced = PatrolApproval(
+                    post_id=appr.post_id,
+                    space=appr.space,
+                    skill=appr.skill,
+                    declaration=appr.declaration,
+                    payload=appr.payload,
+                    targets=appr.targets,
+                    created_at=appr.created_at,
+                    expires_at=appr.expires_at,
+                    status="expired",
+                )
+                by_post[post_id] = replaced
+                expired.append(replaced)
+        if expired:
+            _write_approvals(job_dir, tuple(by_post.values()))
+    return tuple(expired)
+
+
+def set_approval_status(
+    state_dir: Path,
+    job_id: str,
+    post_id: str,
+    status: str,
+    now: datetime,
+) -> PatrolApproval | None:
+    job_dir = _job_state_dir(state_dir, job_id)
+    path = job_dir / "approvals.json"
+    with _exclusive_lock(job_dir):
+        current = _load_approvals_unlocked(path, now=now) if path.is_file() else ()
+        updated_list: list[PatrolApproval] = []
+        found: PatrolApproval | None = None
+        for appr in current:
+            if appr.post_id == post_id:
+                found = PatrolApproval(
+                    post_id=appr.post_id,
+                    space=appr.space,
+                    skill=appr.skill,
+                    declaration=appr.declaration,
+                    payload=appr.payload,
+                    targets=appr.targets,
+                    created_at=appr.created_at,
+                    expires_at=appr.expires_at,
+                    status=status,
+                )
+                updated_list.append(found)
+            else:
+                updated_list.append(appr)
+        if found is None:
+            return None
+        _write_approvals(job_dir, tuple(updated_list))
+        return found
+
+
 def load_state(state_dir: Path, job_id: str, now: datetime) -> PatrolState:
     day = _local_day(now)
     job_dir = _job_state_dir(state_dir, job_id)
@@ -251,6 +447,8 @@ def ack_reply(
     space: str,
     thread: str | None,
     now: datetime,
+    *,
+    text: str | None = None,
 ) -> set[str]:
     job_dir = _job_state_dir(state_dir, job_id)
     with _exclusive_lock(job_dir):
@@ -283,4 +481,46 @@ def ack_reply(
             acks=_merge_acks(state.acks, new_acks),
         )
         _write_state(job_dir, updated)
-        return target_ids
+        target_ids_set = target_ids
+
+        if text is not None and target_post is not None:
+            appr_path = job_dir / "approvals.json"
+            approvals = (
+                _load_approvals_unlocked(appr_path, now=now)
+                if appr_path.is_file()
+                else ()
+            )
+            updated_approvals: list[PatrolApproval] = []
+            changed = False
+            for appr in approvals:
+                if (
+                    appr.post_id == target_post.post_id
+                    and appr.status == "pending"
+                    and now < appr.expires_at
+                ):
+                    if has_cancel_word(text):
+                        new_status = "rejected"
+                    elif is_approval(text):
+                        new_status = "approved"
+                    else:
+                        new_status = "pending"
+                    if new_status != appr.status:
+                        changed = True
+                    updated_approvals.append(
+                        PatrolApproval(
+                            post_id=appr.post_id,
+                            space=appr.space,
+                            skill=appr.skill,
+                            declaration=appr.declaration,
+                            payload=appr.payload,
+                            targets=appr.targets,
+                            created_at=appr.created_at,
+                            expires_at=appr.expires_at,
+                            status=new_status,
+                        )
+                    )
+                else:
+                    updated_approvals.append(appr)
+            if changed:
+                _write_approvals(job_dir, tuple(updated_approvals))
+        return target_ids_set

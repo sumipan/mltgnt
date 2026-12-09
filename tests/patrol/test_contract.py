@@ -143,6 +143,34 @@ def test_parse_reply_rejects_multiple_targets_lines() -> None:
     assert result == Violation("targets_count")
 
 
+def test_parse_reply_flags_two_proposals_and_silent_proposal() -> None:
+    """Issue #9313."""
+    too_many = parse_reply(
+        'PATROL_TARGETS: ["t:1"]\nhi',
+        ELIGIBLE,
+        400,
+        proposal_count=2,
+    )
+    assert too_many == Violation("approval_count")
+
+    silent = parse_reply(
+        "PATROL_TARGETS: []\n",
+        ELIGIBLE,
+        400,
+        proposal_count=1,
+    )
+    assert silent == Violation("approval_silent")
+
+    ok = parse_reply(
+        'PATROL_TARGETS: ["t:1"]\nhi',
+        ELIGIBLE,
+        400,
+        proposal_count=1,
+    )
+    assert isinstance(ok, Reply)
+    assert ok.targets == ("t:1",)
+
+
 def test_parse_reply_keeps_json_array_and_empty_array_behavior() -> None:
     """Issue #9242 AC-6."""
     json_ok = parse_reply('PATROL_TARGETS: ["t:1", "t:2"]\nline', ELIGIBLE, 400)

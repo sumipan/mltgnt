@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 _UNIVERSAL_SILENCE_REASONS = (
     "acked",
     "per_target_daily_cap_reached",
+    "approval_held",
     "busy",
     "user_active_recently",
     "recent_post",
@@ -280,6 +281,19 @@ class PatrolAcks:
 
 
 @dataclass(frozen=True)
+class PatrolApproval:
+    post_id: str
+    space: str
+    skill: str
+    declaration: str
+    payload: object
+    targets: tuple[PostTargetSnapshot, ...]
+    created_at: datetime
+    expires_at: datetime
+    status: str
+
+
+@dataclass(frozen=True)
 class Decision:
     allowed: bool
     reason: str
@@ -365,6 +379,21 @@ def _last_chargeable_post_time(posts: PatrolPosts) -> datetime | None:
     return max(p.posted_at for p in chargeable)
 
 
+def _approval_holds(
+    candidate: Candidate, approvals: tuple[PatrolApproval, ...]
+) -> bool:
+    for appr in approvals:
+        if appr.status == "pending" and any(
+            t.id == candidate.id for t in appr.targets
+        ):
+            return True
+        if appr.status == "rejected":
+            for t in appr.targets:
+                if t.id == candidate.id and t.signature == candidate.signature:
+                    return True
+    return False
+
+
 def _excluded_by_reason(
     candidate: Candidate,
     reason: str,
@@ -373,10 +402,13 @@ def _excluded_by_reason(
     config: QuietConfig,
     posts: PatrolPosts,
     acks: PatrolAcks,
+    approvals: tuple[PatrolApproval, ...],
     now: datetime,
 ) -> bool:
     if reason == "acked":
         return _ack_active(candidate.id, acks, now)
+    if reason == "approval_held":
+        return _approval_holds(candidate, approvals)
     if reason == "per_target_daily_cap_reached":
         return (
             _target_mention_count(candidate.id, posts)
@@ -419,6 +451,7 @@ def _candidate_eligible(
     config: QuietConfig,
     posts: PatrolPosts,
     acks: PatrolAcks,
+    approvals: tuple[PatrolApproval, ...],
     now: datetime,
 ) -> bool:
     for reason in _UNIVERSAL_SILENCE_REASONS:
@@ -429,6 +462,7 @@ def _candidate_eligible(
             config=config,
             posts=posts,
             acks=acks,
+            approvals=approvals,
             now=now,
         ):
             return False
@@ -457,6 +491,7 @@ def decide(
     posts: PatrolPosts,
     acks: PatrolAcks,
     now: datetime,
+    approvals: tuple[PatrolApproval, ...] = (),
 ) -> Decision:
     if not (_within_active_hours(now, config) and _within_active_weekday(now, config)):
         return Decision(False, "outside_active_hours", ())
@@ -473,6 +508,7 @@ def decide(
             config=config,
             posts=posts,
             acks=acks,
+            approvals=approvals,
             now=now,
         )
     ]
@@ -488,6 +524,7 @@ def decide(
                 config=config,
                 posts=posts,
                 acks=acks,
+                approvals=approvals,
                 now=now,
             )
             for c in observation.candidates

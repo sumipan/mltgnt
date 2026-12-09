@@ -9,10 +9,12 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from mltgnt.patrol.state import load_state
+from mltgnt.config.language import EN
+from mltgnt.patrol.state import load_approvals, load_state
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.scheduler.actions.patrol import run_patrol_action
-from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.declarations import DeclarationResult
+from mltgnt.skill.models import Declaration, SkillMeta
 
 TZ = ZoneInfo("Asia/Tokyo")
 
@@ -71,17 +73,23 @@ def _observation_json() -> str:
     )
 
 
+def _noop_run_approved(job, line, idem):
+    return DeclarationResult(status="done", text="done")
+
+
 def _run_with_mocks(
     tmp_path: Path,
     *,
     run_skill,
     post=None,
     record_memory=None,
+    run_approved=None,
     now: datetime | None = None,
     job: ScheduleJob | None = None,
+    skill_registry: dict[str, SkillMeta] | None = None,
 ) -> tuple[bool, str]:
     audit_path = tmp_path / "jobs" / "audit.jsonl"
-    registry = {
+    registry = skill_registry or {
         "observe": _meta("observe", run=("python",)),
         "speak": _meta("speak"),
     }
@@ -103,6 +111,7 @@ def _run_with_mocks(
         skill_registry=registry,
         default_tz="Asia/Tokyo",
         space_for_job=lambda _j: "room-a",
+        run_approved=run_approved or _noop_run_approved,
         now=now or datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
     )
     return result
@@ -305,6 +314,7 @@ def test_scheduler_registers_patrol_and_does_not_double_post(
             skill_registry=registry,
             default_tz="Asia/Tokyo",
             space_for_job=sch.notify_channel,
+            run_approved=_noop_run_approved,
             now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
         ),
     )
@@ -989,3 +999,333 @@ def test_legacy_post_message_returns_id_for_patrol(tmp_path: Path) -> None:
     assert sch._post_with_id(job, "hi", "111.000") == "123.456"
     assert calls[-1]["thread_ts"] == "111.000"
     assert calls[-1]["username"] == "bot"
+
+
+def _speak_with_approval() -> SkillMeta:
+    return SkillMeta(
+        name="speak",
+        description="",
+        argument_hint="",
+        model=None,
+        path=Path("."),
+        declarations=[
+            Declaration(name="RUN_IT", run=("true",), approval=True),
+        ],
+    )
+
+
+def test_approval_declaration_is_proposed_not_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9313."""
+    posted: list[str] = []
+    hint = "CUSTOM HINT FOR APPROVAL"
+    monkeypatch.setattr(
+        "mltgnt.config.language._current",
+        replace(EN, patrol_approval_hint=hint),
+    )
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+    run_approved_calls: list = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nbody\nRUN_IT: go'
+
+    def post(job, text, thread=None):
+        posted.append(text)
+        return "post-approval"
+
+    def run_approved(job, line, idem):
+        run_approved_calls.append((line, idem))
+        return DeclarationResult(status="done", text="x")
+
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        post=post,
+        run_approved=run_approved,
+        skill_registry=registry,
+    )
+    assert ok
+    assert run_approved_calls == []
+    assert hint in posted[0]
+    assert "not run (approval required)" not in posted[0]
+    approvals = load_approvals(tmp_path / "state", "patrol", datetime(2026, 12, 8, 14, 0, tzinfo=TZ))
+    assert len(approvals) == 1
+    assert approvals[0].status == "pending"
+    assert approvals[0].post_id == "post-approval"
+    assert approvals[0].targets[0].id == "t:1"
+    posts = load_state(
+        tmp_path / "state", "patrol", datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    ).posts.posts
+    assert approvals[0].expires_at == posts[0].ack_until
+    audits = [
+        json.loads(row)
+        for row in audit_path.read_text(encoding="utf-8").strip().splitlines()
+        if json.loads(row).get("event_type") == "patrol_approval"
+    ]
+    line = audits[0]
+    assert line["action"] == "proposed"
+    assert "payload" not in line
+
+
+def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> None:
+    """Issue #9313."""
+    from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
+    from mltgnt.patrol.state import record_approval
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    record_approval(
+        tmp_path / "state",
+        "patrol",
+        PatrolApproval(
+            post_id="post-1",
+            space="room-a",
+            skill="speak",
+            declaration="RUN_IT",
+            payload="go",
+            targets=(PostTargetSnapshot("t:1", "sig1"),),
+            created_at=now,
+            expires_at=now.replace(hour=23),
+            status="approved",
+        ),
+        now,
+    )
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+    calls: list[tuple] = []
+    posted: list[tuple[str, str | None]] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: []\n'
+
+    def post(job, text, thread=None):
+        posted.append((text, thread))
+        return "post-x"
+
+    def run_approved(job, line, idem):
+        calls.append((line.declaration.name, idem))
+        return DeclarationResult(status="done", text="ran ok")
+
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        post=post,
+        run_approved=run_approved,
+        skill_registry=registry,
+        now=now,
+    )
+    assert ok
+    assert calls == [("RUN_IT", "patrol:patrol:approval:post-1")]
+    assert posted == [("ran ok", "post-1")]
+    approvals = load_approvals(tmp_path / "state", "patrol", now)
+    assert approvals[0].status == "done"
+
+    ok2, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        post=post,
+        run_approved=run_approved,
+        skill_registry=registry,
+        now=now,
+    )
+    assert ok2
+    assert len(calls) == 1
+
+
+def test_failed_approved_proposal_is_not_retried(tmp_path: Path) -> None:
+    """Issue #9313."""
+    from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
+    from mltgnt.patrol.state import record_approval
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    record_approval(
+        tmp_path / "state",
+        "patrol",
+        PatrolApproval(
+            post_id="post-1",
+            space="room-a",
+            skill="speak",
+            declaration="RUN_IT",
+            payload="go",
+            targets=(PostTargetSnapshot("t:1", "sig1"),),
+            created_at=now,
+            expires_at=now.replace(hour=23),
+            status="approved",
+        ),
+        now,
+    )
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+    calls = 0
+    posted: list[tuple[str, str | None]] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, ""
+
+    def post(job, text, thread=None):
+        posted.append((text, thread))
+        return "p"
+
+    def run_approved(job, line, idem):
+        nonlocal calls
+        calls += 1
+        return DeclarationResult(status="failed", detail="boom")
+
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        post=post,
+        run_approved=run_approved,
+        skill_registry=registry,
+        now=now,
+    )
+    assert ok
+    assert posted == [("RUN_IT: failed", "post-1")]
+    assert load_approvals(tmp_path / "state", "patrol", now)[0].status == "failed"
+
+    ok2, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        post=post,
+        run_approved=run_approved,
+        skill_registry=registry,
+        now=now,
+    )
+    assert ok2
+    assert calls == 1
+
+
+def test_two_approval_declarations_retry_with_guidance(tmp_path: Path) -> None:
+    """Issue #9313."""
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+    speak_inputs: list[str] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_inputs.append(job.upstream_output or "")
+        if len(speak_inputs) == 1:
+            return True, 'PATROL_TARGETS: ["t:1"]\nhi\nRUN_IT: a\nRUN_IT: b'
+        return True, 'PATROL_TARGETS: ["t:1"]\nhi\nRUN_IT: a'
+
+    ok, _ = _run_with_mocks(tmp_path, run_skill=run_skill, skill_registry=registry)
+    assert ok
+    assert len(speak_inputs) == 2
+    assert "PATROL_VIOLATION: approval_count" in speak_inputs[1]
+    assert "Declare at most one approval-required action" in speak_inputs[1]
+
+
+def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9313."""
+    from mltgnt.patrol.state import set_approval_status
+
+    fixed_now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(
+        "mltgnt.scheduler.actions.patrol.datetime", _FixedDatetime
+    )
+
+    posted: list[tuple[str, str | None]] = []
+
+    class FakeMedia:
+        def post(self, text, space, thread=None, *, extra=None):
+            posted.append((text, thread))
+            return "id-prop"
+
+        def update(self, message_id, text):
+            return False
+
+        def set_status(self, message_id, status):
+            return False
+
+    keep_flags: list[bool] = []
+    speak_n = 0
+
+    def fake_run_skill_action(job, **kwargs):
+        nonlocal speak_n
+        keep = kwargs.get("keep_approval_lines", False)
+        keep_flags.append(keep)
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        speak_n += 1
+        if speak_n > 1:
+            return True, "PATROL_TARGETS: []\n"
+        # Mirror _process_scheduler_declarations: the raw line survives
+        # only when the patrol wiring asks to keep approval lines.
+        tail = "RUN_IT: x" if keep else "RUN_IT: not run (approval required)"
+        return True, f'PATROL_TARGETS: ["t:1"]\npropose\n{tail}'
+
+    run_decl_calls: list[dict] = []
+
+    def fake_run_declaration(line, **kwargs):
+        run_decl_calls.append({"declaration": line.declaration.name, **kwargs})
+        return DeclarationResult(status="done", text="executed")
+
+    monkeypatch.setattr(
+        "mltgnt.scheduler.runner.run_skill_action", fake_run_skill_action
+    )
+    monkeypatch.setattr(
+        "mltgnt.skill.declarations.run_declaration", fake_run_declaration
+    )
+
+    sch = PersonaScheduler(
+        FakeMedia(),
+        state_dir=tmp_path / "state",
+        jobs=[],
+        notify_channel_resolver=lambda _j: "room-a",
+        repo_root=tmp_path,
+        persona_dir=tmp_path / "agents",
+    )
+    sch._skill_registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+    job = _patrol_job()
+
+    ok, _ = sch.execute_action(job)
+    assert ok
+    assert keep_flags == [True, True]
+    assert len(posted) == 1
+    assert "not run (approval required)" not in posted[0][0]
+    assert "RUN_IT" not in posted[0][0]
+    assert run_decl_calls == []
+    approvals = load_approvals(tmp_path / "state", "patrol", fixed_now)
+    assert [(a.post_id, a.status) for a in approvals] == [("id-prop", "pending")]
+
+    set_approval_status(
+        tmp_path / "state", "patrol", "id-prop", "approved", fixed_now
+    )
+    ok2, _ = sch.execute_action(job)
+    assert ok2
+    assert len(run_decl_calls) == 1
+    call = run_decl_calls[0]
+    assert call["declaration"] == "RUN_IT"
+    assert call["approved"] is True
+    assert call["idempotency_key"] == "patrol:patrol:approval:id-prop"
+    assert call["context"]["job_id"] == "patrol"
+    assert ("executed", "id-prop") in posted
+    assert load_approvals(tmp_path / "state", "patrol", fixed_now)[0].status == "done"

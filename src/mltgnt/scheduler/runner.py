@@ -189,6 +189,7 @@ class PersonaScheduler(BaseRunner):
             self.register_action("turn", _turn_action)
 
         from mltgnt.scheduler.actions.patrol import run_patrol_action
+        from mltgnt.scheduler.actions.skill import run_approved_declaration
 
         def _patrol_action(job: ScheduleJob) -> tuple[bool, str]:
             return run_patrol_action(
@@ -200,6 +201,7 @@ class PersonaScheduler(BaseRunner):
                     default_tz=self._default_tz,
                     repo_root=self.repo_root,
                     declaration_context=self._declaration_context,
+                    keep_approval_lines=True,
                 ),
                 post=self._post_with_id,
                 record_memory=self._append_memory_fn,
@@ -208,6 +210,14 @@ class PersonaScheduler(BaseRunner):
                 skill_registry=self._skill_registry,
                 default_tz=self._default_tz,
                 space_for_job=self.notify_channel,
+                run_approved=lambda j, line, idem: run_approved_declaration(
+                    j,
+                    line,
+                    idempotency_key=idem,
+                    repo_root=self.repo_root,
+                    default_tz=self._default_tz,
+                    declaration_context=self._declaration_context,
+                ),
             )
 
         self.register_action("patrol", _patrol_action)
