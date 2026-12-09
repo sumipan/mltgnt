@@ -25,6 +25,7 @@ Import only from these modules. Each one defines `__all__`.
 - `mltgnt.media`
 - `mltgnt.memory`
 - `mltgnt.persona`
+- `mltgnt.patrol`
 - `mltgnt.routing`
 - `mltgnt.scheduler`
 - `mltgnt.skill`
@@ -39,6 +40,14 @@ Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints 
 - `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
 - `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
 - `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
+
+## Host hooks
+
+- Scheduler built-in actions: `noop`, `skill`, `patrol`, optional `memory_dream` and `turn`. See [Architecture](README.md#architecture) and [Scheduler jobs](README.md#scheduler-jobs).
+- `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now) -> set[str]` records user replies to patrol posts as acknowledgements. See [Scheduler jobs](README.md#scheduler-jobs).
+- SKILL.md frontmatter `requires` and `mltgnt.skill.missing_requires(skills, *, provided)`. See [`mltgnt.skill`](README.md#mltgntskill).
+- SKILL.md declaration lines: `mltgnt.skill.declarations` (not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations`). See [`mltgnt.skill.declarations`](README.md#mltgntskilldeclarations).
+- `MediaBridge.release(space, conversation_id) -> None` releases conversations left `running` after a host process restart; do not call it while a turn is running on that conversation. See [`mltgnt.media`](README.md#mltgntmedia).
 
 ## Minimal use
 
