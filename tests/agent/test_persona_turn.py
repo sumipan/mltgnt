@@ -8,7 +8,11 @@ from pathlib import Path
 import pytest
 from ghdag.llm import Permission
 
-from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
+from mltgnt.agent.persona_turn import (
+    PersonaTurnConfig,
+    PersonaTurnHandler,
+    RewriteRequest,
+)
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
@@ -54,7 +58,7 @@ def _persona_dir(tmp_path: Path) -> Path:
 
 def _memory_dir(tmp_path: Path) -> Path:
     d = tmp_path / "memory" / "persona-a"
-    d.mkdir(parents=True)
+    d.mkdir(parents=True, exist_ok=True)
     return d
 
 
@@ -104,19 +108,33 @@ def _handler(
     instruction: str | None = None,
     extend_prompt=None,
     postprocess=None,
+    before_llm=None,
+    on_error=None,
+    should_record=None,
+    episode_id=None,
+    resolve_space=None,
+    now=None,
+    memory_dir: bool = True,
     **config_kw: object,
 ) -> PersonaTurnHandler:
     _persona_dir(tmp_path)
-    _memory_dir(tmp_path)
+    if memory_dir:
+        _memory_dir(tmp_path)
     fixed = datetime(2026, 11, 19, 12, 0)
+    clock = now or (lambda: fixed)
     return PersonaTurnHandler(
         _turn_config(tmp_path, **config_kw),
         resolve_persona=lambda _turn: "persona-a",
         instruction=instruction,
         extend_prompt=extend_prompt,
         postprocess=postprocess,
+        before_llm=before_llm,
+        on_error=on_error,
+        should_record=should_record,
+        episode_id=episode_id,
+        resolve_space=resolve_space,
         enqueue=enqueue,
-        now=lambda: fixed,
+        now=clock,
     )
 
 
@@ -289,6 +307,308 @@ def test_handle_uses_host_default_engine_when_persona_has_none(
     handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
 
     assert engines == ["cursor"]
+
+
+def test_before_llm_result_skips_llm_and_memory(tmp_path: Path) -> None:
+    """Issue #9333 AC1."""
+    calls: list[str] = []
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        calls.append("llm")
+        return True, "nope"
+
+    def before_llm(_turn: TurnInput) -> TurnResult:
+        return TurnResult(kind="reply", text="stop")
+
+    handler = _handler(tmp_path, enqueue=enqueue, before_llm=before_llm)
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="stop")
+    assert calls == []
+    assert not (tmp_path / "memory" / "persona-a" / "episodes.jsonl").exists()
+
+
+def test_rewrite_request_runs_llm_again_with_addendum(tmp_path: Path) -> None:
+    """Issue #9333 AC2."""
+    prompts: list[str] = []
+    keys: list[str] = []
+    phase = {"n": 0}
+
+    def enqueue(prompt: str, *_args, **kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        key = _args[3] if len(_args) > 3 else kwargs.get("idempotency_key")
+        if key is not None:
+            keys.append(str(key))
+        return True, "body"
+
+    def postprocess(_turn: TurnInput, _text: str):
+        phase["n"] += 1
+        if phase["n"] == 1:
+            return RewriteRequest(addendum="\nFIX", fallback="fb")
+        return "ok"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        max_rewrites=1,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="ok")
+    assert len(prompts) == 2
+    assert prompts[1] == prompts[0] + "\nFIX"
+    assert keys[1].endswith(":r1")
+
+
+def test_rewrite_request_over_limit_returns_fallback(tmp_path: Path) -> None:
+    """Issue #9333 AC3."""
+    calls: list[str] = []
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        calls.append("llm")
+        return True, "x"
+
+    def postprocess(_turn: TurnInput, _text: str) -> RewriteRequest:
+        return RewriteRequest(addendum="x", fallback="fb")
+
+    handler = _handler(tmp_path, enqueue=enqueue, postprocess=postprocess)
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="fb")
+    assert calls == ["llm"]
+
+
+def test_failed_rewrite_job_returns_fallback(tmp_path: Path) -> None:
+    """Issue #9333 AC4."""
+    calls = {"n": 0}
+    errors: list[str] = []
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return True, "first"
+        return False, "timeout"
+
+    def postprocess(_turn: TurnInput, _text: str) -> RewriteRequest:
+        return RewriteRequest(addendum="\nFIX", fallback="fb")
+
+    def on_error(_turn: TurnInput, msg: str) -> TurnResult | None:
+        errors.append(msg)
+        return TurnResult(kind="reply", text="E")
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        on_error=on_error,
+        max_rewrites=1,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="fb")
+    assert errors == []
+
+
+def test_on_error_result_replaces_error_reply(tmp_path: Path) -> None:
+    """Issue #9333 AC5."""
+    seen: list[str] = []
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return False, "timeout (300s)"
+
+    def on_error(_turn: TurnInput, msg: str) -> TurnResult:
+        seen.append(msg)
+        return TurnResult(kind="reply", text="E")
+
+    handler = _handler(tmp_path, enqueue=enqueue, on_error=on_error)
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="E")
+    assert seen == ["timeout (300s)"]
+
+
+def test_on_error_none_keeps_error_reply(tmp_path: Path) -> None:
+    """Issue #9333 AC6."""
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return False, "timeout (300s)"
+
+    def on_error(_turn: TurnInput, _msg: str) -> None:
+        return None
+
+    handler = _handler(tmp_path, enqueue=enqueue, on_error=on_error)
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="(error: timeout (300s))")
+
+
+def test_should_record_false_skips_episode(tmp_path: Path) -> None:
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "reply"
+
+    def should_record(_turn: TurnInput, _text: str) -> bool:
+        return False
+
+    handler = _handler(tmp_path, enqueue=enqueue, should_record=should_record)
+    result = handler.handle(
+        TurnInput(conversation_id="C1:1.0", text="user line", author_id="alice"),
+    )
+
+    assert result == TurnResult(kind="reply", text="reply")
+    assert not (tmp_path / "memory" / "persona-a" / "episodes.jsonl").exists()
+
+
+def test_episode_id_is_used_as_message_id(tmp_path: Path) -> None:
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant line"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        episode_id=lambda _turn: "m-1",
+    )
+    handler.handle(
+        TurnInput(conversation_id="C1:1.0", text="user line", author_id="alice"),
+    )
+
+    entries = parse_jsonl(tmp_path / "memory" / "persona-a" / "episodes.jsonl")
+    expected_base = direct_dedupe_base("C1", "1.0", "m-1")
+    assert all((e.dedupe_key or "").startswith(f"{expected_base}:") for e in entries)
+
+
+def test_resolve_space_handles_id_without_colon(tmp_path: Path) -> None:
+    mem = _memory_dir(tmp_path)
+    _write_episodes(
+        mem / "episodes.jsonl",
+        [_episode("S", "T", "e1", "user", "space-bound-body", peer="alice")],
+    )
+    _persona_dir(tmp_path)
+    prompts: list[str] = []
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        resolve_space=lambda _turn: ("S", "T"),
+        thread_tail_entries=5,
+    )
+    handler.handle(
+        TurnInput(conversation_id="no-colon", text="hello", author_id="alice"),
+    )
+
+    assert "space-bound-body" in prompts[0]
+    entries = parse_jsonl(mem / "episodes.jsonl")
+    assert entries[-2].content == "hello"
+    assert entries[-1].content == "ok"
+    space_marker = ":S:T:"
+    assert all(space_marker in (e.dedupe_key or "") for e in entries[-2:])
+
+
+def test_memory_headings_are_passed_from_config(tmp_path: Path) -> None:
+    import json
+
+    mem = _memory_dir(tmp_path)
+    entry = {
+        "id": "m_2026-11-19_0001",
+        "ts": "2026-11-19",
+        "kind": "caveat",
+        "content": "core-fact",
+        "subject": "test",
+        "source": "test",
+        "status": "active",
+    }
+    (mem / "semantic.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    prompts: list[str] = []
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        core_heading="## CORE",
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    prompt = prompts[0]
+    assert "## CORE" in prompt
+    assert "core-fact" in prompt
+    assert "## Memory (core)" not in prompt
+
+
+def test_missing_memory_dir_is_created_and_read(tmp_path: Path) -> None:
+    _persona_dir(tmp_path)
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "done").mkdir(exist_ok=True)
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "saved"
+
+    handler = PersonaTurnHandler(
+        PersonaTurnConfig(
+            persona_dir=tmp_path / "agents",
+            jobs_dir=jobs,
+            exec_done_dir=jobs / "done",
+            memory=MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory"),
+        ),
+        resolve_persona=lambda _turn: "persona-a",
+        enqueue=enqueue,
+        now=lambda: datetime(2026, 11, 19, 12, 0),
+    )
+    mem_dir = tmp_path / "memory" / "persona-a"
+    assert not mem_dir.exists()
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="user"))
+
+    assert mem_dir.is_dir()
+    entries = parse_jsonl(mem_dir / "episodes.jsonl")
+    assert len(entries) == 2
+
+
+def test_memory_context_error_runs_without_memory(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    mem = _memory_dir(tmp_path)
+
+    class BadClock:
+        def __init__(self, inner: datetime) -> None:
+            self._inner = inner
+
+        def isoformat(self, *args, **kwargs) -> str:
+            return self._inner.isoformat(*args, **kwargs)
+
+        def __sub__(self, other: object) -> datetime:
+            raise RuntimeError("broken clock")
+
+    prompts: list[str] = []
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        memory_dir=False,
+        recent_scope="persona",
+        now=lambda: BadClock(datetime(2026, 11, 19, 12, 0)),
+    )
+    _persona_dir(tmp_path)
+    mem.mkdir(parents=True, exist_ok=True)
+
+    with caplog.at_level("WARNING"):
+        handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert len(prompts) == 1
+    assert "## Memory" not in prompts[0]
+    assert any("[persona_turn] memory context failed" in r.message for r in caplog.records)
 
 
 def test_permission_is_passed_to_enqueue(tmp_path: Path) -> None:
