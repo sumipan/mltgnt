@@ -2,9 +2,20 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import MagicMock
 
+import pytest
+
+from mltgnt.config import SkillConfig, set_skill_config
 from mltgnt.skill.models import SkillMeta
-from mltgnt.skill.requires import missing_requires
+from mltgnt.skill.requires import missing_requires, requires_skip_message, unmet_requires
+
+
+@pytest.fixture(autouse=True)
+def _reset_skill_config() -> None:
+    saved = SkillConfig()
+    yield
+    set_skill_config(saved)
 
 
 def _meta(name: str, requires: list[str]) -> SkillMeta:
@@ -37,3 +48,27 @@ def test_missing_requires_all_provided_returns_empty() -> None:
         "b": _meta("b", ["slack"]),
     }
     assert missing_requires(skills, provided={"slack", "gmail"}) == {}
+
+
+def test_unmet_requires_does_not_call_provider_for_empty_requires() -> None:
+    provider = MagicMock(return_value=frozenset({"cap-a"}))
+    set_skill_config(SkillConfig(provided_capabilities=provider))
+    meta = _meta("empty", [])
+    assert unmet_requires(meta) == []
+    provider.assert_not_called()
+
+    set_skill_config(SkillConfig())
+    meta_needs = _meta("needs", ["cap-b"])
+    assert unmet_requires(meta_needs) == []
+
+
+def test_requires_skip_message_default_and_override() -> None:
+    msg = requires_skip_message("skill-s", ["cap-b"])
+    assert "skill-s" in msg
+    assert "cap-b" in msg
+
+    def custom(skill_name: str, missing: list[str]) -> str:
+        return f"custom:{skill_name}:{missing[0]}"
+
+    set_skill_config(SkillConfig(requires_skip_message=custom))
+    assert requires_skip_message("skill-s", ["cap-b"]) == "custom:skill-s:cap-b"
