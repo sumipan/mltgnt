@@ -191,7 +191,11 @@ def test_tc6_max_bytes_limit(tmp_path: Path) -> None:
 
 
 def test_tc7_max_iterations_reached(tmp_path: Path) -> None:
-    """TC7: LLM always INSUFFICIENT ifmax_iterations Then, the error occurred."""
+    """TC7: LLM always INSUFFICIENT ifmax_iterations Then, the error occurred.
+
+    Injected ``llm_call`` invocation count is the observable cost bound: it must match
+    ``max_iterations`` because each round spends an LLM call.
+    """
     config = make_config(tmp_path)
     _write_memory(config, "persona", MEMORY_PROJECT)
 

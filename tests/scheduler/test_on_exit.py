@@ -47,7 +47,7 @@ def test_on_exit_skip_ok_false_writes_skipped(tmp_path: Path) -> None:
         "id": "job_c",
         "mode": "scheduled",
         "every_day_at": "10:00",
-        "action": "noop",
+        "action": "fail_exec",
         "notify": "slack_custom",
         "slack_channel": "C1",
         "memory": True,
@@ -73,16 +73,14 @@ def test_on_exit_skip_ok_false_writes_skipped(tmp_path: Path) -> None:
         jobs=[job],
         notify_channel_resolver=lambda _job: "C1",
         append_memory_fn=append_memory_fn,
+        actions={"fail_exec": lambda _job: (False, "error")},
     )
     sch.reload_jobs()
     d = date(2026, 7, 21)
 
-    with patch.object(sch, "execute_action", return_value=(False, "error")) as mock_exec:
-        finished = threading.Event()
-        sch._spawn_job(job, d, on_finish=finished.set)
-        assert finished.wait()
-
-    mock_exec.assert_called_once()
+    finished = threading.Event()
+    sch._spawn_job(job, d, on_finish=finished.set)
+    assert finished.wait()
     assert not sch.paths.done_path(job.id, d).is_file()
     assert not sch.paths.failed_path(job.id, d).is_file()
     assert sch.paths.skipped_path(job.id, d).is_file()

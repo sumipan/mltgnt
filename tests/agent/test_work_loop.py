@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import json
+import time
 from typing import Any
-from unittest.mock import patch
+
+import pytest
 
 from mltgnt.agent import build_plan_prompt
 from mltgnt.agent.work_loop import (
@@ -188,19 +190,21 @@ def test_max_iterations_and_llm_failed() -> None:
     assert out2.reason == "llm_failed"
 
 
-def test_unparseable_response_is_not_reported_as_max_iterations() -> None:
+def test_unparseable_response_is_not_reported_as_max_iterations(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     def llm_call(prompt: str, *, tool_result: str | None = None) -> str | None:
         if is_plan_prompt(prompt):
             return _plan_json()
         return "not a tool call"
 
-    with patch("mltgnt.agent._runner.time.sleep"):
-        out = run_work_loop(
-            "x",
-            llm_call=llm_call,
-            tools=lambda _t, _a: "ok",
-            cfg=WorkLoopConfig(max_iterations=2),
-        )
+    monkeypatch.setattr(time, "sleep", lambda _s: None)
+    out = run_work_loop(
+        "x",
+        llm_call=llm_call,
+        tools=lambda _t, _a: "ok",
+        cfg=WorkLoopConfig(max_iterations=2),
+    )
     assert out.status == "BLOCKED"
     assert out.reason == "unparseable_response"
 
