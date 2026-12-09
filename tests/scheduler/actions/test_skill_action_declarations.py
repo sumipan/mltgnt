@@ -290,3 +290,52 @@ class TestScheduledSkillDeclarations:
       assert ok is False
       assert "declaration_context must return dict, got list" in msg
       assert not calls
+
+  def test_scheduler_does_not_run_approval_declaration(
+      self, tmp_path: Path
+  ) -> None:
+      """Issue #9312 AC-6: approval declarations are not enqueued on scheduled skill."""
+      decl = Declaration(
+          name="POST_OUT",
+          run=("true",),
+          payload="none",
+          approval=True,
+      )
+      meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
+      ok, msg, calls = _run_with_declarations(
+          tmp_path,
+          meta,
+          enqueue_returns=[(True, "POST_OUT\n")],
+      )
+      assert ok is True
+      assert "POST_OUT: not run (approval required)" in msg
+      assert len(calls) == 1
+
+  def test_scheduler_writes_needs_approval_audit(self, tmp_path: Path) -> None:
+      """Issue #9312 AC-7: skipped approval declaration is recorded in audit.jsonl."""
+      decl = Declaration(
+          name="POST_OUT",
+          run=("true",),
+          payload="none",
+          approval=True,
+      )
+      meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
+      (tmp_path / "jobs").mkdir(parents=True)
+      ok, _, _ = _run_with_declarations(
+          tmp_path,
+          meta,
+          enqueue_returns=[(True, "POST_OUT\n")],
+      )
+      assert ok is True
+      audit_path = tmp_path / "jobs" / "audit.jsonl"
+      assert audit_path.is_file()
+      lines = audit_path.read_text(encoding="utf-8").strip().splitlines()
+      matches = [
+          json.loads(line)
+          for line in lines
+          if json.loads(line).get("event_type") == "declaration_needs_approval"
+      ]
+      assert len(matches) == 1
+      record = matches[0]
+      assert record["declaration"] == "POST_OUT"
+      assert record["job_id"] == "skill_job"

@@ -48,6 +48,7 @@ class Declaration:
     run: tuple[str, ...]
     payload: str = "none"  # "none" | "text" | "json"
     needs: tuple[str, ...] = ()
+    approval: bool = False
 
 
 class ExitStatus:
