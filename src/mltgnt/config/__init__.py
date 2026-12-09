@@ -6,6 +6,7 @@ Design: Issue #118 §4.1, Issue #123 §4.1
 
 from __future__ import annotations
 
+from collections.abc import Callable, Collection
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TypeVar, overload
@@ -134,9 +135,18 @@ class SkillConfig:
     skill body are replaced with ``os.environ.get(KEY, "")`` by
     ``mltgnt.skill.runner.run``. Built-in keys (ARGUMENTS / PERSONA / SKILL_DIR /
     REPO_ROOT / positional) take precedence.
+
+    provided_capabilities: when set, returns capability names the host currently
+    provides; the scheduler compares them to ``SkillMeta.requires`` before running
+    scheduled skill jobs. ``None`` disables the check.
+
+    requires_skip_message: optional formatter for skip notifications; receives the
+    skill name and missing capability names in ``requires`` order.
     """
 
     passthrough_env: tuple[str, ...] = ()
+    provided_capabilities: Callable[[], Collection[str]] | None = None
+    requires_skip_message: Callable[[str, list[str]], str] | None = None
 
     def __post_init__(self) -> None:
         value = self.passthrough_env
