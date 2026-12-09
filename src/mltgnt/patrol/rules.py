@@ -153,6 +153,7 @@ class Observation:
     last_user_at: datetime | None
     candidates: tuple[Candidate, ...]
     context: Mapping[str, Any]
+    error: str | None = None
 
     @classmethod
     def from_json(
@@ -169,6 +170,21 @@ class Observation:
             data = loaded
         else:
             data = raw
+
+        if "error" in data:
+            err_val = data["error"]
+            if not isinstance(err_val, str):
+                raise ValueError("error must be a string")
+            err_stripped = err_val.strip()
+            if not err_stripped:
+                raise ValueError("error must be a non-empty string")
+            return cls(
+                busy=False,
+                last_user_at=None,
+                candidates=(),
+                context={},
+                error=err_stripped,
+            )
 
         if "busy" not in data or not isinstance(data["busy"], bool):
             raise ValueError("busy must be a bool")
