@@ -204,3 +204,19 @@ def test_quiet_config_rejects_unknown_or_invalid_values(raw: dict) -> None:
     """Issue #9006 AC-4."""
     with pytest.raises(ValueError):
         QuietConfig.from_mapping(raw)
+
+
+def test_observation_error_only_payload_and_empty_error_validation() -> None:
+    """Issue #9242 AC-10."""
+    obs = Observation.from_json(
+        '{"error": "source unavailable"}', tz=TZ
+    )
+    assert obs.error == "source unavailable"
+    assert obs.busy is False
+    assert obs.candidates == ()
+    assert obs.last_user_at is None
+    assert obs.context == {}
+
+    for bad in ('{"error": ""}', '{"error": "   "}', '{"error": 1}'):
+        with pytest.raises(ValueError):
+            Observation.from_json(bad, tz=TZ)

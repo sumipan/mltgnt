@@ -89,3 +89,67 @@ def test_without_cover_all_partial_and_silent_replies_pass() -> None:
     silent = parse_reply("PATROL_TARGETS: []\n", ("t:1", "t:2"), 400)
     assert isinstance(silent, Reply)
     assert silent.targets == ()
+
+
+ELIGIBLE_AB = ("a:1", "b:2")
+ELIGIBLE_EVENT = ("event:Team sync (B1-1), part 2",)
+
+
+def test_parse_reply_accepts_supported_unquoted_target_forms() -> None:
+    """Issue #9242 AC-1."""
+    cases = [
+        ("PATROL_TARGETS: a:1\nbody", ("a:1",), "body"),
+        ("PATROL_TARGETS: a:1, b:2\nx", ("a:1", "b:2"), "x"),
+        ("PATROL_TARGETS: [a:1]\ny", ("a:1",), "y"),
+        ("PATROL_TARGETS: `a:1`\nz", ("a:1",), "z"),
+    ]
+    for raw, targets, text in cases:
+        result = parse_reply(raw, ELIGIBLE_AB, 400)
+        assert isinstance(result, Reply), raw
+        assert result.targets == targets
+        assert result.text == text
+
+
+def test_parse_reply_preserves_candidate_id_with_spaces_parentheses_and_comma() -> (
+    None
+):
+    """Issue #9242 AC-2."""
+    cid = ELIGIBLE_EVENT[0]
+    result = parse_reply(f"PATROL_TARGETS: {cid}\nhello", ELIGIBLE_EVENT, 400)
+    assert isinstance(result, Reply)
+    assert result.targets == (cid,)
+    assert result.text == "hello"
+
+
+def test_parse_reply_rejects_unmatched_non_separator_text() -> None:
+    """Issue #9242 AC-3."""
+    result = parse_reply("PATROL_TARGETS: a:1 and something\nhi", ELIGIBLE_AB, 400)
+    assert result == Violation("targets_json")
+
+
+def test_parse_reply_discards_preamble_before_single_targets_line() -> None:
+    """Issue #9242 AC-4."""
+    raw = "note here\nPATROL_TARGETS: [\"t:1\"]\npost body"
+    result = parse_reply(raw, ELIGIBLE, 400)
+    assert isinstance(result, Reply)
+    assert result.targets == ("t:1",)
+    assert result.text == "post body"
+
+
+def test_parse_reply_rejects_multiple_targets_lines() -> None:
+    """Issue #9242 AC-5."""
+    raw = 'PATROL_TARGETS: ["t:1"]\nPATROL_TARGETS: []\nhi'
+    result = parse_reply(raw, ELIGIBLE, 400)
+    assert result == Violation("targets_count")
+
+
+def test_parse_reply_keeps_json_array_and_empty_array_behavior() -> None:
+    """Issue #9242 AC-6."""
+    json_ok = parse_reply('PATROL_TARGETS: ["t:1", "t:2"]\nline', ELIGIBLE, 400)
+    assert isinstance(json_ok, Reply)
+    assert json_ok.targets == ("t:1", "t:2")
+
+    empty = parse_reply("PATROL_TARGETS: []\n", ELIGIBLE, 400)
+    assert isinstance(empty, Reply)
+    assert empty.targets == ()
+    assert empty.text == ""
