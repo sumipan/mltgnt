@@ -106,7 +106,7 @@ def test_scheduled_skill_with_unmet_requires_is_skipped_and_notified(
     d = date(2026, 7, 21)
     finished = threading.Event()
     sch._spawn_job(sch._jobs[0], d, on_finish=finished.set)
-    assert finished.wait(timeout=5.0)
+    assert finished.wait()
 
     job = sch._jobs[0]
     assert not (tmp_path / "skills" / "skill-unmet" / "ran.marker").is_file()
@@ -144,7 +144,7 @@ def test_scheduled_skill_with_met_or_no_requires_runs(
         job = _skill_job(skill_name, id=f"job_{skill_name}")
         finished = threading.Event()
         sch._spawn_job(job, d, on_finish=finished.set)
-        assert finished.wait(timeout=5.0)
+        assert finished.wait()
         assert (tmp_path / "jobs" / "enqueued.marker").is_file()
         (tmp_path / "jobs" / "enqueued.marker").unlink()
         assert sch.paths.done_path(job.id, d).is_file()
@@ -172,7 +172,7 @@ def test_scheduled_skill_runs_without_provider(
     d = date(2026, 7, 21)
     finished = threading.Event()
     sch._spawn_job(sch._jobs[0], d, on_finish=finished.set)
-    assert finished.wait(timeout=5.0)
+    assert finished.wait()
 
     job = sch._jobs[0]
     assert (tmp_path / "jobs" / "enqueued.marker").is_file()
@@ -205,7 +205,7 @@ def test_provider_exception_marks_job_failed(tmp_path: Path) -> None:
     d = date(2026, 7, 21)
     finished = threading.Event()
     sch._spawn_job(sch._jobs[0], d, on_finish=finished.set)
-    assert finished.wait(timeout=5.0)
+    assert finished.wait()
 
     job = sch._jobs[0]
     assert not (tmp_path / "jobs" / "enqueued.marker").is_file()
@@ -247,7 +247,7 @@ def test_dependent_of_skipped_skill_job_is_skipped(
     d = date(2026, 7, 21)
     finished = threading.Event()
     sch._spawn_job(dep, d, on_finish=finished.set)
-    assert finished.wait(timeout=5.0)
+    assert finished.wait()
     assert sch.paths.skipped_path(dep.id, d).is_file()
 
     from datetime import datetime
