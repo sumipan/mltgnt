@@ -535,6 +535,26 @@ class PersonaScheduler(BaseRunner):
         def runner() -> None:
             fired_at = datetime.now(ZoneInfo(self._default_tz))
             try:
+                if job_run.action == "skill":
+                    skill_name = job_run.action_args.get("skill")
+                    if skill_name:
+                        meta = self._skill_registry.get(skill_name)
+                        if meta is not None:
+                            from mltgnt.skill.requires import (
+                                requires_skip_message,
+                                unmet_requires,
+                            )
+
+                            missing = unmet_requires(meta)
+                            if missing:
+                                if marks_state:
+                                    self._mark_skipped(job, d)
+                                _log.info("skip (requires): %s", job.id)
+                                self._post(
+                                    job,
+                                    requires_skip_message(skill_name, missing),
+                                )
+                                return
                 ok, msg = self.execute_action(job_run)
                 if ok:
                     if marks_state:
