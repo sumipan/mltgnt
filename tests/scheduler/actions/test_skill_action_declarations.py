@@ -421,4 +421,5 @@ class TestScheduledSkillDeclarations:
       assert result.status == "done"
       assert captured["approved"] is True
       assert captured["idempotency_key"] == "patrol:patrol:approval:post-1"
+      assert captured["context"]["job_id"] == job.id
       assert captured["context"]["job_id"] == "skill_job"

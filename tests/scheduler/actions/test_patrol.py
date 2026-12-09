@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from unittest.mock import patch
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -1061,6 +1060,10 @@ def test_approval_declaration_is_proposed_not_run(
     assert approvals[0].status == "pending"
     assert approvals[0].post_id == "post-approval"
     assert approvals[0].targets[0].id == "t:1"
+    posts = load_state(
+        tmp_path / "state", "patrol", datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    ).posts.posts
+    assert approvals[0].expires_at == posts[0].ack_until
     audits = [
         json.loads(row)
         for row in audit_path.read_text(encoding="utf-8").strip().splitlines()
@@ -1230,100 +1233,99 @@ def test_two_approval_declarations_retry_with_guidance(tmp_path: Path) -> None:
 
 
 def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
-    tmp_path: Path,
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Issue #9313."""
-    import mltgnt.scheduler.actions.skill as skill_actions
     from mltgnt.patrol.state import set_approval_status
 
-    posted: list[str] = []
-    approved_calls: list[str] = []
+    fixed_now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr(
+        "mltgnt.scheduler.actions.patrol.datetime", _FixedDatetime
+    )
+
+    posted: list[tuple[str, str | None]] = []
+
+    class FakeMedia:
+        def post(self, text, space, thread=None, *, extra=None):
+            posted.append((text, thread))
+            return "id-prop"
+
+        def update(self, message_id, text):
+            return False
+
+        def set_status(self, message_id, status):
+            return False
+
     keep_flags: list[bool] = []
     speak_n = 0
 
-    def patched_run_skill_action(job, **kwargs):
-        keep_flags.append(kwargs.get("keep_approval_lines", False))
-        skill = job.action_args.get("skill")
+    def fake_run_skill_action(job, **kwargs):
         nonlocal speak_n
-        if skill == "observe":
+        keep = kwargs.get("keep_approval_lines", False)
+        keep_flags.append(keep)
+        if job.action_args.get("skill") == "observe":
             return True, _observation_json()
         speak_n += 1
-        if speak_n == 1:
-            return True, 'PATROL_TARGETS: ["t:1"]\npropose\nRUN_IT: x'
-        return True, 'PATROL_TARGETS: []\n'
+        if speak_n > 1:
+            return True, "PATROL_TARGETS: []\n"
+        # Mirror _process_scheduler_declarations: the raw line survives
+        # only when the patrol wiring asks to keep approval lines.
+        tail = "RUN_IT: x" if keep else "RUN_IT: not run (approval required)"
+        return True, f'PATROL_TARGETS: ["t:1"]\npropose\n{tail}'
 
-    registry = {
+    run_decl_calls: list[dict] = []
+
+    def fake_run_declaration(line, **kwargs):
+        run_decl_calls.append({"declaration": line.declaration.name, **kwargs})
+        return DeclarationResult(status="done", text="executed")
+
+    monkeypatch.setattr(
+        "mltgnt.scheduler.runner.run_skill_action", fake_run_skill_action
+    )
+    monkeypatch.setattr(
+        "mltgnt.skill.declarations.run_declaration", fake_run_declaration
+    )
+
+    sch = PersonaScheduler(
+        FakeMedia(),
+        state_dir=tmp_path / "state",
+        jobs=[],
+        notify_channel_resolver=lambda _j: "room-a",
+        repo_root=tmp_path,
+        persona_dir=tmp_path / "agents",
+    )
+    sch._skill_registry = {
         "observe": _meta("observe", run=("python",)),
         "speak": _speak_with_approval(),
     }
-    persona_dir = tmp_path / "agents"
-    persona_dir.mkdir(parents=True)
+    job = _patrol_job()
 
-    with patch(
-        "mltgnt.scheduler.actions.skill.run_skill_action",
-        side_effect=patched_run_skill_action,
-    ), patch(
-        "mltgnt.scheduler.actions.skill.run_approved_declaration",
-        side_effect=lambda job, line, **kw: (
-            approved_calls.append(kw["idempotency_key"]),
-            DeclarationResult(status="done", text="executed"),
-        )[1],
-    ):
-        sch = PersonaScheduler(
-            None,
-            state_dir=tmp_path / "state",
-            jobs=[],
-            notify_channel_resolver=lambda _j: "room-a",
-            repo_root=tmp_path,
-            persona_dir=persona_dir,
-        )
-        sch._skill_registry = registry
-        sch.register_action(
-            "patrol",
-            lambda job: run_patrol_action(
-                job,
-                run_skill=lambda skill_job: skill_actions.run_skill_action(
-                    skill_job,
-                    persona_dir=persona_dir,
-                    skill_registry=registry,
-                    default_tz="Asia/Tokyo",
-                    repo_root=tmp_path,
-                    declaration_context=None,
-                    keep_approval_lines=True,
-                ),
-                post=lambda j, text, thread=None: (
-                    posted.append(text),
-                    "id-prop",
-                )[1],
-                record_memory=None,
-                state_dir=tmp_path / "state",
-                audit_path=tmp_path / "jobs" / "audit.jsonl",
-                skill_registry=registry,
-                default_tz="Asia/Tokyo",
-                space_for_job=lambda _j: "room-a",
-                run_approved=lambda j, line, idem: skill_actions.run_approved_declaration(
-                    j,
-                    line,
-                    idempotency_key=idem,
-                    repo_root=tmp_path,
-                    default_tz="Asia/Tokyo",
-                ),
-                now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
-            ),
-        )
-        job = _patrol_job()
-        ok, _ = sch.execute_action(job)
-        assert ok
-        assert keep_flags == [True, True]
-        assert "not run (approval required)" not in " ".join(posted)
+    ok, _ = sch.execute_action(job)
+    assert ok
+    assert keep_flags == [True, True]
+    assert len(posted) == 1
+    assert "not run (approval required)" not in posted[0][0]
+    assert "RUN_IT" not in posted[0][0]
+    assert run_decl_calls == []
+    approvals = load_approvals(tmp_path / "state", "patrol", fixed_now)
+    assert [(a.post_id, a.status) for a in approvals] == [("id-prop", "pending")]
 
-        set_approval_status(
-            tmp_path / "state",
-            "patrol",
-            "id-prop",
-            "approved",
-            datetime(2026, 12, 8, 14, 5, tzinfo=TZ),
-        )
-        ok2, _ = sch.execute_action(job)
-        assert ok2
-        assert approved_calls == ["patrol:patrol:approval:id-prop"]
+    set_approval_status(
+        tmp_path / "state", "patrol", "id-prop", "approved", fixed_now
+    )
+    ok2, _ = sch.execute_action(job)
+    assert ok2
+    assert len(run_decl_calls) == 1
+    call = run_decl_calls[0]
+    assert call["declaration"] == "RUN_IT"
+    assert call["approved"] is True
+    assert call["idempotency_key"] == "patrol:patrol:approval:id-prop"
+    assert call["context"]["job_id"] == "patrol"
+    assert ("executed", "id-prop") in posted
+    assert load_approvals(tmp_path / "state", "patrol", fixed_now)[0].status == "done"
