@@ -355,7 +355,7 @@ class TestScheduledSkillDeclarations:
           tmp_path, "job-skill", [decl_approval, decl_plain]
       )
       job = _skill_job(action_args={"skill": meta.name, "persona": "persona-a"})
-      fired_at = datetime.now()
+      fired_at = datetime(2026, 12, 8, 14, 0)
       context = {"job_id": job.id, "fired_at": fired_at.isoformat()}
 
       with patch(
