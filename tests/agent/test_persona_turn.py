@@ -623,3 +623,19 @@ def test_permission_is_passed_to_enqueue(tmp_path: Path) -> None:
     handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
 
     assert seen == [perm]
+
+
+def test_legacy_flat_memory_file_is_not_switched_to_directory(tmp_path: Path) -> None:
+    _persona_dir(tmp_path)
+    (tmp_path / "memory").mkdir(parents=True, exist_ok=True)
+    legacy = tmp_path / "memory" / "persona-a.jsonl"
+    legacy.write_text("", encoding="utf-8")
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "saved"
+
+    handler = _handler(tmp_path, enqueue=enqueue, memory_dir=False)
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="user"))
+
+    assert not (tmp_path / "memory" / "persona-a").exists()
+    assert len(parse_jsonl(legacy)) == 2

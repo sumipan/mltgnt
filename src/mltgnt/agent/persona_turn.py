@@ -240,15 +240,16 @@ class PersonaTurnHandler:
         memory_cfg = self._config.memory
         if memory_cfg is None:
             return None
-        if memory_cfg.chat_memory_dir is not None:
-            layout_root = memory_cfg.chat_memory_dir
-        else:
-            layout_root = memory_cfg.chat_dir / "memory"
-        (layout_root / persona_stem).mkdir(parents=True, exist_ok=True)
         path = memory_file_path(memory_cfg, persona_stem)
-        if path.name != "episodes.jsonl":
+        if path.name == "episodes.jsonl":
+            return path.parent
+        if path.exists():
+            # Legacy flat file in use: creating the directory would switch the
+            # layout and hide the existing history.
             return None
-        return path.parent
+        persona_mem_dir = path.parent / persona_stem
+        persona_mem_dir.mkdir(parents=True, exist_ok=True)
+        return persona_mem_dir
 
     def _build_memory_context(
         self,
