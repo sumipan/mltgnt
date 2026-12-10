@@ -8,7 +8,7 @@ import yaml
 from mltgnt.scheduler.models import (
     ScheduleJob,
     _DEFAULT_TIMEZONE,
-    reject_unknown_schedule_top_keys,
+    _reject_unknown_schedule_top_keys,
 )
 
 logger = logging.getLogger(__name__)
@@ -27,8 +27,8 @@ def load_schedule_jobs(
         data = {}
     if not isinstance(data, dict):
         raise ValueError("schedule.yaml: top level must be a mapping")
-    reject_unknown_schedule_top_keys(data)
-    jobs_raw = data.get("jobs", [])
+    _reject_unknown_schedule_top_keys(data)
+    jobs_raw = data.get("jobs") or []
     if not isinstance(jobs_raw, list):
         raise ValueError("schedule.yaml: jobs must be a list")
     jobs: list[ScheduleJob] = []

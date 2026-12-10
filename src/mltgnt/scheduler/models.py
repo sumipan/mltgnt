@@ -35,6 +35,7 @@ _JOB_KEYS: frozenset[str] = frozenset({
     "chain_every_run",
 })
 
+
 def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[str]) -> str:
     parts: list[str] = []
     allowed_list = sorted(allowed)
@@ -47,7 +48,7 @@ def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[st
     return f"{prefix}: unknown keys: {', '.join(parts)}"
 
 
-def reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
+def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
     """Reject unknown top-level schedule YAML keys (Issue #9173)."""
     unknown = sorted(k for k in data if k not in _SCHEDULE_TOP_KEYS)
     if unknown:
@@ -110,7 +111,7 @@ class ScheduleJob:
             raise ValueError(f"job entry must be a dict, got {type(raw).__name__}")
         unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
         if unknown_job:
-            prefix = f"job {raw['id']}" if "id" in raw else "job unknown"
+            prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
             raise ValueError(_unknown_keys_message(prefix, unknown_job, _JOB_KEYS))
 
         jid = str(raw["id"])

@@ -200,7 +200,8 @@ def test_from_dict_ac2_on_exits_suggestion() -> None:
             "notify": "silent",
         })
     msg = str(exc_info.value)
-    assert "on_exit" in msg
+    assert "on_exits" in msg
+    assert "did you mean 'on_exit'" in msg
 
 
 def test_from_dict_ac3_chained_all_job_keys_load() -> None:
@@ -267,3 +268,9 @@ def test_skipped_path_format(tmp_path: Path) -> None:
     p = _SchedulePaths(tmp_path / "state")
     result = p.skipped_path("j1", date(2026, 1, 1))
     assert result == tmp_path / "state" / "skipped" / "j1_2026-01-01.skipped"
+
+
+def test_from_dict_unknown_key_without_id_uses_placeholder() -> None:
+    """Issue #9173: missing id is reported as job <unknown>."""
+    with pytest.raises(ValueError, match=r"^job <unknown>: unknown keys: bogus_key"):
+        ScheduleJob.from_dict({"mode": "interval", "bogus_key": 1})
