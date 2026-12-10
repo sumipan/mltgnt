@@ -3,8 +3,63 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Optional
 
+from mltgnt.exceptions import ConfigError
+
 
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+_SCHEDULE_TOP_KEYS: frozenset[str] = frozenset({"jobs"})
+
+_JOB_KEYS: frozenset[str] = frozenset({
+    "id",
+    "mode",
+    "action",
+    "notify",
+    "notify_silent",
+    "timezone",
+    "enabled",
+    "action_args",
+    "every_day_at",
+    "interval_minutes",
+    "window_start",
+    "window_end",
+    "fuzzy_method",
+    "on_window_missed",
+    "slack_channel",
+    "timeout_seconds",
+    "memory",
+    "persona",
+    "depends_on",
+    "on_chain_failure",
+    "every_week_on",
+    "on_exit",
+    "chain_every_run",
+})
+
+_ON_EXIT_KEYS: frozenset[str] = frozenset({"nonzero"})
+
+
+def _schedule_unknown_key_error(where: str, unknown: list[str], allowed: frozenset[str]) -> ConfigError:
+    paths = ", ".join(sorted(unknown))
+    allowed_hint = ", ".join(sorted(allowed))
+    return ConfigError(
+        f"{where}: unknown key(s): {paths}",
+        code="SCHEDULE_UNKNOWN_KEY",
+        hint=f"Allowed: {allowed_hint}",
+    )
+
+
+def reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
+    """Reject unknown top-level schedule YAML keys (Issue #9173)."""
+    unknown = sorted(k for k in data if k not in _SCHEDULE_TOP_KEYS)
+    if unknown:
+        raise _schedule_unknown_key_error("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS)
+    if "jobs" not in data:
+        raise _schedule_unknown_key_error(
+            "schedule.yaml",
+            ["<missing jobs>"],
+            _SCHEDULE_TOP_KEYS,
+        )
 
 
 @dataclass
@@ -59,6 +114,13 @@ class ScheduleJob:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], *, default_timezone: str = _DEFAULT_TIMEZONE) -> "ScheduleJob":
+        if not isinstance(raw, dict):
+            raise ValueError(f"job entry must be a dict, got {type(raw).__name__}")
+        unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
+        if unknown_job:
+            jid_hint = str(raw.get("id", "?"))
+            raise _schedule_unknown_key_error(f"job {jid_hint}", unknown_job, _JOB_KEYS)
+
         jid = str(raw["id"])
         mode = str(raw["mode"])
         action = str(raw["action"])
@@ -146,6 +208,10 @@ class ScheduleJob:
         if raw_on_exit is not None:
             if not isinstance(raw_on_exit, dict):
                 raise ValueError(f"on_exit must be a dict, got {type(raw_on_exit).__name__}")
+            unknown_on_exit = sorted(k for k in raw_on_exit if k not in _ON_EXIT_KEYS)
+            if unknown_on_exit:
+                paths = [f"on_exit.{k}" for k in unknown_on_exit]
+                raise _schedule_unknown_key_error(f"job {jid}", paths, _ON_EXIT_KEYS)
             nonzero = raw_on_exit.get("nonzero")
             if nonzero is None:
                 raise ValueError("on_exit.nonzero is required")

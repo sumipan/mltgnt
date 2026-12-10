@@ -172,6 +172,40 @@ def test_from_dict_notify_silent_non_bool_raises() -> None:
         })
 
 
+def test_from_dict_rejects_unknown_job_key() -> None:
+    """Issue #9173: unknown job fields are rejected when parsing."""
+    from mltgnt.exceptions import ConfigError
+
+    with pytest.raises(ConfigError, match="every_dayt") as exc_info:
+        ScheduleJob.from_dict({
+            "id": "j",
+            "mode": "scheduled",
+            "every_dayt": "10:00",
+            "every_day_at": "10:00",
+            "action": "noop",
+            "notify": "silent",
+        })
+    err = exc_info.value
+    assert err.code == "SCHEDULE_UNKNOWN_KEY"
+    assert "every_day_at" in (err.hint or "")
+
+
+def test_from_dict_rejects_unknown_on_exit_key() -> None:
+    """Issue #9173: on_exit accepts only nonzero."""
+    from mltgnt.exceptions import ConfigError
+
+    with pytest.raises(ConfigError, match="on_exit.retry") as exc_info:
+        ScheduleJob.from_dict({
+            "id": "j",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "noop",
+            "notify": "silent",
+            "on_exit": {"nonzero": "skip", "retry": True},
+        })
+    assert exc_info.value.code == "SCHEDULE_UNKNOWN_KEY"
+
+
 def test_skipped_path_format(tmp_path: Path) -> None:
     """`SchedulePaths.skipped_path("j1", date(2026,1,1))` → `<state_dir>/skipped/j1_2026-01-01.skipped`."""
     p = _SchedulePaths(tmp_path / "state")
