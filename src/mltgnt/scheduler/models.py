@@ -1,10 +1,58 @@
 from __future__ import annotations
 
+import difflib
 from dataclasses import dataclass, field
 from typing import Any, Callable, Literal, Optional
 
 
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+_SCHEDULE_TOP_KEYS: frozenset[str] = frozenset({"jobs"})
+
+_JOB_KEYS: frozenset[str] = frozenset({
+    "id",
+    "mode",
+    "action",
+    "notify",
+    "notify_silent",
+    "timezone",
+    "enabled",
+    "action_args",
+    "every_day_at",
+    "interval_minutes",
+    "window_start",
+    "window_end",
+    "fuzzy_method",
+    "on_window_missed",
+    "slack_channel",
+    "timeout_seconds",
+    "memory",
+    "persona",
+    "depends_on",
+    "on_chain_failure",
+    "every_week_on",
+    "on_exit",
+    "chain_every_run",
+})
+
+
+def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[str]) -> str:
+    parts: list[str] = []
+    allowed_list = sorted(allowed)
+    for key in sorted(unknown):
+        part = key
+        matches = difflib.get_close_matches(key, allowed_list, n=1)
+        if matches:
+            part = f"{key} (did you mean '{matches[0]}'?)"
+        parts.append(part)
+    return f"{prefix}: unknown keys: {', '.join(parts)}"
+
+
+def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
+    """Reject unknown top-level schedule YAML keys (Issue #9173)."""
+    unknown = sorted(k for k in data if k not in _SCHEDULE_TOP_KEYS)
+    if unknown:
+        raise ValueError(_unknown_keys_message("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS))
 
 
 @dataclass
@@ -59,6 +107,13 @@ class ScheduleJob:
 
     @classmethod
     def from_dict(cls, raw: dict[str, Any], *, default_timezone: str = _DEFAULT_TIMEZONE) -> "ScheduleJob":
+        if not isinstance(raw, dict):
+            raise ValueError(f"job entry must be a dict, got {type(raw).__name__}")
+        unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
+        if unknown_job:
+            prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
+            raise ValueError(_unknown_keys_message(prefix, unknown_job, _JOB_KEYS))
+
         jid = str(raw["id"])
         mode = str(raw["mode"])
         action = str(raw["action"])
