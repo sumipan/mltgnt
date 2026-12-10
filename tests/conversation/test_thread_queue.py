@@ -161,3 +161,230 @@ def test_replaced_pack_changes_composite_instruction(restore_language_pack):
     assert out.endswith(pack.composite_cancel_suffix)
     assert EN.composite_header not in out
     assert EN.composite_cancel_suffix not in out
+
+
+@pytest.mark.parametrize("message_ts", ["../state", "a/b", "$abc:server"])
+def test_admit_keeps_entry_inside_inbox_for_unsafe_ids(
+    queue_root: Path, message_ts: str
+) -> None:
+    """Issue #9377: inbox filenames must not embed raw declaration IDs."""
+    import re
+
+    from mltgnt.conversation.thread_queue import _INBOX_NAME_RE, admit
+
+    conversation_id = "C1:171.0000"
+    thread_key = "C1-171.0000"
+    state_path = queue_root / thread_key / "state.json"
+    inbox_dir = queue_root / thread_key / "inbox"
+
+    assert admit(conversation_id, "first", message_ts="171.0001").proceed
+    state_before = state_path.read_text(encoding="utf-8")
+
+    result = admit(
+        conversation_id,
+        "queued body",
+        message_ts=message_ts,
+        author="alice",
+    )
+    assert result.status == "queued"
+    assert state_path.read_text(encoding="utf-8") == state_before
+
+    json_files = list(inbox_dir.glob("*.json"))
+    assert len(json_files) == 1
+    entry_path = json_files[0]
+    assert entry_path.parent == inbox_dir
+    assert re.fullmatch(_INBOX_NAME_RE, entry_path.name)
+    payload = json.loads(entry_path.read_text(encoding="utf-8"))
+    assert payload["ts"] == message_ts
+
+
+def test_finish_turn_returns_entries_in_arrival_order(
+    queue_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9377: drain order follows received_at and seq, not filename sort."""
+    import mltgnt.conversation.thread_queue as tq
+    from mltgnt.conversation.thread_queue import admit, build_composite_instruction, finish_turn
+
+    iso_times = iter(
+        [
+            "2026-01-01T00:00:00+00:00",
+            "2026-01-01T00:00:01+00:00",
+            "2026-01-01T00:00:02+00:00",
+            "2026-01-01T00:00:03+00:00",
+            "2026-01-01T00:00:04+00:00",
+        ]
+    )
+    monkeypatch.setattr(tq, "_utc_now_iso", lambda: next(iso_times))
+    monkeypatch.setattr(tq, "is_stale", lambda _state, _sec: False)
+
+    conversation_id = "C1:171.0000"
+    thread_key = tq.storage_key(conversation_id)
+    ids = ["ff01", "0a02", "7c03"]
+
+    assert admit(conversation_id, "running", message_ts="171.0001").proceed
+    for message_id in ids:
+        assert admit(
+            conversation_id,
+            f"msg-{message_id}",
+            message_ts=message_id,
+        ).status == "queued"
+
+    drained = finish_turn(thread_key)
+    assert drained is not None
+    assert [entry["ts"] for entry in drained] == ids
+
+    composite = build_composite_instruction(drained)
+    assert composite.index("[1] msg-ff01") < composite.index("[2] msg-0a02")
+    assert composite.index("[2] msg-0a02") < composite.index("[3] msg-7c03")
+
+
+def test_admit_same_id_twice_keeps_one_entry(queue_root: Path) -> None:
+    """Issue #9377: duplicate declaration IDs keep the first inbox entry."""
+    from mltgnt.conversation.thread_queue import admit
+
+    conversation_id = "C1:171.0000"
+    inbox_dir = queue_root / "C1-171.0000" / "inbox"
+
+    assert admit(conversation_id, "first", message_ts="171.0001").proceed
+    second = admit(conversation_id, "second", message_ts="dup-id")
+    third = admit(conversation_id, "third", message_ts="dup-id")
+    assert second.status == "queued"
+    assert third.status == "queued"
+
+    json_files = list(inbox_dir.glob("*.json"))
+    assert len(json_files) == 1
+    payload = json.loads(json_files[0].read_text(encoding="utf-8"))
+    assert payload["ts"] == "dup-id"
+    assert payload["text"] == "second"
+
+
+def test_round_trip_admit_then_finish_turn(queue_root: Path) -> None:
+    """Issue #9377: OSS_QUALITY §7.3 F3 round-trip through admit and finish_turn."""
+    from mltgnt.conversation.thread_queue import admit, finish_turn, storage_key
+
+    conversation_id = "C1:171.0000"
+    attachment = Attachment(name="scan.png", content_type="image/png", uri="file:///tmp/x")
+
+    assert admit(conversation_id, "running", message_ts="171.0001").proceed
+    assert admit(
+        conversation_id,
+        "follow-up",
+        message_ts="171.0002",
+        author="bob",
+        attachments=(attachment,),
+    ).queued
+
+    drained = finish_turn(storage_key(conversation_id))
+    assert drained is not None
+    assert len(drained) == 1
+    entry = drained[0]
+    assert entry["text"] == "follow-up"
+    assert entry["user"] == "bob"
+    assert entry["ts"] == "171.0002"
+    assert entry["attachments"] == [
+        {"name": "scan.png", "content_type": "image/png", "uri": "file:///tmp/x"},
+    ]
+    inbox_dir = queue_root / storage_key(conversation_id) / "inbox"
+    assert not any(inbox_dir.glob("*.json"))
+
+
+def test_finish_turn_moves_unreadable_entry_aside_with_warning(
+    queue_root: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #9377: corrupt inbox files move to inbox-rejected with a warning."""
+    import logging
+
+    from mltgnt.conversation.thread_queue import _inbox_entry_name, finish_turn, storage_key
+
+    thread_key = storage_key("C1:171.0000")
+    thread_dir = queue_root / thread_key
+    inbox_dir = thread_dir / "inbox"
+    rejected_dir = thread_dir / "inbox-rejected"
+    inbox_dir.mkdir(parents=True)
+    thread_dir.joinpath("state.json").write_text(
+        json.dumps(
+            {
+                "status": "running",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "current_uuid": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    good_name = _inbox_entry_name(1, "good-ts")
+    good_path = inbox_dir / good_name
+    good_path.write_text(
+        json.dumps(
+            {
+                "kind": "message",
+                "ts": "good-ts",
+                "seq": 1,
+                "text": "readable",
+                "user": "alice",
+                "received_at": "2026-01-01T00:00:01+00:00",
+                "conversation_id": "C1:171.0000",
+                "attachments": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+    bad_name = "000002-0123456789abcdef.json"
+    bad_path = inbox_dir / bad_name
+    bad_path.write_text("not json", encoding="utf-8")
+
+    caplog.set_level(logging.WARNING)
+    drained = finish_turn(thread_key)
+    assert drained is not None
+    assert drained[0]["text"] == "readable"
+    assert not good_path.exists()
+    assert not bad_path.exists()
+    assert (rejected_dir / bad_name).is_file()
+    warnings = [
+        rec.message
+        for rec in caplog.records
+        if rec.levelname == "WARNING" and "inbox rejected" in rec.message
+    ]
+    assert len(warnings) == 1
+    assert bad_name in warnings[0]
+
+
+def test_finish_turn_moves_old_name_entry_aside(queue_root: Path) -> None:
+    """Issue #9377: legacy filename entries are not returned from finish_turn."""
+    from mltgnt.conversation.thread_queue import finish_turn, storage_key
+
+    thread_key = storage_key("C1:171.0000")
+    thread_dir = queue_root / thread_key
+    inbox_dir = thread_dir / "inbox"
+    rejected_dir = thread_dir / "inbox-rejected"
+    inbox_dir.mkdir(parents=True)
+    thread_dir.joinpath("state.json").write_text(
+        json.dumps(
+            {
+                "status": "running",
+                "started_at": "2026-01-01T00:00:00+00:00",
+                "current_uuid": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+    old_path = inbox_dir / "171.0001.json"
+    old_path.write_text(
+        json.dumps(
+            {
+                "kind": "message",
+                "ts": "171.0001",
+                "text": "legacy",
+                "user": "alice",
+                "received_at": "2026-01-01T00:00:01+00:00",
+                "conversation_id": "C1:171.0000",
+                "attachments": [],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    drained = finish_turn(thread_key)
+    assert drained is None
+    assert not old_path.exists()
+    assert (rejected_dir / "171.0001.json").is_file()
