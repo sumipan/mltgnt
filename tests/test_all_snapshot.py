@@ -125,7 +125,6 @@ EXPECTED_ALL: dict[str, list[str]] = {
     "mltgnt.conversation.session_store": [
         "SessionRecord",
         "append_turn",
-        "configure",
         "configure_paths",
         "configure_resume_check",
         "gc_sessions",
@@ -149,7 +148,6 @@ EXPECTED_ALL: dict[str, list[str]] = {
     "mltgnt.conversation.thread_persona_store": [
         "LOCK",
         "compact",
-        "configure",
         "configure_on_set",
         "is_expired",
         "load",
