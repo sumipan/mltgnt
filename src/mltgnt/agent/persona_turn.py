@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
@@ -23,6 +23,7 @@ from mltgnt.memory import append_turn_episodes, build_memory_context
 from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.api import memory_file_path
 from mltgnt.persona import load_persona
+from mltgnt.persona.loader import load as load_persona_path
 from mltgnt.persona.schema import system_default_engine
 
 _log = logging.getLogger(__name__)
@@ -33,25 +34,30 @@ __all__ = [
     "RewriteRequest",
 ]
 
-@dataclass(frozen=True)
-class RewriteRequest:
-    """Ask the handler to rerun the LLM with an extra prompt suffix."""
-
-    addendum: str
-    fallback: TurnResult | str
-
-
 EnqueueFn = Callable[..., tuple[bool, str]]
-ResolvePersonaFn = Callable[[TurnInput], str]
+ResolvePersonaFn = Callable[[TurnInput], str | Path]
 ExtendPromptFn = Callable[[TurnInput], str]
-PostprocessFn = Callable[[TurnInput, str], TurnResult | str | RewriteRequest]
-PostprocessOut = TurnResult | str | RewriteRequest
 NowFn = Callable[[], datetime]
 BeforeLlmFn = Callable[[TurnInput], TurnResult | None]
 OnErrorFn = Callable[[TurnInput, str], TurnResult | None]
 ShouldRecordFn = Callable[[TurnInput, str], bool]
 EpisodeIdFn = Callable[[TurnInput], str]
 ResolveSpaceFn = Callable[[TurnInput], tuple[str, str]]
+MemoryDirFn = Callable[[str], Path | None]
+FallbackFn = Callable[[], TurnResult | str]
+
+
+@dataclass(frozen=True)
+class RewriteRequest:
+    """Ask the handler to rerun the LLM with an extra prompt suffix."""
+
+    addendum: str
+    fallback: TurnResult | str | FallbackFn
+    then: "PostprocessFn | None" = None
+
+
+PostprocessFn = Callable[[TurnInput, str], TurnResult | str | RewriteRequest]
+PostprocessOut = TurnResult | str | RewriteRequest
 
 
 @dataclass(frozen=True)
@@ -89,6 +95,12 @@ class PersonaTurnHandler:
         )
         result = handler.handle(turn)
 
+    Host hooks (use these instead of overriding ``handle`` or ``_*`` methods):
+    ``resolve_persona``, ``instruction``, ``extend_prompt``, ``postprocess``,
+    ``before_llm``, ``on_error``, ``should_record``, ``episode_id``,
+    ``resolve_space``, ``memory_dir``, ``enqueue``, ``now``; and on each
+    :class:`RewriteRequest`, ``fallback`` and optional ``then``.
+
     ``recent_scope`` controls cross-thread episodic context: ``thread`` (default)
     omits other threads; ``peer`` includes the same ``author_id`` only; ``persona``
     includes all recent threads. For multi-user channels use ``peer``; for a
@@ -108,6 +120,7 @@ class PersonaTurnHandler:
         should_record: ShouldRecordFn | None = None,
         episode_id: EpisodeIdFn | None = None,
         resolve_space: ResolveSpaceFn | None = None,
+        memory_dir: MemoryDirFn | None = None,
         enqueue: EnqueueFn = enqueue_and_wait,
         now: NowFn | None = None,
     ) -> None:
@@ -121,6 +134,7 @@ class PersonaTurnHandler:
         self._should_record = should_record
         self._episode_id = episode_id
         self._resolve_space = resolve_space
+        self._memory_dir = memory_dir
         self._enqueue = enqueue
         self._now = now or (lambda: datetime.now(UTC))
 
@@ -131,14 +145,22 @@ class PersonaTurnHandler:
                 return early
 
         space_id, thread_key = self._resolve_space_ids(turn)
-        name = self._resolve_persona(turn)
-        persona = load_persona(name, persona_dir=self._config.persona_dir)
+        persona_ref = self._resolve_persona(turn)
+        if isinstance(persona_ref, Path):
+            persona = load_persona_path(persona_ref)
+            enqueue_persona_dir = persona_ref.parent
+        else:
+            persona = load_persona(persona_ref, persona_dir=self._config.persona_dir)
+            enqueue_persona_dir = self._config.persona_dir
+
+        mem_dir = self._resolve_turn_memory_dir(persona.name)
 
         memory_context = self._build_memory_context(
             persona.name,
             space_id,
             thread_key,
             turn,
+            mem_dir=mem_dir,
         )
         prompt = self._build_prompt(persona, turn, memory_context)
         turn_id = uuid4().hex
@@ -152,6 +174,7 @@ class PersonaTurnHandler:
             turn,
             turn_id,
             persona,
+            enqueue_persona_dir=enqueue_persona_dir,
             suffix="",
         )
         if not ok:
@@ -165,11 +188,12 @@ class PersonaTurnHandler:
         rewrites_done = 0
 
         while isinstance(result, RewriteRequest):
+            rewrite_request = result
             if rewrites_done >= self._config.max_rewrites:
-                result = self._rewrite_fallback(result)
+                result = self._rewrite_fallback(rewrite_request)
                 break
             rewrites_done += 1
-            rewrite_prompt = prompt + result.addendum
+            rewrite_prompt = prompt + rewrite_request.addendum
             ok, content = self._run_llm(
                 rewrite_prompt,
                 engine,
@@ -177,12 +201,17 @@ class PersonaTurnHandler:
                 turn,
                 turn_id,
                 persona,
+                enqueue_persona_dir=enqueue_persona_dir,
                 suffix=f":r{rewrites_done}",
             )
             if not ok:
-                result = self._rewrite_fallback(result)
+                result = self._rewrite_fallback(rewrite_request)
                 break
-            result = self._normalize_postprocess(self._call_postprocess(turn, content))
+            if rewrite_request.then is not None:
+                out = rewrite_request.then(turn, content)
+            else:
+                out = self._call_postprocess(turn, content)
+            result = self._normalize_postprocess(out)
 
         message_id = self._message_id(turn, turn_id)
         self._record_episode(
@@ -192,6 +221,7 @@ class PersonaTurnHandler:
             space_id,
             thread_key,
             message_id,
+            mem_dir=mem_dir,
         )
         return result
 
@@ -214,6 +244,7 @@ class PersonaTurnHandler:
         turn_id: str,
         persona,
         *,
+        enqueue_persona_dir: Path,
         suffix: str,
     ) -> tuple[bool, str]:
         key = f"turn:{turn.conversation_id}:{turn_id}{suffix}"
@@ -226,16 +257,30 @@ class PersonaTurnHandler:
             self._config.jobs_dir,
             self._config.exec_done_dir,
             persona_name=persona.name,
-            persona_dir=self._config.persona_dir,
+            persona_dir=enqueue_persona_dir,
             permission=self._config.permission,
         )
 
     @staticmethod
     def _rewrite_fallback(request: RewriteRequest) -> TurnResult:
         fb = request.fallback
+        if callable(fb):
+            fb = fb()
         if isinstance(fb, str):
             return TurnResult(kind="reply", text=fb)
         return fb
+
+    def _resolve_turn_memory_dir(self, persona_stem: str) -> Path | None:
+        memory_cfg = self._config.memory
+        if memory_cfg is None:
+            return None
+        if self._memory_dir is not None:
+            layout = self._memory_dir(persona_stem)
+            if layout is None:
+                return None
+            layout.mkdir(parents=True, exist_ok=True)
+            return layout
+        return self._memory_layout_dir(persona_stem)
 
     def _memory_layout_dir(self, persona_stem: str) -> Path | None:
         memory_cfg = self._config.memory
@@ -258,8 +303,9 @@ class PersonaTurnHandler:
         space_id: str,
         thread_key: str,
         turn: TurnInput,
+        *,
+        mem_dir: Path | None,
     ) -> str:
-        mem_dir = self._memory_layout_dir(persona_stem)
         if mem_dir is None:
             return ""
 
@@ -345,6 +391,8 @@ class PersonaTurnHandler:
         space_id: str,
         thread_key: str,
         message_id: str,
+        *,
+        mem_dir: Path | None,
     ) -> None:
         memory_cfg = self._config.memory
         if memory_cfg is None or not result.text:
@@ -353,11 +401,16 @@ class PersonaTurnHandler:
             turn, result.text
         ):
             return
+        record_cfg = memory_cfg
+        record_stem = persona_stem
+        if self._memory_dir is not None and mem_dir is not None:
+            record_cfg = replace(memory_cfg, chat_memory_dir=mem_dir.parent)
+            record_stem = mem_dir.name
         try:
             ts = format_timestamp(self._now())
             ok = append_turn_episodes(
-                memory_cfg,
-                persona_stem,
+                record_cfg,
+                record_stem,
                 user_text=turn.text,
                 assistant_text=result.text,
                 space_id=space_id,
