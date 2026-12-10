@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mltgnt.memory._format import parse_jsonl
+from mltgnt.memory._format import format_timestamp, parse_jsonl
 from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
 
 __all__ = [
@@ -207,7 +207,14 @@ class MemoryToolExecutor:
             return self._reject("per_turn_limit", kind, subject)
         if len(content) > gate.max_chars:
             return self._reject("too_long", kind, subject)
-        probe = SemanticEntry(id="", ts="", kind=kind, content=content, subject=subject, source="")
+        probe = SemanticEntry(
+            id="",
+            ts=self._now(),
+            kind=kind,
+            content=content,
+            subject=subject,
+            source="",
+        )
         errors = validate_entry(probe)
         for reason in ("invalid_kind", "invalid_subject", "empty_content"):
             if reason in errors:
@@ -220,9 +227,10 @@ class MemoryToolExecutor:
         if self.store.find_duplicate(content, kind, subject) is not None:
             return self._reject("duplicate", kind, subject)
         source = self._source() if callable(self._source) else self._source
-        entry = self.store.append(
-            kind, content, subject, source, ts=self._now().strftime("%Y-%m-%d %H:%M")
-        )
+        now = self._now()
+        if now.tzinfo is None:
+            now = now.replace(tzinfo=datetime.now().astimezone().tzinfo)
+        entry = self.store.append(kind, content, subject, source, ts=now)
         self._turn_count += 1
         return {"ok": True, "id": entry.id}
 
@@ -251,15 +259,16 @@ class MemoryToolExecutor:
             if terms and score == 0:
                 continue
             line = f"[{entry.id}] [{entry.kind}] ({entry.subject}) {entry.content}"
-            hits.append((score, entry.ts, line))
+            hits.append((score, format_timestamp(entry.ts), line))
         if kind is None and subject is None:
             for episode in parse_jsonl(self.episodes_path):
                 score = _score(terms, episode.content)
                 if terms and score == 0:
                     continue
                 content = " ".join(episode.content.split())
-                line = f"[episode {episode.timestamp}] {episode.role}: {content}"
-                hits.append((score, episode.timestamp, line))
+                ep_ts = format_timestamp(episode.ts)
+                line = f"[episode {ep_ts}] {episode.role}: {content}"
+                hits.append((score, ep_ts, line))
         if not hits:
             return "No matching memories."
         hits.sort(key=lambda h: (h[0], h[1]), reverse=True)

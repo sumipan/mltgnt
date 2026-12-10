@@ -11,10 +11,10 @@ RESULT_LINE_PREFIX = "[result: "
 DIRECT_DEDUPE_PREFIX = "direct-chat"
 LEGACY_DIRECT_DEDUPE_PREFIX = "slack-direct"
 LEGACY_OBSERVE_DEDUPE_PREFIX = "slack-observe"
-LEGACY_DIRECT_SOURCE_TAG = "[slack]"
-LEGACY_OBSERVE_SOURCE_TAG = "[slack-observe]"
-SCHEDULED_SOURCE_TAG = "[scheduled]"
-PATROL_SOURCE_TAG = "[patrol]"
+LEGACY_DIRECT_SOURCE_TAG = "slack"
+LEGACY_OBSERVE_SOURCE_TAG = "slack-observe"
+SCHEDULED_SOURCE_TAG = "scheduled"
+PATROL_SOURCE_TAG = "patrol"
 
 
 def format_tool_trace_block(tool_trace: list[dict]) -> str:

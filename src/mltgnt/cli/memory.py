@@ -5,7 +5,10 @@ import argparse
 import sys
 from pathlib import Path
 
+from zoneinfo import ZoneInfo
+
 from mltgnt.memory.dream import DreamSummary, read_dream, write_dream
+from mltgnt.memory.migrate import migrate_store
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -38,6 +41,17 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     forget_parser.set_defaults(handler=_forget)
 
+    migrate_parser = memory_sub.add_parser("migrate", help="Migrate memory store to format v2")
+    migrate_parser.add_argument("--chat-dir", required=True, help="Memory store root directory")
+    migrate_parser.add_argument("--timezone", required=True, help="IANA timezone for naive timestamps")
+    migrate_parser.add_argument("--dry-run", action="store_true", help="Report without writing")
+    migrate_parser.add_argument(
+        "--skip-unreadable",
+        action="store_true",
+        help="Quarantine unreadable lines and continue",
+    )
+    migrate_parser.set_defaults(handler=_migrate)
+
 
 def execute(args: argparse.Namespace) -> int:
     return int(args.handler(args))
@@ -58,6 +72,30 @@ def _show(args: argparse.Namespace) -> int:
         print(f"=== {section.category} (source_entries: {section.source_entries}) ===")
         print(section.content)
         print()
+    return 0
+
+
+def _migrate(args: argparse.Namespace) -> int:
+    chat_dir = Path(args.chat_dir)
+    tz = ZoneInfo(args.timezone)
+    report = migrate_store(
+        chat_dir,
+        tz,
+        dry_run=bool(args.dry_run),
+        skip_unreadable=bool(args.skip_unreadable),
+    )
+    for file_report in report.files:
+        if file_report.note:
+            print(f"{file_report.path}: {file_report.note}")
+            continue
+        print(
+            f"{file_report.path}: migrated={file_report.migrated_lines} "
+            f"unreadable={len(file_report.unreadable)}"
+        )
+        for item in file_report.unreadable:
+            print(f"  line {item.line_no}: {item.reason}")
+    if report.has_unreadable and not args.skip_unreadable:
+        return 1
     return 0
 
 

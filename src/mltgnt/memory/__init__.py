@@ -1,7 +1,11 @@
 """mltgnt.memory — re-export hub."""
 from mltgnt.memory._format import (
     MemoryEntry,
+    MemoryFormatError,
+    MemoryRef,
     assemble_entries_text,
+    entry_from_json,
+    entry_to_json,
     parse_jsonl,
     serialize_entry,
 )
@@ -30,6 +34,8 @@ __all__ = [
     "MEMORY_DEDUPE_SCAN_LINES",
     "MEMORY_TOOL_SPECS",
     "MemoryEntry",
+    "MemoryFormatError",
+    "MemoryRef",
     "MemoryToolExecutor",
     "MigrationGuardedMemoryToolExecutor",
     "SemanticStore",
@@ -38,6 +44,8 @@ __all__ = [
     "assemble_entries_text",
     "build_memory_context",
     "build_memory_gate",
+    "entry_from_json",
+    "entry_to_json",
     "memory_file_path",
     "parse_jsonl",
     "persona_memory_lock",

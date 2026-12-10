@@ -5,32 +5,44 @@ Design: Issue #118 §7 AC-1, Issue #823 (JSONL Contact Us)
 """
 from __future__ import annotations
 
-import datetime
 import json
 import threading
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from mltgnt.config import MemoryConfig
 from mltgnt.memory import (
     append_memory_entry,
-    read_memory_tail_text,
     memory_file_path,
     persona_memory_lock,
+    read_memory_tail_text,
 )
-from mltgnt.memory.api import read_memory_preferences
 from mltgnt.memory._format import (
     MemoryEntry,
-    parse_jsonl,
-    serialize_entry,
+    MemoryRef,
     assemble_entries_text,
+    parse_jsonl,
+    parse_timestamp,
+    serialize_entry,
+    write_store_version_marker,
+    MemoryFormatError,
 )
+from mltgnt.memory.api import read_memory_preferences
+from mltgnt.memory.archive import archive_episodes
+from mltgnt.memory.context import recent_episodes_text, thread_tail_text
+from mltgnt.memory.reflect_job import collect_new_episodes
+from mltgnt.memory.search import read_memory_by_relevance
+
+_TZ = ZoneInfo("Asia/Tokyo")
 
 
 def make_config(tmp_path: Path) -> MemoryConfig:
     mem_dir = tmp_path / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
+    write_store_version_marker(mem_dir)
     return MemoryConfig(
         chat_dir=tmp_path,
         chat_memory_dir=mem_dir,
@@ -44,68 +56,36 @@ def _write_jsonl(path: Path, entries: list[MemoryEntry]) -> None:
             f.write(serialize_entry(e) + "\n")
 
 
+def _entry(ts: str, role: str, content: str, source: str, **kwargs: object) -> MemoryEntry:
+    return MemoryEntry(
+        ts=parse_timestamp(ts),
+        role=role,
+        content=content,
+        source=source,
+        **kwargs,
+    )
+
+
 # ---------------------------------------------------------------------------
 # JSONL Round Trip
 # ---------------------------------------------------------------------------
 
-def test_jsonl_roundtrip_with_layer() -> None:
-    """layer Round trip of entry with."""
-    entry = MemoryEntry(
-        timestamp="2030-05-09T17:00:00+09:00",
-        role="assistant",
-        content="Never reverse redepro  order",
-        source_tag="manual",
-        layer="caveat",
-    )
-    line = serialize_entry(entry)
-    data = json.loads(line)
-    assert data["layer"] == "caveat"
-
-
-def test_parse_jsonl_null_layer(tmp_path: Path) -> None:
-    """`layer` Home null Home JSON When reading a line MemoryEntry.layer is None."""
+def test_parse_jsonl_rejects_invalid_lines(tmp_path: Path) -> None:
+    """Invalid JSONL raises MemoryFormatError (version 2)."""
     path = tmp_path / "test.jsonl"
     path.write_text(
-        '{"timestamp":"2030-01-01T00:00:00+09:00","role":"user","content":"hi","source_tag":"file","layer":null}\n',
-        encoding="utf-8",
-    )
-    entries = parse_jsonl(path)
-    assert len(entries) == 1
-    assert entries[0].layer is None
-
-
-def test_parse_jsonl_skips_invalid_lines(tmp_path: Path) -> None:
-    """Unauthorized JSON The line is skipped and does not allow to read other entries."""
-    path = tmp_path / "test.jsonl"
-    path.write_text(
-        '{"timestamp":"2030-01-01T00:00:00+09:00","role":"user","content":"ok","source_tag":"file"}\n'
+        '{"ts":"2030-01-01T00:00:00+09:00","role":"user","content":"ok","source":"file"}\n'
         'INVALID JSON LINE\n'
-        '{"timestamp":"2030-01-02T00:00:00+09:00","role":"user","content":"also ok","source_tag":"file"}\n',
+        '{"ts":"2030-01-02T00:00:00+09:00","role":"user","content":"also ok","source":"file"}\n',
         encoding="utf-8",
     )
-    entries = parse_jsonl(path)
-    assert len(entries) == 2
-    assert entries[0].content == "ok"
-    assert entries[1].content == "also ok"
+    with pytest.raises(MemoryFormatError):
+        parse_jsonl(path)
 
 
 # ---------------------------------------------------------------------------
 # append_memory_entry — JSONL Type
 # ---------------------------------------------------------------------------
-
-def test_append_memory_entry_with_layer(tmp_path: Path) -> None:
-    """`layer="caveat"` If JSONL  layer fields."""
-    config = make_config(tmp_path)
-    append_memory_entry(
-        config, "persona", "assistant", "No prior order",
-        "2030-05-09T17:00:00+09:00",
-        source_tag="manual",
-        layer="caveat",
-    )
-    mp = memory_file_path(config, "persona")
-    entries = parse_jsonl(mp)
-    assert entries[0].layer == "caveat"
-
 
 def test_append_memory_entry_format(tmp_path: Path) -> None:
     """Added entry is valid JSON 1Write as a line."""
@@ -116,9 +96,8 @@ def test_append_memory_entry_format(tmp_path: Path) -> None:
     )
     mp = memory_file_path(config, "test_persona")
     text = mp.read_text(encoding="utf-8")
-    # 1Line JSON as parse can
     data = json.loads(text.strip())
-    assert data["timestamp"] == "2026-04-17T10:00:00+09:00"
+    assert data["ts"] == "2026-04-17T10:00:00+09:00"
     assert data["role"] == "user"
     assert data["content"] == "hello"
 
@@ -156,7 +135,19 @@ def test_append_allows_new_file(tmp_path: Path) -> None:
 def test_append_allows_healthy_file(tmp_path: Path) -> None:
     config = make_config(tmp_path)
     mp = memory_file_path(config, "healthy")
-    mp.write_text("{}\n" * 20, encoding="utf-8")
+    healthy_lines = [
+        json.dumps(
+            {
+                "ts": "2026-04-17T10:00:00+09:00",
+                "role": "user",
+                "content": f"line {i}",
+                "source": "file",
+            },
+            ensure_ascii=False,
+        )
+        for i in range(20)
+    ]
+    mp.write_text("\n".join(healthy_lines) + "\n", encoding="utf-8")
     result = append_memory_entry(
         config, "healthy", "user", "appended", "2026-04-18T10:00:00+09:00",
         source_tag="slack",
@@ -167,7 +158,7 @@ def test_append_allows_healthy_file(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# read_memory_tail_text — JSONL + layers Filter
+# read_memory_tail_text — JSONL
 # ---------------------------------------------------------------------------
 
 def test_read_memory_tail_text_returns_entries(tmp_path: Path) -> None:
@@ -199,48 +190,17 @@ def test_read_memory_tail_text_max_bytes_zero(tmp_path: Path) -> None:
     assert result == ""
 
 
-def test_read_memory_tail_text_layers_filter(tmp_path: Path) -> None:
-    """`layers=["caveat"]` When specified,caveat The entry is limited."""
-    config = make_config(tmp_path)
-    mp = memory_file_path(config, "persona")
-    entries = [
-        MemoryEntry("2030-01-01T00:00:00+09:00", "user", "Normal entry", "file"),
-        MemoryEntry("2030-01-02T00:00:00+09:00", "assistant", "caveat", "manual", layer="caveat"),
-        MemoryEntry("2030-01-03T00:00:00+09:00", "user", "Normal entry2", "file"),
-    ]
-    _write_jsonl(mp, entries)
-
-    result = read_memory_tail_text(config, "persona", max_bytes=4096, max_entries=10, layers=["caveat"])
-    assert "caveat" in result
-    assert "Normal entry" not in result
-
-
-def test_read_memory_tail_text_layers_none_returns_all(tmp_path: Path) -> None:
-    """`layers=None` returns all entries (default)."""
-    config = make_config(tmp_path)
-    mp = memory_file_path(config, "persona")
-    entries = [
-        MemoryEntry("2030-01-01T00:00:00+09:00", "user", "Normal", "file"),
-        MemoryEntry("2030-01-02T00:00:00+09:00", "assistant", "caveat", "manual", layer="caveat"),
-    ]
-    _write_jsonl(mp, entries)
-
-    result = read_memory_tail_text(config, "persona", max_bytes=4096, max_entries=10, layers=None)
-    assert "Normal" in result
-    assert "caveat" in result
-
-
 # ---------------------------------------------------------------------------
 # read_memory_preferences
 # ---------------------------------------------------------------------------
 
 def test_read_memory_preferences_extracts_section(tmp_path: Path) -> None:
-    """source_tag="preferences"  entries under the  `## User preferences`  heading."""
+    """source="preferences" entries under the preferences heading."""
     config = make_config(tmp_path)
     mp = memory_file_path(config, "test_persona")
     _write_jsonl(mp, [
-        MemoryEntry("1970-01-01T00:00:00+00:00", "system", "This is the text of your choice.", "preferences"),
-        MemoryEntry("2026-04-17T10:00:00+09:00", "user", "Entry.", "file"),
+        _entry("1970-01-01T00:00:00+00:00", "system", "This is the text of your choice.", "preferences"),
+        _entry("2026-04-17T10:00:00+09:00", "user", "Entry.", "file"),
     ])
     result = read_memory_preferences(config, "test_persona")
     assert config.preferences_section_name in result
@@ -258,7 +218,7 @@ def test_read_memory_preferences_no_section(tmp_path: Path) -> None:
     config = make_config(tmp_path)
     mp = memory_file_path(config, "test_persona")
     _write_jsonl(mp, [
-        MemoryEntry("2026-04-17T10:00:00+09:00", "user", "", "file"),
+        _entry("2026-04-17T10:00:00+09:00", "user", "", "file"),
     ])
     result = read_memory_preferences(config, "test_persona")
     assert result == ""
@@ -435,9 +395,9 @@ def test_ensure_jsonl_no_md_fallback(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 def test_assemble_entries_text_preferences_heading() -> None:
-    """preferences  entries use the  '## User preferences'  heading in output."""
+    """preferences entries use the preferences heading in output."""
     entries = [
-        MemoryEntry("1970-01-01T00:00:00+00:00", "system", "Like content", "preferences"),
+        _entry("1970-01-01T00:00:00+00:00", "system", "Like content", "preferences"),
     ]
     result = assemble_entries_text(entries)
     assert f"## {MemoryConfig(chat_dir=Path('/tmp/chat')).preferences_section_name}" in result
@@ -445,22 +405,78 @@ def test_assemble_entries_text_preferences_heading() -> None:
 
 
 def test_assemble_entries_text_regular_entry() -> None:
-    """Normal entries `## timestamp — role` output in format."""
+    """Normal entries use ts — role [source] in the heading."""
     entries = [
-        MemoryEntry("2030-05-09T17:00:00+09:00", "user", "Content", "file"),
+        _entry("2030-05-09T17:00:00+09:00", "user", "Content", "file"),
     ]
     result = assemble_entries_text(entries)
-    assert "## 2030-05-09T17:00:00+09:00 — user" in result
+    assert "## 2030-05-09 17:00 — user [file]" in result
     assert "Content" in result
 
 
 def test_assemble_entries_text_separator() -> None:
     """Multiple entries --- separated by."""
     entries = [
-        MemoryEntry("2030-01-01T00:00:00+09:00", "user", "A", "file"),
-        MemoryEntry("2030-01-02T00:00:00+09:00", "user", "B", "file"),
+        _entry("2030-01-01T00:00:00+09:00", "user", "A", "file"),
+        _entry("2030-01-02T00:00:00+09:00", "user", "B", "file"),
     ]
     result = assemble_entries_text(entries)
     assert "---" in result
 
 
+# ---------------------------------------------------------------------------
+# Issue #9386 AC1 — v2 records readable on every read path
+# ---------------------------------------------------------------------------
+
+def test_v2_record_readable_from_all_read_paths(tmp_path: Path) -> None:
+    """Issue #9386 AC1: one v2 line is visible via every episodic reader."""
+    config = make_config(tmp_path)
+    persona_root = config.chat_memory_dir / "ac1"
+    persona_root.mkdir(parents=True)
+    ref = MemoryRef(space="S1", thread="T1", message="M1")
+    marker_ts = "2026-12-10T10:00:00+09:00"
+    episode = _entry(
+        marker_ts,
+        "user",
+        "ac1-unified-body",
+        "chat",
+        key="ac1-key",
+        ref=ref,
+    )
+    episodes_path = persona_root / "episodes.jsonl"
+    _write_jsonl(episodes_path, [episode])
+
+    tail_text = read_memory_tail_text(config, "ac1", max_bytes=4096, max_entries=5)
+    assert "ac1-unified-body" in tail_text
+
+    thread_text = thread_tail_text(
+        episodes_path, space_id="S1", thread_key="T1", max_entries=5,
+    )
+    assert "ac1-unified-body" in thread_text
+
+    recent_text = recent_episodes_text(
+        episodes_path,
+        since=parse_timestamp("2026-12-10T09:00:00+09:00"),
+        max_entries=5,
+    )
+    assert "ac1-unified-body" in recent_text
+
+    search_text = read_memory_by_relevance(
+        config, "ac1", "unified", max_bytes=4096, max_entries=5,
+    )
+    assert "ac1-unified-body" in search_text
+
+    collected = collect_new_episodes(
+        persona_root,
+        "2026-12-10T09:00:00+09:00",
+    )
+    assert [e.content for e in collected] == ["ac1-unified-body"]
+
+    moved = archive_episodes(
+        persona_root,
+        now=datetime(2027, 1, 1, 0, 0, tzinfo=_TZ),
+        keep_days=90,
+    )
+    assert moved == 0
+    kept = episodes_path.read_text(encoding="utf-8")
+    assert "ac1-unified-body" in kept

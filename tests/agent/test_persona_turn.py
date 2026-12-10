@@ -17,6 +17,7 @@ from mltgnt.agent.persona_turn import (
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
+from mltgnt.memory._format import MemoryRef, format_timestamp, parse_timestamp, write_store_version_marker
 from mltgnt.memory.context import recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
@@ -59,7 +60,10 @@ def _persona_dir(tmp_path: Path) -> Path:
 
 
 def _memory_dir(tmp_path: Path) -> Path:
-    d = tmp_path / "memory" / "persona-a"
+    root = tmp_path / "memory"
+    root.mkdir(parents=True, exist_ok=True)
+    write_store_version_marker(root)
+    d = root / "persona-a"
     d.mkdir(parents=True, exist_ok=True)
     return d
 
@@ -68,11 +72,14 @@ def _turn_config(tmp_path: Path, **overrides: object) -> PersonaTurnConfig:
     jobs = tmp_path / "jobs"
     jobs.mkdir(exist_ok=True)
     (jobs / "done").mkdir(exist_ok=True)
+    mem_root = tmp_path / "memory"
+    mem_root.mkdir(parents=True, exist_ok=True)
+    write_store_version_marker(mem_root)
     base = dict(
         persona_dir=tmp_path / "agents",
         jobs_dir=jobs,
         exec_done_dir=jobs / "done",
-        memory=MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory"),
+        memory=MemoryConfig(chat_dir=tmp_path, chat_memory_dir=mem_root),
     )
     base.update(overrides)
     return PersonaTurnConfig(**base)
@@ -89,11 +96,12 @@ def _episode(
 ) -> MemoryEntry:
     key = f"{direct_dedupe_base(space, thread, message_id)}:{role}"
     return MemoryEntry(
-        timestamp="2026-11-19 10:00",
+        ts=parse_timestamp("2026-11-19T10:00:00+09:00"),
         role=role,
         content=content,
-        source_tag="[direct]",
-        dedupe_key=key,
+        source="direct",
+        key=key,
+        ref=MemoryRef(space=space, thread=thread, message=message_id),
         peer=peer,
     )
 
@@ -478,7 +486,7 @@ def test_episode_id_is_used_as_message_id(tmp_path: Path) -> None:
 
     entries = parse_jsonl(tmp_path / "memory" / "persona-a" / "episodes.jsonl")
     expected_base = direct_dedupe_base("C1", "1.0", "m-1")
-    assert all((e.dedupe_key or "").startswith(f"{expected_base}:") for e in entries)
+    assert all((e.key or "").startswith(f"{expected_base}:") for e in entries)
 
 
 def test_resolve_space_handles_id_without_colon(tmp_path: Path) -> None:
@@ -509,7 +517,7 @@ def test_resolve_space_handles_id_without_colon(tmp_path: Path) -> None:
     assert entries[-2].content == "hello"
     assert entries[-1].content == "ok"
     space_marker = ":S:T:"
-    assert all(space_marker in (e.dedupe_key or "") for e in entries[-2:])
+    assert all(space_marker in (e.key or "") for e in entries[-2:])
 
 
 def test_memory_headings_are_passed_from_config(tmp_path: Path) -> None:
@@ -518,7 +526,7 @@ def test_memory_headings_are_passed_from_config(tmp_path: Path) -> None:
     mem = _memory_dir(tmp_path)
     entry = {
         "id": "m_2026-11-19_0001",
-        "ts": "2026-11-19",
+        "ts": "2026-11-19T10:00:00+09:00",
         "kind": "caveat",
         "content": "core-fact",
         "subject": "test",
@@ -635,7 +643,7 @@ def test_permission_is_passed_to_enqueue(tmp_path: Path) -> None:
     ],
 )
 def test_episode_timestamp_uses_minute_form(tmp_path: Path, clock) -> None:
-    """Issue #9370 AC-6: recorded episodes use local minute-form timestamps."""
+    """Issue #9386: recorded episodes use timezone-aware ISO timestamps."""
     mem = _memory_dir(tmp_path)
 
     def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
@@ -646,12 +654,10 @@ def test_episode_timestamp_uses_minute_form(tmp_path: Path, clock) -> None:
 
     entries = parse_jsonl(mem / "episodes.jsonl")
     now_val = clock()
-    local = now_val.astimezone() if now_val.tzinfo is not None else now_val
-    expected = local.strftime("%Y-%m-%d %H:%M")
+    expected = format_timestamp(now_val)
     assert len(entries) == 2
     for entry in entries:
-        assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", entry.timestamp)
-        assert entry.timestamp == expected
+        assert entry.ts == parse_timestamp(expected)
 
 
 @pytest.mark.parametrize(

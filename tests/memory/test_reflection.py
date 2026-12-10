@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -16,7 +18,7 @@ from mltgnt.memory.reflection import (
 )
 from mltgnt.memory.semantic import SemanticStore
 
-TS = "2026-09-26 03:00"
+TS = datetime(2026, 9, 26, 3, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
 
 
 def _store(tmp_path: Path) -> SemanticStore:

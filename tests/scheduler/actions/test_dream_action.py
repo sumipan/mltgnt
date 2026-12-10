@@ -37,7 +37,8 @@ def _setup_persona_with_jsonl(agents_dir: Path, persona: str) -> Path:
     memory_dir = persona_dir / "memory"
     memory_dir.mkdir(parents=True)
     (memory_dir / "chat.jsonl").write_text(
-        '{"timestamp":"2026-06-01 10:00","role":"user","content":"hello","source_tag":"chat"}\n',
+        '{"ts":"2026-06-01T10:00:00+09:00","role":"user",'
+        '"content":"hello","source": "chat"}\n',
         encoding="utf-8",
     )
     return persona_dir
