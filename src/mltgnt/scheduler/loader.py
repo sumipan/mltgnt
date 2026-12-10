@@ -1,15 +1,17 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
 
-from mltgnt.exceptions import ConfigError
 from mltgnt.scheduler.models import (
     ScheduleJob,
     _DEFAULT_TIMEZONE,
     reject_unknown_schedule_top_keys,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def load_schedule_jobs(
@@ -18,18 +20,15 @@ def load_schedule_jobs(
     default_timezone: str = _DEFAULT_TIMEZONE,
 ) -> list[ScheduleJob]:
     if not yaml_path.is_file():
-        raise ConfigError(
-            f"schedule file not found: {yaml_path}",
-            code="SCHEDULE_FILE_NOT_FOUND",
-            hint="Create the schedule file with a top-level 'jobs' list",
-        )
+        logger.warning("schedule file not found: %s", yaml_path)
+        return []
     data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     if data is None:
         data = {}
     if not isinstance(data, dict):
-        raise ValueError("schedule.yaml: root must be a mapping")
+        raise ValueError("schedule.yaml: top level must be a mapping")
     reject_unknown_schedule_top_keys(data)
-    jobs_raw = data["jobs"]
+    jobs_raw = data.get("jobs", [])
     if not isinstance(jobs_raw, list):
         raise ValueError("schedule.yaml: jobs must be a list")
     jobs: list[ScheduleJob] = []
