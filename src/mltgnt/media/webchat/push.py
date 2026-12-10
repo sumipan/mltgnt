@@ -233,6 +233,21 @@ class PushWorker:
         offset = path.stat().st_size if path.is_file() else 0
         return day, offset
 
+    def _poll_channel(self, slug: str, store: WebChatStore) -> None:
+        day, offset = self._positions[slug]
+        while not self._stop.is_set():
+            # Decide before reading: rows written after this read must not be left behind.
+            next_day = store.next_day(day)
+            rows, offset = store.read_from(day, offset)
+            self._positions[slug] = (day, offset)
+            for _end, row in rows:
+                if self._stop.is_set():
+                    return
+                self._maybe_notify(row, slug)
+            if next_day is None:
+                break
+            day, offset = next_day, 0
+
     def _run(self) -> None:
         try:
             for slug, store in self._channels:
@@ -241,17 +256,7 @@ class PushWorker:
                 for slug, store in self._channels:
                     if self._stop.is_set():
                         break
-                    day, offset = self._positions[slug]
-                    today = store.today()
-                    if today > day:
-                        day = today
-                        offset = 0
-                    rows, new_offset = store.read_from(day, offset)
-                    self._positions[slug] = (day, new_offset)
-                    for _end, row in rows:
-                        if self._stop.is_set():
-                            break
-                        self._maybe_notify(row, slug)
+                    self._poll_channel(slug, store)
                 if self._stop.wait(self._poll_interval_sec):
                     break
         except Exception:
