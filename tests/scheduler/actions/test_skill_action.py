@@ -474,6 +474,168 @@ class TestScheduledSkillRun:
         assert "$" in msg
         assert not captured
 
+    def test_run_skill_passes_upstream_output_via_file(self, tmp_path: Path) -> None:
+        """Issue #9379 AC-1: run skill gets upstream output via MLTGNT_UPSTREAM_FILE."""
+        import re
+
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "j",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+        job.upstream_output = "hello upstream"
+        ok, msg, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        assert ok is True
+        assert msg == "ok"
+        cmd = captured[0]["args"][0]
+        assert cmd.startswith("MLTGNT_UPSTREAM_FILE=")
+        match = re.match(r"MLTGNT_UPSTREAM_FILE=(\S+)\s", cmd)
+        assert match is not None
+        import shlex
+
+        path = Path(shlex.split(match.group(1))[0])
+        assert path.read_text(encoding="utf-8") == "hello upstream"
+
+    def test_run_skill_upstream_special_chars_not_in_command(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #9379 AC-2: upstream body stays in file, not in shell command."""
+        import re
+
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        upstream = 'a $HOME "q" \'s\'\nline2'
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "j",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+        job.upstream_output = upstream
+        _, _, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        cmd = captured[0]["args"][0]
+        assert "$HOME" not in cmd
+        assert "line2" not in cmd
+        match = re.match(r"MLTGNT_UPSTREAM_FILE=(\S+)\s", cmd)
+        assert match is not None
+        import shlex
+
+        path = Path(shlex.split(match.group(1))[0])
+        assert path.read_bytes() == upstream.encode("utf-8")
+
+    def test_run_skill_upstream_file_stays_in_upstream_dir(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #9379 AC-3: upstream file stays under jobs/upstream."""
+        import re
+
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "../a b/c",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+        job.upstream_output = "x"
+        _, _, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        cmd = captured[0]["args"][0]
+        match = re.match(r"MLTGNT_UPSTREAM_FILE=(\S+)\s", cmd)
+        assert match is not None
+        import shlex
+
+        path = Path(shlex.split(match.group(1))[0]).resolve()
+        upstream_root = (tmp_path / "jobs" / "upstream").resolve()
+        assert path.parent == upstream_root
+
+    @pytest.mark.parametrize("upstream_output", [None, "  \n"])
+    def test_run_skill_without_upstream_output_command_unchanged(
+        self, tmp_path: Path, upstream_output: str | None
+    ) -> None:
+        """Issue #9379 AC-4: no upstream means unchanged shell command."""
+        import shlex
+
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.declarations import build_run_command
+        from mltgnt.skill.models import SkillMeta
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo",),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "j",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": "s"},
+            }
+        )
+        if upstream_output is not None:
+            job.upstream_output = upstream_output
+        _, _, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        cmd = captured[0]["args"][0]
+        expected = build_run_command(meta.run, meta.path.parent, ())
+        assert cmd == expected
+        upstream_dir = tmp_path / "jobs" / "upstream"
+        assert not upstream_dir.exists() or not any(upstream_dir.iterdir())
+
     def test_scheduled_run_rejects_non_string_argv_before_enqueue(
         self, tmp_path: Path
     ) -> None:
