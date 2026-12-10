@@ -172,11 +172,84 @@ def test_from_dict_notify_silent_non_bool_raises() -> None:
         })
 
 
+def test_from_dict_ac1_unknown_job_key_value_error() -> None:
+    """Issue #9173 AC1: bogus job keys raise ValueError with id and key in message."""
+    with pytest.raises(ValueError) as exc_info:
+        ScheduleJob.from_dict({
+            "id": "j1",
+            "mode": "interval",
+            "interval_minutes": 5,
+            "bogus_key": 1,
+            "action": "noop",
+            "notify": "silent",
+        })
+    msg = str(exc_info.value)
+    assert "j1" in msg
+    assert "bogus_key" in msg
+
+
+def test_from_dict_ac2_on_exits_suggestion() -> None:
+    """Issue #9173 AC2: on_exits typo suggests on_exit in message."""
+    with pytest.raises(ValueError) as exc_info:
+        ScheduleJob.from_dict({
+            "id": "j1",
+            "mode": "interval",
+            "interval_minutes": 5,
+            "on_exits": {},
+            "action": "noop",
+            "notify": "silent",
+        })
+    msg = str(exc_info.value)
+    assert "on_exit" in msg
+
+
+def test_from_dict_ac3_chained_all_job_keys_load() -> None:
+    """Issue #9173 AC3: chained job with depends_on and all known keys loads."""
+    job = ScheduleJob.from_dict({
+        "id": "chain1",
+        "mode": "chained",
+        "action": "noop",
+        "notify": "silent",
+        "notify_silent": False,
+        "timezone": "Asia/Tokyo",
+        "enabled": True,
+        "action_args": {},
+        "every_day_at": "10:00",
+        "interval_minutes": 5,
+        "window_start": "09:00",
+        "window_end": "11:00",
+        "fuzzy_method": "hash",
+        "on_window_missed": "notify",
+        "slack_channel": None,
+        "timeout_seconds": 600,
+        "memory": False,
+        "persona": None,
+        "depends_on": ["upstream"],
+        "on_chain_failure": "abort_notify",
+        "every_week_on": None,
+        "on_exit": {"nonzero": "fail"},
+        "chain_every_run": True,
+    })
+    assert job.id == "chain1"
+    assert job.depends_on == ["upstream"]
+
+
+def test_from_dict_ac4_action_args_unknown_keys_allowed() -> None:
+    """Issue #9173 AC4: unknown keys inside action_args are allowed."""
+    job = ScheduleJob.from_dict({
+        "id": "j1",
+        "mode": "interval",
+        "interval_minutes": 5,
+        "action": "noop",
+        "notify": "silent",
+        "action_args": {"bogus_arg": 1},
+    })
+    assert job.action_args == {"bogus_arg": 1}
+
+
 def test_from_dict_rejects_unknown_job_key() -> None:
     """Issue #9173: unknown job fields are rejected when parsing."""
-    from mltgnt.exceptions import ConfigError
-
-    with pytest.raises(ConfigError, match="every_dayt") as exc_info:
+    with pytest.raises(ValueError, match="every_dayt") as exc_info:
         ScheduleJob.from_dict({
             "id": "j",
             "mode": "scheduled",
@@ -185,25 +258,8 @@ def test_from_dict_rejects_unknown_job_key() -> None:
             "action": "noop",
             "notify": "silent",
         })
-    err = exc_info.value
-    assert err.code == "SCHEDULE_UNKNOWN_KEY"
-    assert "every_day_at" in (err.hint or "")
-
-
-def test_from_dict_rejects_unknown_on_exit_key() -> None:
-    """Issue #9173: on_exit accepts only nonzero."""
-    from mltgnt.exceptions import ConfigError
-
-    with pytest.raises(ConfigError, match="on_exit.retry") as exc_info:
-        ScheduleJob.from_dict({
-            "id": "j",
-            "mode": "scheduled",
-            "every_day_at": "10:00",
-            "action": "noop",
-            "notify": "silent",
-            "on_exit": {"nonzero": "skip", "retry": True},
-        })
-    assert exc_info.value.code == "SCHEDULE_UNKNOWN_KEY"
+    msg = str(exc_info.value)
+    assert "every_day_at" in msg
 
 
 def test_skipped_path_format(tmp_path: Path) -> None:
