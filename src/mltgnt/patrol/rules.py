@@ -258,6 +258,7 @@ class PostTargetSnapshot:
 class PatrolPost:
     space: str
     post_id: str
+    thread_id: str
     posted_at: datetime
     ack_until: datetime
     urgent_only: bool
@@ -283,6 +284,7 @@ class PatrolAcks:
 @dataclass(frozen=True)
 class PatrolApproval:
     post_id: str
+    thread_id: str
     space: str
     skill: str
     declaration: str

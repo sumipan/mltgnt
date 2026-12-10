@@ -54,6 +54,7 @@ def _post(
     return PatrolPost(
         space="C1",
         post_id=f"p-{at.isoformat()}",
+        thread_id=f"p-{at.isoformat()}",
         posted_at=at,
         ack_until=at.replace(hour=23),
         urgent_only=urgent_only,
@@ -212,6 +213,7 @@ def test_decide_holds_pending_and_rejected_same_signature() -> None:
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
     pending = PatrolApproval(
         post_id="p1",
+        thread_id="p1",
         space="C1",
         skill="speak",
         declaration="RUN",
@@ -234,6 +236,7 @@ def test_decide_holds_pending_and_rejected_same_signature() -> None:
 
     rejected_same = PatrolApproval(
         post_id="p2",
+        thread_id="p2",
         space="C1",
         skill="speak",
         declaration="RUN",
@@ -255,6 +258,7 @@ def test_decide_holds_pending_and_rejected_same_signature() -> None:
 
     rejected_new_sig = PatrolApproval(
         post_id="p3",
+        thread_id="p3",
         space="C1",
         skill="speak",
         declaration="RUN",

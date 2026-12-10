@@ -1117,6 +1117,7 @@ def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> No
         "patrol",
         PatrolApproval(
             post_id="post-1",
+            thread_id="post-1",
             space="room-a",
             skill="speak",
             declaration="RUN_IT",
@@ -1185,6 +1186,7 @@ def test_failed_approved_proposal_is_not_retried(tmp_path: Path) -> None:
         "patrol",
         PatrolApproval(
             post_id="post-1",
+            thread_id="post-1",
             space="room-a",
             skill="speak",
             declaration="RUN_IT",
@@ -1361,3 +1363,109 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
     assert call["context"]["job_id"] == "patrol"
     assert ("executed", "id-prop") in posted
     assert load_approvals(tmp_path / "state", "patrol", fixed_now)[0].status == "done"
+
+
+def _repeat_patrol_job() -> ScheduleJob:
+    job = _patrol_job()
+    args = dict(job.action_args)
+    args["quiet"] = {
+        **args["quiet"],
+        "between_posts_min": 1,
+        "per_target_daily_cap": 5,
+        "daily_cap": 5,
+    }
+    return replace(job, action_args=args)
+
+
+def _post_three_times(tmp_path: Path) -> list[tuple[str, str | None]]:
+    ids = iter(["root", "reply-1", "reply-2"])
+    posted: list[tuple[str, str | None]] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nbody'
+
+    def post(job, text, thread=None):
+        posted.append((text, thread))
+        return next(ids)
+
+    start = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    for i in range(3):
+        ok, msg = _run_with_mocks(
+            tmp_path,
+            run_skill=run_skill,
+            post=post,
+            job=_repeat_patrol_job(),
+            now=start + timedelta(minutes=10 * i),
+        )
+        assert ok, msg
+    return posted
+
+
+def test_second_post_records_root_thread_id(tmp_path: Path) -> None:
+    """Issue #9402 AC-1."""
+    posted = _post_three_times(tmp_path)
+
+    assert posted[1][1] == "root"
+    posts = load_state(
+        tmp_path / "state", "patrol", datetime(2026, 12, 8, 15, 0, tzinfo=TZ)
+    ).posts.posts
+    assert (posts[1].post_id, posts[1].thread_id) == ("reply-1", "root")
+
+
+def test_third_post_threads_to_root(tmp_path: Path) -> None:
+    """Issue #9402 AC-2."""
+    posted = _post_three_times(tmp_path)
+
+    assert [thread for _text, thread in posted] == [None, "root", "root"]
+
+
+def test_approved_proposal_result_posts_to_root_thread(tmp_path: Path) -> None:
+    """Issue #9402 AC-9."""
+    from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
+    from mltgnt.patrol.state import record_approval
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    record_approval(
+        tmp_path / "state",
+        "patrol",
+        PatrolApproval(
+            post_id="reply-1",
+            thread_id="root",
+            space="room-a",
+            skill="speak",
+            declaration="RUN_IT",
+            payload="go",
+            targets=(PostTargetSnapshot("t:1", "sig1"),),
+            created_at=now,
+            expires_at=now.replace(hour=23),
+            status="approved",
+        ),
+        now,
+    )
+    posted: list[tuple[str, str | None]] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, "PATROL_TARGETS: []\n"
+
+    def post(job, text, thread=None):
+        posted.append((text, thread))
+        return "post-x"
+
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        post=post,
+        skill_registry={
+            "observe": _meta("observe", run=("python",)),
+            "speak": _speak_with_approval(),
+        },
+        now=now,
+    )
+
+    assert ok
+    assert posted == [("done", "root")]
+    assert load_approvals(tmp_path / "state", "patrol", now)[0].status == "done"
