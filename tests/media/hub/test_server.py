@@ -4,15 +4,11 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta, timezone, UTC
+from typing import Any
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-
-pytest.importorskip("fastapi")
-pytest.importorskip("httpx")
-
-from fastapi.testclient import TestClient  # noqa: E402
 
 from mltgnt.exceptions import ConfigError  # noqa: E402
 from mltgnt.media._core.jsonl_store import JsonlMessageStore  # noqa: E402
@@ -53,7 +49,11 @@ def _client(
     rooms: tuple[str, ...] = ("lobby",),
     memory_rooms: frozenset[str] = frozenset(),
     unguarded_rooms: frozenset[str] = frozenset(),
-) -> TestClient:
+) -> Any:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
     if clock is None:
         clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
     base = _config(tmp_path, rooms=rooms)
@@ -442,6 +442,117 @@ token_env:
     plain = load_server_config(cfg, environ={"TOKEN_A": "x"})
     assert plain.memory_rooms == frozenset()
     assert plain.unguarded_rooms == frozenset()
+
+
+def test_load_server_config_rejects_unknown_top_level_keys(tmp_path: Path) -> None:
+    """Issue #9191 AC-1."""
+    cfg = tmp_path / "hub.yaml"
+    cfg.write_text(
+        """
+store_dir: /tmp/hub
+rooms: ["lobby"]
+token_env:
+  host-a: TOKEN_A
+extra_one: 1
+extra_two: 2
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_server_config(cfg, environ={"TOKEN_A": "x"})
+    msg = str(exc_info.value)
+    assert "extra_one" in msg
+    assert "extra_two" in msg
+
+
+def test_load_server_config_rejects_unknown_guard_keys(tmp_path: Path) -> None:
+    """Issue #9191 AC-2."""
+    cfg = tmp_path / "hub.yaml"
+    cfg.write_text(
+        """
+store_dir: /tmp/hub
+rooms: ["lobby"]
+token_env:
+  host-a: TOKEN_A
+guard:
+  hop_limit: 3
+  unknown_guard_key: 1
+""",
+        encoding="utf-8",
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        load_server_config(cfg, environ={"TOKEN_A": "x"})
+    msg = str(exc_info.value)
+    assert "guard" in msg
+    assert "unknown_guard_key" in msg
+
+
+@pytest.mark.parametrize(
+    ("where", "typo", "expected"),
+    [
+        ("top-level", "ttl_day", "ttl_days"),
+        ("guard", "hop_limt", "hop_limit"),
+    ],
+)
+def test_load_server_config_suggests_close_key_name(
+    tmp_path: Path,
+    where: str,
+    typo: str,
+    expected: str,
+) -> None:
+    """Issue #9191 AC-3."""
+    if where == "top-level":
+        yaml_text = f"""
+store_dir: /tmp/hub
+rooms: ["lobby"]
+token_env:
+  host-a: TOKEN_A
+{typo}: 7
+"""
+    else:
+        yaml_text = f"""
+store_dir: /tmp/hub
+rooms: ["lobby"]
+token_env:
+  host-a: TOKEN_A
+guard:
+  {typo}: 3
+"""
+    cfg = tmp_path / "hub.yaml"
+    cfg.write_text(yaml_text, encoding="utf-8")
+    with pytest.raises(ConfigError) as exc_info:
+        load_server_config(cfg, environ={"TOKEN_A": "x"})
+    assert expected in str(exc_info.value)
+
+
+def test_load_server_config_accepts_all_known_keys(tmp_path: Path) -> None:
+    """Issue #9191 AC-4."""
+    cfg = tmp_path / "hub.yaml"
+    cfg.write_text(
+        """
+store_dir: /tmp/hub
+host: 10.0.0.1
+port: 9000
+rooms: ["lobby"]
+ttl_days: 9
+token_env:
+  host-a: TOKEN_A
+guard:
+  hop_limit: 1
+  max_agent_run: 2
+  min_interval_sec: 3.0
+  room_daily_limit: 4
+""",
+        encoding="utf-8",
+    )
+    loaded = load_server_config(cfg, environ={"TOKEN_A": "x"})
+    assert loaded.ttl_days == 9
+    assert loaded.guard == GuardConfig(
+        hop_limit=1,
+        max_agent_run=2,
+        min_interval_sec=3.0,
+        room_daily_limit=4,
+    )
 
 
 @pytest.mark.parametrize(

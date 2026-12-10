@@ -1,6 +1,7 @@
 """FastAPI hub server: per-room JSONL stores and bearer auth."""
 
 import asyncio
+import difflib
 import json
 import logging
 import os
@@ -94,6 +95,29 @@ def _validate_port(port: int) -> None:
 
 
 _ROOM_MAPPING_KEYS = frozenset({"name", "persist", "guard"})
+_SERVER_CONFIG_KEYS = frozenset(
+    {"store_dir", "host", "port", "rooms", "ttl_days", "token_env", "guard"}
+)
+_GUARD_KEYS = frozenset(
+    {"hop_limit", "max_agent_run", "min_interval_sec", "room_daily_limit"}
+)
+
+
+def _reject_unknown_keys(
+    data: Mapping[Any, Any],
+    allowed: frozenset[str],
+    *,
+    where: str,
+) -> None:
+    unknown = sorted(str(key) for key in data if str(key) not in allowed)
+    if not unknown:
+        return
+    message = f"unknown {where} keys: {unknown!r}"
+    for key in unknown:
+        matches = difflib.get_close_matches(key, sorted(allowed), n=1, cutoff=0.6)
+        if matches:
+            message += f"; did you mean '{matches[0]}' for '{key}'?"
+    raise ConfigError(message)
 
 
 def _validate_rooms(
@@ -149,6 +173,7 @@ def _guard_from_mapping(data: Any) -> GuardConfig:
         return GuardConfig()
     if not isinstance(data, dict):
         raise ConfigError("guard must be a mapping")
+    _reject_unknown_keys(data, _GUARD_KEYS, where="guard")
     try:
         config = GuardConfig(
             hop_limit=int(data.get("hop_limit", 3)),
@@ -184,6 +209,7 @@ def load_server_config(
         raise ConfigError(f"invalid YAML: {exc}") from exc
     if not isinstance(raw, dict):
         raise ConfigError("config root must be a mapping")
+    _reject_unknown_keys(raw, _SERVER_CONFIG_KEYS, where="top-level")
     store_dir = raw.get("store_dir")
     if not isinstance(store_dir, str) or not store_dir:
         raise ConfigError("store_dir is required")
