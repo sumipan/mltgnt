@@ -717,6 +717,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.agent.deterministic_gate` | Deterministic gate (no side effects, medium-agnostic) (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.dispatch_decision` | Dispatch decision skeleton (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.dispatch_preflight` | Preflight skeleton before dispatch (#3318). | L2 → L3–L5 |
+| `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow (#7434). | L2 → L3–L5 |
 | `mltgnt.agent.plan` | mltgnt.agent.plan — work plan data structure and JSON contract (#3855). | L2 → L3–L5 |
 | `mltgnt.agent.reflexion` | mltgnt.agent.reflexion — deterministic default Reflexion evaluator (#3855). | L2 → L3–L5 |
 | `mltgnt.agent.work_loop` | mltgnt.agent.work_loop — generic work loop with optional skill delegation. | L2 → L3–L5 |
@@ -734,7 +735,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.config.__init__` | mltgnt.config — host-independent configuration dataclasses. | cross-cutting (any layer) |
 | `mltgnt.config.language` | mltgnt.config.language — language-pack dataclass for locale-specific vocabulary. | cross-cutting (any layer) |
 | `mltgnt.conversation.__init__` | mltgnt.conversation — media-agnostic conversation layer (#3317). | L3 → L4–L5 |
-| `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow (#7434). | L2 → L3–L5 |
 | `mltgnt.conversation.session_compact` | Automatic compaction of conversation logs (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.session_store` | Conversation-layer session ledger and turn log (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.thread_index` | Conversation-layer thread index (#3317). | L3 → L4–L5 |
@@ -747,6 +747,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. | shared |
 | `mltgnt.interfaces.__init__` | Re-exports persona and DTO boundary types (`PersonaProtocol`, `PersonaFMBase`, `Message`, `ChatInputBase`, `ChatOutputBase`). | L5 (no inward deps) |
 | `mltgnt.interfaces.hub` | Hub envelope types and transport boundary (no media-layer imports). | L5 (no inward deps) |
+| `mltgnt.interfaces.id_map` | Opaque conversation id <-> (space, thread) mapping. | L5 (no inward deps) |
 | `mltgnt.interfaces.media` | Media-agnostic client contract (MediaClient / Status) and the legacy adapter. | L5 (no inward deps) |
 | `mltgnt.interfaces.persona` | Persona-related DTOs shared across layers (no upward imports). | L5 (no inward deps) |
 | `mltgnt.interfaces.turn` | Conversation-layer boundary types (neck: TurnInput / TurnResult) and TurnHandler Protocol. | L5 (no inward deps) |
