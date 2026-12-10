@@ -9,6 +9,7 @@ import pytest
 
 from mltgnt.config import ConversationConfig
 from mltgnt.conversation import (
+    configure as conversation_configure,
     session_compact,
     session_store,
     thread_index,
@@ -77,6 +78,42 @@ def test_read_state_and_is_stale(
     assert thread_queue.is_stale({"status": "running", "started_at": old}, 5) is True
     assert thread_queue.is_stale({"status": "running", "started_at": old}, 60) is False
     assert thread_queue.is_stale({"status": "idle", "started_at": old}, 5) is False
+
+
+# --- conversation.configure -----------------------------------------------
+
+
+def test_conversation_configure_reaches_all_modules(
+    config: ConversationConfig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import mltgnt.conversation as conversation
+
+    # Register current values so monkeypatch restores them at teardown.
+    for module, name in [
+        (conversation, "_active_config"),
+        (thread_queue, "_active_config"),
+        (thread_queue, "THREAD_QUEUE_DIR"),
+        (session_store, "_active_config"),
+        (session_store, "_sessions_dir_override"),
+        (session_store, "_ledger_dir_override"),
+        (thread_index, "_active_config"),
+        (thread_persona_store, "_active_config"),
+        (thread_persona_store, "_store_path_override"),
+        (session_compact, "_active_config"),
+    ]:
+        monkeypatch.setattr(module, name, getattr(module, name))
+
+    conversation_configure(config)
+
+    assert thread_queue._active_config is config
+    assert session_store._active_config is config
+    assert thread_index._active_config is config
+    assert thread_persona_store._active_config is config
+    assert session_compact._active_config is config
+    assert thread_queue.THREAD_QUEUE_DIR is config.queue_dir
+    assert session_store._sessions_dir_override is config.sessions_dir
+    assert session_store._ledger_dir_override is config.ledger_dir
+    assert thread_persona_store._store_path_override is config.thread_persona_path
 
 
 # --- thread_persona_store -------------------------------------------------

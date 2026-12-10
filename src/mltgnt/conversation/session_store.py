@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 __all__ = [
     "SessionRecord",
     "append_turn",
-    "configure",
     "configure_paths",
     "configure_resume_check",
     "gc_sessions",
