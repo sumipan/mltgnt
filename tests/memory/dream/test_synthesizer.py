@@ -6,6 +6,9 @@ from pathlib import Path
 
 import pytest
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from mltgnt.memory._format import MemoryEntry
 from mltgnt.memory.dream import DreamSection, DreamSummary, read_dream, write_dream
 from mltgnt.memory.dream.synthesizer import Synthesizer
@@ -13,10 +16,10 @@ from mltgnt.memory.dream.synthesizer import Synthesizer
 
 def _entry(content: str = "memory content") -> MemoryEntry:
     return MemoryEntry(
-        timestamp="2026-06-01 10:00",
+        ts=datetime(2026, 6, 1, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo")),
         role="user",
         content=content,
-        source_tag="chat",
+        source="chat",
     )
 
 

@@ -9,8 +9,9 @@ from mltgnt.config.language import LanguagePack
 from mltgnt.memory._format import (
     MemoryEntry,
     assemble_entries_text,
+    entry_matches_thread,
     parse_jsonl,
-    parse_timestamp,
+    thread_group_key,
 )
 from mltgnt.memory.core_render import render_core
 from mltgnt.memory.semantic import SemanticStore
@@ -24,12 +25,6 @@ _DEFAULT_THREAD_TAIL_HEADING = "## Recent turns in this thread"
 _DEFAULT_RECENT_HEADING = "## Recent conversations (other threads)"
 
 
-def _thread_needle(*, space_id: str | None, thread_key: str) -> str:
-    if space_id is None:
-        return f":{thread_key}:"
-    return f":{space_id}:{thread_key}:"
-
-
 def thread_tail_text(
     episodes_path: Path,
     *,
@@ -37,30 +32,17 @@ def thread_tail_text(
     thread_key: str,
     max_entries: int,
 ) -> str:
-    """Return the tail of episodic lines for one thread.
-
-    Matching uses a substring of ``dedupe_key`` that aligns with
-    ``mltgnt.memory.turn_records.direct_dedupe_base()`` as
-    ``<prefix>:<space_id>:<thread_key>:<message_id>`` (``space_id`` omitted
-    when None: ``:<thread_key>:`` only).
-    """
+    """Return the tail of episodic lines for one thread (``ref`` equality)."""
     if max_entries <= 0 or not thread_key or not episodes_path.exists():
         return ""
-    needle = _thread_needle(space_id=space_id, thread_key=thread_key)
-    entries = [e for e in parse_jsonl(episodes_path) if needle in (e.dedupe_key or "")]
+    entries = [
+        e
+        for e in parse_jsonl(episodes_path)
+        if entry_matches_thread(e, space_id=space_id, thread_key=thread_key)
+    ]
     if not entries:
         return ""
     return assemble_entries_text(entries[-max_entries:]).strip()
-
-
-def _naive_local(dt: datetime) -> datetime:
-    if dt.tzinfo is not None:
-        return dt.astimezone().replace(tzinfo=None)
-    return dt
-
-
-def _thread_group_key(dedupe_key: str | None) -> str:
-    return (dedupe_key or "").rsplit(":", 2)[0]
 
 
 def _cap_entries_per_thread(
@@ -72,7 +54,7 @@ def _cap_entries_per_thread(
     counts: dict[str, int] = {}
     kept_rev: list[MemoryEntry] = []
     for entry in reversed(entries):
-        group = _thread_group_key(entry.dedupe_key)
+        group = thread_group_key(entry)
         seen = counts.get(group, 0)
         if seen >= per_thread_entries:
             continue
@@ -87,37 +69,28 @@ def recent_episodes_text(
     since: datetime,
     max_entries: int,
     exclude_thread_key: str | None = None,
+    exclude_space_id: str | None = None,
     peer: str | None = None,
     per_thread_entries: int = 0,
 ) -> str:
     """Return recent episodic lines since ``since``, optionally excluding one thread."""
     if max_entries <= 0 or not episodes_path.exists():
         return ""
-    exclude_needle = f":{exclude_thread_key}:" if exclude_thread_key else None
-    since_local = _naive_local(since)
+    if since.tzinfo is None:
+        since = since.replace(tzinfo=datetime.now().astimezone().tzinfo)
     selected = []
-    skipped_unparseable = 0
-    first_skipped: str | None = None
     for entry in parse_jsonl(episodes_path):
-        if exclude_needle and exclude_needle in (entry.dedupe_key or ""):
+        if exclude_thread_key and entry_matches_thread(
+            entry,
+            space_id=exclude_space_id,
+            thread_key=exclude_thread_key,
+        ):
             continue
-        parsed = parse_timestamp(entry.timestamp)
-        if parsed is None:
-            skipped_unparseable += 1
-            if first_skipped is None:
-                first_skipped = entry.timestamp
-            continue
-        if parsed < since_local:
+        if entry.ts < since:
             continue
         if peer is not None and (entry.peer is None or entry.peer != peer):
             continue
         selected.append(entry)
-    if skipped_unparseable:
-        _log.debug(
-            "skipped %d episodic entries with unparseable timestamps; first=%r",
-            skipped_unparseable,
-            first_skipped,
-        )
     selected = _cap_entries_per_thread(selected, per_thread_entries)
     if not selected:
         return ""
@@ -186,12 +159,15 @@ def build_memory_context(
             parts.append(f"{thread_heading_resolved}\n{tail}")
 
     if recent_hours > 0 and recent_entries > 0:
-        anchor = now or datetime.now()
+        anchor = now or datetime.now().astimezone()
+        if anchor.tzinfo is None:
+            anchor = anchor.replace(tzinfo=datetime.now().astimezone().tzinfo)
         recent = recent_episodes_text(
             episodes_path,
             since=anchor - timedelta(hours=recent_hours),
             max_entries=recent_entries,
             exclude_thread_key=thread_key,
+            exclude_space_id=space_id,
             peer=recent_peer,
             per_thread_entries=recent_per_thread_entries,
         )

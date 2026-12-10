@@ -84,6 +84,38 @@ def test_dream_show_no_dream_exits_zero(persona_setup: tuple[Path, str]) -> None
     assert f"No dream summary found for {persona}" in result.stdout
 
 
+def test_memory_migrate_dry_run_reports_counts(tmp_path: Path) -> None:
+    """Issue #9386 AC: migrate dry-run exits 0 and prints counts."""
+    import json
+
+    chat_dir = tmp_path / "memory"
+    chat_dir.mkdir()
+    (chat_dir / "p.jsonl").write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-12-10 09:25",
+                "role": "user",
+                "content": "x",
+                "source_tag": "[slack]",
+            }
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    result = _run_mltgnt(
+        "memory",
+        "migrate",
+        "--chat-dir",
+        str(chat_dir),
+        "--timezone",
+        "Asia/Tokyo",
+        "--dry-run",
+        cwd=_worktree_root(),
+    )
+    assert result.returncode == 0
+    assert "migrated=1" in result.stdout
+
+
 def test_dream_forget_no_dream_exits_one(persona_setup: tuple[Path, str]) -> None:
     chat_dir, persona = persona_setup
 

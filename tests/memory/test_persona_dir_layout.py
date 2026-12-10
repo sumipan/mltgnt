@@ -9,6 +9,9 @@ from mltgnt.memory import append_memory_entry, memory_file_path, parse_jsonl, pe
 
 
 def _config(tmp_path: Path) -> MemoryConfig:
+    from mltgnt.memory._format import write_store_version_marker
+    (tmp_path / "memory").mkdir(parents=True, exist_ok=True)
+    write_store_version_marker(tmp_path / "memory")
     return MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory")
 
 
@@ -21,7 +24,6 @@ def test_directory_layout_wins(tmp_path: Path) -> None:
 
 def test_flat_only_keeps_legacy_path(tmp_path: Path) -> None:
     config = _config(tmp_path)
-    (tmp_path / "memory").mkdir()
     (tmp_path / "memory" / "p.jsonl").write_text("", encoding="utf-8")
     assert memory_file_path(config, "p") == tmp_path / "memory" / "p.jsonl"
 
@@ -35,8 +37,11 @@ def test_neither_keeps_legacy_path(tmp_path: Path) -> None:
 
 def test_append_into_directory_layout(tmp_path: Path) -> None:
     config = MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory", commit_debounce_sec=3600)
+    (tmp_path / "memory").mkdir(parents=True, exist_ok=True)
+    from mltgnt.memory._format import write_store_version_marker
+    write_store_version_marker(tmp_path / "memory")
     (tmp_path / "memory" / "p").mkdir(parents=True)
-    ok = append_memory_entry(config, "p", "user", "hello", "2026-09-26 10:00", source_tag="chat")
+    ok = append_memory_entry(config, "p", "user", "hello", "2026-09-26T10:00:00+09:00", source_tag="chat")
     assert ok
     path = tmp_path / "memory" / "p" / "episodes.jsonl"
     assert [e.content for e in parse_jsonl(path)] == ["hello"]

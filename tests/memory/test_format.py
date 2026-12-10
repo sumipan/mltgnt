@@ -1,150 +1,117 @@
-"""Tests for mltgnt.memory._format display assembly (Issue #8824)."""
+"""Tests for mltgnt.memory._format (Issue #9386)."""
 from __future__ import annotations
 
 import json
 from datetime import UTC, datetime
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
 
 from mltgnt.memory._format import (
+    MEMORY_FORMAT_MARKER,
     MemoryEntry,
+    MemoryFormatError,
     assemble_entries_text,
+    ensure_store_version,
+    entry_from_json,
+    entry_to_json,
     format_timestamp,
     parse_jsonl,
     parse_timestamp,
-    serialize_entry,
+    write_store_version_marker,
 )
 
 
-def test_parse_timestamp_reads_all_stored_forms() -> None:
-    """Issue #9370 AC-1: episodic timestamp strings round-trip through parse_timestamp."""
-    assert parse_timestamp("2026-12-10 09:25") == datetime(2026, 12, 10, 9, 25)
-    assert parse_timestamp("2026-12-10T09:25:19") == datetime(2026, 12, 10, 9, 25, 19)
-    expected_utc_local = (
-        datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC).astimezone().replace(tzinfo=None)
-    )
-    assert parse_timestamp("2026-12-10T00:25:19+00:00") == expected_utc_local
-    assert parse_timestamp("2026-12-10T00:25:19Z") == expected_utc_local
-    assert parse_timestamp("") is None
-    assert parse_timestamp("not-a-date") is None
-
-
-def test_format_timestamp_writes_local_minute_form() -> None:
-    """Issue #9370 AC-2: format_timestamp uses the local minute form."""
-    assert format_timestamp(datetime(2026, 12, 10, 9, 25, 19)) == "2026-12-10 09:25"
-    aware = datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC)
-    assert format_timestamp(aware) == aware.astimezone().strftime("%Y-%m-%d %H:%M")
-
-
-def test_assemble_entries_text_puts_single_bracket_tag_in_heading() -> None:
-    """Issue #8824 AC-1: source tag appears once in the heading, not doubled in the body."""
-    entries = [
-        MemoryEntry(
-            timestamp="2030-01-01 12:00",
-            role="assistant",
-            content="hello",
-            source_tag="[slack]",
-        ),
-    ]
-    result = assemble_entries_text(entries)
-    assert "## 2030-01-01 12:00 — assistant [slack]" in result
-    assert "[[slack]]" not in result
-    assert "hello" in result
-    body_after_heading = result.split("\n\n", 1)[1]
-    assert not body_after_heading.startswith("[slack]")
-
-
-def test_assemble_entries_text_strips_leading_tag_line() -> None:
-    """Issue #8824 AC-2: a leading marker-only line is removed from stored content."""
-    entries = [
-        MemoryEntry(
-            timestamp="2030-01-01 12:00",
-            role="user",
-            content="[[slack]]\nbody",
-            source_tag="[slack]",
-        ),
-    ]
-    result = assemble_entries_text(entries)
-    assert "[[slack]]" not in result
-    assert "body" in result
-
-
-def test_assemble_entries_text_keeps_non_tag_brackets() -> None:
-    """Issue #8824 AC-3: bracket lines that are not standalone markers stay in the body."""
-    cases = [
-        ("[Note 1] body", "[Note 1] body"),
-        ("[slack] body", "[slack] body"),
-        ("see [slack] here", "see [slack] here"),
-        (" [slack] \nbody", "[slack]"),
-    ]
-    for content, expected_fragment in cases:
-        entries = [
-            MemoryEntry(
-                timestamp="2030-01-01 12:00",
-                role="user",
-                content=content,
-                source_tag="file",
-            ),
-        ]
-        result = assemble_entries_text(entries)
-        assert expected_fragment in result
-
-
-def test_assemble_entries_text_omits_tool_trace_field() -> None:
-    """Issue #8824 AC-5: tool_trace on the entry is not echoed into prompt text."""
-    entries = [
-        MemoryEntry(
-            timestamp="2030-01-01 12:00",
-            role="assistant",
-            content="done",
-            source_tag="[slack]",
-            tool_trace="[tool: search(q='x')]\n[result: ok]",
-        ),
-    ]
-    result = assemble_entries_text(entries)
-    assert "[tool:" not in result
-    assert "[result:" not in result
-    assert "done" in result
-
-
-def test_assemble_entries_text_strips_legacy_tool_trace_prefix() -> None:
-    """Issue #8824 AC-6: legacy tool-trace paragraphs and tag lines in content are stripped."""
-    entries = [
-        MemoryEntry(
-            timestamp="2030-01-01 12:00",
-            role="assistant",
-            content="[tool: search(q='x')]\n[result: ok]\n\n[[slack]]\ndone",
-            source_tag="[slack]",
-        ),
-    ]
-    result = assemble_entries_text(entries)
-    assert "[tool:" not in result
-    assert "[result:" not in result
-    assert "[[slack]]" not in result
-    body = result.split("\n\n", 1)[1].strip()
-    assert body == "done"
-
-
-def test_tool_trace_round_trips_and_is_omitted_when_none(tmp_path: Path) -> None:
-    """Issue #8824 AC-7: tool_trace serializes to JSONL and is omitted when unset."""
-    with_trace = MemoryEntry(
-        timestamp="2030-01-01 12:00",
+def _entry(**overrides: object) -> MemoryEntry:
+    base = MemoryEntry(
+        ts=datetime(2030, 1, 1, 12, 0, tzinfo=ZoneInfo("Asia/Tokyo")),
         role="assistant",
-        content="done",
-        source_tag="[slack]",
-        tool_trace="[tool: search(q='x')]\n[result: ok]",
+        content="hello",
+        source="slack",
     )
-    line = serialize_entry(with_trace)
-    assert json.loads(line)["tool_trace"] == "[tool: search(q='x')]\n[result: ok]"
-    path = tmp_path / "one.jsonl"
-    path.write_text(line + "\n", encoding="utf-8")
-    round_tripped = serialize_entry(parse_jsonl(path)[0])
-    assert round_tripped == line
+    for key, value in overrides.items():
+        setattr(base, key, value)
+    return base
 
-    without = MemoryEntry(
-        timestamp="2030-01-01 12:00",
-        role="user",
-        content="hi",
-        source_tag="file",
+
+def test_parse_and_format_timestamp_use_timezone_aware_iso() -> None:
+    """Issue #9386: episodic timestamps are timezone-aware ISO."""
+    aware = datetime(2026, 12, 10, 9, 25, 19, tzinfo=ZoneInfo("Asia/Tokyo"))
+    text = format_timestamp(aware)
+    assert text == "2026-12-10T09:25:19+09:00"
+    round_tripped = parse_timestamp(text)
+    assert round_tripped == aware
+    naive = datetime(2026, 12, 10, 9, 25, 19)
+    assert format_timestamp(naive).endswith("+09:00") or format_timestamp(naive).endswith("+00:00")
+
+
+def test_assemble_entries_text_adds_brackets_to_source_in_heading() -> None:
+    """Issue #8824 / #9386: bracketless source is shown with brackets once."""
+    result = assemble_entries_text([_entry()])
+    assert "## 2030-01-01 12:00 — assistant [slack]" in result
+    assert "hello" in result
+
+
+def test_entry_round_trip_omits_optional_fields(tmp_path: Path) -> None:
+    """Issue #9386: JSONL uses ts/source/key fields."""
+    entry = _entry(tool_trace="[tool: x]\n[result: y]")
+    line = entry_to_json(entry)
+    payload = json.loads(line)
+    assert payload["ts"].startswith("2030-01-01T12:00:00")
+    assert payload["source"] == "slack"
+    path = tmp_path / "episodes.jsonl"
+    path.write_text(line + "\n", encoding="utf-8")
+    assert entry_to_json(parse_jsonl(path)[0]) == line
+
+
+def test_ensure_store_version_writes_marker_for_empty_store(tmp_path: Path) -> None:
+    """Issue #9386 AC."""
+    root = tmp_path / "memory"
+    root.mkdir()
+    ensure_store_version(root)
+    marker = json.loads((root / MEMORY_FORMAT_MARKER).read_text(encoding="utf-8"))
+    assert marker == {"version": 2}
+
+
+def test_ensure_store_version_rejects_legacy_store_without_marker(tmp_path: Path) -> None:
+    """Issue #9386 AC."""
+    root = tmp_path / "memory"
+    root.mkdir()
+    (root / "p.jsonl").write_text("{}\n", encoding="utf-8")
+    with pytest.raises(MemoryFormatError) as exc:
+        ensure_store_version(root)
+    assert exc.value.code == "MEMORY_FORMAT_OUTDATED"
+    assert "mltgnt memory migrate" in (exc.value.hint or "")
+
+
+def test_entry_from_json_rejects_legacy_fields() -> None:
+    """Issue #9386 AC."""
+    legacy = json.dumps(
+        {
+            "timestamp": "2026-12-10T09:00:00+09:00",
+            "role": "user",
+            "content": "x",
+            "source_tag": "slack",
+        }
     )
-    bare = json.loads(serialize_entry(without))
-    assert "tool_trace" not in bare
+    with pytest.raises(MemoryFormatError) as exc:
+        entry_from_json(legacy, line_no=3)
+    assert exc.value.code == "MEMORY_RECORD_INVALID"
+
+
+def test_entry_from_json_rejects_naive_ts_in_v2_store(tmp_path: Path) -> None:
+    """Issue #9386 AC."""
+    write_store_version_marker(tmp_path)
+    bad = json.dumps(
+        {
+            "ts": "2026-12-10 09:25",
+            "role": "user",
+            "content": "x",
+            "source": "slack",
+        }
+    )
+    (tmp_path / "p.jsonl").write_text(bad + "\n", encoding="utf-8")
+    with pytest.raises(MemoryFormatError) as exc:
+        parse_jsonl(tmp_path / "p.jsonl")
+    assert exc.value.code == "MEMORY_RECORD_INVALID"

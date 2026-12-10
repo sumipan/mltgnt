@@ -114,7 +114,7 @@ class IterativeRetriever:
             return []
 
         entries = parse_jsonl(jsonl_path)
-        non_prefs = [e for e in entries if e.source_tag != "preferences"]
+        non_prefs = [e for e in entries if e.source != "preferences"]
 
         if not non_prefs:
             return []

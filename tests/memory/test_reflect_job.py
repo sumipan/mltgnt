@@ -16,7 +16,7 @@ import pytest
 from ghdag.vcs import LocalGitSink
 
 from mltgnt.memory._commit import flush_memory_commits
-from mltgnt.memory._format import serialize_entry, MemoryEntry
+from mltgnt.memory._format import MemoryEntry, format_timestamp, parse_timestamp, serialize_entry, write_store_version_marker
 from mltgnt.memory.reflect_job import (
     LLM_VERSION,
     apply_from_payloads,
@@ -29,9 +29,9 @@ from mltgnt.memory.reflect_job import (
 from mltgnt.memory.semantic import SemanticStore
 
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
-T1 = "2026-01-10 09:00"
-T2 = "2026-01-12 10:00"
-T3 = "2026-01-14 11:00"
+T1 = "2026-01-10T09:00:00+09:00"
+T2 = "2026-01-12T10:00:00+09:00"
+T3 = "2026-01-14T11:00:00+09:00"
 
 
 @pytest.fixture
@@ -49,7 +49,7 @@ def tokyo_tz(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _episode(ts: str, content: str = "msg") -> MemoryEntry:
-    return MemoryEntry(timestamp=ts, role="user", content=content, source_tag="chat")
+    return MemoryEntry(ts=parse_timestamp(ts), role="user", content=content, source="chat")
 
 
 def _write_episodes(persona_dir: Path, entries: list[MemoryEntry]) -> None:
@@ -61,6 +61,7 @@ def _write_episodes(persona_dir: Path, entries: list[MemoryEntry]) -> None:
 def _memory_layout(tmp_path: Path) -> tuple[Path, Path]:
     memory_dir = tmp_path / "memory"
     memory_dir.mkdir()
+    write_store_version_marker(memory_dir)
     state_file = memory_dir / ".reflect-state.json"
     return memory_dir, state_file
 
@@ -113,15 +114,9 @@ def _git_memory_layout(work: Path) -> tuple[Path, Path]:
 
 
 def _episode_dedupe_key(entry: MemoryEntry) -> str:
-    data = asdict(entry)
-    dedupe = data.get("dedupe_key")
-    if dedupe:
-        return str(dedupe)
-    parts = (
-        str(data.get("timestamp") or ""),
-        str(data.get("role") or ""),
-        str(data.get("content") or ""),
-    )
+    if entry.key:
+        return entry.key
+    parts = (format_timestamp(entry.ts), entry.role, entry.content)
     return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()
 
 
@@ -147,7 +142,7 @@ def test_collect_returns_only_episodes_after_last_ts(tmp_path: Path) -> None:
     assert len(payload["items"]) == 1
     row = payload["items"][0]
     assert row["persona"] == "persona-a"
-    assert [e["timestamp"] for e in row["episodes"]] == [T3]
+    assert [e["ts"] for e in row["episodes"]] == [T3]
     assert isinstance(row["active"], list)
 
 
@@ -275,7 +270,7 @@ def test_apply_writes_local_minute_ts_for_aware_now(
     added = [e for e in store.active() if e.kind in ("fact", "reflection")]
     assert len(added) == 2
     for entry in added:
-        assert entry.ts == "2026-12-06 02:04"
+        assert format_timestamp(entry.ts).startswith("2026-12-06T02:04")
         assert entry.id.startswith("m_2026-12-06_")
     reflection = next(e for e in added if e.kind == "reflection")
     assert reflection.source == "reflection:20261206T0204-persona-a"
@@ -301,7 +296,7 @@ def test_apply_writes_naive_now_as_is(tmp_path: Path, tokyo_tz: None) -> None:
     assert ok is True and err is None
     store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem="persona-a")
     for entry in store.active():
-        assert entry.ts == "2026-12-06 02:04"
+        assert format_timestamp(entry.ts).startswith("2026-12-06T02:04")
 
 
 def test_apply_keeps_existing_iso_ts_rows(tmp_path: Path, tokyo_tz: None) -> None:
@@ -342,7 +337,7 @@ def test_apply_keeps_existing_iso_ts_rows(tmp_path: Path, tokyo_tz: None) -> Non
     store = SemanticStore(semantic_path, persona_stem="persona-a")
     kept = store.get(existing_id)
     assert kept is not None
-    assert kept.ts == iso_ts
+    assert format_timestamp(kept.ts) == format_timestamp(parse_timestamp(iso_ts))
 
 
 def test_apply_writes_semantic_and_advances_last_ts(tmp_path: Path) -> None:
@@ -502,11 +497,11 @@ def test_collect_with_iso_last_ts_compares_as_time(tmp_path: Path) -> None:
     _write_episodes(
         persona_dir,
         [
-            _episode("2026-12-09 17:00"),
-            _episode("2026-12-09 20:00", "later"),
+            _episode("2026-12-09T17:00:00+09:00"),
+            _episode("2026-12-09T20:00:00+09:00", "later"),
         ],
     )
-    collected = collect_new_episodes(persona_dir, "2026-12-09T17:36:37")
+    collected = collect_new_episodes(persona_dir, "2026-12-09T17:36:37+09:00")
     contents = [e.content for e in collected]
     assert contents == ["later"]
 
@@ -524,12 +519,12 @@ def test_apply_sets_last_ts_to_latest_time_across_formats(
             {
                 "persona": "persona-a",
                 "episodes": [
-                    json.loads(serialize_entry(_episode("2026-12-09 18:00", "a"))),
+                    json.loads(serialize_entry(_episode("2026-12-09T18:00:00+09:00", "a"))),
                     json.loads(
-                        serialize_entry(_episode("2026-12-09T19:30:00", "b"))
+                        serialize_entry(_episode("2026-12-09T19:30:00+09:00", "b"))
                     ),
                     json.loads(
-                        serialize_entry(_episode("2026-12-09T11:00:00Z", "c"))
+                        serialize_entry(_episode("2026-12-09T20:00:00+09:00", "c"))
                     ),
                 ],
                 "active": [],
@@ -548,25 +543,23 @@ def test_apply_sets_last_ts_to_latest_time_across_formats(
 
     assert ok is True and err is None
     state = load_reflect_state(state_file)
-    assert state["persona-a"]["last_ts"] == "2026-12-09 20:00"
+    assert state["persona-a"]["last_ts"] == "2026-12-09T20:00:00+09:00"
     assert isinstance(state["persona-a"]["last_keys"], list)
     assert len(state["persona-a"]["last_keys"]) >= 1
 
 
-def test_collect_keeps_unparseable_timestamp_and_warns(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Issue #9381: bad timestamps are collected and logged once."""
-    persona_dir = tmp_path / "p"
-    _write_episodes(
-        persona_dir,
-        [_episode("2026-12-10 09:00", "ok"), _episode("not-a-time", "bad")],
-    )
-    caplog.set_level(logging.WARNING)
-    collected = collect_new_episodes(persona_dir, "2026-12-10 08:00")
+def test_collect_keeps_unparseable_timestamp_and_warns(tmp_path: Path) -> None:
+    """Issue #9386: invalid episodic lines fail at parse time."""
+    from mltgnt.memory._format import MemoryFormatError
 
-    assert [e.content for e in collected] == ["ok", "bad"]
-    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+    persona_dir = tmp_path / "p"
+    persona_dir.mkdir(parents=True)
+    (persona_dir / "episodes.jsonl").write_text(
+        '{"ts":"not-a-time","role":"user","content":"bad","source":"chat"}\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryFormatError):
+        collect_new_episodes(persona_dir, T1)
 
 
 def test_collect_same_minute_after_apply_is_neither_lost_nor_repeated(
@@ -576,8 +569,9 @@ def test_collect_same_minute_after_apply_is_neither_lost_nor_repeated(
     memory_dir, state_file = _memory_layout(tmp_path)
     persona_dir = memory_dir / "persona-a"
     persona_dir.mkdir()
-    first = _episode("2026-12-09 17:36", "first")
-    second = _episode("2026-12-09 17:36", "second")
+    minute = "2026-12-09T17:36:00+09:00"
+    first = _episode(minute, "first")
+    second = _episode(minute, "second")
     _write_episodes(persona_dir, [first])
     collect1 = {
         "version": 1,

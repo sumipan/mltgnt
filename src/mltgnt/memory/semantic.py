@@ -15,11 +15,16 @@ import json
 import logging
 import os
 import re
-from dataclasses import asdict, dataclass, replace
+from dataclasses import dataclass, replace
+from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from mltgnt.memory._commit import schedule_commit
+from mltgnt.memory._format import MemoryFormatError, format_timestamp, parse_timestamp
+
+if TYPE_CHECKING:
+    from mltgnt.config import MemoryConfig
 
 __all__ = [
     "KINDS",
@@ -38,7 +43,7 @@ _WS_RE = re.compile(r"\s+")
 @dataclass(frozen=True)
 class SemanticEntry:
     id: str
-    ts: str
+    ts: datetime
     kind: str
     content: str
     subject: str
@@ -47,16 +52,25 @@ class SemanticEntry:
     supersedes: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
-        d = asdict(self)
-        if d["supersedes"] is None:
-            del d["supersedes"]
+        d: dict[str, Any] = {
+            "id": self.id,
+            "ts": format_timestamp(self.ts),
+            "kind": self.kind,
+            "content": self.content,
+            "subject": self.subject,
+            "source": self.source,
+            "status": self.status,
+        }
+        if self.supersedes is not None:
+            d["supersedes"] = self.supersedes
         return d
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "SemanticEntry":
+        raw_ts = str(data.get("ts", ""))
         return cls(
             id=str(data.get("id", "")),
-            ts=str(data.get("ts", "")),
+            ts=parse_timestamp(raw_ts),
             kind=str(data.get("kind", "")),
             content=str(data.get("content", "")),
             subject=str(data.get("subject", "")),
@@ -95,10 +109,12 @@ class SemanticStore:
         *,
         persona_stem: str,
         commit_debounce_sec: float | None = None,
+        memory_config: "MemoryConfig | None" = None,
     ) -> None:
         self.path = Path(path)
         self.persona_stem = persona_stem
         self.commit_debounce_sec = commit_debounce_sec
+        self._memory_config = memory_config
 
     def entries(self) -> list[SemanticEntry]:
         """All entries in file order. Broken lines are skipped."""
@@ -128,11 +144,13 @@ class SemanticStore:
         subject: str,
         source: str,
         *,
-        ts: str,
+        ts: datetime | str,
         supersedes: str | None = None,
     ) -> SemanticEntry:
         """Validate and append one active entry. Raises ``ValueError`` on violations."""
-        entry = SemanticEntry(
+        if isinstance(ts, str):
+            ts = parse_timestamp(ts)
+        draft = SemanticEntry(
             id="",
             ts=ts,
             kind=kind,
@@ -141,15 +159,27 @@ class SemanticStore:
             source=source,
             supersedes=supersedes,
         )
-        errors = validate_entry(entry)
+        errors = validate_entry(draft)
         if errors:
             raise ValueError(", ".join(errors))
-        entry = replace(entry, id=self._next_id(ts[:10]))
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        with self.path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
-        self._schedule_commit("remember")
-        return entry
+
+        def _write() -> SemanticEntry:
+            date_prefix = ts.astimezone().strftime("%Y-%m-%d")
+            entry = replace(draft, id=self._next_id(date_prefix))
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            with self.path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps(entry.to_dict(), ensure_ascii=False) + "\n")
+            self._schedule_commit("remember")
+            return entry
+
+        if self._memory_config is None:
+            return _write()
+        from mltgnt.memory.api import persona_memory_lock
+
+        with persona_memory_lock(self._memory_config, self.persona_stem) as ok:
+            if not ok:
+                raise TimeoutError("semantic append lock timeout")
+            return _write()
 
     def supersede(self, entry_id: str) -> bool:
         """Mark an active entry superseded. False when missing or not active."""
@@ -186,7 +216,7 @@ class SemanticStore:
             try:
                 data = json.loads(line)
                 entry = SemanticEntry.from_dict(data) if isinstance(data, dict) else None
-            except json.JSONDecodeError:
+            except (json.JSONDecodeError, MemoryFormatError, ValueError):
                 entry = None
             if entry is None:
                 _log.warning("semantic store %s: skipping unreadable line", self.path)

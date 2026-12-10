@@ -39,7 +39,7 @@ def test_import_tail_utf8_bytes_from_mltgnt_memory() -> None:
 def test_all_symbols_in_dunder_all() -> None:
     """MemoryEntry, parse_jsonl, serialize_entry, assemble_entries_text, tail_utf8_bytes Home __all__ Included."""
     import mltgnt.memory as m
-    for symbol in ("MemoryEntry", "parse_jsonl", "serialize_entry", "assemble_entries_text", "tail_utf8_bytes"):
+    for symbol in ("MemoryEntry", "MemoryFormatError", "MemoryRef", "parse_jsonl", "serialize_entry", "assemble_entries_text", "tail_utf8_bytes", "entry_to_json", "entry_from_json"):
         assert symbol in m.__all__, f"{symbol!r} should be in mltgnt.memory.__all__"
 
 
@@ -117,11 +117,12 @@ def test_tail_utf8_bytes_truncates_correctly() -> None:
 def test_memory_entry_is_callable() -> None:
     """`mltgnt.memory.MemoryEntry` can be called as constructor."""
     from mltgnt.memory import MemoryEntry
+    from mltgnt.memory._format import parse_timestamp
     entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
+        ts=parse_timestamp("2030-01-01T00:00:00+09:00"),
         role="user",
         content="test",
-        source_tag="file",
+        source="file",
     )
     assert entry.content == "test"
 
@@ -129,11 +130,12 @@ def test_memory_entry_is_callable() -> None:
 def test_serialize_entry_returns_string() -> None:
     """`mltgnt.memory.serialize_entry` returns a string."""
     from mltgnt.memory import MemoryEntry, serialize_entry
+    from mltgnt.memory._format import parse_timestamp
     entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
+        ts=parse_timestamp("2030-01-01T00:00:00+09:00"),
         role="user",
         content="test",
-        source_tag="file",
+        source="file",
     )
     result = serialize_entry(entry)
     assert isinstance(result, str)
@@ -142,12 +144,13 @@ def test_serialize_entry_returns_string() -> None:
 def test_parse_jsonl_returns_list(tmp_path) -> None:
     """`mltgnt.memory.parse_jsonl` returns a list."""
     from mltgnt.memory import MemoryEntry, serialize_entry, parse_jsonl
+    from mltgnt.memory._format import parse_timestamp
     path = tmp_path / "test.jsonl"
     entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
+        ts=parse_timestamp("2030-01-01T00:00:00+09:00"),
         role="user",
         content="content",
-        source_tag="file",
+        source="file",
     )
     path.write_text(serialize_entry(entry) + "\n", encoding="utf-8")
     entries = parse_jsonl(path)
@@ -159,11 +162,12 @@ def test_parse_jsonl_returns_list(tmp_path) -> None:
 def test_assemble_entries_text_returns_string() -> None:
     """`mltgnt.memory.assemble_entries_text` returns a string."""
     from mltgnt.memory import MemoryEntry, assemble_entries_text
+    from mltgnt.memory._format import parse_timestamp
     entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
+        ts=parse_timestamp("2030-01-01T00:00:00+09:00"),
         role="user",
         content="Test",
-        source_tag="file",
+        source="file",
     )
     result = assemble_entries_text([entry])
     assert isinstance(result, str)
@@ -225,7 +229,25 @@ _REMOVED_DREAM_REEXPORTS: tuple[str, ...] = (
 
 _SUBMODULE_ALL_EXPECTED: dict[str, list[str]] = {
     "mltgnt.memory._commit": [],
-    "mltgnt.memory._format": [],
+    "mltgnt.memory._format": sorted(
+        [
+            "MEMORY_FORMAT_MARKER",
+            "STORE_VERSION",
+            "MemoryEntry",
+            "MemoryFormatError",
+            "MemoryRef",
+            "assemble_entries_text",
+            "display_entry_minute",
+            "entry_from_json",
+            "entry_to_json",
+            "ensure_store_version",
+            "format_timestamp",
+            "parse_jsonl",
+            "parse_timestamp",
+            "require_store_version",
+            "serialize_entry",
+        ]
+    ),
     "mltgnt.memory._iterative": [],
     "mltgnt.memory._sufficiency": [],
     "mltgnt.memory.compaction": ["LlmCallError"],

@@ -80,20 +80,21 @@ def _persona_dirs(memory_dir: Path) -> list[Path]:
     )
 
 
-def _episode_key(entry: Mapping[str, Any]) -> str:
-    dedupe = entry.get("dedupe_key")
-    if dedupe:
-        return str(dedupe)
+def _episode_key(entry: MemoryEntry | Mapping[str, Any]) -> str:
+    if isinstance(entry, MemoryEntry):
+        if entry.key:
+            return entry.key
+        parts = (format_timestamp(entry.ts), entry.role, entry.content)
+        return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()
+    key = entry.get("key") or entry.get("dedupe_key")
+    if key:
+        return str(key)
     parts = (
-        str(entry.get("timestamp") or ""),
+        str(entry.get("ts") or entry.get("timestamp") or ""),
         str(entry.get("role") or ""),
         str(entry.get("content") or ""),
     )
     return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()
-
-
-def _minute_floor(dt: datetime) -> datetime:
-    return dt.replace(second=0, microsecond=0)
 
 
 def collect_new_episodes(
@@ -109,29 +110,12 @@ def collect_new_episodes(
     if last_ts is None:
         return all_entries
     last_parsed = parse_timestamp(last_ts)
-    if last_parsed is None:
-        return all_entries
-
-    last_minute = _minute_floor(last_parsed)
     seen = set(seen_keys)
     collected: list[MemoryEntry] = []
-    unparseable = 0
     for entry in all_entries:
-        ep_parsed = parse_timestamp(entry.timestamp)
-        if ep_parsed is None:
-            unparseable += 1
+        key = _episode_key(entry)
+        if entry.ts > last_parsed or entry.ts == last_parsed and key not in seen:
             collected.append(entry)
-            continue
-        ep_minute = _minute_floor(ep_parsed)
-        key = _episode_key(asdict(entry))
-        if ep_minute > last_minute or ep_minute == last_minute and key not in seen:
-            collected.append(entry)
-    if unparseable:
-        _log.warning(
-            "reflect collect: %d episode(s) with unparseable timestamp in %s",
-            unparseable,
-            persona_dir.name,
-        )
     return collected
 
 
@@ -160,7 +144,16 @@ def build_collect_payload(
         items.append(
             {
                 "persona": stem,
-                "episodes": [asdict(e) for e in episodes],
+                "episodes": [
+                    {
+                        "ts": format_timestamp(e.ts),
+                        "role": e.role,
+                        "content": e.content,
+                        "source": e.source,
+                        "key": e.key,
+                    }
+                    for e in episodes
+                ],
                 "active": [asdict(a) for a in active],
             }
         )
@@ -236,7 +229,7 @@ def _apply_one_persona(
     )
     local_now = now.astimezone() if now.tzinfo is not None else now
     run_id = f"{local_now.strftime('%Y%m%dT%H%M')}-{stem}"
-    ts = local_now.strftime("%Y-%m-%d %H:%M")
+    ts = local_now if local_now.tzinfo is not None else local_now.replace(tzinfo=now.astimezone().tzinfo)
     reflection_body = json.dumps(
         {
             "reflection": llm_row.get("reflection", ""),
@@ -249,22 +242,18 @@ def _apply_one_persona(
     try:
         reflection = parse_reflection(reflection_body)
         apply_reflection(store, reflection, run_id=run_id, ts=ts)
-        prev_last_minute = None
-        if last_ts:
-            prev_parsed = parse_timestamp(last_ts)
-            if prev_parsed is not None:
-                prev_last_minute = _minute_floor(prev_parsed)
-
-        minute_keys: list[tuple[datetime, str]] = []
+        prev_last_parsed = parse_timestamp(last_ts) if last_ts else None
+        episode_rows: list[tuple[datetime, str]] = []
         for row in episodes_raw:
             if not isinstance(row, dict):
                 continue
-            ep_parsed = parse_timestamp(str(row.get("timestamp") or ""))
-            if ep_parsed is None:
+            raw_ts = str(row.get("ts") or row.get("timestamp") or "")
+            if not raw_ts:
                 continue
-            minute_keys.append((_minute_floor(ep_parsed), _episode_key(row)))
+            ep_parsed = parse_timestamp(raw_ts)
+            episode_rows.append((ep_parsed, _episode_key(row)))
 
-        if not minute_keys:
+        if not episode_rows:
             _log.info("reflected %s: %d episodes", stem, len(episodes_raw))
             return True, {
                 "last_ts": last_ts,
@@ -272,20 +261,20 @@ def _apply_one_persona(
                 "failures": 0,
             }
 
-        new_minute = max(m for m, _ in minute_keys)
-        new_ts = format_timestamp(new_minute)
-        keys_at_minute = [k for m, k in minute_keys if m == new_minute]
-        if prev_last_minute is not None and new_minute == prev_last_minute:
+        new_ts_dt = max(ts for ts, _ in episode_rows)
+        new_ts = format_timestamp(new_ts_dt)
+        keys_at_ts = [k for ts, k in episode_rows if ts == new_ts_dt]
+        if prev_last_parsed is not None and new_ts_dt == prev_last_parsed:
             merged: list[str] = []
             seen_k: set[str] = set()
-            for key in prev_last_keys + keys_at_minute:
+            for key in prev_last_keys + keys_at_ts:
                 if key in seen_k:
                     continue
                 seen_k.add(key)
                 merged.append(key)
             new_last_keys = merged
         else:
-            new_last_keys = keys_at_minute
+            new_last_keys = keys_at_ts
 
         _log.info("reflected %s: %d episodes", stem, len(episodes_raw))
         return True, {

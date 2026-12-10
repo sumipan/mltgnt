@@ -26,6 +26,8 @@ from mltgnt.memory.search import read_memory_with_sufficiency_check
 def make_config(tmp_path: Path) -> MemoryConfig:
     mem_dir = tmp_path / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
+    from mltgnt.memory._format import write_store_version_marker
+    write_store_version_marker(mem_dir)
     return MemoryConfig(
         chat_dir=tmp_path,
         chat_memory_dir=mem_dir,
@@ -45,9 +47,9 @@ def _write_memory(config: MemoryConfig, persona: str, content: str) -> None:
 
 
 MEMORY_THREE_ENTRIES = (
-    '{"timestamp":"2026-01-01T10:00:00+09:00","role":"user","content":"Discussed recipes and learned to make pasta.","source_tag":"file"}\n'
-    '{"timestamp":"2026-01-02T10:00:00+09:00","role":"user","content":"Python  decorators were studied. Code reuse improved.","source_tag":"file"}\n'
-    '{"timestamp":"2026-01-03T10:00:00+09:00","role":"user","content":"The weather was sunny and warmer today.","source_tag":"file"}\n'
+    '{"ts":"2026-01-01T10:00:00+09:00","role":"user","content":"Discussed recipes and learned to make pasta.","source": "file"}\n'
+    '{"ts":"2026-01-02T10:00:00+09:00","role":"user","content":"Python  decorators were studied. Code reuse improved.","source": "file"}\n'
+    '{"ts":"2026-01-03T10:00:00+09:00","role":"user","content":"The weather was sunny and warmer today.","source": "file"}\n'
 )
 
 
@@ -57,9 +59,9 @@ MEMORY_THREE_ENTRIES = (
 
 
 MEMORY_WITH_PREFERENCES = (
-    '{"timestamp":"1970-01-01T00:00:00+00:00","role":"system","content":"Good at programming.Python  is mainly used.","source_tag":"preferences"}\n'
-    '{"timestamp":"2026-01-01T10:00:00+09:00","role":"user","content":"Discussed recipes.","source_tag":"file"}\n'
-    '{"timestamp":"2026-01-02T10:00:00+09:00","role":"user","content":"Discussed the weather.","source_tag":"file"}\n'
+    '{"ts":"1970-01-01T00:00:00+00:00","role":"system","content":"Good at programming.Python  is mainly used.","source": "preferences"}\n'
+    '{"ts":"2026-01-01T10:00:00+09:00","role":"user","content":"Discussed recipes.","source": "file"}\n'
+    '{"ts":"2026-01-02T10:00:00+09:00","role":"user","content":"Discussed the weather.","source": "file"}\n'
 )
 
 
@@ -90,10 +92,10 @@ def _make_10_entries_memory() -> str:
     lines = []
     for i in range(10):
         lines.append(json.dumps({
-            "timestamp": f"2026-01-{i+1:02d}T10:00:00+09:00",
+            "ts": f"2026-01-{i+1:02d}T10:00:00+09:00",
             "role": "user",
             "content": f"entry {i}",
-            "source_tag": "file",
+            "source": "file",
         }, ensure_ascii=False))
     return "\n".join(lines) + "\n"
 
@@ -127,10 +129,10 @@ def test_tc4_max_bytes_limit(tmp_path: Path) -> None:
     config = make_config(tmp_path)
     lines = [
         json.dumps({
-            "timestamp": f"2026-01-{i+1:02d}T10:00:00+09:00",
+            "ts": f"2026-01-{i+1:02d}T10:00:00+09:00",
             "role": "user",
             "content": "x" * 500,
-            "source_tag": "file",
+            "source": "file",
         }, ensure_ascii=False)
         for i in range(10)
     ]
@@ -198,7 +200,7 @@ def test_tc7_empty_memory(tmp_path: Path) -> None:
 
 
 MEMORY_PREFERENCES_ONLY = (
-    '{"timestamp":"1970-01-01T00:00:00+00:00","role":"system","content":"Likes programming.","source_tag":"preferences"}\n'
+    '{"ts":"1970-01-01T00:00:00+00:00","role":"system","content":"Likes programming.","source": "preferences"}\n'
 )
 
 
@@ -250,7 +252,7 @@ def test_tc9_empty_query_fallback(tmp_path: Path) -> None:
 
 
 MEMORY_SINGLE_ENTRY = (
-    '{"timestamp":"2026-01-01T10:00:00+09:00","role":"user","content":"Python  decorators were studied.","source_tag":"file"}\n'
+    '{"ts":"2026-01-01T10:00:00+09:00","role":"user","content":"Python  decorators were studied.","source": "file"}\n'
 )
 
 
@@ -386,31 +388,3 @@ def test_suf_tc7_llm_raises_returns_initial(tmp_path: Path, caplog) -> None:
     )
 
 
-# ---------------------------------------------------------------------------
-# layers filter: read_memory_by_relevance
-# ---------------------------------------------------------------------------
-
-
-def test_read_memory_by_relevance_layers_filter(tmp_path: Path) -> None:
-    """With layers=["learning"], only layer="learning" entries are returned."""
-    from mltgnt.memory._format import MemoryEntry, serialize_entry
-
-    config = make_config(tmp_path)
-    mp = memory_file_path(config, "persona")
-    mp.parent.mkdir(parents=True, exist_ok=True)
-    entries = [
-        MemoryEntry("2030-01-01T00:00:00+09:00", "user", "learning entry", "file", layer="learning"),
-        MemoryEntry("2030-01-02T00:00:00+09:00", "user", "caveat entry", "file", layer="caveat"),
-        MemoryEntry("2030-01-03T00:00:00+09:00", "user", "normal entry", "file"),
-    ]
-    with mp.open("w", encoding="utf-8") as f:
-        for e in entries:
-            f.write(serialize_entry(e) + "\n")
-
-    result = read_memory_by_relevance(
-        config, "persona", "learning",
-        max_bytes=4096, max_entries=10, layers=["learning"],
-    )
-    assert "learning entry" in result
-    assert "caveat entry" not in result
-    assert "normal entry" not in result

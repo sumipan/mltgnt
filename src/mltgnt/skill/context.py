@@ -4,9 +4,16 @@ Design: Issue #3030 / #3173
 """
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
+from mltgnt.config import MemoryConfig
+from mltgnt.memory._format import (
+    MemoryFormatError,
+    display_entry_minute,
+    ensure_store_version,
+    entry_from_json,
+)
+from mltgnt.memory.api import memory_file_path, tail_utf8_bytes
 from mltgnt.skill.models import SkillMeta
 
 
@@ -19,26 +26,13 @@ def build_extra_context(
     memory_max_bytes: int = 0,
     memory_exclude_source_tags: list[str] | None = None,
 ) -> str | None:
-    """Build an extra_context string from knowledge and memory files.
-
-    Args:
-        skill_meta: SkillMeta.knowledge_paths must hold indexed paths
-        repo_root: Repo root (for resolving memory files)
-        persona_name: Persona name (used in memory filenames)
-        knowledge_count: Paragraphs from the end (blank-line delimited). Default 0 (off)
-        memory_max_bytes: Memory bytes from the end. Default 0 (off)
-        memory_exclude_source_tags: Exclude JSONL rows with matching source_tag (exact)
-
-    Returns:
-        None when both knowledge and memory are empty (extra_context=None compat)
-        Otherwise a string like "### knowledge (last N)\n\n..."
-    """
+    """Build an extra_context string from knowledge and memory files."""
     knowledge_text = _read_knowledge(skill_meta.knowledge_paths, knowledge_count)
     memory_text = _read_memory(
         repo_root,
         persona_name,
         memory_max_bytes,
-        exclude_source_tags=memory_exclude_source_tags,
+        exclude_sources=memory_exclude_source_tags,
     )
 
     parts: list[str] = []
@@ -67,49 +61,37 @@ def _read_memory(
     persona_name: str,
     max_bytes: int,
     *,
-    exclude_source_tags: list[str] | None = None,
+    exclude_sources: list[str] | None = None,
 ) -> str:
-    """Read the last max_bytes of a persona memory file; format JSONL as bullets."""
-    memory_file = repo_root / "chat" / "memory" / f"{persona_name}.jsonl"
-    if not memory_file.is_file() or max_bytes <= 0:
+    """Read persona episodic memory via the memory module (directory layout aware)."""
+    if max_bytes <= 0:
         return ""
-    file_size = memory_file.stat().st_size
-    start = max(0, file_size - max_bytes)
-    with memory_file.open("rb") as f:
-        f.seek(start)
-        data = f.read(max_bytes)
-    text = data.decode("utf-8", errors="replace")
-    if start > 0:
-        nl = text.find("\n")
-        if nl != -1:
-            text = text[nl + 1 :]
-    text = text.lstrip("\n")
-    if not text.strip():
+    memory_dir = repo_root / "chat" / "memory"
+    cfg = MemoryConfig(chat_dir=repo_root / "chat", chat_memory_dir=memory_dir)
+    try:
+        ensure_store_version(memory_dir)
+    except MemoryFormatError:
         return ""
-
-    exclude = set(exclude_source_tags or [])
-    lines_out: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
+    path = memory_file_path(cfg, persona_name)
+    if not path.is_file():
+        return ""
+    entries = []
+    for line in path.read_text(encoding="utf-8").splitlines():
+        line = line.strip()
         if not line:
             continue
         try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
+            entries.append(entry_from_json(line))
+        except MemoryFormatError:
             continue
-        if not isinstance(record, dict):
-            continue
-        content = record.get("content")
-        if not isinstance(content, str) or not content:
-            continue
-        source_tag = record.get("source_tag")
-        if exclude and isinstance(source_tag, str) and source_tag in exclude:
-            continue
-        timestamp = record.get("timestamp", "")
-        role = record.get("role", "")
-        if not isinstance(timestamp, str):
-            timestamp = str(timestamp) if timestamp is not None else ""
-        if not isinstance(role, str):
-            role = str(role) if role is not None else ""
-        lines_out.append(f"- [{timestamp}] {role}: {content}")
-    return "\n".join(lines_out)
+    exclude = set(exclude_sources or [])
+    if exclude:
+        entries = [e for e in entries if e.source not in exclude]
+    if not entries:
+        return ""
+    lines_out: list[str] = []
+    for entry in entries:
+        ts_label = display_entry_minute(entry)
+        lines_out.append(f"- [{ts_label}] {entry.role}: {entry.content}")
+    text = "\n".join(lines_out)
+    return tail_utf8_bytes(text, max_bytes)

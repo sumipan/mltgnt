@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import Sequence
+from datetime import datetime
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -88,7 +89,7 @@ def apply_reflection(
     result: ReflectionResult,
     *,
     run_id: str,
-    ts: str,
+    ts: datetime,
     max_add: int = 5,
 ) -> ApplyReport:
     """Apply supersedes, then adds (at most ``max_add``), then the reflection itself."""

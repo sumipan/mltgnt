@@ -23,9 +23,14 @@ def _write_knowledge(skill_meta: SkillMeta, text: str) -> None:
 
 
 def _write_memory(repo_root: Path, persona_name: str, text: str) -> None:
+    from mltgnt.memory._format import write_store_version_marker
+
     mem_dir = repo_root / "chat" / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
-    (mem_dir / f"{persona_name}.jsonl").write_text(text, encoding="utf-8")
+    write_store_version_marker(mem_dir)
+    persona_dir = mem_dir / persona_name
+    persona_dir.mkdir(parents=True, exist_ok=True)
+    (persona_dir / "episodes.jsonl").write_text(text, encoding="utf-8")
 
 
 def _context_injection_records(audit_path: Path) -> list[dict]:
@@ -61,10 +66,10 @@ class TestContextInjection:
             )
         if with_memory:
             mem = (
-                '{"timestamp":"2026-09-09 10:00","role":"user",'
-                '"content":"last night\'s talk","source_tag":"slack"}\n'
-                '{"timestamp":"2026-09-09 10:01","role":"assistant",'
-                '"content":"observe-only","source_tag":"slack-observe"}\n'
+                '{"ts":"2026-09-09T10:00:00+09:00","role":"user",'
+                '"content":"last night\'s talk","source": "slack"}\n'
+                '{"ts":"2026-09-09T10:01:00+09:00","role":"assistant",'
+                '"content":"observe-only","source": "slack-observe"}\n'
             )
             _write_memory(tmp_path, "persona-a", mem)
         (tmp_path / "jobs").mkdir(exist_ok=True)
@@ -138,7 +143,7 @@ class TestContextInjection:
         assert "### knowledge" not in prompt
         assert "### Memory (tail)" in prompt
         assert "- [2026-09-09 10:00] user: last night's talk" in prompt
-        assert '{"timestamp"' not in prompt
+        assert '{"ts"' not in prompt
         assert len(records) == 1
         assert records[0]["knowledge_count"] == 0
         assert records[0]["memory_bytes"] > 0

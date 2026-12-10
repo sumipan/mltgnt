@@ -27,25 +27,29 @@ def _meta(tmp_path: Path, *, knowledge_paths: list[Path] | None = None) -> Skill
 
 
 def _write_memory(repo_root: Path, persona_name: str, text: str) -> None:
+    from mltgnt.memory._format import write_store_version_marker
+
     mem_dir = repo_root / "chat" / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
-    (mem_dir / f"{persona_name}.jsonl").write_text(text, encoding="utf-8")
+    write_store_version_marker(mem_dir)
+    persona_dir = mem_dir / persona_name
+    persona_dir.mkdir(parents=True, exist_ok=True)
+    (persona_dir / "episodes.jsonl").write_text(text, encoding="utf-8")
 
 
 def _jsonl_line(
     *,
-    timestamp: str = "2026-04-21 14:25",
+    ts: str = "2026-04-21T14:25:00+09:00",
     role: str = "user",
     content: str,
-    source_tag: str | None = None,
+    source: str | None = None,
 ) -> str:
     record: dict = {
-        "timestamp": timestamp,
+        "ts": ts,
         "role": role,
         "content": content,
+        "source": source or "chat",
     }
-    if source_tag is not None:
-        record["source_tag"] = source_tag
     return json.dumps(record, ensure_ascii=False)
 
 

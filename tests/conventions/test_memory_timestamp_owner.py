@@ -1,7 +1,8 @@
-"""Convention: episodic minute timestamps are owned by memory (Issue #9382)."""
+"""Convention: episodic formatting stays inside memory (Issues #9382 / #9386)."""
 from __future__ import annotations
 
 import ast
+import re
 from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -13,6 +14,11 @@ _OWNED_FUNCTIONS: dict[str, str] = {
     "src/mltgnt/scheduler/actions/patrol.py": "run_patrol_action",
     "src/mltgnt/agent/persona_turn.py": "_record_episode",
 }
+
+_BRACKET_SOURCE = re.compile(
+    r'"\[(?:slack|slack-observe|scheduled|patrol|tasksmith)(?:-[^"]+)?\]"'
+)
+_KEY_SPLIT = re.compile(r"dedupe_key.*\.(split|rsplit)\(")
 
 
 def _function_body(path: Path, name: str) -> ast.FunctionDef | None:
@@ -48,9 +54,24 @@ def _minute_format_literals_outside_memory() -> list[str]:
     return hits
 
 
+def _memory_shaping_outside_memory() -> list[str]:
+    hits: list[str] = []
+    for path in sorted(_SRC_ROOT.rglob("*.py")):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel.startswith("src/mltgnt/memory/"):
+            continue
+        text = path.read_text(encoding="utf-8")
+        if _BRACKET_SOURCE.search(text):
+            hits.append(f"{rel}: bracketed source literal")
+        if _KEY_SPLIT.search(text):
+            hits.append(f"{rel}: dedupe_key split/rsplit")
+    return hits
+
+
 def test_no_memory_timestamp_formatting_outside_memory() -> None:
-    """Issue #9382 AC-9: minute format literals and schedulers use memory helpers."""
+    """Issue #9386 AC: timestamps, keys, and bracket sources are owned by memory."""
     assert _minute_format_literals_outside_memory() == []
+    assert _memory_shaping_outside_memory() == []
 
     for rel, func_name in _OWNED_FUNCTIONS.items():
         func = _function_body(REPO_ROOT / rel, func_name)
