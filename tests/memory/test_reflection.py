@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
 
-from mltgnt.memory._format import MemoryEntry
 from mltgnt.memory.reflection import (
     ReflectionAdd,
     ReflectionParseError,
@@ -16,11 +16,11 @@ from mltgnt.memory.reflection import (
 )
 from mltgnt.memory.semantic import SemanticStore
 
-TS = "2026-09-26 03:00"
+TS = datetime(2026, 9, 26, 3, 0, tzinfo=timezone(timedelta(hours=9)))
 
 
 def _store(tmp_path: Path) -> SemanticStore:
-    return SemanticStore(tmp_path / "semantic.jsonl", persona_stem="p")
+    return SemanticStore(tmp_path / "p" / "semantic.jsonl", persona_stem="p")
 
 
 @pytest.mark.parametrize(

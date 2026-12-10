@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from mltgnt.memory._format import parse_jsonl
+from mltgnt.memory._format import format_timestamp, parse_jsonl, source_label
 from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
 
 __all__ = [
@@ -207,7 +207,8 @@ class MemoryToolExecutor:
             return self._reject("per_turn_limit", kind, subject)
         if len(content) > gate.max_chars:
             return self._reject("too_long", kind, subject)
-        probe = SemanticEntry(id="", ts="", kind=kind, content=content, subject=subject, source="")
+        now = self._now()
+        probe = SemanticEntry(id="", ts=now, kind=kind, content=content, subject=subject, source="")
         errors = validate_entry(probe)
         for reason in ("invalid_kind", "invalid_subject", "empty_content"):
             if reason in errors:
@@ -220,9 +221,7 @@ class MemoryToolExecutor:
         if self.store.find_duplicate(content, kind, subject) is not None:
             return self._reject("duplicate", kind, subject)
         source = self._source() if callable(self._source) else self._source
-        entry = self.store.append(
-            kind, content, subject, source, ts=self._now().strftime("%Y-%m-%d %H:%M")
-        )
+        entry = self.store.append(kind, content, subject, source, ts=now)
         self._turn_count += 1
         return {"ok": True, "id": entry.id}
 
@@ -241,7 +240,7 @@ class MemoryToolExecutor:
         limit = max(1, min(limit, RECALL_MAX_LIMIT))
 
         # (score, recency key, line)
-        hits: list[tuple[int, str, str]] = []
+        hits: list[tuple[int, datetime, str]] = []
         for entry in self.store.active():
             if kind is not None and entry.kind != kind:
                 continue
@@ -258,8 +257,11 @@ class MemoryToolExecutor:
                 if terms and score == 0:
                     continue
                 content = " ".join(episode.content.split())
-                line = f"[episode {episode.timestamp}] {episode.role}: {content}"
-                hits.append((score, episode.timestamp, line))
+                line = (
+                    f"[episode {format_timestamp(episode.ts)}] {source_label(episode.source)} "
+                    f"{episode.role}: {content}"
+                )
+                hits.append((score, episode.ts, line))
         if not hits:
             return "No matching memories."
         hits.sort(key=lambda h: (h[0], h[1]), reverse=True)

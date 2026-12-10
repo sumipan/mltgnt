@@ -5,6 +5,7 @@ import json
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any
 
 from mltgnt.exceptions import MltgntError
@@ -88,7 +89,7 @@ def apply_reflection(
     result: ReflectionResult,
     *,
     run_id: str,
-    ts: str,
+    ts: datetime,
     max_add: int = 5,
 ) -> ApplyReport:
     """Apply supersedes, then adds (at most ``max_add``), then the reflection itself."""
