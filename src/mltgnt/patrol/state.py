@@ -4,7 +4,7 @@ from __future__ import annotations
 import fcntl
 import json
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Iterator
@@ -78,6 +78,15 @@ def _read_json(path: Path) -> Any:
         raise _invalid(path, f"invalid JSON: {exc}") from exc
 
 
+def _thread_id(raw: dict[str, Any], post_id: str, *, path: Path) -> str:
+    # Rows written before #9402 have no thread_id; read post_id as the root.
+    # Remove this fallback after the next breaking-change window.
+    thread_id = raw.get("thread_id", post_id)
+    if not isinstance(thread_id, str):
+        raise _invalid(path, "thread_id must be a string")
+    return thread_id
+
+
 def _parse_post(raw: dict[str, Any], *, day: date, path: Path) -> PatrolPost | None:
     try:
         posted_at = datetime.fromisoformat(str(raw["posted_at"]))
@@ -100,9 +109,11 @@ def _parse_post(raw: dict[str, Any], *, day: date, path: Path) -> PatrolPost | N
         if not isinstance(tid, str) or not isinstance(sig, str):
             raise _invalid(path, "post target fields invalid")
         targets.append(PostTargetSnapshot(id=tid, signature=sig))
+    post_id = str(raw.get("post_id", ""))
     return PatrolPost(
         space=str(raw.get("space", "")),
-        post_id=str(raw.get("post_id", "")),
+        post_id=post_id,
+        thread_id=_thread_id(raw, post_id, path=path),
         posted_at=posted_at,
         ack_until=ack_until,
         urgent_only=bool(raw.get("urgent_only", False)),
@@ -214,6 +225,7 @@ def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> Patrol
             return None
     return PatrolApproval(
         post_id=post_id,
+        thread_id=_thread_id(raw, post_id, path=path),
         space=space,
         skill=skill,
         declaration=declaration,
@@ -258,6 +270,7 @@ def _dump_approvals(approvals: tuple[PatrolApproval, ...]) -> dict[str, Any]:
         "approvals": [
             {
                 "post_id": a.post_id,
+                "thread_id": a.thread_id,
                 "space": a.space,
                 "skill": a.skill,
                 "declaration": a.declaration,
@@ -304,17 +317,7 @@ def expire_approvals(
         by_post = {a.post_id: a for a in current}
         for post_id, appr in list(by_post.items()):
             if appr.status == "pending" and now >= appr.expires_at:
-                replaced = PatrolApproval(
-                    post_id=appr.post_id,
-                    space=appr.space,
-                    skill=appr.skill,
-                    declaration=appr.declaration,
-                    payload=appr.payload,
-                    targets=appr.targets,
-                    created_at=appr.created_at,
-                    expires_at=appr.expires_at,
-                    status="expired",
-                )
+                replaced = replace(appr, status="expired")
                 by_post[post_id] = replaced
                 expired.append(replaced)
         if expired:
@@ -337,17 +340,7 @@ def set_approval_status(
         found: PatrolApproval | None = None
         for appr in current:
             if appr.post_id == post_id:
-                found = PatrolApproval(
-                    post_id=appr.post_id,
-                    space=appr.space,
-                    skill=appr.skill,
-                    declaration=appr.declaration,
-                    payload=appr.payload,
-                    targets=appr.targets,
-                    created_at=appr.created_at,
-                    expires_at=appr.expires_at,
-                    status=status,
-                )
+                found = replace(appr, status=status)
                 updated_list.append(found)
             else:
                 updated_list.append(appr)
@@ -371,6 +364,7 @@ def _dump_posts(posts: PatrolPosts) -> dict[str, Any]:
             {
                 "space": p.space,
                 "post_id": p.post_id,
+                "thread_id": p.thread_id,
                 "posted_at": p.posted_at.isoformat(),
                 "ack_until": p.ack_until.isoformat(),
                 "urgent_only": p.urgent_only,
@@ -406,6 +400,7 @@ def record_post(
     *,
     space: str,
     post_id: str,
+    thread_id: str,
     posted_at: datetime,
     targets: tuple[PostTargetSnapshot, ...],
     urgent_only: bool,
@@ -417,6 +412,7 @@ def record_post(
     new_post = PatrolPost(
         space=space,
         post_id=post_id,
+        thread_id=thread_id,
         posted_at=posted_at,
         ack_until=ack_until,
         urgent_only=urgent_only,
@@ -453,74 +449,61 @@ def ack_reply(
     job_dir = _job_state_dir(state_dir, job_id)
     with _exclusive_lock(job_dir):
         state = load_state(state_dir, job_id, now)
-        posts_today = state.posts.posts
-        if not posts_today:
-            return set()
-
-        target_post: PatrolPost | None = None
+        in_space = [p for p in state.posts.posts if p.space == space]
         if thread is not None:
-            for post in posts_today:
-                if post.post_id == thread:
-                    target_post = post
-                    break
+            thread_posts = [p for p in in_space if p.thread_id == thread]
+            thread_root = thread
+        elif in_space:
+            thread_posts = [in_space[-1]]
+            thread_root = in_space[-1].thread_id
         else:
-            for post in reversed(posts_today):
-                if post.space == space:
-                    target_post = post
-                    break
-
-        if target_post is None or target_post.space != space:
+            thread_posts = []
+        if not thread_posts:
             return set()
 
-        target_ids = {t.id for t in target_post.targets}
         new_acks = tuple(
-            PatrolAck(target_id=tid, until=target_post.ack_until) for tid in target_ids
+            PatrolAck(target_id=t.id, until=post.ack_until)
+            for post in thread_posts
+            for t in post.targets
         )
         updated = PatrolState(
             posts=state.posts,
             acks=_merge_acks(state.acks, new_acks),
         )
         _write_state(job_dir, updated)
-        target_ids_set = target_ids
+        target_ids = {ack.target_id for ack in new_acks}
 
-        if text is not None and target_post is not None:
+        if text is not None:
             appr_path = job_dir / "approvals.json"
             approvals = (
                 _load_approvals_unlocked(appr_path, now=now)
                 if appr_path.is_file()
                 else ()
             )
-            updated_approvals: list[PatrolApproval] = []
-            changed = False
-            for appr in approvals:
-                if (
-                    appr.post_id == target_post.post_id
-                    and appr.status == "pending"
-                    and now < appr.expires_at
-                ):
-                    if has_cancel_word(text):
-                        new_status = "rejected"
-                    elif is_approval(text):
-                        new_status = "approved"
-                    else:
-                        new_status = "pending"
-                    if new_status != appr.status:
-                        changed = True
-                    updated_approvals.append(
-                        PatrolApproval(
-                            post_id=appr.post_id,
-                            space=appr.space,
-                            skill=appr.skill,
-                            declaration=appr.declaration,
-                            payload=appr.payload,
-                            targets=appr.targets,
-                            created_at=appr.created_at,
-                            expires_at=appr.expires_at,
-                            status=new_status,
-                        )
-                    )
+            open_in_thread = [
+                appr
+                for appr in approvals
+                if appr.thread_id == thread_root
+                and appr.space == space
+                and appr.status == "pending"
+                and now < appr.expires_at
+            ]
+            if open_in_thread:
+                newest = max(open_in_thread, key=lambda a: a.created_at)
+                if has_cancel_word(text):
+                    new_status = "rejected"
+                elif is_approval(text):
+                    new_status = "approved"
                 else:
-                    updated_approvals.append(appr)
-            if changed:
-                _write_approvals(job_dir, tuple(updated_approvals))
-        return target_ids_set
+                    new_status = "pending"
+                if new_status != newest.status:
+                    _write_approvals(
+                        job_dir,
+                        tuple(
+                            replace(appr, status=new_status)
+                            if appr is newest
+                            else appr
+                            for appr in approvals
+                        ),
+                    )
+        return target_ids
