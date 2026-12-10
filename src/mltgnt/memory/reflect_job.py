@@ -1,17 +1,23 @@
 """mltgnt.memory.reflect_job — deterministic collect / validate / apply steps of the reflection job."""
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
 from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC, schedule_commit
-from mltgnt.memory._format import MemoryEntry, parse_jsonl
+from mltgnt.memory._format import (
+    MemoryEntry,
+    format_timestamp,
+    parse_jsonl,
+    parse_timestamp,
+)
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflection import (
     ReflectionParseError,
@@ -74,14 +80,59 @@ def _persona_dirs(memory_dir: Path) -> list[Path]:
     )
 
 
-def collect_new_episodes(persona_dir: Path, last_ts: str | None) -> list[MemoryEntry]:
+def _episode_key(entry: Mapping[str, Any]) -> str:
+    dedupe = entry.get("dedupe_key")
+    if dedupe:
+        return str(dedupe)
+    parts = (
+        str(entry.get("timestamp") or ""),
+        str(entry.get("role") or ""),
+        str(entry.get("content") or ""),
+    )
+    return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()
+
+
+def _minute_floor(dt: datetime) -> datetime:
+    return dt.replace(second=0, microsecond=0)
+
+
+def collect_new_episodes(
+    persona_dir: Path,
+    last_ts: str | None,
+    *,
+    seen_keys: Collection[str] = (),
+) -> list[MemoryEntry]:
     ep_path = persona_dir / "episodes.jsonl"
     if not ep_path.exists():
         return []
     all_entries = parse_jsonl(ep_path)
     if last_ts is None:
         return all_entries
-    return [e for e in all_entries if e.timestamp > last_ts]
+    last_parsed = parse_timestamp(last_ts)
+    if last_parsed is None:
+        return all_entries
+
+    last_minute = _minute_floor(last_parsed)
+    seen = set(seen_keys)
+    collected: list[MemoryEntry] = []
+    unparseable = 0
+    for entry in all_entries:
+        ep_parsed = parse_timestamp(entry.timestamp)
+        if ep_parsed is None:
+            unparseable += 1
+            collected.append(entry)
+            continue
+        ep_minute = _minute_floor(ep_parsed)
+        key = _episode_key(asdict(entry))
+        if ep_minute > last_minute or ep_minute == last_minute and key not in seen:
+            collected.append(entry)
+    if unparseable:
+        _log.warning(
+            "reflect collect: %d episode(s) with unparseable timestamp in %s",
+            unparseable,
+            persona_dir.name,
+        )
+    return collected
 
 
 def build_collect_payload(
@@ -98,8 +149,10 @@ def build_collect_payload(
         if persona_filter and stem not in persona_filter:
             continue
         archive_episodes(persona_dir, now=now)
-        last_ts = (state.get(stem) or {}).get("last_ts")
-        episodes = collect_new_episodes(persona_dir, last_ts)
+        persona_state = state.get(stem) or {}
+        last_ts = persona_state.get("last_ts")
+        last_keys = persona_state.get("last_keys") or []
+        episodes = collect_new_episodes(persona_dir, last_ts, seen_keys=last_keys)
         if not episodes:
             continue
         store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem=stem)
@@ -163,9 +216,14 @@ def _apply_one_persona(
     commit_debounce_sec: float | None,
 ) -> tuple[bool, dict[str, Any]]:
     last_ts = persona_state.get("last_ts")
+    prev_last_keys = list(persona_state.get("last_keys") or [])
     episodes_raw = collect_row.get("episodes") or []
     if not episodes_raw:
-        return True, {"last_ts": last_ts, "failures": 0}
+        return True, {
+            "last_ts": last_ts,
+            "last_keys": prev_last_keys,
+            "failures": 0,
+        }
 
     if dry_run:
         _log.info("dry-run: would reflect %d episodes for %s", len(episodes_raw), stem)
@@ -191,14 +249,50 @@ def _apply_one_persona(
     try:
         reflection = parse_reflection(reflection_body)
         apply_reflection(store, reflection, run_id=run_id, ts=ts)
-        timestamps = [
-            str(e.get("timestamp") or "")
-            for e in episodes_raw
-            if isinstance(e, dict) and e.get("timestamp")
-        ]
-        new_ts = max(timestamps) if timestamps else last_ts
+        prev_last_minute = None
+        if last_ts:
+            prev_parsed = parse_timestamp(last_ts)
+            if prev_parsed is not None:
+                prev_last_minute = _minute_floor(prev_parsed)
+
+        minute_keys: list[tuple[datetime, str]] = []
+        for row in episodes_raw:
+            if not isinstance(row, dict):
+                continue
+            ep_parsed = parse_timestamp(str(row.get("timestamp") or ""))
+            if ep_parsed is None:
+                continue
+            minute_keys.append((_minute_floor(ep_parsed), _episode_key(row)))
+
+        if not minute_keys:
+            _log.info("reflected %s: %d episodes", stem, len(episodes_raw))
+            return True, {
+                "last_ts": last_ts,
+                "last_keys": prev_last_keys,
+                "failures": 0,
+            }
+
+        new_minute = max(m for m, _ in minute_keys)
+        new_ts = format_timestamp(new_minute)
+        keys_at_minute = [k for m, k in minute_keys if m == new_minute]
+        if prev_last_minute is not None and new_minute == prev_last_minute:
+            merged: list[str] = []
+            seen_k: set[str] = set()
+            for key in prev_last_keys + keys_at_minute:
+                if key in seen_k:
+                    continue
+                seen_k.add(key)
+                merged.append(key)
+            new_last_keys = merged
+        else:
+            new_last_keys = keys_at_minute
+
         _log.info("reflected %s: %d episodes", stem, len(episodes_raw))
-        return True, {"last_ts": new_ts, "failures": 0}
+        return True, {
+            "last_ts": new_ts,
+            "last_keys": new_last_keys,
+            "failures": 0,
+        }
 
     except (ReflectionParseError, Exception) as e:
         failures = int(persona_state.get("failures", 0)) + 1
@@ -206,7 +300,11 @@ def _apply_one_persona(
         _log.error("reflect failed for %s (failures=%d): %s", stem, failures, err_line)
         if failures == failure_threshold and on_failure is not None:
             on_failure(stem, failures, err_line)
-        return False, {"last_ts": last_ts, "failures": failures}
+        return False, {
+            "last_ts": last_ts,
+            "last_keys": prev_last_keys,
+            "failures": failures,
+        }
 
 
 def apply_from_payloads(
