@@ -6,6 +6,7 @@ from datetime import datetime
 from typing import TYPE_CHECKING
 
 from mltgnt._source_markers import strip_leading_source_marker
+from mltgnt.memory._format import MemoryRef
 from mltgnt.memory.api import append_memory_entry, persona_memory_lock
 from mltgnt.memory.turn_records import (
     LEGACY_DIRECT_SOURCE_TAG,
@@ -37,7 +38,12 @@ def append_turn_episodes(
     lock_timeout_sec: float | None = None,
     peer: str | None = None,
 ) -> bool:
-    """Append a user and assistant line for one direct-chat turn (idempotent dedupe keys)."""
+    """Append a user and assistant line for one direct-chat turn (idempotent dedupe keys).
+
+    Both lines carry ``ref`` (space / thread / message) so readers can tell the
+    thread without parsing the key.
+    """
+    ref = MemoryRef(space=space_id, thread=thread_key, message=message_id)
     dedupe_base = direct_dedupe_base(space_id, thread_key, message_id)
     user_key = f"{dedupe_base}:user"
     assistant_key = f"{dedupe_base}:assistant"
@@ -59,6 +65,7 @@ def append_turn_episodes(
             dedupe_key=user_key,
             under_lock=True,
             peer=peer,
+            ref=ref,
         )
         assistant_ok = append_memory_entry(
             config,
@@ -72,6 +79,7 @@ def append_turn_episodes(
             under_lock=True,
             peer=peer,
             tool_trace=assistant_tool_trace,
+            ref=ref,
         )
         if not (user_ok and assistant_ok):
             _log.warning(

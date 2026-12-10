@@ -1,58 +1,65 @@
-"""Tests for mltgnt.memory.context (Issue #6238)."""
+"""Tests for mltgnt.memory.context (Issue #6238, #7324, #9386)."""
 from __future__ import annotations
 
-import logging
-from datetime import UTC, datetime, timedelta
+import dataclasses
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 
-import dataclasses
-import pytest
-
 from mltgnt.config.language import EN
-from mltgnt.memory import MemoryEntry, serialize_entry
-from mltgnt.memory._format import format_timestamp
+from mltgnt.memory import MemoryEntry, MemoryRef
+from mltgnt.memory._format import entry_to_json, write_store_marker
 from mltgnt.memory.context import (
     build_memory_context,
     recent_episodes_text,
     thread_tail_text,
 )
 from mltgnt.memory.semantic import SemanticStore
-from mltgnt.memory.turn_records import LEGACY_DIRECT_DEDUPE_PREFIX
+from mltgnt.memory.turn_records import direct_dedupe_base
+
+JST = timezone(timedelta(hours=9))
+BASE = datetime(2026, 9, 27, 10, 0, tzinfo=JST)
 
 
 def _episode(
-    dedupe_key: str,
+    space: str | None,
+    thread: str,
+    message: str,
     content: str,
-    ts: str = "2026-09-27 10:00",
+    ts: datetime = BASE,
     *,
     peer: str | None = None,
 ) -> MemoryEntry:
+    ref = MemoryRef(space=space, thread=thread, message=message) if space is not None else None
+    key = f"{direct_dedupe_base(space or '', thread, message)}:user"
     return MemoryEntry(
-        timestamp=ts,
+        ts=ts,
         role="user",
         content=content,
-        source_tag="[slack]",
-        dedupe_key=dedupe_key,
+        source="slack",
+        key=key,
+        ref=ref,
         peer=peer,
     )
 
 
-def _direct_key(space: str, thread: str, message_id: str, role: str = "user") -> str:
-    return f"direct:{space}:{thread}:{message_id}:{role}"
-
-
 def _write_episodes(path: Path, entries: list[MemoryEntry]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(serialize_entry(e) + "\n" for e in entries), encoding="utf-8")
+    path.write_text("".join(entry_to_json(e) + "\n" for e in entries), encoding="utf-8")
+
+
+def _persona(tmp_path: Path, name: str = "p") -> Path:
+    persona = tmp_path / name
+    persona.mkdir()
+    write_store_marker(tmp_path)
+    return persona
 
 
 def test_thread_tail_filters_by_full_thread_token(tmp_path: Path) -> None:
     path = tmp_path / "episodes.jsonl"
-    lines = [
-        _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:1:user", "thread ST"),
-        _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T2:2:user", "thread ST2"),
-    ]
-    _write_episodes(path, lines)
+    _write_episodes(
+        path,
+        [_episode("S", "T", "1", "thread ST"), _episode("S", "T2", "2", "thread ST2")],
+    )
     out = thread_tail_text(path, space_id="S", thread_key="T", max_entries=5)
     assert "thread ST" in out
     assert "thread ST2" not in out
@@ -60,11 +67,7 @@ def test_thread_tail_filters_by_full_thread_token(tmp_path: Path) -> None:
 
 def test_thread_tail_applies_limit_and_empty_boundaries(tmp_path: Path) -> None:
     path = tmp_path / "episodes.jsonl"
-    base = f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T"
-    _write_episodes(
-        path,
-        [_episode(f"{base}:{i}:user", f"msg{i}") for i in range(5)],
-    )
+    _write_episodes(path, [_episode("S", "T", str(i), f"msg{i}") for i in range(5)])
     limited = thread_tail_text(path, space_id="S", thread_key="T", max_entries=2)
     assert "msg3" in limited and "msg4" in limited
     assert "msg0" not in limited
@@ -74,103 +77,100 @@ def test_thread_tail_applies_limit_and_empty_boundaries(tmp_path: Path) -> None:
     assert thread_tail_text(path, space_id="S", thread_key="T", max_entries=0) == ""
 
 
+def test_thread_tail_excludes_same_thread_id_in_other_space(tmp_path: Path) -> None:
+    """Issue #9386: a thread is identified by both space and thread ids."""
+    path = tmp_path / "episodes.jsonl"
+    _write_episodes(
+        path,
+        [_episode("S1", "T", "1", "in s1"), _episode("S2", "T", "2", "in s2")],
+    )
+    out = thread_tail_text(path, space_id="S1", thread_key="T", max_entries=5)
+    assert "in s1" in out
+    assert "in s2" not in out
 
-def test_recent_episodes_skips_invalid_timestamps(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Issue #9370 AC-5: unparseable timestamps are skipped with a DEBUG summary."""
+
+def test_thread_exclusion_keeps_same_thread_id_in_other_space(tmp_path: Path) -> None:
+    """Issue #9386: excluding the current thread does not drop another space's thread."""
+    persona = _persona(tmp_path)
+    _write_episodes(
+        persona / "episodes.jsonl",
+        [
+            _episode("S1", "T", "1", "current thread", BASE),
+            _episode("S2", "T", "2", "other space same id", BASE),
+        ],
+    )
+    text = build_memory_context(
+        persona,
+        persona_stem="p",
+        space_id="S1",
+        thread_key="T",
+        thread_tail_entries=0,
+        recent_hours=24,
+        recent_entries=10,
+        now=BASE + timedelta(hours=1),
+    )
+    assert "other space same id" in text
+    assert "current thread" not in text
+
+
+def test_ids_with_colons_match_thread_exactly(tmp_path: Path) -> None:
+    """Issue #9386: ids containing ':' do not confuse the thread match or grouping."""
     path = tmp_path / "episodes.jsonl"
     _write_episodes(
         path,
         [
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:1:user", "empty ts", ""),
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:2:user", "bad ts", "not-a-date"),
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:3:user", "good", "2026-09-27 10:01"),
+            _episode("a:b", "c", "m:1", "thread abc"),
+            _episode("a", "b:c", "m:2", "thread a-bc"),
+            _episode("a:b", "c", "m:3", "thread abc again", BASE + timedelta(minutes=1)),
         ],
     )
-    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory.context"):
-        out = recent_episodes_text(
-            path,
-            since=datetime(2026, 9, 27, 10, 0),
-            max_entries=5,
-        )
-    assert "good" in out
-    assert "bad ts" not in out
-    assert "empty ts" not in out
-    debug_records = [
-        r
-        for r in caplog.records
-        if r.levelno == logging.DEBUG and r.name == "mltgnt.memory.context"
-    ]
-    assert len(debug_records) == 1
-    assert "skipped 2 " in debug_records[0].getMessage()
+    out = thread_tail_text(path, space_id="a:b", thread_key="c", max_entries=5)
+    assert "thread abc" in out and "thread abc again" in out
+    assert "thread a-bc" not in out
+    excluded = recent_episodes_text(
+        path,
+        since=BASE - timedelta(hours=1),
+        max_entries=10,
+        exclude_thread_key="b:c",
+        exclude_space_id="a",
+    )
+    assert "thread a-bc" not in excluded
+    assert "thread abc" in excluded
+    capped = recent_episodes_text(
+        path, since=BASE - timedelta(hours=1), max_entries=10, per_thread_entries=1
+    )
+    assert "thread abc again" in capped
+    assert "thread a-bc" in capped
+    assert "thread abc" not in capped.splitlines()
 
 
-def test_recent_episodes_reads_all_stored_timestamp_forms(tmp_path: Path) -> None:
-    """Issue #9370 AC-3: ISO and legacy minute timestamps participate in since filtering."""
-    path = tmp_path / "episodes.jsonl"
-    cases = [
-        ("legacy minute", "2026-12-10 09:25"),
-        ("iso no tz", "2026-12-10T09:25:19"),
-        ("iso offset", "2026-12-10T00:25:19+00:00"),
-        ("iso z", "2026-12-08T02:48:23Z"),
-    ]
-    entries = [
-        _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:{i}:user", label, ts)
-        for i, (label, ts) in enumerate(cases)
-    ]
-    _write_episodes(path, entries)
-    since = datetime(2026, 12, 7, 0, 0)
-    out = recent_episodes_text(path, since=since, max_entries=10)
-    for label, _ts in cases:
-        assert label in out
-    older_since = datetime(2026, 12, 11, 0, 0)
-    out_old = recent_episodes_text(path, since=older_since, max_entries=10)
-    assert out_old.strip() == ""
-
-
-def test_recent_episodes_compares_aware_and_naive_without_error(tmp_path: Path) -> None:
-    """Issue #9370 AC-4: aware since vs naive entries and naive since vs aware entries."""
+def test_recent_episodes_compares_instants_across_offsets(tmp_path: Path) -> None:
+    """Issue #9370 AC-4 / #9386: aware and naive since compare as instants."""
     path = tmp_path / "episodes.jsonl"
     instant_utc = datetime(2026, 12, 10, 6, 0, tzinfo=UTC)
     _write_episodes(
         path,
         [
-            _episode(
-                f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:1:user",
-                "naive entry",
-                format_timestamp(instant_utc.astimezone().replace(tzinfo=None)),
-            ),
-            _episode(
-                f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:2:user",
-                "utc entry",
-                "2026-12-10T06:00:00+00:00",
-            ),
+            _episode("S", "T", "1", "jst entry", instant_utc.astimezone(JST)),
+            _episode("S", "T", "2", "utc entry", instant_utc),
         ],
     )
-    local_instant = instant_utc.astimezone().replace(tzinfo=None)
-    since_naive = local_instant - timedelta(hours=1)
+    since_naive = instant_utc.astimezone().replace(tzinfo=None) - timedelta(hours=1)
     out = recent_episodes_text(path, since=since_naive, max_entries=5)
-    assert "naive entry" in out
-    assert "utc entry" in out
-
-    since_utc = instant_utc - timedelta(hours=1)
-    out2 = recent_episodes_text(path, since=since_utc, max_entries=5)
-    assert "naive entry" in out2
-    assert "utc entry" in out2
+    assert "jst entry" in out and "utc entry" in out
+    out_late = recent_episodes_text(path, since=instant_utc + timedelta(minutes=1), max_entries=5)
+    assert out_late == ""
 
 
 def test_build_memory_context_composes_enabled_sections(tmp_path: Path) -> None:
-    persona = tmp_path / "p"
-    persona.mkdir()
+    persona = _persona(tmp_path)
     store = SemanticStore(persona / "semantic.jsonl", persona_stem="p")
-    store.append("fact", "core fact", "user", "test", ts="2026-09-27 10:00")
-    ep = persona / "episodes.jsonl"
+    store.append("fact", "core fact", "user", "test", ts=BASE)
     _write_episodes(
-        ep,
+        persona / "episodes.jsonl",
         [
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:C:T:1:user", "same thread", "2026-09-27 11:00"),
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:C:U:2:user", "other thread", "2026-09-27 11:30"),
+            _episode("C", "T", "1", "same thread", BASE + timedelta(hours=1)),
+            _episode("C", "U", "2", "other thread", BASE + timedelta(hours=1, minutes=30)),
         ],
     )
     text = build_memory_context(
@@ -180,7 +180,7 @@ def test_build_memory_context_composes_enabled_sections(tmp_path: Path) -> None:
         thread_key="T",
         recent_hours=24,
         recent_entries=5,
-        now=datetime(2026, 9, 27, 12, 0),
+        now=BASE + timedelta(hours=2),
     )
     assert "core fact" in text
     assert "same thread" in text
@@ -189,10 +189,9 @@ def test_build_memory_context_composes_enabled_sections(tmp_path: Path) -> None:
 
 
 def test_build_memory_context_uses_heading_precedence(tmp_path: Path) -> None:
-    persona = tmp_path / "p"
-    persona.mkdir()
+    persona = _persona(tmp_path)
     store = SemanticStore(persona / "semantic.jsonl", persona_stem="p")
-    store.append("fact", "fact body", "user", "test", ts="2026-09-27 10:00")
+    store.append("fact", "fact body", "user", "test", ts=BASE)
     pack = dataclasses.replace(
         EN,
         memory_core_heading="PACK CORE",
@@ -200,11 +199,7 @@ def test_build_memory_context_uses_heading_precedence(tmp_path: Path) -> None:
         memory_recent_heading="PACK RECENT",
     )
     text_pack = build_memory_context(
-        persona,
-        persona_stem="p",
-        space_id=None,
-        thread_key=None,
-        pack=pack,
+        persona, persona_stem="p", space_id=None, thread_key=None, pack=pack
     )
     assert "PACK CORE" in text_pack
 
@@ -220,11 +215,7 @@ def test_build_memory_context_uses_heading_precedence(tmp_path: Path) -> None:
     assert "PACK CORE" not in text_explicit
 
     text_default = build_memory_context(
-        persona,
-        persona_stem="p",
-        space_id=None,
-        thread_key=None,
-        pack=None,
+        persona, persona_stem="p", space_id=None, thread_key=None, pack=None
     )
     assert "## Memory (core)" in text_default
 
@@ -235,114 +226,83 @@ def test_recent_episodes_filters_by_peer(tmp_path: Path) -> None:
     _write_episodes(
         path,
         [
-            _episode(_direct_key("S", "thread-a", "1"), "alice one", peer="alice"),
-            _episode(_direct_key("S", "thread-a", "2"), "alice two", peer="alice"),
-            _episode(_direct_key("S", "thread-b", "3"), "bob one", peer="bob"),
-            _episode(_direct_key("S", "thread-b", "4"), "bob two", peer="bob"),
-            _episode(_direct_key("S", "thread-c", "5"), "legacy line"),
+            _episode("S", "thread-a", "1", "alice one", peer="alice"),
+            _episode("S", "thread-a", "2", "alice two", peer="alice"),
+            _episode("S", "thread-b", "3", "bob one", peer="bob"),
+            _episode("S", "thread-b", "4", "bob two", peer="bob"),
+            _episode("S", "thread-c", "5", "no peer line"),
         ],
     )
     out = recent_episodes_text(
-        path,
-        since=datetime(2026, 9, 27, 9, 0),
-        max_entries=20,
-        peer="alice",
+        path, since=BASE - timedelta(hours=1), max_entries=20, peer="alice"
     )
     assert "alice one" in out and "alice two" in out
     assert "bob one" not in out and "bob two" not in out
-    assert "legacy line" not in out
+    assert "no peer line" not in out
 
 
 def test_recent_episodes_caps_each_thread_before_the_total(tmp_path: Path) -> None:
     """Issue #7324: per-thread cap runs before the global tail limit."""
     path = tmp_path / "episodes.jsonl"
-    entries = []
-    for i in range(6):
-        entries.append(
-            _episode(
-                _direct_key("S", "thread-x", str(i)),
-                f"x-old-{i}",
-                ts=f"2026-09-27 09:{i:02d}",
-            ),
-        )
-    for i in range(6):
-        entries.append(
-            _episode(
-                _direct_key("S", "thread-y", str(i)),
-                f"y-new-{i}",
-                ts=f"2026-09-27 11:{i:02d}",
-            ),
-        )
+    entries = [
+        _episode("S", "thread-x", str(i), f"x-old-{i}", BASE - timedelta(minutes=60 - i))
+        for i in range(6)
+    ] + [
+        _episode("S", "thread-y", str(i), f"y-new-{i}", BASE + timedelta(minutes=60 + i))
+        for i in range(6)
+    ]
     _write_episodes(path, entries)
-    since = datetime(2026, 9, 27, 8, 0)
+    since = BASE - timedelta(hours=2)
     uncapped = recent_episodes_text(path, since=since, max_entries=6)
     assert "y-new-5" in uncapped and "x-old-0" not in uncapped
-    capped = recent_episodes_text(
-        path,
-        since=since,
-        max_entries=6,
-        per_thread_entries=2,
-    )
-    assert capped.splitlines()
+    capped = recent_episodes_text(path, since=since, max_entries=6, per_thread_entries=2)
     for i in range(4):
         assert f"x-old-{i}" not in capped and f"y-new-{i}" not in capped
     assert "x-old-4" in capped and "x-old-5" in capped
     assert "y-new-4" in capped and "y-new-5" in capped
-    x_idx = capped.index("x-old-4")
-    y_idx = capped.index("y-new-4")
-    assert x_idx < y_idx
+    assert capped.index("x-old-4") < capped.index("y-new-4")
 
 
-def test_recent_episodes_defaults_keep_current_behavior(tmp_path: Path) -> None:
-    """Issue #7324: omitting peer and per-thread caps preserves prior selection."""
+def test_recent_episodes_cap_leaves_lines_without_ref_uncapped(tmp_path: Path) -> None:
+    """Issue #9386: lines without ref belong to no thread."""
+    path = tmp_path / "episodes.jsonl"
+    _write_episodes(
+        path,
+        [_episode(None, "", str(i), f"observed-{i}", BASE + timedelta(minutes=i)) for i in range(3)],
+    )
+    out = recent_episodes_text(
+        path, since=BASE - timedelta(hours=1), max_entries=10, per_thread_entries=1
+    )
+    for i in range(3):
+        assert f"observed-{i}" in out
+
+
+def test_recent_episodes_without_filters_keeps_every_line(tmp_path: Path) -> None:
+    """Issue #7324: omitting peer and per-thread caps keeps every recent line."""
     path = tmp_path / "episodes.jsonl"
     _write_episodes(
         path,
         [
-            _episode(_direct_key("S", "thread-a", "1"), "with peer", peer="alice"),
-            _episode(_direct_key("S", "thread-b", "2"), "without peer"),
+            _episode("S", "thread-a", "1", "with peer", peer="alice"),
+            _episode("S", "thread-b", "2", "without peer"),
         ],
     )
-    out = recent_episodes_text(
-        path,
-        since=datetime(2026, 9, 27, 9, 0),
-        max_entries=10,
-    )
+    out = recent_episodes_text(path, since=BASE - timedelta(hours=1), max_entries=10)
     assert "with peer" in out and "without peer" in out
 
 
 def test_build_memory_context_passes_recent_peer_and_per_thread(tmp_path: Path) -> None:
     """Issue #7324: build_memory_context forwards peer and per-thread limits."""
-    persona = tmp_path / "p"
-    persona.mkdir()
-    ep = persona / "episodes.jsonl"
-    entries = []
-    for i in range(3):
-        entries.append(
-            _episode(
-                _direct_key("C", "thread-other", f"a{i}"),
-                f"alice-other-{i}",
-                ts=f"2026-09-27 10:{i:02d}",
-                peer="alice",
-            ),
-        )
+    persona = _persona(tmp_path)
+    entries = [
+        _episode("C", "thread-other", f"a{i}", f"alice-other-{i}", BASE + timedelta(minutes=i), peer="alice")
+        for i in range(3)
+    ]
+    entries.append(_episode("C", "thread-other", "b0", "bob-other", BASE + timedelta(minutes=30), peer="bob"))
     entries.append(
-        _episode(
-            _direct_key("C", "thread-other", "b0"),
-            "bob-other",
-            ts="2026-09-27 10:30",
-            peer="bob",
-        ),
+        _episode("C", "thread-current", "c0", "current-thread", BASE + timedelta(hours=1), peer="alice")
     )
-    entries.append(
-        _episode(
-            _direct_key("C", "thread-current", "c0"),
-            "current-thread",
-            ts="2026-09-27 11:00",
-            peer="alice",
-        ),
-    )
-    _write_episodes(ep, entries)
+    _write_episodes(persona / "episodes.jsonl", entries)
     text = build_memory_context(
         persona,
         persona_stem="p",
@@ -353,7 +313,7 @@ def test_build_memory_context_passes_recent_peer_and_per_thread(tmp_path: Path) 
         recent_entries=12,
         recent_peer="alice",
         recent_per_thread_entries=2,
-        now=datetime(2026, 9, 27, 12, 0),
+        now=BASE + timedelta(hours=2),
     )
     assert "alice-other-1" in text and "alice-other-2" in text
     assert "alice-other-0" not in text
@@ -362,23 +322,9 @@ def test_build_memory_context_passes_recent_peer_and_per_thread(tmp_path: Path) 
 
 
 def test_build_memory_context_empty_inputs_return_empty(tmp_path: Path) -> None:
-    persona = tmp_path / "empty"
-    persona.mkdir()
-    assert (
-        build_memory_context(
-            persona,
-            persona_stem="empty",
-            space_id="C",
-            thread_key=None,
+    persona = _persona(tmp_path, "empty")
+    for thread_key in (None, "T"):
+        assert (
+            build_memory_context(persona, persona_stem="empty", space_id="C", thread_key=thread_key)
+            == ""
         )
-        == ""
-    )
-    assert (
-        build_memory_context(
-            persona,
-            persona_stem="empty",
-            space_id="C",
-            thread_key="T",
-        )
-        == ""
-    )

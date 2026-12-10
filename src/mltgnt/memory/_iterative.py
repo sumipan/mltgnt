@@ -106,15 +106,11 @@ class IterativeRetriever:
             list[ScoredEntry]
         """
         from mltgnt.memory._scoring import score_entries, ScoredEntry
-        from mltgnt.memory.api import _ensure_jsonl
-        from mltgnt.memory._format import parse_jsonl, assemble_entries_text
+        from mltgnt.memory.api import read_memory_entries
+        from mltgnt.memory._format import assemble_entries_text
 
-        jsonl_path = _ensure_jsonl(self._config, self._persona_stem)
-        if not jsonl_path.exists():
-            return []
-
-        entries = parse_jsonl(jsonl_path)
-        non_prefs = [e for e in entries if e.source_tag != "preferences"]
+        entries = read_memory_entries(self._config, self._persona_stem)
+        non_prefs = [e for e in entries if e.source != "preferences"]
 
         if not non_prefs:
             return []

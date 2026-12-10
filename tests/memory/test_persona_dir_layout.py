@@ -36,7 +36,7 @@ def test_neither_keeps_legacy_path(tmp_path: Path) -> None:
 def test_append_into_directory_layout(tmp_path: Path) -> None:
     config = MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory", commit_debounce_sec=3600)
     (tmp_path / "memory" / "p").mkdir(parents=True)
-    ok = append_memory_entry(config, "p", "user", "hello", "2026-09-26 10:00", source_tag="chat")
+    ok = append_memory_entry(config, "p", "user", "hello", "2026-09-26T10:00:00+09:00", source_tag="chat")
     assert ok
     path = tmp_path / "memory" / "p" / "episodes.jsonl"
     assert [e.content for e in parse_jsonl(path)] == ["hello"]

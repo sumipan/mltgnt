@@ -13,11 +13,11 @@ if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
     from mltgnt.memory._scoring import ScoredEntry
 
-from mltgnt.memory._format import MemoryEntry, assemble_entries_text, parse_jsonl
+from mltgnt.memory._format import MemoryEntry, assemble_entries_text
 from mltgnt.memory.api import (
-    _ensure_jsonl,
     _resolve_memory_dir,
     _tail_utf8_bytes,
+    read_memory_entries,
     read_memory_tail_text,
 )
 
@@ -31,13 +31,10 @@ def _search_and_score(
     max_entries: int,
 ) -> "list[ScoredEntry]":
     """Score non-preferences entries from JSONL."""
-    path = _ensure_jsonl(config, persona_stem)
-    if not path.exists():
-        return []
-    entries = parse_jsonl(path)
+    entries = read_memory_entries(config, persona_stem)
     if not entries:
         return []
-    non_prefs = [e for e in entries if e.source_tag != "preferences"]
+    non_prefs = [e for e in entries if e.source != "preferences"]
     if not non_prefs:
         return []
     # Score at content-text granularity
@@ -61,30 +58,19 @@ def read_memory_by_relevance(
     *,
     max_bytes: int,
     max_entries: int,
-    layers: list[str] | None = None,
 ) -> str:
-    """Select and return entries highly relevant to the query.
-
-    When layers is set, only score entries whose layer is in the list.
-    """
+    """Select and return entries highly relevant to the query."""
     if not query:
         return read_memory_tail_text(
-            config, persona_stem, max_bytes=max_bytes, max_entries=max_entries, layers=layers
+            config, persona_stem, max_bytes=max_bytes, max_entries=max_entries
         )
 
-    path = _ensure_jsonl(config, persona_stem)
-    if not path.exists():
-        return ""
-
-    entries = parse_jsonl(path)
+    entries = read_memory_entries(config, persona_stem)
     if not entries:
         return ""
 
-    prefs_entries = [e for e in entries if e.source_tag == "preferences"]
-    non_prefs = [e for e in entries if e.source_tag != "preferences"]
-
-    if layers is not None:
-        non_prefs = [e for e in non_prefs if e.layer in layers]
+    prefs_entries = [e for e in entries if e.source == "preferences"]
+    non_prefs = [e for e in entries if e.source != "preferences"]
 
     if not non_prefs:
         text = assemble_entries_text(
@@ -110,7 +96,7 @@ def read_memory_by_relevance(
             "read_memory_by_relevance: tfidf scoring error, fallback to tail text: %s", e
         )
         return read_memory_tail_text(
-            config, persona_stem, max_bytes=max_bytes, max_entries=max_entries, layers=layers
+            config, persona_stem, max_bytes=max_bytes, max_entries=max_entries
         )
 
     prefs_text = assemble_entries_text(
@@ -192,11 +178,9 @@ def read_memory_with_sufficiency_check(
                 "read_memory_with_sufficiency_check: sufficiency check error, using initial results: %s", e
             )
 
-    path = _ensure_jsonl(config, persona_stem)
-    prefs_entries: list[MemoryEntry] = []
-    if path.exists():
-        all_entries = parse_jsonl(path)
-        prefs_entries = [e for e in all_entries if e.source_tag == "preferences"]
+    prefs_entries: list[MemoryEntry] = [
+        e for e in read_memory_entries(config, persona_stem) if e.source == "preferences"
+    ]
 
     prefs_text = assemble_entries_text(
         prefs_entries,

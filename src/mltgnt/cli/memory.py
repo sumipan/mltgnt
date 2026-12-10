@@ -1,9 +1,10 @@
-"""mltgnt.cli.memory — memory dream show/forget subcommands."""
+"""mltgnt.cli.memory — memory dream show/forget and migrate subcommands."""
 from __future__ import annotations
 
 import argparse
 import sys
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from mltgnt.memory.dream import DreamSummary, read_dream, write_dream
 
@@ -37,6 +38,29 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="Parent path of persona directories",
     )
     forget_parser.set_defaults(handler=_forget)
+
+    migrate_parser = memory_sub.add_parser(
+        "migrate", help="Migrate a memory store to the current storage format"
+    )
+    migrate_parser.add_argument(
+        "--chat-dir",
+        required=True,
+        help="Memory store directory (parent of persona memory)",
+    )
+    migrate_parser.add_argument(
+        "--timezone",
+        required=True,
+        help="IANA timezone for timestamps stored without one (e.g. Asia/Tokyo)",
+    )
+    migrate_parser.add_argument(
+        "--dry-run", action="store_true", help="Report counts without writing"
+    )
+    migrate_parser.add_argument(
+        "--skip-unreadable",
+        action="store_true",
+        help="Move unreadable lines to <file>.unreadable.jsonl instead of stopping",
+    )
+    migrate_parser.set_defaults(handler=_migrate)
 
 
 def execute(args: argparse.Namespace) -> int:
@@ -81,3 +105,25 @@ def _forget(args: argparse.Namespace) -> int:
     write_dream(persona_dir, updated)
     print(f"Removed category '{args.category}' from dream summary for {args.persona}")
     return 0
+
+
+def _migrate(args: argparse.Namespace) -> int:
+    from mltgnt.memory.migrate import migrate_store
+
+    try:
+        tz = ZoneInfo(args.timezone)
+    except (ZoneInfoNotFoundError, ValueError):
+        print(f"Unknown timezone: {args.timezone}", file=sys.stderr)
+        return 1
+    try:
+        report = migrate_store(
+            Path(args.chat_dir),
+            tz,
+            dry_run=args.dry_run,
+            skip_unreadable=args.skip_unreadable,
+        )
+    except FileNotFoundError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+    print(report.render())
+    return 1 if report.stopped and not report.dry_run else 0

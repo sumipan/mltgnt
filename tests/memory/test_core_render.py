@@ -2,17 +2,20 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone, UTC
 
 import pytest
 
 from mltgnt.memory.core_render import render_core
 from mltgnt.memory.semantic import SemanticEntry
 
+JST = timezone(timedelta(hours=9))
+
 
 def _e(n: int, kind: str, content: str, *, status: str = "active", day: int = 1) -> SemanticEntry:
     return SemanticEntry(
         id=f"m_2026-09-{day:02d}_{n:04d}",
-        ts=f"2026-09-{day:02d} 10:{n:02d}",
+        ts=datetime(2026, 9, day, 10, n, tzinfo=JST),
         kind=kind,
         content=content,
         subject="user",
@@ -64,3 +67,18 @@ def test_mandatory_over_budget_is_not_truncated_and_warns(caplog: pytest.LogCapt
     assert out.count("[caveat]") == 5
     assert "dropped" not in out
     assert any("not truncated" in r.getMessage() for r in caplog.records)
+
+
+def test_newest_is_decided_by_instant_across_offsets() -> None:
+    """Issue #9386: ordering compares ts as datetimes, not strings."""
+    later_utc = SemanticEntry(
+        id="m_a", ts=datetime(2026, 9, 1, 2, 0, tzinfo=UTC), kind="fact",
+        content="later " + "x" * 50, subject="user", source="s",
+    )
+    earlier_jst = SemanticEntry(
+        id="m_b", ts=datetime(2026, 9, 1, 10, 0, tzinfo=JST) - timedelta(hours=1), kind="fact",
+        content="earlier " + "y" * 50, subject="user", source="s",
+    )
+    out = render_core([later_utc, earlier_jst], max_bytes=80)
+    assert "later" in out
+    assert "earlier" not in out

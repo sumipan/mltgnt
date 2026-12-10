@@ -1,9 +1,18 @@
-"""mltgnt.memory — re-export hub."""
+"""mltgnt.memory — re-export hub.
+
+``MemoryFormatError``, ``MemoryRef``, ``entry_to_json``, ``entry_from_json``,
+``format_timestamp`` and ``read_memory_entries`` are importable from here;
+``__all__`` is kept as pinned by ``tests/test_all_snapshot.py``.
+"""
 from mltgnt.memory._format import (
     MemoryEntry,
+    MemoryFormatError,
+    MemoryRef,
     assemble_entries_text,
+    entry_from_json,
+    entry_to_json,
+    format_timestamp,
     parse_jsonl,
-    serialize_entry,
 )
 from mltgnt.memory.api import (
     MEMORY_DEDUPE_SCAN_BYTES,
@@ -11,6 +20,7 @@ from mltgnt.memory.api import (
     append_memory_entry,
     memory_file_path,
     persona_memory_lock,
+    read_memory_entries,
     read_memory_tail_text,
     tail_utf8_bytes,
 )
@@ -24,6 +34,8 @@ from mltgnt.memory.tools import (
     MigrationGuardedMemoryToolExecutor,
     build_memory_gate,
 )
+
+serialize_entry = entry_to_json  # name pinned in __all__ (tests/test_all_snapshot.py)
 
 __all__ = [
     "MEMORY_DEDUPE_SCAN_BYTES",

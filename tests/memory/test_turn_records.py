@@ -1,12 +1,17 @@
 """Tests for mltgnt.memory.turn_records (#8540)."""
 from __future__ import annotations
 
+import re
 from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from mltgnt.memory.turn_records import (
     LEGACY_DIRECT_DEDUPE_PREFIX,
+    LEGACY_DIRECT_SOURCE_TAG,
     LEGACY_OBSERVE_DEDUPE_PREFIX,
+    LEGACY_OBSERVE_SOURCE_TAG,
+    PATROL_SOURCE_TAG,
+    SCHEDULED_SOURCE_TAG,
     TOOL_TRACE_RESULT_MAX_CHARS,
     direct_dedupe_base,
     format_tool_trace_block,
@@ -42,3 +47,14 @@ def test_format_tool_trace_block_truncates_long_results() -> None:
     result_line = next(line for line in block.splitlines() if line.startswith("[result:"))
     assert result_line.endswith("…(truncated)]")
     assert long_result[:TOOL_TRACE_RESULT_MAX_CHARS] in result_line
+
+
+def test_source_constants_are_bare_source_names() -> None:
+    """Issue #9386: hosts pass these constants straight to the memory entry point."""
+    for source in (
+        LEGACY_DIRECT_SOURCE_TAG,
+        LEGACY_OBSERVE_SOURCE_TAG,
+        SCHEDULED_SOURCE_TAG,
+        PATROL_SOURCE_TAG,
+    ):
+        assert re.fullmatch(r"[a-z0-9-]+", source)
