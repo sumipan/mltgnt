@@ -1,13 +1,16 @@
 """Tests for mltgnt.memory.context (Issue #6238)."""
 from __future__ import annotations
 
-from datetime import datetime
+import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import dataclasses
+import pytest
 
 from mltgnt.config.language import EN
 from mltgnt.memory import MemoryEntry, serialize_entry
+from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.context import (
     build_memory_context,
     recent_episodes_text,
@@ -72,22 +75,87 @@ def test_thread_tail_applies_limit_and_empty_boundaries(tmp_path: Path) -> None:
 
 
 
-def test_recent_episodes_skips_invalid_timestamps(tmp_path: Path) -> None:
+def test_recent_episodes_skips_invalid_timestamps(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #9370 AC-5: unparseable timestamps are skipped with a DEBUG summary."""
     path = tmp_path / "episodes.jsonl"
     _write_episodes(
         path,
         [
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:1:user", "bad ts", "not-a-date"),
-            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:2:user", "good", "2026-09-27 10:01"),
+            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:1:user", "empty ts", ""),
+            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:2:user", "bad ts", "not-a-date"),
+            _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:B:3:user", "good", "2026-09-27 10:01"),
         ],
     )
-    out = recent_episodes_text(
-        path,
-        since=datetime(2026, 9, 27, 10, 0),
-        max_entries=5,
-    )
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory.context"):
+        out = recent_episodes_text(
+            path,
+            since=datetime(2026, 9, 27, 10, 0),
+            max_entries=5,
+        )
     assert "good" in out
     assert "bad ts" not in out
+    assert "empty ts" not in out
+    assert any(
+        "unparseable" in r.message.lower() or "skipped" in r.message.lower()
+        for r in caplog.records
+        if r.levelno == logging.DEBUG
+    )
+
+
+def test_recent_episodes_reads_all_stored_timestamp_forms(tmp_path: Path) -> None:
+    """Issue #9370 AC-3: ISO and legacy minute timestamps participate in since filtering."""
+    path = tmp_path / "episodes.jsonl"
+    cases = [
+        ("legacy minute", "2026-12-10 09:25"),
+        ("iso no tz", "2026-12-10T09:25:19"),
+        ("iso offset", "2026-12-10T00:25:19+00:00"),
+        ("iso z", "2026-12-08T02:48:23Z"),
+    ]
+    entries = [
+        _episode(f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:{i}:user", label, ts)
+        for i, (label, ts) in enumerate(cases)
+    ]
+    _write_episodes(path, entries)
+    since = datetime(2026, 12, 8, 0, 0)
+    out = recent_episodes_text(path, since=since, max_entries=10)
+    for label, _ts in cases:
+        assert label in out
+    older_since = datetime(2026, 12, 11, 0, 0)
+    out_old = recent_episodes_text(path, since=older_since, max_entries=10)
+    assert out_old.strip() == ""
+
+
+def test_recent_episodes_compares_aware_and_naive_without_error(tmp_path: Path) -> None:
+    """Issue #9370 AC-4: aware since vs naive entries and naive since vs aware entries."""
+    path = tmp_path / "episodes.jsonl"
+    instant_utc = datetime(2026, 12, 10, 6, 0, tzinfo=UTC)
+    _write_episodes(
+        path,
+        [
+            _episode(
+                f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:1:user",
+                "naive entry",
+                format_timestamp(instant_utc.astimezone().replace(tzinfo=None)),
+            ),
+            _episode(
+                f"{LEGACY_DIRECT_DEDUPE_PREFIX}:S:T:2:user",
+                "utc entry",
+                "2026-12-10T06:00:00+00:00",
+            ),
+        ],
+    )
+    local_instant = instant_utc.astimezone().replace(tzinfo=None)
+    since_naive = local_instant - timedelta(hours=1)
+    out = recent_episodes_text(path, since=since_naive, max_entries=5)
+    assert "naive entry" in out
+    assert "utc entry" in out
+
+    since_utc = instant_utc - timedelta(hours=1)
+    out2 = recent_episodes_text(path, since=since_utc, max_entries=5)
+    assert "naive entry" in out2
+    assert "utc entry" in out2
 
 
 def test_build_memory_context_composes_enabled_sections(tmp_path: Path) -> None:
