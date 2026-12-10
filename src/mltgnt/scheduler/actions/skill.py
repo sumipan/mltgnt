@@ -305,6 +305,63 @@ def _matches_expected(marker: str, expected_markers: list[str]) -> bool:
     return False
 
 
+def _contract_violation_diagnostics(diagnostics: list[str]) -> bool:
+    return any(d.startswith("contract_violation:") for d in diagnostics)
+
+
+def _marker_retry_allowed(meta: SkillMeta, action_args: dict[str, Any]) -> bool:
+    if action_args.get("enable_fanout"):
+        return False
+    se = meta.side_effects
+    if se is None:
+        return True
+    return not se.writes and not se.network and not se.mutates
+
+
+def _build_marker_retry_prompt(
+    prompt: str,
+    diagnostics: list[str],
+    expected_markers: list[str],
+) -> str:
+    violation_detail = ""
+    got = "<absent>"
+    for d in diagnostics:
+        if d.startswith("contract_violation:"):
+            violation_detail = d.removeprefix("contract_violation:").strip()
+        elif d.startswith("violated_marker="):
+            got = d.removeprefix("violated_marker=").strip()
+        elif d.startswith("marker=<absent>"):
+            got = "<absent>"
+    lines = [
+        prompt.rstrip(),
+        "",
+        f"PIPELINE_STATUS_VIOLATION: {violation_detail}",
+        f"PIPELINE_STATUS_GOT: {got}",
+        f"PIPELINE_STATUS_EXPECTED: {json.dumps(expected_markers, ensure_ascii=False)}",
+        (
+            "PIPELINE_STATUS_GUIDANCE: Put exactly one of the expected markers "
+            "on the first or last line of the reply."
+        ),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _append_marker_retry_audit(
+    diagnostics: list[str],
+    first_attempt_diagnostics: list[str],
+) -> list[str]:
+    out = list(diagnostics)
+    out.append("marker_retry=1")
+    for d in first_attempt_diagnostics:
+        if (
+            d.startswith("contract_violation:")
+            or d.startswith("violated_marker=")
+            or d.startswith("marker=<absent>")
+        ):
+            out.append(f"first_attempt: {d}")
+    return out
+
+
 def _resolve_exit_code(
     ok: bool,
     msg: str,
@@ -632,13 +689,16 @@ def run_skill_action(
     write_patterns = meta.side_effects.writes if meta.side_effects else []
     before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
 
+    enforce = bool(aa.get("enforce_status_markers", True))
+    expected_markers = run_output.expected_markers
+    base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
     request_id = str(uuid.uuid4())
     ok, msg = enqueue_and_wait(
         prompt=prompt,
         engine=engine,
         model=resolved_model,
         timeout=job.timeout_seconds or 120,
-        idempotency_key=f"scheduler:{job.id}:{fired_at.isoformat()}",
+        idempotency_key=base_idem,
         jobs_dir=repo_root / "jobs",
         exec_done_dir=repo_root / "jobs" / "done",
         request_id=request_id,
@@ -646,6 +706,36 @@ def run_skill_action(
         run_result=run_output if aa.get("result_frontmatter", False) else None,
         task_timeout_sec=task_timeout_sec,
     )
+
+    first_attempt_diagnostics: list[str] | None = None
+    _, first_diag = _resolve_exit_code(
+        ok, msg, expected_markers, enforce=False
+    )
+    if (
+        enforce
+        and ok
+        and expected_markers
+        and _contract_violation_diagnostics(first_diag)
+        and _marker_retry_allowed(meta, aa)
+    ):
+        first_attempt_diagnostics = first_diag
+        retry_prompt = _build_marker_retry_prompt(
+            prompt, first_diag, expected_markers
+        )
+        request_id = str(uuid.uuid4())
+        ok, msg = enqueue_and_wait(
+            prompt=retry_prompt,
+            engine=engine,
+            model=resolved_model,
+            timeout=job.timeout_seconds or 120,
+            idempotency_key=f"{base_idem}:marker_retry",
+            jobs_dir=repo_root / "jobs",
+            exec_done_dir=repo_root / "jobs" / "done",
+            request_id=request_id,
+            permission=permission,
+            run_result=run_output if aa.get("result_frontmatter", False) else None,
+            task_timeout_sec=task_timeout_sec,
+        )
 
     if write_patterns:
         after = _snapshot_writes(write_patterns, repo_root)
@@ -690,10 +780,13 @@ def run_skill_action(
                 ok=False,
             )
 
-    enforce = bool(aa.get("enforce_status_markers", False))
     exit_code, diagnostics = _resolve_exit_code(
-        ok, msg, run_output.expected_markers, enforce=enforce
+        ok, msg, expected_markers, enforce=enforce
     )
+    if first_attempt_diagnostics is not None:
+        diagnostics = _append_marker_retry_audit(
+            diagnostics, first_attempt_diagnostics
+        )
     run_output.exit_code = exit_code
     run_output.diagnostics = diagnostics
     run_output.content = msg
