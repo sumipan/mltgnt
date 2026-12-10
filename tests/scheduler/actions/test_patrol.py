@@ -12,6 +12,8 @@ import pytest
 from mltgnt.config.language import EN
 from mltgnt.patrol.state import load_approvals, load_state
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
+from mltgnt.memory._format import format_timestamp
+from mltgnt.memory.turn_records import PATROL_SOURCE_TAG, patrol_dedupe_key
 from mltgnt.scheduler.actions.patrol import run_patrol_action
 from mltgnt.skill.declarations import DeclarationResult
 from mltgnt.skill.models import Declaration, SkillMeta
@@ -186,6 +188,36 @@ def test_successful_post_records_id_targets_memory_and_affects_next_decision(
         (tmp_path / "jobs" / "audit.jsonl").read_text(encoding="utf-8").splitlines()[-1]
     )
     assert decision_block["reason"] == "recent_post"
+
+
+def test_patrol_memory_uses_patrol_source_tag(tmp_path: Path) -> None:
+    """Issue #9382 AC-8."""
+    memory: list[tuple] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+
+    def record_memory(*args, **kwargs):
+        memory.append((args, kwargs))
+        return True
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        record_memory=record_memory,
+        now=now,
+    )
+    assert ok
+    assert len(memory) == 1
+    args, kwargs = memory[0]
+    assert args[0] == "alice"
+    assert args[1] == "assistant"
+    assert args[3] == format_timestamp(now)
+    assert kwargs["source_tag"] == PATROL_SOURCE_TAG
+    assert kwargs["dedupe_key"] == patrol_dedupe_key("patrol", "post-1")
 
 
 def test_silent_outcomes_return_success_and_write_redacted_audit(

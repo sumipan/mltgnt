@@ -10,6 +10,8 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from mltgnt.config.language import get_language_pack
+from mltgnt.memory._format import format_timestamp
+from mltgnt.memory.turn_records import PATROL_SOURCE_TAG, patrol_dedupe_key
 from mltgnt.patrol.contract import Reply, Violation, parse_reply
 from mltgnt.patrol.rules import (
     Observation,
@@ -658,15 +660,15 @@ def run_patrol_action(
     )
 
     if record_memory is not None and job.persona:
-        ts = resolved_now.strftime("%Y-%m-%d %H:%M")
+        ts = format_timestamp(resolved_now)
         try:
             record_memory(
                 job.persona,
                 "assistant",
                 f"[patrol] {reply.text}",
                 ts,
-                source_tag="[scheduled]",
-                dedupe_key=f"patrol:{job.id}:{post_id}",
+                source_tag=PATROL_SOURCE_TAG,
+                dedupe_key=patrol_dedupe_key(job.id, post_id),
             )
         except Exception as exc:
             print(f"[patrol] memory append failed: {exc}", file=sys.stderr)

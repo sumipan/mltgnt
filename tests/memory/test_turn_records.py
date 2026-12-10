@@ -1,6 +1,9 @@
 """Tests for mltgnt.memory.turn_records (#8540)."""
 from __future__ import annotations
 
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
 from mltgnt.memory.turn_records import (
     LEGACY_DIRECT_DEDUPE_PREFIX,
     LEGACY_OBSERVE_DEDUPE_PREFIX,
@@ -8,6 +11,8 @@ from mltgnt.memory.turn_records import (
     direct_dedupe_base,
     format_tool_trace_block,
     observe_dedupe_key,
+    patrol_dedupe_key,
+    scheduled_dedupe_base,
 )
 
 
@@ -19,6 +24,13 @@ def test_turn_record_helpers_preserve_legacy_format() -> None:
         observe_dedupe_key("space", "msg-1", "observer")
         == f"{LEGACY_OBSERVE_DEDUPE_PREFIX}:space:msg-1:observer"
     )
+
+
+def test_scheduled_and_patrol_keys_keep_legacy_form() -> None:
+    """Issue #9382 AC-5."""
+    fired_at = datetime(2026, 12, 10, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    assert scheduled_dedupe_base("job", fired_at) == "scheduled:job:2026-12-10T10:00:00+09:00"
+    assert patrol_dedupe_key("job", "post-1") == "patrol:job:post-1"
 
 
 def test_format_tool_trace_block_truncates_long_results() -> None:
