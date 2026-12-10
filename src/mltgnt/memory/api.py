@@ -20,10 +20,15 @@ if TYPE_CHECKING:
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
     MemoryEntry,
+    MemoryRef,
     assemble_entries_text,
+    entry_to_json,
     format_timestamp,
     parse_jsonl,
-    serialize_entry,
+    parse_timestamp,
+    require_source,
+    require_store_version,
+    to_storage_datetime,
 )
 
 LlmCall = Callable[[str], str]
@@ -118,8 +123,14 @@ def persona_memory_lock(
 
 
 def _ensure_jsonl(config: "MemoryConfig", persona_stem: str) -> Path:
-    """Return the JSONL file path."""
+    """Return the JSONL file path after checking the store format version."""
+    require_store_version(_resolve_memory_dir(config))
     return memory_file_path(config, persona_stem)
+
+
+def read_memory_entries(config: "MemoryConfig", persona_stem: str) -> list[MemoryEntry]:
+    """All episodic entries of a persona in file order (format version 2 only)."""
+    return parse_jsonl(_ensure_jsonl(config, persona_stem))
 
 
 def _scan_tail_for_dedupe_key(path: Path, dedupe_key: str) -> bool:
@@ -136,7 +147,7 @@ def _scan_tail_for_dedupe_key(path: Path, dedupe_key: str) -> bool:
             continue
         try:
             data = json.loads(line)
-            if data.get("dedupe_key") == dedupe_key:
+            if isinstance(data, dict) and data.get("key") == dedupe_key:
                 return True
         except (json.JSONDecodeError, TypeError):
             pass
@@ -146,22 +157,27 @@ def _scan_tail_for_dedupe_key(path: Path, dedupe_key: str) -> bool:
 def _resolve_storage_timestamp(
     timestamp: str | None,
     at: datetime | None,
-) -> str:
+) -> datetime:
+    """Storage time from ``at`` or a stored-form ``timestamp`` string.
+
+    ``timestamp`` must be timezone-aware ISO with seconds; any other form raises
+    ``MemoryFormatError``.
+    """
     if (timestamp is None) == (at is None):
         raise ValueError("exactly one of timestamp or at is required")
     if at is not None:
         if at.tzinfo is None:
             raise ValueError("at must be timezone-aware")
-        return format_timestamp(at)
+        return to_storage_datetime(at)
     assert timestamp is not None
-    return timestamp
+    return parse_timestamp(timestamp)
 
 
 def _chroma_entry_id(entry: MemoryEntry) -> str:
-    if entry.dedupe_key:
-        return entry.dedupe_key
+    if entry.key:
+        return entry.key
     digest = hashlib.sha256(
-        f"{entry.timestamp}:{entry.content}".encode("utf-8")
+        f"{format_timestamp(entry.ts)}:{entry.content}".encode("utf-8")
     ).hexdigest()
     return digest[:32]
 
@@ -200,32 +216,37 @@ def append_memory_entry(
     source_tag: str,
     dedupe_key: str | None = None,
     under_lock: bool = False,
-    layer: str | None = None,
     peer: str | None = None,
     tool_trace: str | None = None,
+    ref: MemoryRef | None = None,
 ) -> bool:
-    """Append an entry in JSONL form.
+    """Append an entry in JSONL form (format version 2).
 
-    When layer is set, attach a layer field to the entry.
+    ``timestamp`` must be timezone-aware ISO with seconds and ``source_tag`` a
+    bare source name (``^[a-z0-9-]+$``); otherwise ``MemoryFormatError`` is
+    raised before anything is written. A store that is not format version 2
+    also raises ``MemoryFormatError``.
     When dedupe_key is non-empty and already near the end, skip (idempotent, True).
     Lock failure (under_lock False) returns False.
     """
-    stored_timestamp = _resolve_storage_timestamp(timestamp, at)
+    entry = MemoryEntry(
+        ts=_resolve_storage_timestamp(timestamp, at),
+        role=role,
+        content=content.strip(),
+        source=require_source(source_tag),
+        key=dedupe_key,
+        ref=ref,
+        peer=peer,
+        tool_trace=tool_trace,
+    )
+    memory_dir = _resolve_memory_dir(config)
+    memory_dir.mkdir(parents=True, exist_ok=True)
+    require_store_version(memory_dir)
 
     def _write() -> None:
         mp = memory_file_path(config, persona_stem)
         mp.parent.mkdir(parents=True, exist_ok=True)
-        entry = MemoryEntry(
-            timestamp=stored_timestamp,
-            role=role,
-            content=content.strip(),
-            source_tag=source_tag,
-            layer=layer,
-            dedupe_key=dedupe_key,
-            peer=peer,
-            tool_trace=tool_trace,
-        )
-        line = serialize_entry(entry) + "\n"
+        line = entry_to_json(entry) + "\n"
         with mp.open("a", encoding="utf-8") as f:
             f.write(line)
         _sync_chroma_entry(config, persona_stem, entry)
@@ -268,14 +289,11 @@ def read_memory_preferences(
     *,
     max_bytes: int | None = None,
 ) -> str:
-    """Extract source_tag="preferences" entries from JSONL."""
+    """Extract source="preferences" entries from JSONL."""
     if max_bytes is None:
         max_bytes = config.preferences_max_bytes
-    path = _ensure_jsonl(config, persona_stem)
-    if not path.exists():
-        return ""
-    entries = parse_jsonl(path)
-    prefs_entries = [e for e in entries if e.source_tag == "preferences"]
+    entries = read_memory_entries(config, persona_stem)
+    prefs_entries = [e for e in entries if e.source == "preferences"]
     if not prefs_entries:
         return ""
     text = assemble_entries_text(
@@ -297,22 +315,13 @@ def read_memory_tail_text(
     *,
     max_bytes: int,
     max_entries: int,
-    layers: list[str] | None = None,
 ) -> str:
-    """Return up to max_entries from the end of a JSONL file.
-
-    When layers is set, only entries whose layer is in the list.
-    """
+    """Return up to max_entries from the end of a JSONL file."""
     if max_bytes == 0:
         return ""
-    path = _ensure_jsonl(config, persona_stem)
-    if not path.exists():
-        return ""
-    entries = parse_jsonl(path)
+    entries = read_memory_entries(config, persona_stem)
     if not entries:
         return ""
-    if layers is not None:
-        entries = [e for e in entries if e.layer in layers]
     selected = entries[-max_entries:] if len(entries) > max_entries else entries
     text = assemble_entries_text(
         selected,

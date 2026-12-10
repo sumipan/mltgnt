@@ -4,9 +4,10 @@ Design: Issue #3030 / #3173
 """
 from __future__ import annotations
 
-import json
+import importlib
 from pathlib import Path
 
+from mltgnt.config import MemoryConfig
 from mltgnt.skill.models import SkillMeta
 
 
@@ -27,7 +28,7 @@ def build_extra_context(
         persona_name: Persona name (used in memory filenames)
         knowledge_count: Paragraphs from the end (blank-line delimited). Default 0 (off)
         memory_max_bytes: Memory bytes from the end. Default 0 (off)
-        memory_exclude_source_tags: Exclude JSONL rows with matching source_tag (exact)
+        memory_exclude_source_tags: Exclude entries whose source equals one of these (exact, bare names)
 
     Returns:
         None when both knowledge and memory are empty (extra_context=None compat)
@@ -69,47 +70,27 @@ def _read_memory(
     *,
     exclude_source_tags: list[str] | None = None,
 ) -> str:
-    """Read the last max_bytes of a persona memory file; format JSONL as bullets."""
-    memory_file = repo_root / "chat" / "memory" / f"{persona_name}.jsonl"
-    if not memory_file.is_file() or max_bytes <= 0:
-        return ""
-    file_size = memory_file.stat().st_size
-    start = max(0, file_size - max_bytes)
-    with memory_file.open("rb") as f:
-        f.seek(start)
-        data = f.read(max_bytes)
-    text = data.decode("utf-8", errors="replace")
-    if start > 0:
-        nl = text.find("\n")
-        if nl != -1:
-            text = text[nl + 1 :]
-    text = text.lstrip("\n")
-    if not text.strip():
-        return ""
+    """Bullet lines of the newest memory entries of a persona, within max_bytes.
 
+    Entries come from the memory owner (``mltgnt.memory``) for the store
+    ``<repo_root>/chat/memory``, flat or directory layout. Entries whose
+    ``source`` equals one of ``exclude_source_tags`` are left out.
+    """
+    if max_bytes <= 0:
+        return ""
+    # skill and memory are sibling layers: resolve memory at runtime (import-linter).
+    memory = importlib.import_module("mltgnt.memory")
+    config = MemoryConfig(chat_dir=repo_root / "chat")
     exclude = set(exclude_source_tags or [])
-    lines_out: list[str] = []
-    for raw_line in text.splitlines():
-        line = raw_line.strip()
-        if not line:
+    lines_rev: list[str] = []
+    size = 0
+    for entry in reversed(memory.read_memory_entries(config, persona_name)):
+        if not entry.content or entry.source in exclude:
             continue
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
-        content = record.get("content")
-        if not isinstance(content, str) or not content:
-            continue
-        source_tag = record.get("source_tag")
-        if exclude and isinstance(source_tag, str) and source_tag in exclude:
-            continue
-        timestamp = record.get("timestamp", "")
-        role = record.get("role", "")
-        if not isinstance(timestamp, str):
-            timestamp = str(timestamp) if timestamp is not None else ""
-        if not isinstance(role, str):
-            role = str(role) if role is not None else ""
-        lines_out.append(f"- [{timestamp}] {role}: {content}")
-    return "\n".join(lines_out)
+        line = f"- [{memory.format_timestamp(entry.ts)}] {entry.role}: {entry.content}"
+        added = len(line.encode("utf-8")) + (1 if lines_rev else 0)
+        if size + added > max_bytes:
+            break
+        lines_rev.append(line)
+        size += added
+    return "\n".join(reversed(lines_rev))

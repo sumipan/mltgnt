@@ -26,26 +26,27 @@ def _meta(tmp_path: Path, *, knowledge_paths: list[Path] | None = None) -> Skill
     )
 
 
-def _write_memory(repo_root: Path, persona_name: str, text: str) -> None:
+def _write_memory(repo_root: Path, persona_name: str, text: str, *, directory: bool = False) -> None:
+    """Write a version 2 memory store under ``<repo_root>/chat/memory``."""
     mem_dir = repo_root / "chat" / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
-    (mem_dir / f"{persona_name}.jsonl").write_text(text, encoding="utf-8")
+    (mem_dir / ".memory-format.json").write_text('{"version": 2}', encoding="utf-8")
+    if directory:
+        (mem_dir / persona_name).mkdir(exist_ok=True)
+        path = mem_dir / persona_name / "episodes.jsonl"
+    else:
+        path = mem_dir / f"{persona_name}.jsonl"
+    path.write_text(text, encoding="utf-8")
 
 
 def _jsonl_line(
     *,
-    timestamp: str = "2026-04-21 14:25",
+    ts: str = "2026-04-21T14:25:00+09:00",
     role: str = "user",
     content: str,
-    source_tag: str | None = None,
+    source: str = "slack",
 ) -> str:
-    record: dict = {
-        "timestamp": timestamp,
-        "role": role,
-        "content": content,
-    }
-    if source_tag is not None:
-        record["source_tag"] = source_tag
+    record = {"ts": ts, "role": role, "content": content, "source": source}
     return json.dumps(record, ensure_ascii=False)
 
 
@@ -97,19 +98,61 @@ class TestBuildExtraContext:
         assert "from-b" in result
         assert "from-a" not in result
 
-    def test_memory_skips_invalid_and_empty_content(self, tmp_path: Path) -> None:
+    def test_memory_skips_empty_content(self, tmp_path: Path) -> None:
         meta = _meta(tmp_path)
-        lines = "\n".join(
-            [
-                "not-json",
-                _jsonl_line(content=""),
-                _jsonl_line(content="valid"),
-            ]
-        )
+        lines = "\n".join([_jsonl_line(content=""), _jsonl_line(content="valid")])
         _write_memory(tmp_path, "persona-a", lines + "\n")
 
         result = build_extra_context(meta, tmp_path, "persona-a", memory_max_bytes=4096)
 
         assert result is not None
-        assert "valid" in result
-        assert "not-json" not in result
+        assert "user: valid" in result
+        assert not any(line.rstrip().endswith("user:") for line in result.splitlines())
+
+    def test_memory_reads_directory_layout(self, tmp_path: Path) -> None:
+        """Issue #9386: the scheduled skill reads <name>/episodes.jsonl through the memory owner."""
+        meta = _meta(tmp_path)
+        _write_memory(
+            tmp_path, "persona-a", _jsonl_line(content="from directory") + "\n", directory=True
+        )
+
+        result = build_extra_context(meta, tmp_path, "persona-a", memory_max_bytes=4096)
+
+        assert result is not None
+        assert "from directory" in result
+
+    def test_memory_exclusion_matches_bare_source_exactly(self, tmp_path: Path) -> None:
+        """Issue #9386: memory_exclude_source_tags compares the bare source name."""
+        meta = _meta(tmp_path)
+        lines = "\n".join(
+            [
+                _jsonl_line(content="from scheduled", source="scheduled"),
+                _jsonl_line(content="from slack", source="slack"),
+                _jsonl_line(content="from scheduled-x", source="scheduled-x"),
+            ]
+        )
+        _write_memory(tmp_path, "persona-a", lines + "\n")
+
+        result = build_extra_context(
+            meta,
+            tmp_path,
+            "persona-a",
+            memory_max_bytes=4096,
+            memory_exclude_source_tags=["scheduled"],
+        )
+
+        assert result is not None
+        assert not any(line.endswith("user: from scheduled") for line in result.splitlines())
+        assert "from slack" in result
+        assert "from scheduled-x" in result
+
+    def test_memory_max_bytes_keeps_newest_entries(self, tmp_path: Path) -> None:
+        meta = _meta(tmp_path)
+        lines = "\n".join([_jsonl_line(content="old " * 40), _jsonl_line(content="newest")])
+        _write_memory(tmp_path, "persona-a", lines + "\n")
+
+        result = build_extra_context(meta, tmp_path, "persona-a", memory_max_bytes=80)
+
+        assert result is not None
+        assert "newest" in result
+        assert "old" not in result

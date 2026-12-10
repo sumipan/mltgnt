@@ -220,6 +220,35 @@ def test_patrol_memory_uses_patrol_source_tag(tmp_path: Path) -> None:
     assert kwargs["dedupe_key"] == patrol_dedupe_key("patrol", "post-1")
 
 
+def test_patrol_memory_callback_values_are_stored_by_memory(tmp_path: Path) -> None:
+    """Issue #9386: the time and source handed to the host callback are version 2 values."""
+    from functools import partial
+
+    from mltgnt.config import MemoryConfig
+    from mltgnt.memory import append_memory_entry, read_memory_entries
+
+    cfg = MemoryConfig(chat_dir=tmp_path / "chat", commit_debounce_sec=None)
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=run_skill,
+        record_memory=partial(append_memory_entry, cfg),
+        now=now,
+    )
+    assert ok
+    entries = read_memory_entries(cfg, "alice")
+    assert len(entries) == 1
+    assert entries[0].source == "patrol"
+    assert entries[0].ts == now
+    assert entries[0].key == patrol_dedupe_key("patrol", "post-1")
+
+
 def test_silent_outcomes_return_success_and_write_redacted_audit(
     tmp_path: Path,
 ) -> None:

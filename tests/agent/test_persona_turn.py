@@ -16,7 +16,7 @@ from mltgnt.agent.persona_turn import (
 )
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
-from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
+from mltgnt.memory import MemoryEntry, MemoryRef, entry_to_json, parse_jsonl
 from mltgnt.memory.context import recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
@@ -89,18 +89,26 @@ def _episode(
 ) -> MemoryEntry:
     key = f"{direct_dedupe_base(space, thread, message_id)}:{role}"
     return MemoryEntry(
-        timestamp="2026-11-19 10:00",
+        ts=datetime(2026, 11, 19, 10, 0, tzinfo=UTC),
         role=role,
         content=content,
-        source_tag="[direct]",
-        dedupe_key=key,
+        source="direct",
+        key=key,
+        ref=MemoryRef(space=space, thread=thread, message=message_id),
         peer=peer,
     )
 
 
 def _write_episodes(path: Path, entries: list[MemoryEntry]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(serialize_entry(e) + "\n" for e in entries), encoding="utf-8")
+    _mark_store(path.parent.parent)
+    path.write_text("".join(entry_to_json(e) + "\n" for e in entries), encoding="utf-8")
+
+
+def _mark_store(store_dir: Path) -> None:
+    """Mark ``store_dir`` as a memory format version 2 store."""
+    store_dir.mkdir(parents=True, exist_ok=True)
+    (store_dir / ".memory-format.json").write_text('{"version": 2}', encoding="utf-8")
 
 
 def _handler(
@@ -478,7 +486,8 @@ def test_episode_id_is_used_as_message_id(tmp_path: Path) -> None:
 
     entries = parse_jsonl(tmp_path / "memory" / "persona-a" / "episodes.jsonl")
     expected_base = direct_dedupe_base("C1", "1.0", "m-1")
-    assert all((e.dedupe_key or "").startswith(f"{expected_base}:") for e in entries)
+    assert all((e.key or "").startswith(f"{expected_base}:") for e in entries)
+    assert all(e.ref == MemoryRef(space="C1", thread="1.0", message="m-1") for e in entries)
 
 
 def test_resolve_space_handles_id_without_colon(tmp_path: Path) -> None:
@@ -508,8 +517,7 @@ def test_resolve_space_handles_id_without_colon(tmp_path: Path) -> None:
     entries = parse_jsonl(mem / "episodes.jsonl")
     assert entries[-2].content == "hello"
     assert entries[-1].content == "ok"
-    space_marker = ":S:T:"
-    assert all(space_marker in (e.dedupe_key or "") for e in entries[-2:])
+    assert all(e.same_thread("S", "T") for e in entries[-2:])
 
 
 def test_memory_headings_are_passed_from_config(tmp_path: Path) -> None:
@@ -518,13 +526,14 @@ def test_memory_headings_are_passed_from_config(tmp_path: Path) -> None:
     mem = _memory_dir(tmp_path)
     entry = {
         "id": "m_2026-11-19_0001",
-        "ts": "2026-11-19",
+        "ts": "2026-11-19T00:00:00+00:00",
         "kind": "caveat",
         "content": "core-fact",
         "subject": "test",
         "source": "test",
         "status": "active",
     }
+    _mark_store(mem.parent)
     (mem / "semantic.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
     prompts: list[str] = []
 
@@ -634,8 +643,8 @@ def test_permission_is_passed_to_enqueue(tmp_path: Path) -> None:
         lambda: datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC),
     ],
 )
-def test_episode_timestamp_uses_minute_form(tmp_path: Path, clock) -> None:
-    """Issue #9370 AC-6: recorded episodes use local minute-form timestamps."""
+def test_episode_timestamp_is_aware_iso_with_seconds(tmp_path: Path, clock) -> None:
+    """Issue #9370 AC-6 / #9386: recorded episodes keep the turn instant, naive clocks included."""
     mem = _memory_dir(tmp_path)
 
     def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
@@ -646,12 +655,11 @@ def test_episode_timestamp_uses_minute_form(tmp_path: Path, clock) -> None:
 
     entries = parse_jsonl(mem / "episodes.jsonl")
     now_val = clock()
-    local = now_val.astimezone() if now_val.tzinfo is not None else now_val
-    expected = local.strftime("%Y-%m-%d %H:%M")
+    expected = now_val if now_val.tzinfo is not None else now_val.astimezone()
     assert len(entries) == 2
     for entry in entries:
-        assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", entry.timestamp)
-        assert entry.timestamp == expected
+        assert entry.ts.tzinfo is not None
+        assert entry.ts == expected
 
 
 @pytest.mark.parametrize(
@@ -963,6 +971,7 @@ def test_memory_dir_returning_none_skips_read_and_record(tmp_path: Path) -> None
 def test_legacy_flat_memory_file_is_not_switched_to_directory(tmp_path: Path) -> None:
     _persona_dir(tmp_path)
     (tmp_path / "memory").mkdir(parents=True, exist_ok=True)
+    _mark_store(tmp_path / "memory")
     legacy = tmp_path / "memory" / "persona-a.jsonl"
     legacy.write_text("", encoding="utf-8")
 

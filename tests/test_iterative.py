@@ -42,6 +42,7 @@ from mltgnt.memory._scoring import ScoredEntry
 def make_config(tmp_path: Path) -> MemoryConfig:
     mem_dir = tmp_path / "memory"
     mem_dir.mkdir(parents=True, exist_ok=True)
+    (mem_dir / ".memory-format.json").write_text('{"version": 2}', encoding="utf-8")
     return MemoryConfig(
         chat_dir=tmp_path,
         chat_memory_dir=mem_dir,
@@ -53,13 +54,13 @@ def _write_memory(config: MemoryConfig, persona: str, content: str) -> None:
 
 
 MEMORY_SUSHI = (
-    json.dumps({"timestamp": "2026-01-01T00:00:00+09:00", "role": "user", "content": "A user with food preferences.", "source_tag": "preferences"}, ensure_ascii=False) + "\n"
-    + json.dumps({"timestamp": "2026-01-01T10:00:00+09:00", "role": "user", "content": "I like sushi. I like salmon and tuna.", "source_tag": "file"}, ensure_ascii=False) + "\n"
+    json.dumps({"ts": "2026-01-01T00:00:00+09:00", "role": "user", "content": "A user with food preferences.", "source": "preferences"}, ensure_ascii=False) + "\n"
+    + json.dumps({"ts": "2026-01-01T10:00:00+09:00", "role": "user", "content": "I like sushi. I like salmon and tuna.", "source": "file"}, ensure_ascii=False) + "\n"
 )
 
 MEMORY_PROJECT = (
-    json.dumps({"timestamp": "2026-01-01T10:00:00+09:00", "role": "user", "content": "Finished fixing a frontend bug.", "source_tag": "file"}, ensure_ascii=False) + "\n"
-    + json.dumps({"timestamp": "2026-01-02T10:00:00+09:00", "role": "user", "content": "Backend API Started design. I discussed the project progress last week.", "source_tag": "file"}, ensure_ascii=False) + "\n"
+    json.dumps({"ts": "2026-01-01T10:00:00+09:00", "role": "user", "content": "Finished fixing a frontend bug.", "source": "file"}, ensure_ascii=False) + "\n"
+    + json.dumps({"ts": "2026-01-02T10:00:00+09:00", "role": "user", "content": "Backend API Started design. I discussed the project progress last week.", "source": "file"}, ensure_ascii=False) + "\n"
 )
 
 
@@ -101,7 +102,7 @@ def test_agentic_retriever_import_error() -> None:
 def test_tc3_skill_search(tmp_path: Path) -> None:
     """TC3: INSUFFICIENT→SKILL→skill The body is merged."""
     config = make_config(tmp_path)
-    _write_memory(config, "persona", json.dumps({"timestamp": "2026-01-01T10:00:00+09:00", "role": "user", "content": "General info only.", "source_tag": "file"}, ensure_ascii=False) + "\n")
+    _write_memory(config, "persona", json.dumps({"ts": "2026-01-01T10:00:00+09:00", "role": "user", "content": "General info only.", "source": "file"}, ensure_ascii=False) + "\n")
 
     # skill directory SKILL.md Create
     skill_dir = tmp_path / "skills"
@@ -167,7 +168,7 @@ def test_tc6_max_bytes_limit(tmp_path: Path) -> None:
     """TC6: Return text max_bytes Contact Us"""
     config = make_config(tmp_path)
     big_memory = "".join(
-        json.dumps({"timestamp": f"2026-01-{i+1:02d}T10:00:00+09:00", "role": "user", "content": "a" * 200, "source_tag": "file"}, ensure_ascii=False) + "\n"
+        json.dumps({"ts": f"2026-01-{i+1:02d}T10:00:00+09:00", "role": "user", "content": "a" * 200, "source": "file"}, ensure_ascii=False) + "\n"
         for i in range(10)
     )
     _write_memory(config, "persona", big_memory)

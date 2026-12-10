@@ -51,3 +51,39 @@ def test_record_to_memory_uses_memory_owned_strings(tmp_path: Path) -> None:
         ("persona-a", "assistant", "done text", ts),
         {"source_tag": SCHEDULED_SOURCE_TAG, "dedupe_key": f"{base}:assistant"},
     )
+
+
+def test_record_to_memory_values_are_stored_by_memory(tmp_path: Path) -> None:
+    """Issue #9386: the scheduler's callback values are accepted by the memory entry point."""
+    from functools import partial
+
+    from mltgnt.config import MemoryConfig
+    from mltgnt.memory import append_memory_entry, read_memory_entries
+
+    cfg = MemoryConfig(chat_dir=tmp_path / "chat", commit_debounce_sec=None)
+    job = ScheduleJob.from_dict(
+        {
+            "id": "sched-job",
+            "mode": "scheduled",
+            "action": "fake",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+            "every_day_at": "10:00",
+            "persona": "persona-a",
+            "memory": True,
+        }
+    )
+    fired_at = datetime(2026, 12, 10, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        append_memory_fn=partial(append_memory_entry, cfg),
+    )
+    sch._record_to_memory(job, "done text", True, fired_at)
+
+    entries = read_memory_entries(cfg, "persona-a")
+    assert [(e.role, e.source, e.ts) for e in entries] == [
+        ("user", "scheduled", fired_at),
+        ("assistant", "scheduled", fired_at),
+    ]

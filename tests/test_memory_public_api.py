@@ -111,45 +111,40 @@ def test_tail_utf8_bytes_truncates_correctly() -> None:
 
 
 # ---------------------------------------------------------------------------
-# Normal: MemoryEntry, parse_jsonl, serialize_entry, assemble_entries_text Check operation
+# Normal: MemoryEntry, parse_jsonl, serialize_entry, assemble_entries_text
 # ---------------------------------------------------------------------------
+
+def _entry(content: str):
+    from datetime import datetime, timedelta, timezone
+
+    from mltgnt.memory import MemoryEntry
+
+    return MemoryEntry(
+        ts=datetime(2030, 1, 1, tzinfo=timezone(timedelta(hours=9))),
+        role="user",
+        content=content,
+        source="file",
+    )
+
 
 def test_memory_entry_is_callable() -> None:
     """`mltgnt.memory.MemoryEntry` can be called as constructor."""
-    from mltgnt.memory import MemoryEntry
-    entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
-        role="user",
-        content="test",
-        source_tag="file",
-    )
-    assert entry.content == "test"
+    assert _entry("test").content == "test"
 
 
-def test_serialize_entry_returns_string() -> None:
-    """`mltgnt.memory.serialize_entry` returns a string."""
-    from mltgnt.memory import MemoryEntry, serialize_entry
-    entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
-        role="user",
-        content="test",
-        source_tag="file",
-    )
-    result = serialize_entry(entry)
-    assert isinstance(result, str)
+def test_serialize_entry_is_the_json_line_writer() -> None:
+    """Issue #9386: the pinned ``serialize_entry`` name writes the version 2 line."""
+    from mltgnt.memory import entry_from_json, serialize_entry
+
+    entry = _entry("test")
+    assert entry_from_json(serialize_entry(entry)) == entry
 
 
 def test_parse_jsonl_returns_list(tmp_path) -> None:
     """`mltgnt.memory.parse_jsonl` returns a list."""
-    from mltgnt.memory import MemoryEntry, serialize_entry, parse_jsonl
+    from mltgnt.memory import entry_to_json, parse_jsonl
     path = tmp_path / "test.jsonl"
-    entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
-        role="user",
-        content="content",
-        source_tag="file",
-    )
-    path.write_text(serialize_entry(entry) + "\n", encoding="utf-8")
+    path.write_text(entry_to_json(_entry("content")) + "\n", encoding="utf-8")
     entries = parse_jsonl(path)
     assert isinstance(entries, list)
     assert len(entries) == 1
@@ -158,16 +153,30 @@ def test_parse_jsonl_returns_list(tmp_path) -> None:
 
 def test_assemble_entries_text_returns_string() -> None:
     """`mltgnt.memory.assemble_entries_text` returns a string."""
-    from mltgnt.memory import MemoryEntry, assemble_entries_text
-    entry = MemoryEntry(
-        timestamp="2030-01-01T00:00:00+09:00",
-        role="user",
-        content="Test",
-        source_tag="file",
-    )
-    result = assemble_entries_text([entry])
+    from mltgnt.memory import assemble_entries_text
+    result = assemble_entries_text([_entry("Test")])
     assert isinstance(result, str)
     assert "Test" in result
+
+
+@pytest.mark.parametrize(
+    "name",
+    ["MemoryFormatError", "MemoryRef", "entry_to_json", "entry_from_json", "read_memory_entries"],
+)
+def test_format_version_2_names_importable_from_package(name: str) -> None:
+    """Issue #9386: format version 2 names are importable from ``mltgnt.memory``."""
+    import mltgnt.memory as m
+
+    assert getattr(m, name) is not None
+
+
+def test_memory_format_error_is_mltgnt_error() -> None:
+    """Issue #9386: hosts catching MltgntError also catch MemoryFormatError."""
+    from mltgnt.exceptions import MltgntError
+    from mltgnt.memory import MemoryFormatError
+
+    assert issubclass(MemoryFormatError, MltgntError)
+    assert MemoryFormatError("x").code == "MEMORY_FORMAT_OUTDATED"
 
 
 # ---------------------------------------------------------------------------
@@ -225,7 +234,14 @@ _REMOVED_DREAM_REEXPORTS: tuple[str, ...] = (
 
 _SUBMODULE_ALL_EXPECTED: dict[str, list[str]] = {
     "mltgnt.memory._commit": [],
-    "mltgnt.memory._format": [],
+    "mltgnt.memory._format": [
+        "MemoryEntry",
+        "MemoryFormatError",
+        "MemoryRef",
+        "entry_from_json",
+        "entry_to_json",
+        "require_store_version",
+    ],
     "mltgnt.memory._iterative": [],
     "mltgnt.memory._sufficiency": [],
     "mltgnt.memory.compaction": ["LlmCallError"],
@@ -250,6 +266,7 @@ _SUBMODULE_ALL_EXPECTED: dict[str, list[str]] = {
         "load_reflect_state",
         "validate_llm_payload",
     ],
+    "mltgnt.memory.migrate": ["FileReport", "MigrateReport", "migrate_store"],
     "mltgnt.memory.reflection": ["ReflectionParseError"],
     "mltgnt.memory.semantic": ["KINDS", "SemanticStore"],
     "mltgnt.memory.tools": ["MigrationGuardedMemoryToolExecutor", "build_memory_gate"],
