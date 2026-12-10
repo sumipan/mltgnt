@@ -1,8 +1,9 @@
 """PersonaTurnHandler — standard one-turn flow (#7434)."""
 from __future__ import annotations
 
+import re
 import textwrap
-from datetime import datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -16,6 +17,7 @@ from mltgnt.agent.persona_turn import (
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
+from mltgnt.memory.context import recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
 PERSONA_CONTENT = textwrap.dedent("""\
@@ -623,6 +625,81 @@ def test_permission_is_passed_to_enqueue(tmp_path: Path) -> None:
     handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
 
     assert seen == [perm]
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        lambda: datetime(2026, 12, 10, 9, 25, 19),
+        lambda: datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC),
+    ],
+)
+def test_episode_timestamp_uses_minute_form(tmp_path: Path, clock) -> None:
+    """Issue #9370 AC-6: recorded episodes use local minute-form timestamps."""
+    mem = _memory_dir(tmp_path)
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant reply"
+
+    handler = _handler(tmp_path, enqueue=enqueue, now=clock)
+    handler.handle(TurnInput(conversation_id="C1:thread-a", text="user msg", author_id="alice"))
+
+    entries = parse_jsonl(mem / "episodes.jsonl")
+    now_val = clock()
+    local = now_val.astimezone() if now_val.tzinfo is not None else now_val
+    expected = local.strftime("%Y-%m-%d %H:%M")
+    assert len(entries) == 2
+    for entry in entries:
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", entry.timestamp)
+        assert entry.timestamp == expected
+
+
+@pytest.mark.parametrize(
+    "clock",
+    [
+        lambda: datetime(2026, 12, 10, 9, 25, 19),
+        lambda: datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC),
+    ],
+)
+def test_recorded_turn_is_returned_by_recent_episodes(tmp_path: Path, clock) -> None:
+    """Issue #9370 AC-7: persona turn episodes appear in recent_episodes_text."""
+    _persona_dir(tmp_path)
+    mem = _memory_dir(tmp_path)
+    now_val = clock()
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant reply"
+
+    handler = PersonaTurnHandler(
+        _turn_config(
+            tmp_path,
+            recent_scope="persona",
+            thread_tail_entries=0,
+        ),
+        resolve_persona=lambda _turn: "persona-a",
+        enqueue=enqueue,
+        now=lambda: now_val,
+    )
+    handler.handle(
+        TurnInput(
+            conversation_id="C1:other-thread",
+            text="cross-thread user",
+            author_id="alice",
+        ),
+    )
+
+    if now_val.tzinfo is not None:
+        since_anchor = now_val.astimezone().replace(tzinfo=None) - timedelta(hours=1)
+    else:
+        since_anchor = now_val - timedelta(hours=1)
+    out = recent_episodes_text(
+        mem / "episodes.jsonl",
+        since=since_anchor,
+        max_entries=10,
+        exclude_thread_key="current",
+    )
+    assert "cross-thread user" in out
+    assert "assistant reply" in out
 
 
 def test_legacy_flat_memory_file_is_not_switched_to_directory(tmp_path: Path) -> None:

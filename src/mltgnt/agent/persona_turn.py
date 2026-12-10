@@ -20,6 +20,7 @@ from mltgnt.config import MemoryConfig
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.memory import append_turn_episodes, build_memory_context
+from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.api import memory_file_path
 from mltgnt.persona import load_persona
 from mltgnt.persona.schema import system_default_engine
@@ -352,8 +353,8 @@ class PersonaTurnHandler:
             turn, result.text
         ):
             return
-        ts = self._now().isoformat(timespec="seconds")
         try:
+            ts = format_timestamp(self._now())
             ok = append_turn_episodes(
                 memory_cfg,
                 persona_stem,
