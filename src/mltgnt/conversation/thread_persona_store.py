@@ -22,7 +22,6 @@ _log = logging.getLogger(__name__)
 __all__ = [
     "LOCK",
     "compact",
-    "configure",
     "configure_on_set",
     "is_expired",
     "load",
