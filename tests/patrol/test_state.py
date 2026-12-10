@@ -162,6 +162,7 @@ def _pending_approval(
     created_at: datetime,
 ) -> PatrolApproval:
     return PatrolApproval(
+        approval_id=f"ID-{post_id}",
         post_id=post_id,
         thread_id=post_id,
         space="room-a",
@@ -303,6 +304,7 @@ def test_load_approvals_drops_finished_after_seven_days(tmp_path: Path) -> None:
     def appr(status: str, *, day_offset: int, post_id: str) -> PatrolApproval:
         created = base + timedelta(days=day_offset)
         return PatrolApproval(
+            approval_id=f"ID-{post_id}",
             post_id=post_id,
             thread_id=post_id,
             space="room-a",
@@ -355,9 +357,15 @@ def _record_threaded_post(
 
 
 def _threaded_approval(
-    *, post_id: str, thread_id: str, created_at: datetime
+    *,
+    post_id: str,
+    thread_id: str,
+    created_at: datetime,
+    approval_id: str = "AB2C",
+    status: str = "pending",
 ) -> PatrolApproval:
     return PatrolApproval(
+        approval_id=approval_id,
         post_id=post_id,
         thread_id=thread_id,
         space="room-a",
@@ -367,7 +375,7 @@ def _threaded_approval(
         targets=(PostTargetSnapshot("t:1", "sig1"),),
         created_at=created_at,
         expires_at=created_at.replace(hour=23),
-        status="pending",
+        status=status,
     )
 
 
@@ -427,35 +435,174 @@ def test_ack_reply_acks_all_posts_in_thread(tmp_path: Path) -> None:
     assert {a.target_id for a in st.acks.acks} == {"a", "b"}
 
 
-def test_ack_reply_updates_only_newest_pending_in_thread(tmp_path: Path) -> None:
-    """Issue #9402 AC-6."""
+def _two_pending_in_root_thread(state_dir: Path, job_id: str, at: datetime) -> None:
+    _record_threaded_post(
+        state_dir, job_id, post_id="root", thread_id="root", target="t:1", at=at
+    )
+    _record_threaded_post(
+        state_dir, job_id, post_id="reply-1", thread_id="root", target="t:1", at=at
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(
+            post_id="root",
+            thread_id="root",
+            created_at=at - timedelta(hours=1),
+            approval_id="K7QX",
+        ),
+        at,
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(
+            post_id="reply-1", thread_id="root", created_at=at, approval_id="M3RT"
+        ),
+        at,
+    )
+
+
+def _statuses(state_dir: Path, job_id: str, now: datetime) -> dict[str, str]:
+    return {a.post_id: a.status for a in load_approvals(state_dir, job_id, now)}
+
+
+def test_ack_reply_id_picks_older_pending_in_same_thread(tmp_path: Path) -> None:
+    """Issue #9470 AC-2."""
+    state_dir = tmp_path / "state"
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    _two_pending_in_root_thread(state_dir, "patrol_job", t2)
+
+    ack_reply(state_dir, "patrol_job", "room-a", "root", t2, text="ok k7qx")
+
+    assert _statuses(state_dir, "patrol_job", t2) == {
+        "root": "approved",
+        "reply-1": "pending",
+    }
+
+
+def test_ack_reply_id_ignores_thread_when_thread_is_none(tmp_path: Path) -> None:
+    """Issue #9470 AC-3."""
     state_dir = tmp_path / "state"
     job_id = "patrol_job"
     t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
     t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
     _record_threaded_post(
-        state_dir, job_id, post_id="root", thread_id="root", target="t:1", at=t1
+        state_dir, job_id, post_id="prop", thread_id="day", target="t:1", at=t1
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(
+            post_id="prop", thread_id="day", created_at=t1, approval_id="K7QX"
+        ),
+        t1,
     )
     _record_threaded_post(
-        state_dir, job_id, post_id="reply-1", thread_id="root", target="t:1", at=t2
+        state_dir, job_id, post_id="later", thread_id="other", target="t:2", at=t2
     )
-    record_approval(
-        state_dir,
-        job_id,
-        _threaded_approval(post_id="reply-1", thread_id="root", created_at=t2),
-        t2,
-    )
-    record_approval(
-        state_dir,
-        job_id,
-        _threaded_approval(post_id="root", thread_id="root", created_at=t1),
-        t2,
-    )
+
+    ack_reply(state_dir, job_id, "room-a", None, t2, text="OK K7QX")
+
+    assert _statuses(state_dir, job_id, t2) == {"prop": "approved"}
+
+
+@pytest.mark.parametrize(
+    ("pending_count", "expected"),
+    [(1, {"root": "approved"}), (2, {"root": "pending", "reply-1": "pending"})],
+    ids=["single", "two"],
+)
+def test_ack_reply_without_id_needs_single_pending(
+    tmp_path: Path, pending_count: int, expected: dict[str, str]
+) -> None:
+    """Issue #9470 AC-4."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    if pending_count == 2:
+        _two_pending_in_root_thread(state_dir, job_id, t2)
+    else:
+        _record_threaded_post(
+            state_dir, job_id, post_id="root", thread_id="root", target="t:1", at=t2
+        )
+        record_approval(
+            state_dir,
+            job_id,
+            _threaded_approval(post_id="root", thread_id="root", created_at=t2),
+            t2,
+        )
 
     ack_reply(state_dir, job_id, "room-a", "root", t2, text="ok")
 
-    statuses = {a.post_id: a.status for a in load_approvals(state_dir, job_id, t2)}
-    assert statuses == {"reply-1": "approved", "root": "pending"}
+    assert _statuses(state_dir, job_id, t2) == expected
+
+
+def test_ack_reply_id_cancel_rejects_only_that_proposal(tmp_path: Path) -> None:
+    """Issue #9470 AC-5."""
+    state_dir = tmp_path / "state"
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    _two_pending_in_root_thread(state_dir, "patrol_job", t2)
+
+    ack_reply(state_dir, "patrol_job", "room-a", "root", t2, text="cancel M3RT")
+
+    assert _statuses(state_dir, "patrol_job", t2) == {
+        "root": "pending",
+        "reply-1": "rejected",
+    }
+
+
+def test_approval_row_without_id_is_invalid(tmp_path: Path) -> None:
+    """Issue #9470 AC-8."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(post_id="p", thread_id="p", created_at=t1),
+        t1,
+    )
+    path = state_dir / "patrol" / job_id / "approvals.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["approvals"][0]["approval_id"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(PatrolStateError, match="approval_id"):
+        load_approvals(state_dir, job_id, t1)
+
+
+def test_ack_reply_id_of_finished_proposal_affects_nothing(tmp_path: Path) -> None:
+    """Issue #9470 AC-9."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    _record_threaded_post(
+        state_dir, job_id, post_id="root", thread_id="root", target="t:1", at=t2
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(
+            post_id="root",
+            thread_id="root",
+            created_at=t2,
+            approval_id="K7QX",
+            status="done",
+        ),
+        t2,
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(
+            post_id="reply-1", thread_id="root", created_at=t2, approval_id="M3RT"
+        ),
+        t2,
+    )
+
+    ack_reply(state_dir, job_id, "room-a", "root", t2, text="ok K7QX")
+
+    assert _statuses(state_dir, job_id, t2) == {"root": "done", "reply-1": "pending"}
 
 
 def test_rows_without_thread_id_read_post_id_as_root(tmp_path: Path) -> None:
@@ -487,6 +634,7 @@ def test_rows_without_thread_id_read_post_id_as_root(tmp_path: Path) -> None:
             {
                 "approvals": [
                     {
+                        "approval_id": "OLD2",
                         "post_id": "old-post",
                         "space": "room-a",
                         "skill": "speak",

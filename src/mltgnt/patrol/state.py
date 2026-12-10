@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import date, datetime
@@ -10,7 +11,7 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mltgnt.exceptions import MltgntError
-from mltgnt.config.language import has_cancel_word, is_approval
+from mltgnt.config.language import has_cancel_word, is_approval, mentions_word
 from mltgnt.patrol.rules import (
     PatrolAck,
     PatrolAcks,
@@ -178,6 +179,8 @@ _FINISHED_APPROVAL_STATUSES = frozenset(
     {"rejected", "expired", "done", "failed"}
 )
 _APPROVAL_RETENTION_DAYS = 7
+_APPROVAL_ID_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
+_APPROVAL_ID_LENGTH = 4
 
 
 def _parse_approval_target(raw: dict[str, Any], path: Path) -> PostTargetSnapshot:
@@ -199,6 +202,9 @@ def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> Patrol
     status = raw.get("status")
     if not isinstance(status, str):
         raise _invalid(path, "approval status invalid")
+    approval_id = raw.get("approval_id")
+    if not isinstance(approval_id, str):
+        raise _invalid(path, "approval_id missing or invalid")
     post_id = raw.get("post_id")
     space = raw.get("space")
     skill = raw.get("skill")
@@ -224,6 +230,7 @@ def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> Patrol
         if age_days >= _APPROVAL_RETENTION_DAYS:
             return None
     return PatrolApproval(
+        approval_id=approval_id,
         post_id=post_id,
         thread_id=_thread_id(raw, post_id, path=path),
         space=space,
@@ -265,10 +272,23 @@ def load_approvals(state_dir: Path, job_id: str, now: datetime) -> tuple[PatrolA
         return _load_approvals_unlocked(path, now=now)
 
 
+def new_approval_id(state_dir: Path, job_id: str, now: datetime) -> str:
+    """Pick an unused short approval ID that reads as neither OK nor cancel."""
+    used = {a.approval_id for a in load_approvals(state_dir, job_id, now)}
+    while True:
+        candidate = "".join(
+            secrets.choice(_APPROVAL_ID_ALPHABET) for _ in range(_APPROVAL_ID_LENGTH)
+        )
+        if candidate in used or is_approval(candidate) or has_cancel_word(candidate):
+            continue
+        return candidate
+
+
 def _dump_approvals(approvals: tuple[PatrolApproval, ...]) -> dict[str, Any]:
     return {
         "approvals": [
             {
+                "approval_id": a.approval_id,
                 "post_id": a.post_id,
                 "thread_id": a.thread_id,
                 "space": a.space,
@@ -437,6 +457,34 @@ def _merge_acks(existing: PatrolAcks, added: tuple[PatrolAck, ...]) -> PatrolAck
     return PatrolAcks(tuple(by_target.values()))
 
 
+def _pick_replied_approval(
+    approvals: tuple[PatrolApproval, ...],
+    *,
+    space: str,
+    thread_root: str | None,
+    text: str,
+    now: datetime,
+) -> PatrolApproval | None:
+    in_space = [a for a in approvals if a.space == space]
+
+    def is_open(appr: PatrolApproval) -> bool:
+        return appr.status == "pending" and now < appr.expires_at
+
+    mentioned = [a for a in in_space if mentions_word(text, a.approval_id)]
+    if mentioned:
+        if len(mentioned) == 1 and is_open(mentioned[0]):
+            return mentioned[0]
+        return None
+    if thread_root is None:
+        return None
+    open_in_thread = [
+        a for a in in_space if a.thread_id == thread_root and is_open(a)
+    ]
+    if len(open_in_thread) == 1:
+        return open_in_thread[0]
+    return None
+
+
 def ack_reply(
     state_dir: Path,
     job_id: str,
@@ -450,6 +498,7 @@ def ack_reply(
     with _exclusive_lock(job_dir):
         state = load_state(state_dir, job_id, now)
         in_space = [p for p in state.posts.posts if p.space == space]
+        thread_root: str | None = None
         if thread is not None:
             thread_posts = [p for p in in_space if p.thread_id == thread]
             thread_root = thread
@@ -458,20 +507,22 @@ def ack_reply(
             thread_root = in_space[-1].thread_id
         else:
             thread_posts = []
-        if not thread_posts:
-            return set()
 
-        new_acks = tuple(
-            PatrolAck(target_id=t.id, until=post.ack_until)
-            for post in thread_posts
-            for t in post.targets
-        )
-        updated = PatrolState(
-            posts=state.posts,
-            acks=_merge_acks(state.acks, new_acks),
-        )
-        _write_state(job_dir, updated)
-        target_ids = {ack.target_id for ack in new_acks}
+        target_ids: set[str] = set()
+        if thread_posts:
+            new_acks = tuple(
+                PatrolAck(target_id=t.id, until=post.ack_until)
+                for post in thread_posts
+                for t in post.targets
+            )
+            updated = PatrolState(
+                posts=state.posts,
+                acks=_merge_acks(state.acks, new_acks),
+            )
+            _write_state(job_dir, updated)
+            target_ids = {ack.target_id for ack in new_acks}
+        else:
+            thread_root = None
 
         if text is not None:
             appr_path = job_dir / "approvals.json"
@@ -480,30 +531,21 @@ def ack_reply(
                 if appr_path.is_file()
                 else ()
             )
-            open_in_thread = [
-                appr
-                for appr in approvals
-                if appr.thread_id == thread_root
-                and appr.space == space
-                and appr.status == "pending"
-                and now < appr.expires_at
-            ]
-            if open_in_thread:
-                newest = max(open_in_thread, key=lambda a: a.created_at)
-                if has_cancel_word(text):
-                    new_status = "rejected"
-                elif is_approval(text):
-                    new_status = "approved"
-                else:
-                    new_status = "pending"
-                if new_status != newest.status:
-                    _write_approvals(
-                        job_dir,
-                        tuple(
-                            replace(appr, status=new_status)
-                            if appr is newest
-                            else appr
-                            for appr in approvals
-                        ),
-                    )
+            chosen = _pick_replied_approval(
+                approvals, space=space, thread_root=thread_root, text=text, now=now
+            )
+            if has_cancel_word(text):
+                new_status = "rejected"
+            elif is_approval(text):
+                new_status = "approved"
+            else:
+                new_status = None
+            if chosen is not None and new_status is not None:
+                _write_approvals(
+                    job_dir,
+                    tuple(
+                        replace(appr, status=new_status) if appr is chosen else appr
+                        for appr in approvals
+                    ),
+                )
         return target_ids

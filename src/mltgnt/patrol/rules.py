@@ -283,6 +283,7 @@ class PatrolAcks:
 
 @dataclass(frozen=True)
 class PatrolApproval:
+    approval_id: str
     post_id: str
     thread_id: str
     space: str
