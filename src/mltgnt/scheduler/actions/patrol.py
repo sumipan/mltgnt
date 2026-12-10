@@ -27,6 +27,7 @@ from mltgnt.patrol.state import (
     expire_approvals,
     load_approvals,
     load_state,
+    new_approval_id,
     record_approval,
     record_post,
     set_approval_status,
@@ -177,12 +178,14 @@ def append_patrol_approval_audit(
     declaration: str,
     target_ids: tuple[str, ...],
     post_id: str,
+    approval_id: str,
     timestamp: datetime,
 ) -> None:
     entry: dict[str, object] = {
         "event_type": "patrol_approval",
         "job_id": job_id,
         "action": action,
+        "approval_id": approval_id,
         "declaration": declaration,
         "target_ids": list(target_ids),
         "post_id": post_id,
@@ -215,6 +218,7 @@ def _run_approved_proposals(
             declaration=appr.declaration,
             target_ids=tuple(t.id for t in appr.targets),
             post_id=appr.post_id,
+            approval_id=appr.approval_id,
             timestamp=now,
         )
 
@@ -222,10 +226,11 @@ def _run_approved_proposals(
     for appr in approvals:
         if appr.status != "approved":
             continue
+        label = f"[{appr.approval_id}] "
         meta = skill_registry.get(appr.skill)
         if meta is None:
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            post(job, f"{appr.declaration}: failed", appr.thread_id)
+            post(job, f"{label}{appr.declaration}: failed", appr.thread_id)
             append_patrol_approval_audit(
                 audit_path,
                 job_id=job.id,
@@ -233,6 +238,7 @@ def _run_approved_proposals(
                 declaration=appr.declaration,
                 target_ids=tuple(t.id for t in appr.targets),
                 post_id=appr.post_id,
+                approval_id=appr.approval_id,
                 timestamp=now,
             )
             continue
@@ -243,7 +249,7 @@ def _run_approved_proposals(
                 break
         if decl is None:
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            post(job, f"{appr.declaration}: failed", appr.thread_id)
+            post(job, f"{label}{appr.declaration}: failed", appr.thread_id)
             append_patrol_approval_audit(
                 audit_path,
                 job_id=job.id,
@@ -251,6 +257,7 @@ def _run_approved_proposals(
                 declaration=appr.declaration,
                 target_ids=tuple(t.id for t in appr.targets),
                 post_id=appr.post_id,
+                approval_id=appr.approval_id,
                 timestamp=now,
             )
             continue
@@ -265,7 +272,7 @@ def _run_approved_proposals(
         idem = f"patrol:{job.id}:approval:{appr.post_id}"
         result = run_approved(job, line, idem)
         if result.status == "done":
-            body = result.text or f"{appr.declaration}: done"
+            body = label + (result.text or f"{appr.declaration}: done")
             post(job, body, appr.thread_id)
             set_approval_status(state_dir, job.id, appr.post_id, "done", now)
             append_patrol_approval_audit(
@@ -275,10 +282,11 @@ def _run_approved_proposals(
                 declaration=appr.declaration,
                 target_ids=tuple(t.id for t in appr.targets),
                 post_id=appr.post_id,
+                approval_id=appr.approval_id,
                 timestamp=now,
             )
         else:
-            post(job, f"{appr.declaration}: failed", appr.thread_id)
+            post(job, f"{label}{appr.declaration}: failed", appr.thread_id)
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
             append_patrol_approval_audit(
                 audit_path,
@@ -287,6 +295,7 @@ def _run_approved_proposals(
                 declaration=appr.declaration,
                 target_ids=tuple(t.id for t in appr.targets),
                 post_id=appr.post_id,
+                approval_id=appr.approval_id,
                 timestamp=now,
             )
 
@@ -609,8 +618,12 @@ def run_patrol_action(
 
     space = space_for_job(job)
     post_text = reply.text
+    approval_id = ""
     if proposal_line is not None:
-        hint = get_language_pack().patrol_approval_hint
+        approval_id = new_approval_id(state_dir, job.id, resolved_now)
+        hint = get_language_pack().patrol_approval_hint.replace(
+            "{approval_id}", approval_id
+        )
         post_text = f"{reply.text}\n\n{hint}"
     post_id = post(job, post_text, thread)
     if post_id is None:
@@ -626,6 +639,7 @@ def run_patrol_action(
             state_dir,
             job.id,
             PatrolApproval(
+                approval_id=approval_id,
                 post_id=post_id,
                 thread_id=thread_id,
                 space=space,
@@ -646,6 +660,7 @@ def run_patrol_action(
             declaration=proposal_line.declaration.name,
             target_ids=reply.targets,
             post_id=post_id,
+            approval_id=approval_id,
             timestamp=resolved_now,
         )
 
