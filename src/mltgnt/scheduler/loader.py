@@ -1,10 +1,17 @@
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import yaml
 
-from mltgnt.scheduler.models import ScheduleJob, _DEFAULT_TIMEZONE
+from mltgnt.scheduler.models import (
+    ScheduleJob,
+    _DEFAULT_TIMEZONE,
+    _reject_unknown_schedule_top_keys,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def load_schedule_jobs(
@@ -13,9 +20,22 @@ def load_schedule_jobs(
     default_timezone: str = _DEFAULT_TIMEZONE,
 ) -> list[ScheduleJob]:
     if not yaml_path.is_file():
+        logger.warning("schedule file not found: %s", yaml_path)
         return []
-    data = yaml.safe_load(yaml_path.read_text(encoding="utf-8")) or {}
+    data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    if data is None:
+        data = {}
+    if not isinstance(data, dict):
+        raise ValueError("schedule.yaml: top level must be a mapping")
+    _reject_unknown_schedule_top_keys(data)
     jobs_raw = data.get("jobs") or []
     if not isinstance(jobs_raw, list):
         raise ValueError("schedule.yaml: jobs must be a list")
-    return [ScheduleJob.from_dict(j, default_timezone=default_timezone) for j in jobs_raw]
+    jobs: list[ScheduleJob] = []
+    for index, entry in enumerate(jobs_raw):
+        if not isinstance(entry, dict):
+            raise ValueError(
+                f"schedule.yaml: jobs[{index}] must be a mapping, got {type(entry).__name__}"
+            )
+        jobs.append(ScheduleJob.from_dict(entry, default_timezone=default_timezone))
+    return jobs
