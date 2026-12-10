@@ -66,7 +66,8 @@ class LanguagePack:
     phase1_meta_prefixes: tuple[str, ...] = ()
     phase1_meta_markers: tuple[str, ...] = ()
     patrol_approval_hint: str = (
-        "Reply OK in this thread to run this, or reply cancel to skip it."
+        'Reply "OK {approval_id}" in this thread to run this, '
+        'or "cancel {approval_id}" to skip it.'
     )
 
 
@@ -164,7 +165,8 @@ EN = LanguagePack(
     phase1_meta_prefixes=(),
     phase1_meta_markers=(),
     patrol_approval_hint=(
-        "Reply OK in this thread to run this, or reply cancel to skip it."
+        'Reply "OK {approval_id}" in this thread to run this, '
+        'or "cancel {approval_id}" to skip it.'
     ),
 )
 
@@ -188,6 +190,11 @@ def _contains_word(normalized: str, words: Iterable[str]) -> bool:
         if w and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", normalized):
             return True
     return False
+
+
+def mentions_word(text: str, word: str) -> bool:
+    """True when ``text`` contains ``word`` as a word (case-insensitive)."""
+    return _contains_word(_normalize(text), (word,))
 
 
 def has_cancel_word(text: str, language: LanguagePack | None = None) -> bool:

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -1135,6 +1136,124 @@ def test_approval_declaration_is_proposed_not_run(
     assert "payload" not in line
 
 
+def _proposing_run_skill(proposals: int = 1):
+    remaining = proposals
+
+    def run_skill(job):
+        nonlocal remaining
+        if job.action_args.get("skill") == "observe":
+            return True, _observation_json()
+        if remaining > 0:
+            remaining -= 1
+            return True, 'PATROL_TARGETS: ["t:1"]\nbody\nRUN_IT: go'
+        return True, "PATROL_TARGETS: []\n"
+
+    return run_skill
+
+
+def _approval_registry() -> dict[str, SkillMeta]:
+    return {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+
+
+def test_proposal_post_carries_approval_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9470 AC-1."""
+    monkeypatch.setattr("mltgnt.config.language._current", EN)
+    posted: list[str] = []
+
+    def post(job, text, thread=None):
+        posted.append(text)
+        return "post-approval"
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=_proposing_run_skill(),
+        post=post,
+        skill_registry=_approval_registry(),
+        now=now,
+    )
+
+    assert ok
+    (appr,) = load_approvals(tmp_path / "state", "patrol", now)
+    assert re.fullmatch(r"[A-HJKMNP-Z2-9]{4}", appr.approval_id)
+    assert f"OK {appr.approval_id}" in posted[0]
+
+
+def test_custom_hint_without_placeholder_is_appended_verbatim(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9470 AC-6."""
+    hint = "Say yes {if} you {want} this."
+    monkeypatch.setattr(
+        "mltgnt.config.language._current",
+        replace(EN, patrol_approval_hint=hint),
+    )
+    posted: list[str] = []
+
+    def post(job, text, thread=None):
+        posted.append(text)
+        return "post-approval"
+
+    ok, _ = _run_with_mocks(
+        tmp_path,
+        run_skill=_proposing_run_skill(),
+        post=post,
+        skill_registry=_approval_registry(),
+    )
+
+    assert ok
+    assert posted[0].endswith(f"\n\n{hint}")
+
+
+def test_approved_result_and_audit_carry_approval_id(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9470 AC-7."""
+    from mltgnt.patrol.state import set_approval_status
+
+    monkeypatch.setattr("mltgnt.config.language._current", EN)
+    posted: list[str] = []
+
+    def post(job, text, thread=None):
+        posted.append(text)
+        return "post-approval"
+
+    def run_approved(job, line, idem):
+        return DeclarationResult(status="done", text="ran ok")
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    run_skill = _proposing_run_skill()
+    for step in range(2):
+        if step == 1:
+            set_approval_status(
+                tmp_path / "state", "patrol", "post-approval", "approved", now
+            )
+        ok, _ = _run_with_mocks(
+            tmp_path,
+            run_skill=run_skill,
+            post=post,
+            run_approved=run_approved,
+            skill_registry=_approval_registry(),
+            now=now,
+        )
+        assert ok
+
+    (appr,) = load_approvals(tmp_path / "state", "patrol", now)
+    assert posted[-1] == f"[{appr.approval_id}] ran ok"
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    audits = {
+        row["action"]: row["approval_id"]
+        for row in map(json.loads, audit_path.read_text(encoding="utf-8").splitlines())
+        if row.get("event_type") == "patrol_approval"
+    }
+    assert audits == {"proposed": appr.approval_id, "done": appr.approval_id}
+
+
 def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> None:
     """Issue #9313."""
     from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
@@ -1145,6 +1264,7 @@ def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> No
         tmp_path / "state",
         "patrol",
         PatrolApproval(
+            approval_id="AB2C",
             post_id="post-1",
             thread_id="post-1",
             space="room-a",
@@ -1188,7 +1308,7 @@ def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> No
     )
     assert ok
     assert calls == [("RUN_IT", "patrol:patrol:approval:post-1")]
-    assert posted == [("ran ok", "post-1")]
+    assert posted == [("[AB2C] ran ok", "post-1")]
     approvals = load_approvals(tmp_path / "state", "patrol", now)
     assert approvals[0].status == "done"
 
@@ -1214,6 +1334,7 @@ def test_failed_approved_proposal_is_not_retried(tmp_path: Path) -> None:
         tmp_path / "state",
         "patrol",
         PatrolApproval(
+            approval_id="AB2C",
             post_id="post-1",
             thread_id="post-1",
             space="room-a",
@@ -1257,7 +1378,7 @@ def test_failed_approved_proposal_is_not_retried(tmp_path: Path) -> None:
         now=now,
     )
     assert ok
-    assert posted == [("RUN_IT: failed", "post-1")]
+    assert posted == [("[AB2C] RUN_IT: failed", "post-1")]
     assert load_approvals(tmp_path / "state", "patrol", now)[0].status == "failed"
 
     ok2, _ = _run_with_mocks(
@@ -1378,6 +1499,7 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
     assert run_decl_calls == []
     approvals = load_approvals(tmp_path / "state", "patrol", fixed_now)
     assert [(a.post_id, a.status) for a in approvals] == [("id-prop", "pending")]
+    approval_id = approvals[0].approval_id
 
     set_approval_status(
         tmp_path / "state", "patrol", "id-prop", "approved", fixed_now
@@ -1390,7 +1512,7 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
     assert call["approved"] is True
     assert call["idempotency_key"] == "patrol:patrol:approval:id-prop"
     assert call["context"]["job_id"] == "patrol"
-    assert ("executed", "id-prop") in posted
+    assert (f"[{approval_id}] executed", "id-prop") in posted
     assert load_approvals(tmp_path / "state", "patrol", fixed_now)[0].status == "done"
 
 
@@ -1460,6 +1582,7 @@ def test_approved_proposal_result_posts_to_root_thread(tmp_path: Path) -> None:
         tmp_path / "state",
         "patrol",
         PatrolApproval(
+            approval_id="AB2C",
             post_id="reply-1",
             thread_id="root",
             space="room-a",
@@ -1496,5 +1619,5 @@ def test_approved_proposal_result_posts_to_root_thread(tmp_path: Path) -> None:
     )
 
     assert ok
-    assert posted == [("done", "root")]
+    assert posted == [("[AB2C] done", "root")]
     assert load_approvals(tmp_path / "state", "patrol", now)[0].status == "done"
