@@ -110,6 +110,62 @@ class TestEnqueueAndWaitJsonlIntegration:
         assert "--dangerously-skip-permissions" not in record["command"]
         assert "--permission-mode default" in record["command"]
 
+    def test_enqueue_and_wait_codex_without_permission_uses_text_only(self, tmp_path):
+        """Issue #9187 AC2: omitted permission applies codex text_only preset."""
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        with patch(_WAIT, return_value=("success", "")):
+            try:
+                enqueue_and_wait(
+                    prompt="codex probe",
+                    engine="codex",
+                    model=None,
+                    timeout=5.0,
+                    idempotency_key=f"codex:tts:{uuid.uuid4()}",
+                    jobs_dir=jobs_dir,
+                    exec_done_dir=jobs_dir / "done",
+                )
+            except (StopIteration, OSError):
+                pass
+
+        lines = [
+            ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+        ]
+        record = json.loads(lines[0])
+        command = record["command"]
+        assert "--dangerously-bypass-approvals-and-sandbox" not in command
+        annotations = record.get("annotations") or {}
+        assert annotations.get("safe_default_preset") == "text_only"
+
+    def test_enqueue_and_wait_shell_without_permission_adds_no_flags(self, tmp_path):
+        """Issue #9187 AC3: shell jobs omit permission flags when permission is omitted."""
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        with patch(_WAIT, return_value=("success", "")):
+            try:
+                enqueue_and_wait(
+                    prompt="shell probe",
+                    engine="shell",
+                    model="bash",
+                    timeout=5.0,
+                    idempotency_key=f"shell:tts:{uuid.uuid4()}",
+                    jobs_dir=jobs_dir,
+                    exec_done_dir=jobs_dir / "done",
+                )
+            except (StopIteration, OSError):
+                pass
+
+        lines = [
+            ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+        ]
+        record = json.loads(lines[0])
+        command = record["command"]
+        assert command.startswith("bash -o pipefail ")
+        order_path = command[len("bash -o pipefail ") :]
+        assert order_path.endswith(".md")
+        assert " -" not in order_path
+        assert command == f"bash -o pipefail {order_path}"
+
     def test_idempotency_prevents_duplicate_submission(self, tmp_path):
         """Same idempotency_key Home 2 Contact Us exec.jsonl No more lines."""
         jobs_dir = _make_jobs_dir(tmp_path)

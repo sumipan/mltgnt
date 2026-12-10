@@ -88,6 +88,41 @@ class TestCheckPipelineStatus:
         assert read_pipeline_status(str(result)) is None
 
 
+def test_enqueue_dag_without_permission_uses_text_only(tmp_path):
+    """Issue #9187 AC1: omitted permission applies claude text_only preset on DAG steps."""
+    jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
+    steps = [
+        DagStep(
+            id="s1",
+            prompt="P1",
+            engine="claude",
+            model="claude-sonnet-4-6",
+        ),
+    ]
+
+    with (
+        patch(_WAIT, return_value=("success", "")),
+        patch(_MD_READ, return_value=MagicMock(content="")),
+    ):
+        enqueue_dag(
+            steps=steps,
+            timeout=5.0,
+            idempotency_key=f"dag:tts:{uuid.uuid4()}",
+            jobs_dir=jobs_dir,
+            exec_done_dir=done_dir,
+        )
+
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    record = json.loads(lines[0])
+    command = record["command"]
+    assert "--dangerously-skip-permissions" not in command
+    assert "--permission-mode default" in command
+    annotations = record.get("annotations") or {}
+    assert annotations.get("safe_default_preset") == "text_only"
+
+
 class TestEnqueueDagPermissionPassThrough:
     """ghdag Permission values pass through enqueue_dag to each StepConfig."""
 
