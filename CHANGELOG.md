@@ -2,6 +2,40 @@
 
 ## Unreleased
 
+## v0.153.0
+
+### Added
+
+- agent: extend PersonaTurnHandler host hooks for rewrites and memory
+- **Breaking:** hub: reject unknown hub server YAML keys at load
+- scheduler: retry once on missing PIPELINE_STATUS marker
+- scheduler: reject unknown schedule YAML keys at load time
+- memory: accept typed timestamps at episodic append entry
+- **Breaking:** memory: switch storage to format version 2 with marker and migrate command (#9386)
+
+### Changed
+
+- ghdag_bridge: document text_only default for omitted permission
+- conversation: drop module-level configure from __all__
+- readme: align exports and v0.152.5 with main
+
+### Fixed
+
+- memory: unify episodic timestamp parse/write for persona turns
+- memory: compare reflect episode cursors by parsed minute time
+- webchat: read retained day files when crossing midnight
+- thread_queue: safe inbox filenames and ordered drain (#9377)
+- repair: narrow inbox JSON type before append for mypy (#9377)
+- repair: run load_server_config tests without hub extra (#9191)
+- repair: align schedule unknown-key handling with design (#9173)
+- conversation: keep unknown session lines and tolerate bad JSONL (#9380)
+- scheduler: pass chained upstream output to run skills via file
+- CP2 review fix - restore conversation config state via monkeypatch
+- CP2 review fix - align README export tables and module inventory with src
+- repair: align README with exports, persona turn, and v0.152.5 gaps (#9403)
+- CP2 review fix - add interfaces.id_map to module inventory and group persona_turn with agent
+- patrol: match threaded replies by thread root id
+
 ## v0.152.5
 
 ### Added
