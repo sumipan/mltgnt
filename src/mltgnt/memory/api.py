@@ -9,6 +9,7 @@ import logging
 import os
 import time
 from collections.abc import Callable
+from datetime import datetime
 from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
@@ -20,6 +21,7 @@ from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
     MemoryEntry,
     assemble_entries_text,
+    format_timestamp,
     parse_jsonl,
     serialize_entry,
 )
@@ -141,6 +143,20 @@ def _scan_tail_for_dedupe_key(path: Path, dedupe_key: str) -> bool:
     return False
 
 
+def _resolve_storage_timestamp(
+    timestamp: str | None,
+    at: datetime | None,
+) -> str:
+    if (timestamp is None) == (at is None):
+        raise ValueError("exactly one of timestamp or at is required")
+    if at is not None:
+        if at.tzinfo is None:
+            raise ValueError("at must be timezone-aware")
+        return format_timestamp(at)
+    assert timestamp is not None
+    return timestamp
+
+
 def _chroma_entry_id(entry: MemoryEntry) -> str:
     if entry.dedupe_key:
         return entry.dedupe_key
@@ -178,8 +194,9 @@ def append_memory_entry(
     persona_stem: str,
     role: str,
     content: str,
-    timestamp: str,
+    timestamp: str | None = None,
     *,
+    at: datetime | None = None,
     source_tag: str,
     dedupe_key: str | None = None,
     under_lock: bool = False,
@@ -193,11 +210,13 @@ def append_memory_entry(
     When dedupe_key is non-empty and already near the end, skip (idempotent, True).
     Lock failure (under_lock False) returns False.
     """
+    stored_timestamp = _resolve_storage_timestamp(timestamp, at)
+
     def _write() -> None:
         mp = memory_file_path(config, persona_stem)
         mp.parent.mkdir(parents=True, exist_ok=True)
         entry = MemoryEntry(
-            timestamp=timestamp,
+            timestamp=stored_timestamp,
             role=role,
             content=content.strip(),
             source_tag=source_tag,

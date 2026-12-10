@@ -24,6 +24,8 @@ from mltgnt.scheduler.models import (
     _parse_hhmm,
     _to_minutes_since_midnight,
 )
+from mltgnt.memory._format import format_timestamp
+from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
 from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_text
 
 _log = logging.getLogger(__name__)
@@ -299,8 +301,8 @@ class PersonaScheduler(BaseRunner):
         persona_stem = job.persona or ""
         if not persona_stem:
             return
-        ts = fired_at.strftime("%Y-%m-%d %H:%M")
-        dedupe_base = f"scheduled:{job.id}:{fired_at.isoformat(timespec='seconds')}"
+        ts = format_timestamp(fired_at)
+        dedupe_base = scheduled_dedupe_base(job.id, fired_at)
         content_assistant = ("[FAILED] " if not success else "") + (
             post_text or ("Schedule task completed" if success else "Failed")
         )
@@ -310,7 +312,7 @@ class PersonaScheduler(BaseRunner):
                 "user",
                 f"[schedule task: {job.id}]",
                 ts,
-                source_tag="[scheduled]",
+                source_tag=SCHEDULED_SOURCE_TAG,
                 dedupe_key=f"{dedupe_base}:user",
             )
             self._append_memory_fn(
@@ -318,7 +320,7 @@ class PersonaScheduler(BaseRunner):
                 "assistant",
                 content_assistant,
                 ts,
-                source_tag="[scheduled]",
+                source_tag=SCHEDULED_SOURCE_TAG,
                 dedupe_key=f"{dedupe_base}:assistant",
             )
         except Exception as e:

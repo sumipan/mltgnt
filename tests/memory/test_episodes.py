@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import logging
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from unittest.mock import patch
 
@@ -10,6 +11,7 @@ import pytest
 
 from mltgnt.config import MemoryConfig
 from mltgnt.memory import append_turn_episodes, parse_jsonl, persona_memory_lock, serialize_entry
+from mltgnt.memory.context import recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
 
@@ -17,6 +19,28 @@ def _config(tmp_path: Path) -> MemoryConfig:
     return MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory", commit_debounce_sec=3600)
 
 
+
+
+def test_append_turn_episodes_at_is_readable_by_recent_episodes_text(tmp_path: Path) -> None:
+    """Issue #9382 AC-3."""
+    config = _config(tmp_path)
+    (tmp_path / "memory" / "p").mkdir(parents=True)
+    at = datetime(2026, 12, 10, 14, 30, tzinfo=UTC)
+    append_turn_episodes(
+        config,
+        "p",
+        user_text="typed turn user",
+        assistant_text="typed turn assistant",
+        space_id="C",
+        thread_key="T",
+        message_id="M-at",
+        at=at,
+    )
+    path = tmp_path / "memory" / "p" / "episodes.jsonl"
+    since = at.astimezone().replace(tzinfo=None) - timedelta(hours=1)
+    out = recent_episodes_text(path, since=since, max_entries=10)
+    assert "typed turn user" in out
+    assert "typed turn assistant" in out
 
 
 def test_append_turn_episodes_writes_peer_on_both_lines(tmp_path: Path) -> None:

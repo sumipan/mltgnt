@@ -1,0 +1,52 @@
+"""Tests for PersonaScheduler memory recording (Issue #9382)."""
+from __future__ import annotations
+
+from datetime import datetime
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from mltgnt.memory._format import format_timestamp
+from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
+from mltgnt.scheduler import PersonaScheduler
+from mltgnt.scheduler.models import ScheduleJob
+
+
+def test_record_to_memory_uses_memory_owned_strings(tmp_path: Path) -> None:
+    """Issue #9382 AC-7."""
+    calls: list[tuple[tuple, dict]] = []
+
+    def append_memory_fn(*args, **kwargs):
+        calls.append((args, kwargs))
+        return True
+
+    job = ScheduleJob.from_dict(
+        {
+            "id": "sched-job",
+            "mode": "scheduled",
+            "action": "fake",
+            "notify": "slack_secretary",
+            "every_day_at": "10:00",
+            "persona": "persona-a",
+            "memory": True,
+        }
+    )
+    fired_at = datetime(2026, 12, 10, 9, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        append_memory_fn=append_memory_fn,
+    )
+    sch._record_to_memory(job, "done text", True, fired_at)
+
+    ts = format_timestamp(fired_at)
+    base = scheduled_dedupe_base(job.id, fired_at)
+    assert len(calls) == 2
+    assert calls[0] == (
+        ("persona-a", "user", "[schedule task: sched-job]", ts),
+        {"source_tag": SCHEDULED_SOURCE_TAG, "dedupe_key": f"{base}:user"},
+    )
+    assert calls[1] == (
+        ("persona-a", "assistant", "done text", ts),
+        {"source_tag": SCHEDULED_SOURCE_TAG, "dedupe_key": f"{base}:assistant"},
+    )
