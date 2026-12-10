@@ -1,0 +1,58 @@
+"""Convention: episodic minute timestamps are owned by memory (Issue #9382)."""
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+_SRC_ROOT = REPO_ROOT / "src" / "mltgnt"
+_MINUTE_FMT = "%Y-%m-%d %H:%M"
+
+_OWNED_FUNCTIONS: dict[str, str] = {
+    "src/mltgnt/scheduler/runner.py": "_record_to_memory",
+    "src/mltgnt/scheduler/actions/patrol.py": "run_patrol_action",
+    "src/mltgnt/agent/persona_turn.py": "_record_episode",
+}
+
+
+def _function_body(path: Path, name: str) -> ast.FunctionDef | None:
+    tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.FunctionDef) and node.name == name:
+            return node
+    return None
+
+
+def _calls_time_formatter(func: ast.FunctionDef) -> list[str]:
+    violations: list[str] = []
+    for node in ast.walk(func):
+        if not isinstance(node, ast.Call):
+            continue
+        func_expr = node.func
+        if isinstance(func_expr, ast.Attribute) and func_expr.attr in ("strftime", "isoformat"):
+            violations.append(func_expr.attr)
+    return violations
+
+
+def _minute_format_literals_outside_memory() -> list[str]:
+    hits: list[str] = []
+    for path in sorted(_SRC_ROOT.rglob("*.py")):
+        rel = path.relative_to(REPO_ROOT).as_posix()
+        if rel.startswith("src/mltgnt/memory/"):
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and node.value == _MINUTE_FMT:
+                hits.append(rel)
+                break
+    return hits
+
+
+def test_no_memory_timestamp_formatting_outside_memory() -> None:
+    """Issue #9382 AC-9: minute format literals and schedulers use memory helpers."""
+    assert _minute_format_literals_outside_memory() == []
+
+    for rel, func_name in _OWNED_FUNCTIONS.items():
+        func = _function_body(REPO_ROOT / rel, func_name)
+        assert func is not None, f"missing {func_name} in {rel}"
+        assert _calls_time_formatter(func) == []

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import TYPE_CHECKING
 
 from mltgnt._source_markers import strip_leading_source_marker
@@ -29,7 +30,8 @@ def append_turn_episodes(
     space_id: str,
     thread_key: str,
     message_id: str,
-    timestamp: str,
+    timestamp: str | None = None,
+    at: datetime | None = None,
     source_tag: str = LEGACY_DIRECT_SOURCE_TAG,
     tool_trace: list[dict] | None = None,
     lock_timeout_sec: float | None = None,
@@ -52,6 +54,7 @@ def append_turn_episodes(
             "user",
             user_text,
             timestamp,
+            at=at,
             source_tag=source_tag,
             dedupe_key=user_key,
             under_lock=True,
@@ -63,6 +66,7 @@ def append_turn_episodes(
             "assistant",
             stored_assistant_text,
             timestamp,
+            at=at,
             source_tag=source_tag,
             dedupe_key=assistant_key,
             under_lock=True,
