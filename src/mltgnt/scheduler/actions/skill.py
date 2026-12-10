@@ -3,6 +3,7 @@ from __future__ import annotations
 import fnmatch
 import json
 import re
+import shlex
 import sys
 import uuid
 from datetime import datetime
@@ -460,6 +461,24 @@ def _write_skill_result_audit(
         print(f"skill_result_audit: write failed: {e}", file=sys.stderr)
 
 
+def _write_upstream_file(
+    job: ScheduleJob,
+    repo_root: Path,
+    request_id: str,
+) -> Path | None:
+    """Write chained upstream output for script-only skills, or return None."""
+    raw = job.upstream_output
+    if raw is None or not str(raw).strip():
+        return None
+    safe_id = re.sub(r"[^A-Za-z0-9_-]", "_", job.id)
+    upstream_dir = repo_root / "jobs" / "upstream"
+    upstream_dir.mkdir(parents=True, exist_ok=True)
+    path = upstream_dir / f"{safe_id}-{request_id}.txt"
+    text = raw if isinstance(raw, str) else str(raw)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
 def _resolve_task_timeout_sec(job_id: str, raw: object) -> float | None:
     """Return a positive task timeout from action_args, or None."""
     if raw is None:
@@ -509,7 +528,13 @@ def run_skill_action(
     declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
     keep_approval_lines: bool = False,
 ) -> tuple[bool, str]:
-    """Run the skill action; return (success, message)."""
+    """Run the skill action; return (success, message).
+
+    Chained upstream output (``ScheduleJob.upstream_output``): LLM skills receive
+    it appended to the user message; script-only skills (``SkillMeta.run``) get a
+    UTF-8 file under ``jobs/upstream/`` and the path in ``MLTGNT_UPSTREAM_FILE``
+    prepended to the shell command (raw bytes, no stripping when writing).
+    """
     aa = job.action_args
     skill_name = aa.get("skill")
     if not skill_name:
@@ -540,6 +565,12 @@ def run_skill_action(
         from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
         request_id = str(uuid.uuid4())
+        upstream_path = _write_upstream_file(job, repo_root, request_id)
+        if upstream_path is not None:
+            command = (
+                f"MLTGNT_UPSTREAM_FILE={shlex.quote(str(upstream_path))} "
+                f"{command}"
+            )
         return enqueue_and_wait(
             command,
             "shell",
