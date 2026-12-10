@@ -75,6 +75,7 @@ def test_ack_reply_selects_thread_or_latest_space_post_and_expires_next_day(
         job_id,
         space="room-a",
         post_id="msg-1",
+        thread_id="msg-1",
         posted_at=t1,
         targets=(PostTargetSnapshot("t:1", "s1"),),
         urgent_only=False,
@@ -86,6 +87,7 @@ def test_ack_reply_selects_thread_or_latest_space_post_and_expires_next_day(
         job_id,
         space="room-a",
         post_id="msg-2",
+        thread_id="msg-2",
         posted_at=t2,
         targets=(PostTargetSnapshot("t:2", "s2"),),
         urgent_only=False,
@@ -116,6 +118,7 @@ def test_ack_reply_selects_thread_or_latest_space_post_and_expires_next_day(
         job_id,
         space="room-a",
         post_id="msg-3",
+        thread_id="msg-3",
         posted_at=next_day,
         targets=(PostTargetSnapshot("t:3", "s3"),),
         urgent_only=False,
@@ -137,6 +140,7 @@ def test_record_post_supports_active_hours_ending_at_midnight(tmp_path: Path) ->
         "patrol_job",
         space="room-a",
         post_id="msg-1",
+        thread_id="msg-1",
         posted_at=t1,
         targets=(PostTargetSnapshot(id="t:1", signature="s"),),
         urgent_only=False,
@@ -159,6 +163,7 @@ def _pending_approval(
 ) -> PatrolApproval:
     return PatrolApproval(
         post_id=post_id,
+        thread_id=post_id,
         space="room-a",
         skill="speak",
         declaration="RUN",
@@ -181,6 +186,7 @@ def test_ack_reply_text_approves_rejects_or_keeps_pending(tmp_path: Path) -> Non
         job_id,
         space="room-a",
         post_id="msg-1",
+        thread_id="msg-1",
         posted_at=t1,
         targets=(PostTargetSnapshot("t:1", "s1"),),
         urgent_only=False,
@@ -214,6 +220,7 @@ def test_ack_reply_text_approves_rejects_or_keeps_pending(tmp_path: Path) -> Non
         job_id,
         space="room-a",
         post_id="msg-2",
+        thread_id="msg-2",
         posted_at=t1,
         targets=(PostTargetSnapshot("t:2", "s2"),),
         urgent_only=False,
@@ -237,6 +244,7 @@ def test_ack_reply_text_approves_rejects_or_keeps_pending(tmp_path: Path) -> Non
         job_id,
         space="room-a",
         post_id="msg-3",
+        thread_id="msg-3",
         posted_at=t1,
         targets=(PostTargetSnapshot("t:3", "s3"),),
         urgent_only=False,
@@ -263,6 +271,7 @@ def test_expired_proposal_ignores_later_approval(tmp_path: Path) -> None:
         job_id,
         space="room-a",
         post_id="msg-1",
+        thread_id="msg-1",
         posted_at=t1,
         targets=(PostTargetSnapshot("t:1", "s1"),),
         urgent_only=False,
@@ -295,6 +304,7 @@ def test_load_approvals_drops_finished_after_seven_days(tmp_path: Path) -> None:
         created = base + timedelta(days=day_offset)
         return PatrolApproval(
             post_id=post_id,
+            thread_id=post_id,
             space="room-a",
             skill="speak",
             declaration="RUN",
@@ -319,3 +329,227 @@ def test_load_approvals_drops_finished_after_seven_days(tmp_path: Path) -> None:
     loaded = load_approvals(state_dir, job_id, now)
     kept = {a.post_id for a in loaded}
     assert kept == {"keep-pend", "keep-appr", "young-rej"}
+
+
+def _record_threaded_post(
+    state_dir: Path,
+    job_id: str,
+    *,
+    post_id: str,
+    thread_id: str,
+    target: str,
+    at: datetime,
+) -> None:
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id=post_id,
+        thread_id=thread_id,
+        posted_at=at,
+        targets=(PostTargetSnapshot(target, f"sig-{target}"),),
+        urgent_only=False,
+        config=QuietConfig.defaults(),
+        now=at,
+    )
+
+
+def _threaded_approval(
+    *, post_id: str, thread_id: str, created_at: datetime
+) -> PatrolApproval:
+    return PatrolApproval(
+        post_id=post_id,
+        thread_id=thread_id,
+        space="room-a",
+        skill="speak",
+        declaration="RUN",
+        payload="x",
+        targets=(PostTargetSnapshot("t:1", "sig1"),),
+        created_at=created_at,
+        expires_at=created_at.replace(hour=23),
+        status="pending",
+    )
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [("ok", "approved"), ("cancel", "rejected")],
+    ids=["approve", "reject"],
+)
+def test_ack_reply_decides_proposal_on_threaded_reply(
+    tmp_path: Path, text: str, expected: str
+) -> None:
+    """Issue #9402 AC-3, AC-4: a reply in the thread reaches a threaded proposal."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    _record_threaded_post(
+        state_dir, job_id, post_id="root", thread_id="root", target="t:1", at=t1
+    )
+    _record_threaded_post(
+        state_dir, job_id, post_id="reply-1", thread_id="root", target="t:1", at=t2
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(post_id="reply-1", thread_id="root", created_at=t2),
+        t2,
+    )
+
+    ack_reply(state_dir, job_id, "room-a", "root", t2, text=text)
+
+    (appr,) = load_approvals(state_dir, job_id, t2)
+    assert appr.post_id == "reply-1"
+    assert appr.status == expected
+
+
+def test_ack_reply_acks_all_posts_in_thread(tmp_path: Path) -> None:
+    """Issue #9402 AC-5."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    _record_threaded_post(
+        state_dir, job_id, post_id="root", thread_id="root", target="a", at=t1
+    )
+    _record_threaded_post(
+        state_dir, job_id, post_id="reply-1", thread_id="root", target="b", at=t2
+    )
+    _record_threaded_post(
+        state_dir, job_id, post_id="other", thread_id="other", target="c", at=t2
+    )
+
+    acked = ack_reply(state_dir, job_id, "room-a", "root", t2)
+
+    assert acked == {"a", "b"}
+    st = load_state(state_dir, job_id, t2)
+    assert {a.target_id for a in st.acks.acks} == {"a", "b"}
+
+
+def test_ack_reply_updates_only_newest_pending_in_thread(tmp_path: Path) -> None:
+    """Issue #9402 AC-6."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    t2 = datetime(2026, 12, 8, 17, 0, tzinfo=TZ)
+    _record_threaded_post(
+        state_dir, job_id, post_id="root", thread_id="root", target="t:1", at=t1
+    )
+    _record_threaded_post(
+        state_dir, job_id, post_id="reply-1", thread_id="root", target="t:1", at=t2
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(post_id="reply-1", thread_id="root", created_at=t2),
+        t2,
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(post_id="root", thread_id="root", created_at=t1),
+        t2,
+    )
+
+    ack_reply(state_dir, job_id, "room-a", "root", t2, text="ok")
+
+    statuses = {a.post_id: a.status for a in load_approvals(state_dir, job_id, t2)}
+    assert statuses == {"reply-1": "approved", "root": "pending"}
+
+
+def test_rows_without_thread_id_read_post_id_as_root(tmp_path: Path) -> None:
+    """Issue #9402 AC-7."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    job_dir = state_dir / "patrol" / job_id
+    job_dir.mkdir(parents=True)
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    (job_dir / "posts.json").write_text(
+        json.dumps(
+            {
+                "posts": [
+                    {
+                        "space": "room-a",
+                        "post_id": "old-post",
+                        "posted_at": t1.isoformat(),
+                        "ack_until": t1.replace(hour=23).isoformat(),
+                        "urgent_only": False,
+                        "targets": [{"id": "t:1", "signature": "s1"}],
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    (job_dir / "approvals.json").write_text(
+        json.dumps(
+            {
+                "approvals": [
+                    {
+                        "post_id": "old-post",
+                        "space": "room-a",
+                        "skill": "speak",
+                        "declaration": "RUN",
+                        "payload": None,
+                        "targets": [{"id": "t:1", "signature": "s1"}],
+                        "created_at": t1.isoformat(),
+                        "expires_at": t1.replace(hour=23).isoformat(),
+                        "status": "pending",
+                    }
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    assert load_state(state_dir, job_id, t1).posts.posts[0].thread_id == "old-post"
+    assert load_approvals(state_dir, job_id, t1)[0].thread_id == "old-post"
+
+    _record_threaded_post(
+        state_dir, job_id, post_id="new", thread_id="old-post", target="t:2", at=t1
+    )
+    record_approval(
+        state_dir,
+        job_id,
+        _threaded_approval(post_id="new", thread_id="old-post", created_at=t1),
+        t1,
+    )
+
+    for name, key in (("posts.json", "posts"), ("approvals.json", "approvals")):
+        rows = json.loads((job_dir / name).read_text(encoding="utf-8"))[key]
+        assert len(rows) == 2
+        assert all(row["thread_id"] == "old-post" for row in rows)
+
+
+def test_non_string_thread_id_is_invalid_state(tmp_path: Path) -> None:
+    """Issue #9402."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    _record_threaded_post(
+        state_dir, job_id, post_id="p", thread_id="p", target="t:1", at=t1
+    )
+    posts_path = state_dir / "patrol" / job_id / "posts.json"
+    data = json.loads(posts_path.read_text(encoding="utf-8"))
+    data["posts"][0]["thread_id"] = 1
+    posts_path.write_text(json.dumps(data), encoding="utf-8")
+
+    with pytest.raises(PatrolStateError):
+        load_state(state_dir, job_id, t1)
+
+
+def test_thread_id_round_trip(tmp_path: Path) -> None:
+    """Issue #9402 AC-8."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    t1 = datetime(2026, 12, 8, 13, 0, tzinfo=TZ)
+    _record_threaded_post(
+        state_dir, job_id, post_id="reply-1", thread_id="root", target="t:1", at=t1
+    )
+    written = _threaded_approval(post_id="reply-1", thread_id="root", created_at=t1)
+    record_approval(state_dir, job_id, written, t1)
+
+    (post,) = load_state(state_dir, job_id, t1).posts.posts
+    assert (post.post_id, post.thread_id) == ("reply-1", "root")
+    assert load_approvals(state_dir, job_id, t1) == (written,)
