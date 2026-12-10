@@ -702,6 +702,264 @@ def test_recorded_turn_is_returned_by_recent_episodes(tmp_path: Path, clock) -> 
     assert "assistant reply" in out
 
 
+def test_callable_fallback_is_not_called_when_rewrite_succeeds(tmp_path: Path) -> None:
+    """Issue #9372 AC1."""
+    calls = {"n": 0}
+    phase = {"n": 0}
+
+    def fallback_fn() -> str:
+        calls["n"] += 1
+        return "should-not-run"
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "body"
+
+    def postprocess(_turn: TurnInput, _text: str):
+        phase["n"] += 1
+        if phase["n"] == 1:
+            return RewriteRequest(addendum="\nFIX", fallback=fallback_fn)
+        return "ok"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        max_rewrites=1,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="ok")
+    assert calls["n"] == 0
+
+
+def test_callable_fallback_is_called_once_over_limit(tmp_path: Path) -> None:
+    """Issue #9372 AC2."""
+    calls = {"n": 0}
+
+    def fallback_fn() -> str:
+        calls["n"] += 1
+        return "from-fn"
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "body"
+
+    def postprocess(_turn: TurnInput, _text: str) -> RewriteRequest:
+        return RewriteRequest(addendum="\nFIX", fallback=fallback_fn)
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        max_rewrites=1,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="from-fn")
+    assert calls["n"] == 1
+
+
+def test_callable_fallback_is_called_once_on_failed_rewrite(tmp_path: Path) -> None:
+    """Issue #9372 AC3."""
+    calls = {"n": 0}
+    llm_calls = {"n": 0}
+
+    def fallback_fn() -> str:
+        calls["n"] += 1
+        return "from-fn"
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        llm_calls["n"] += 1
+        if llm_calls["n"] == 1:
+            return True, "first"
+        return False, "timeout"
+
+    def postprocess(_turn: TurnInput, _text: str) -> RewriteRequest:
+        return RewriteRequest(addendum="\nFIX", fallback=fallback_fn)
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        max_rewrites=1,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="from-fn")
+    assert calls["n"] == 1
+
+
+def test_rewrite_then_replaces_postprocess(tmp_path: Path) -> None:
+    """Issue #9372 AC4."""
+    post_calls: list[str] = []
+    then_calls: list[str] = []
+    phase = {"n": 0}
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "body"
+
+    def postprocess(_turn: TurnInput, _text: str):
+        post_calls.append("post")
+        phase["n"] += 1
+        if phase["n"] == 1:
+            return RewriteRequest(
+                addendum="\nFIX",
+                fallback="fb",
+                then=lambda _t, _c: (then_calls.append("then") or "ok"),
+            )
+        return "wrong"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        max_rewrites=1,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="ok")
+    assert post_calls == ["post"]
+    assert then_calls == ["then"]
+
+
+def test_rewrite_then_chain_counts_toward_max_rewrites(tmp_path: Path) -> None:
+    """Issue #9372 AC5."""
+    llm_calls: list[str] = []
+    chain_depth = {"n": 0}
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        llm_calls.append("llm")
+        return True, f"body-{len(llm_calls)}"
+
+    def then(_turn: TurnInput, _text: str) -> RewriteRequest:
+        chain_depth["n"] += 1
+        return RewriteRequest(
+            addendum=f"\nR{chain_depth['n']}",
+            fallback="final",
+            then=then,
+        )
+
+    def postprocess(_turn: TurnInput, _text: str) -> RewriteRequest:
+        return RewriteRequest(addendum="\nR0", fallback="final", then=then)
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        postprocess=postprocess,
+        max_rewrites=2,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result == TurnResult(kind="reply", text="final")
+    assert len(llm_calls) == 3
+
+
+def test_resolve_persona_path_loads_that_file(tmp_path: Path) -> None:
+    """Issue #9372 AC6."""
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "persona-a.md").write_text(PERSONA_CONTENT, encoding="utf-8")
+    custom = tmp_path / "custom"
+    custom.mkdir()
+    alt_content = PERSONA_CONTENT.replace("persona-a", "persona-alt")
+    alt_path = custom / "persona-alt.md"
+    alt_path.write_text(alt_content, encoding="utf-8")
+    _memory_dir(tmp_path)
+
+    seen: list[tuple[str, Path]] = []
+    prompts: list[str] = []
+
+    def enqueue(
+        prompt: str,
+        _engine: str,
+        _model,
+        *_args,
+        persona_name=None,
+        persona_dir=None,
+        **_kwargs,
+    ) -> tuple[bool, str]:
+        prompts.append(prompt)
+        if persona_name is not None and persona_dir is not None:
+            seen.append((persona_name, Path(persona_dir)))
+        return True, "ok"
+
+    handler = PersonaTurnHandler(
+        _turn_config(tmp_path),
+        resolve_persona=lambda _turn: alt_path,
+        enqueue=enqueue,
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="hello"))
+
+    assert seen == [("persona-alt", custom)]
+    assert "persona-alt is a test persona" in prompts[0]
+
+
+def test_memory_dir_is_used_for_read_and_record(tmp_path: Path) -> None:
+    """Issue #9372 AC7."""
+    _persona_dir(tmp_path)
+    custom = tmp_path / "alt-memory" / "stem-a"
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "done").mkdir(exist_ok=True)
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant-one"
+
+    handler = PersonaTurnHandler(
+        _turn_config(tmp_path, recent_scope="persona"),
+        resolve_persona=lambda _turn: "persona-a",
+        memory_dir=lambda _stem: custom,
+        enqueue=enqueue,
+        now=lambda: datetime(2026, 11, 19, 12, 0),
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="first user"))
+
+    default_episodes = tmp_path / "memory" / "persona-a" / "episodes.jsonl"
+    assert not default_episodes.exists()
+    custom_episodes = custom / "episodes.jsonl"
+    assert custom_episodes.is_file()
+    entries = parse_jsonl(custom_episodes)
+    assert entries[0].content == "first user"
+
+    def enqueue_two(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        assert "first user" in prompt
+        return True, "assistant-two"
+
+    handler_two = PersonaTurnHandler(
+        _turn_config(tmp_path, recent_scope="persona", recent_hours=48, recent_entries=12),
+        resolve_persona=lambda _turn: "persona-a",
+        memory_dir=lambda _stem: custom,
+        enqueue=enqueue_two,
+        now=lambda: datetime(2026, 11, 19, 12, 5),
+    )
+    handler_two.handle(TurnInput(conversation_id="C1:2.0", text="second user"))
+
+
+def test_memory_dir_returning_none_skips_read_and_record(tmp_path: Path) -> None:
+    _persona_dir(tmp_path)
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "done").mkdir(exist_ok=True)
+    seen: list[str] = []
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant-one"
+
+    handler = PersonaTurnHandler(
+        _turn_config(tmp_path),
+        resolve_persona=lambda _turn: "persona-a",
+        memory_dir=lambda stem: seen.append(stem),
+        enqueue=enqueue,
+        now=lambda: datetime(2026, 11, 19, 12, 0),
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="first user"))
+
+    assert result == TurnResult(kind="reply", text="assistant-one")
+    assert seen == ["persona-a"]
+    memory_root = tmp_path / "memory"
+    assert not (memory_root / "persona-a" / "episodes.jsonl").exists()
+    assert not (memory_root / "persona-a.jsonl").exists()
+
+
 def test_legacy_flat_memory_file_is_not_switched_to_directory(tmp_path: Path) -> None:
     _persona_dir(tmp_path)
     (tmp_path / "memory").mkdir(parents=True, exist_ok=True)
