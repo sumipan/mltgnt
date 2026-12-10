@@ -417,23 +417,12 @@ def _iter_from_cursor(
                 break
         if len(out) >= limit:
             break
-        next_day = _next_store_day(store, day)
+        next_day = store.next_day(day)
         if next_day is not None:
             day, offset = next_day, 0
             continue
         break
     return out, last_cursor
-
-
-def _next_store_day(store: JsonlMessageStore, day: date) -> date | None:
-    """Return the next readable day without skipping retained intermediate files."""
-    today = store.today()
-    candidates = [candidate for candidate in store.days() if day < candidate <= today]
-    if candidates:
-        return candidates[0]
-    if day < today:
-        return today
-    return None
 
 
 async def _tail(
@@ -452,7 +441,7 @@ async def _tail(
         rows, offset = store.read_from(day, offset)
         for end, row in rows:
             yield _sse(row, f"{day.isoformat()}:{end}")
-        next_day = _next_store_day(store, day)
+        next_day = store.next_day(day)
         if next_day is not None:
             day, offset = next_day, 0
             continue

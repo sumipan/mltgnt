@@ -204,6 +204,22 @@ async def test_tail_follows_the_next_day(tmp_path: Path) -> None:
     assert events[1]["id"].startswith("2026-01-06:")
 
 
+async def test_tail_reads_skipped_days_in_order(tmp_path: Path) -> None:
+    """Issue #9378 AC4."""
+    clock = FakeClock()
+    store = WebChatStore(tmp_path / "w", clock=clock)
+    store.append(message_id="m5", author="u", text="five")
+    clock.now = datetime(2026, 1, 6, 10, 0, tzinfo=UTC)
+    store.append(message_id="m6", author="u", text="six")
+    clock.now = datetime(2026, 1, 7, 10, 0, tzinfo=UTC)
+    store.append(message_id="m7", author="u", text="seven")
+    clock.now = datetime(2026, 1, 8, 10, 0, tzinfo=UTC)
+    frames = [f async for f in _tail(_Connected(), store, (DAY, 0), 0.0, 0.0)]
+    events = _frames("".join(frames))
+    assert [json.loads(f["data"])["text"] for f in events] == ["five", "six", "seven"]
+    assert [f["id"].split(":")[0] for f in events] == ["2026-01-05", "2026-01-06", "2026-01-07"]
+
+
 async def test_tail_stops_when_the_client_leaves(tmp_path: Path) -> None:
     store = WebChatStore(tmp_path / "w", clock=FakeClock())
     frames = [f async for f in _tail(_Disconnected(), store, (DAY, 0), 0.0, None)]
