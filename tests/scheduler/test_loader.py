@@ -24,7 +24,7 @@ def test_load_schedule_jobs_ac5_unknown_top_level_job_key(tmp_path: Path) -> Non
         load_schedule_jobs(path)
     msg = str(exc_info.value)
     assert "job" in msg
-    assert "jobs" in msg
+    assert "did you mean 'jobs'" in msg
 
 
 def test_load_schedule_jobs_ac6_top_level_list_raises(tmp_path: Path) -> None:
@@ -68,4 +68,11 @@ def test_load_schedule_jobs_missing_jobs_key_returns_empty(tmp_path: Path) -> No
     """Issue #9173: empty mapping without jobs key yields no jobs."""
     path = tmp_path / "schedule.yaml"
     _write_schedule(path, {})
+    assert load_schedule_jobs(path) == []
+
+
+def test_load_schedule_jobs_null_jobs_returns_empty(tmp_path: Path) -> None:
+    """Issue #9173: jobs: (null) keeps loading as an empty schedule."""
+    path = tmp_path / "schedule.yaml"
+    path.write_text("jobs:\n", encoding="utf-8")
     assert load_schedule_jobs(path) == []
