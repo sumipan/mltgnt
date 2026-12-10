@@ -4,15 +4,11 @@ from __future__ import annotations
 
 import logging
 from datetime import date, datetime, timedelta, timezone, UTC
+from typing import Any
 from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-
-pytest.importorskip("fastapi")
-pytest.importorskip("httpx")
-
-from fastapi.testclient import TestClient  # noqa: E402
 
 from mltgnt.exceptions import ConfigError  # noqa: E402
 from mltgnt.media._core.jsonl_store import JsonlMessageStore  # noqa: E402
@@ -53,7 +49,11 @@ def _client(
     rooms: tuple[str, ...] = ("lobby",),
     memory_rooms: frozenset[str] = frozenset(),
     unguarded_rooms: frozenset[str] = frozenset(),
-) -> TestClient:
+) -> Any:
+    pytest.importorskip("fastapi")
+    pytest.importorskip("httpx")
+    from fastapi.testclient import TestClient
+
     if clock is None:
         clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
     base = _config(tmp_path, rooms=rooms)
