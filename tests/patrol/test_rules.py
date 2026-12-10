@@ -212,6 +212,7 @@ def test_decide_holds_pending_and_rejected_same_signature() -> None:
     """Issue #9313."""
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
     pending = PatrolApproval(
+        approval_id="AAA1",
         post_id="p1",
         thread_id="p1",
         space="C1",
@@ -235,6 +236,7 @@ def test_decide_holds_pending_and_rejected_same_signature() -> None:
     assert held.eligible_ids == ()
 
     rejected_same = PatrolApproval(
+        approval_id="AAA2",
         post_id="p2",
         thread_id="p2",
         space="C1",
@@ -257,6 +259,7 @@ def test_decide_holds_pending_and_rejected_same_signature() -> None:
     assert held_rej.reason == "approval_held"
 
     rejected_new_sig = PatrolApproval(
+        approval_id="AAA3",
         post_id="p3",
         thread_id="p3",
         space="C1",
