@@ -5,9 +5,11 @@ Storage is injected via ConversationConfig (or THREAD_QUEUE_DIR override).
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import os
+import re
 import tempfile
 import threading
 from collections import namedtuple
@@ -23,6 +25,8 @@ if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
 
 _log = logging.getLogger(__name__)
+
+_INBOX_NAME_RE = r"\d{6}-[0-9a-f]{16}\.json"
 
 __all__ = [
     "THREAD_QUEUE_DIR",
@@ -104,6 +108,44 @@ def _state_path(thread_key: str) -> Path:
 
 def _inbox_dir(thread_key: str) -> Path:
     return _thread_dir(thread_key) / "inbox"
+
+
+def _inbox_rejected_dir(thread_key: str) -> Path:
+    return _thread_dir(thread_key) / "inbox-rejected"
+
+
+def _inbox_entry_name(seq: int, message_ts: str) -> str:
+    digest = hashlib.sha256(message_ts.encode("utf-8")).hexdigest()[:16]
+    return f"{seq:06d}-{digest}.json"
+
+
+def _parse_received_at(value: object) -> datetime:
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError as exc:
+        raise ValueError from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def _inbox_entry_is_readable(path: Path, raw: object) -> bool:
+    if not re.fullmatch(_INBOX_NAME_RE, path.name):
+        return False
+    if not isinstance(raw, dict):
+        return False
+    ts = raw.get("ts")
+    seq = raw.get("seq")
+    received_at = raw.get("received_at")
+    if not isinstance(ts, str):
+        return False
+    if not isinstance(seq, int):
+        return False
+    try:
+        _parse_received_at(received_at)
+    except ValueError:
+        return False
+    return True
 
 
 def _utc_now_iso() -> str:
@@ -235,18 +277,21 @@ def _write_inbox_entry(
     author: str,
     instruction: str,
     kind: str,
+    seq: int,
     attachments: Sequence[Attachment] = (),
 ) -> None:
     payload = {
         "kind": kind,
         "ts": message_ts,
+        "seq": seq,
         "conversation_id": conversation_id,
         "user": author,
         "text": instruction,
         "received_at": _utc_now_iso(),
         "attachments": _attachments_payload(attachments),
     }
-    _atomic_write_json(_inbox_dir(thread_key) / f"{message_ts}.json", payload)
+    name = _inbox_entry_name(seq, message_ts)
+    _atomic_write_json(_inbox_dir(thread_key) / name, payload)
 
 
 def admit(
@@ -286,6 +331,14 @@ def admit(
         if queued_count >= cfg["max_queued"]:
             return AdmitResult(proceed=False, queued=False, status="rejected")
 
+        readable, _rejected = _read_inbox_entries(thread_key)
+        if any(entry.get("ts") == message_ts for _path, entry in readable):
+            return AdmitResult(proceed=False, queued=True, status="queued")
+
+        next_seq = 1
+        if readable:
+            next_seq = max(int(entry["seq"]) for _path, entry in readable) + 1
+
         kind = "cancel" if _is_cancel_instruction(instruction) else "message"
         _write_inbox_entry(
             thread_key,
@@ -294,50 +347,80 @@ def admit(
             author=author,
             instruction=instruction,
             kind=kind,
+            seq=next_seq,
             attachments=attachments,
         )
         return AdmitResult(proceed=False, queued=True, status="queued")
 
 
-def _read_inbox_entries(thread_key: str) -> list[dict]:
+def _read_inbox_entries(
+    thread_key: str,
+) -> tuple[list[tuple[Path, dict]], list[Path]]:
     inbox = _inbox_dir(thread_key)
     if not inbox.is_dir():
-        return []
-    entries: list[dict] = []
-    for path in sorted(inbox.iterdir(), key=lambda p: p.name):
-        if not path.is_file() or path.suffix != ".json":
+        return [], []
+    readable: list[tuple[Path, dict]] = []
+    rejected: list[Path] = []
+    for path in inbox.iterdir():
+        if not path.is_file():
             continue
+        raw: object
         try:
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-            continue
-        if isinstance(raw, dict):
-            entries.append(raw)
-    return entries
+            raw = None
+        if raw is not None and _inbox_entry_is_readable(path, raw):
+            readable.append((path, raw))
+        else:
+            rejected.append(path)
+
+    def sort_key(item: tuple[Path, dict]) -> tuple[datetime, int]:
+        _path, entry = item
+        received = _parse_received_at(entry["received_at"])
+        return (received, int(entry["seq"]))
+
+    readable.sort(key=sort_key)
+    return readable, rejected
 
 
-def _clear_inbox(thread_key: str) -> None:
-    inbox = _inbox_dir(thread_key)
-    if not inbox.is_dir():
-        return
-    for path in inbox.iterdir():
-        if path.is_file():
+def _clear_inbox(thread_key: str, read: list[Path], rejected: list[Path]) -> None:
+    for path in read:
+        try:
             path.unlink()
+        except OSError:
+            pass
+    if not rejected:
+        return
+    rejected_dir = _inbox_rejected_dir(thread_key)
+    rejected_dir.mkdir(parents=True, exist_ok=True)
+    first_name = rejected[0].name
+    for path in rejected:
+        os.replace(path, rejected_dir / path.name)
+    _log.warning(
+        "thread_queue inbox rejected thread_key=%s count=%d first=%s",
+        thread_key,
+        len(rejected),
+        first_name,
+    )
 
 
 def finish_turn(thread_key: str) -> list[dict] | None:
     """On turn completion, drain inbox. If empty, set idle and return None."""
     lock = _get_lock(thread_key)
     with lock:
-        entries = _read_inbox_entries(thread_key)
+        readable, rejected = _read_inbox_entries(thread_key)
+        read_paths = [path for path, _entry in readable]
+        entries = [entry for _path, entry in readable]
         if not entries:
+            if rejected:
+                _clear_inbox(thread_key, [], rejected)
             _write_state(
                 thread_key,
                 {"status": "idle", "started_at": None, "current_uuid": None},
             )
             return None
 
-        _clear_inbox(thread_key)
+        _clear_inbox(thread_key, read_paths, rejected)
         _write_state(
             thread_key,
             {
