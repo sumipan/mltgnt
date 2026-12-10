@@ -4,13 +4,13 @@ from __future__ import annotations
 import json
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import pytest
 
-from mltgnt.memory._format import MemoryEntry, serialize_entry
+from mltgnt.memory._format import MemoryEntry, entry_to_json
 from mltgnt.memory.core_render import render_core
 from mltgnt.memory.semantic import SemanticStore
 from mltgnt.memory.tools import (
@@ -70,7 +70,7 @@ def test_remember_then_recall(tmp_path: Path) -> None:
     entry = ex.store.get("m_2026-09-26_0001")
     assert entry is not None
     assert entry.source == "slack:c1:100.1"
-    assert entry.ts == "2026-09-26 14:05"
+    assert entry.ts == datetime(2026, 9, 26, 14, 5).astimezone()
     out = ex("recall", {"query": "green tea"})
     assert "user prefers green tea in the morning" in out
     assert "m_2026-09-26_0001" in out
@@ -176,12 +176,17 @@ def test_recall_filters_and_ranks(tmp_path: Path) -> None:
     _remember(ex, "project alpha deadline friday", kind="commitment", subject="project:alpha")
     _remember(ex, "alpha team likes pizza", kind="fact", subject="user")
     _remember(ex, "unrelated note", kind="fact", subject="user")
-    episode = MemoryEntry(timestamp="2026-09-25 10:00", role="user", content="talked about alpha", source_tag="chat")
-    ex.episodes_path.write_text(serialize_entry(episode) + "\n", encoding="utf-8")
+    episode = MemoryEntry(
+        ts=datetime(2026, 9, 25, 10, 0, tzinfo=timezone(timedelta(hours=9))),
+        role="user",
+        content="talked about alpha",
+        source="chat",
+    )
+    ex.episodes_path.write_text(entry_to_json(episode) + "\n", encoding="utf-8")
 
     out = ex("recall", {"query": "alpha deadline"}).splitlines()
     assert out[0].endswith("project alpha deadline friday")
-    assert any("[episode 2026-09-25 10:00] user: talked about alpha" in line for line in out)
+    assert any("[episode 2026-09-25T10:00:00+09:00] [chat] user: talked about alpha" in line for line in out)
     assert not any("unrelated" in line for line in out)
 
     only_fact = ex("recall", {"query": "alpha", "kind": "fact"})

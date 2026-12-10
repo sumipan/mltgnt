@@ -1,59 +1,51 @@
 """mltgnt.memory.archive — move old episodes to monthly archive files.
 
 ``<persona_dir>/episodes.jsonl`` lines older than ``now - keep_days`` are
-appended to ``<persona_dir>/episodes/YYYY-MM.jsonl``; the remaining lines
-replace ``episodes.jsonl`` through a tmp file and ``os.replace``.
+appended to ``<persona_dir>/episodes/YYYY-MM.jsonl`` (the month of the line's
+``ts``); the remaining lines replace ``episodes.jsonl`` through a tmp file and
+``os.replace``.
 """
 from __future__ import annotations
 
-import json
 import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from mltgnt.memory._format import (
+    MemoryFormatError,
+    entry_from_json,
+    require_store_version,
+    to_storage_datetime,
+)
+
 __all__ = ["archive_episodes"]
-
-
-def _parse_timestamp(line: str) -> datetime | None:
-    try:
-        data = json.loads(line)
-    except json.JSONDecodeError:
-        return None
-    if not isinstance(data, dict):
-        return None
-    raw = data.get("timestamp")
-    if not isinstance(raw, str) or not raw.strip():
-        return None
-    try:
-        return datetime.fromisoformat(raw.strip())
-    except ValueError:
-        return None
 
 
 def archive_episodes(persona_dir: Path, *, now: datetime, keep_days: int = 90) -> int:
     """Archive episodes older than ``keep_days``. Returns the number of lines moved.
 
-    Lines whose timestamp cannot be parsed stay in ``episodes.jsonl``.
+    A naive ``now`` is a time in the process timezone. A line that is not
+    format version 2 raises ``MemoryFormatError`` and nothing is moved.
     """
     persona_dir = Path(persona_dir)
+    require_store_version(persona_dir.parent)
     path = persona_dir / "episodes.jsonl"
     try:
         text = path.read_text(encoding="utf-8")
     except FileNotFoundError:
         return 0
-    cutoff = now - timedelta(days=keep_days)
+    cutoff = to_storage_datetime(now) - timedelta(days=keep_days)
     keep: list[str] = []
     by_month: dict[str, list[str]] = {}
-    for line in text.splitlines():
+    for lineno, line in enumerate(text.splitlines(), start=1):
         if not line.strip():
             continue
-        ts = _parse_timestamp(line)
-        if ts is not None and ts.tzinfo is not None and cutoff.tzinfo is None:
-            ts = ts.replace(tzinfo=None)
-        elif ts is not None and ts.tzinfo is None and cutoff.tzinfo is not None:
-            ts = ts.replace(tzinfo=cutoff.tzinfo)
-        if ts is not None and ts < cutoff:
-            by_month.setdefault(ts.strftime("%Y-%m"), []).append(line)
+        try:
+            ts = entry_from_json(line).ts
+        except MemoryFormatError as exc:
+            raise MemoryFormatError(f"{path}:{lineno}: {exc}", code=exc.code) from exc
+        if ts < cutoff:
+            by_month.setdefault(f"{ts.year:04d}-{ts.month:02d}", []).append(line)
         else:
             keep.append(line)
     moved = sum(len(lines) for lines in by_month.values())

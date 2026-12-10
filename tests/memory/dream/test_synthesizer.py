@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pytest
@@ -13,10 +14,10 @@ from mltgnt.memory.dream.synthesizer import Synthesizer
 
 def _entry(content: str = "memory content") -> MemoryEntry:
     return MemoryEntry(
-        timestamp="2026-06-01 10:00",
+        ts=datetime(2026, 6, 1, 10, 0, tzinfo=timezone(timedelta(hours=9))),
         role="user",
         content=content,
-        source_tag="chat",
+        source="chat",
     )
 
 

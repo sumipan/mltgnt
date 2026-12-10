@@ -1,14 +1,13 @@
-"""Tests for mltgnt.memory.reflect_job (Issue #6239)."""
+"""Tests for mltgnt.memory.reflect_job (Issue #6239, #9386)."""
 from __future__ import annotations
 
 import hashlib
 import json
-import logging
 import os
 import subprocess
 import time
-from dataclasses import asdict
-from datetime import datetime, timezone, UTC
+from collections.abc import Iterator
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import MagicMock
 
@@ -16,7 +15,14 @@ import pytest
 from ghdag.vcs import LocalGitSink
 
 from mltgnt.memory._commit import flush_memory_commits
-from mltgnt.memory._format import serialize_entry, MemoryEntry
+from mltgnt.memory._format import (
+    MemoryEntry,
+    MemoryFormatError,
+    entry_to_json,
+    format_timestamp,
+    parse_timestamp,
+    write_store_marker,
+)
 from mltgnt.memory.reflect_job import (
     LLM_VERSION,
     apply_from_payloads,
@@ -28,14 +34,15 @@ from mltgnt.memory.reflect_job import (
 )
 from mltgnt.memory.semantic import SemanticStore
 
+JST = timezone(timedelta(hours=9))
 NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
-T1 = "2026-01-10 09:00"
-T2 = "2026-01-12 10:00"
-T3 = "2026-01-14 11:00"
+T1 = "2026-01-10T09:00:00+09:00"
+T2 = "2026-01-12T10:00:00+09:00"
+T3 = "2026-01-14T11:00:00+09:00"
 
 
 @pytest.fixture
-def tokyo_tz(monkeypatch: pytest.MonkeyPatch) -> None:
+def tokyo_tz(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """Issue #8865: fix host local TZ for astimezone() in reflect apply."""
     previous = os.environ.get("TZ")
     monkeypatch.setenv("TZ", "Asia/Tokyo")
@@ -49,18 +56,24 @@ def tokyo_tz(monkeypatch: pytest.MonkeyPatch) -> None:
 
 
 def _episode(ts: str, content: str = "msg") -> MemoryEntry:
-    return MemoryEntry(timestamp=ts, role="user", content=content, source_tag="chat")
+    return MemoryEntry(ts=parse_timestamp(ts), role="user", content=content, source="chat")
+
+
+def _row(entry: MemoryEntry) -> dict:
+    return json.loads(entry_to_json(entry))
 
 
 def _write_episodes(persona_dir: Path, entries: list[MemoryEntry]) -> None:
     persona_dir.mkdir(parents=True, exist_ok=True)
-    text = "".join(serialize_entry(e) + "\n" for e in entries)
+    write_store_marker(persona_dir.parent)
+    text = "".join(entry_to_json(e) + "\n" for e in entries)
     (persona_dir / "episodes.jsonl").write_text(text, encoding="utf-8")
 
 
 def _memory_layout(tmp_path: Path) -> tuple[Path, Path]:
     memory_dir = tmp_path / "memory"
     memory_dir.mkdir()
+    write_store_marker(memory_dir)
     state_file = memory_dir / ".reflect-state.json"
     return memory_dir, state_file
 
@@ -108,17 +121,20 @@ def _setup_git_sink(
 def _git_memory_layout(work: Path) -> tuple[Path, Path]:
     memory_dir = work / "chat" / "memory"
     memory_dir.mkdir(parents=True)
+    write_store_marker(memory_dir)
+    _git(work, "add", "chat/memory/.memory-format.json")
+    _git(work, "commit", "-q", "-m", "seed memory format marker")
     state_file = memory_dir / ".reflect-state.json"
     return memory_dir, state_file
 
 
 def _episode_dedupe_key(entry: MemoryEntry) -> str:
-    data = asdict(entry)
-    dedupe = data.get("dedupe_key")
+    data = _row(entry)
+    dedupe = data.get("key")
     if dedupe:
         return str(dedupe)
     parts = (
-        str(data.get("timestamp") or ""),
+        str(data.get("ts") or ""),
         str(data.get("role") or ""),
         str(data.get("content") or ""),
     )
@@ -147,7 +163,7 @@ def test_collect_returns_only_episodes_after_last_ts(tmp_path: Path) -> None:
     assert len(payload["items"]) == 1
     row = payload["items"][0]
     assert row["persona"] == "persona-a"
-    assert [e["timestamp"] for e in row["episodes"]] == [T3]
+    assert [e["ts"] for e in row["episodes"]] == [T3]
     assert isinstance(row["active"], list)
 
 
@@ -186,7 +202,7 @@ def _valid_collect(persona: str = "persona-a") -> dict:
         "items": [
             {
                 "persona": persona,
-                "episodes": [serialize_entry(_episode(T3))],
+                "episodes": [_row(_episode(T3))],
                 "active": [],
             }
         ],
@@ -251,23 +267,15 @@ def test_validate_llm_payload_accepts_valid() -> None:
     assert by_persona == {"persona-a": llm["items"][0]}
 
 
-def test_apply_writes_local_minute_ts_for_aware_now(
-    tmp_path: Path, tokyo_tz: None
-) -> None:
-    """Issue #8865: UTC-aware now is written in host-local minute resolution."""
+def test_apply_writes_semantic_ts_as_the_aware_now(tmp_path: Path) -> None:
+    """Issue #8865 / #9386: semantic ts is the same instant as now, in stored form."""
     memory_dir, state_file = _memory_layout(tmp_path)
     persona_dir = memory_dir / "persona-a"
     persona_dir.mkdir()
-    collect = _valid_collect()
-    llm = _valid_llm()
     now = datetime(2026, 12, 5, 17, 4, 54, tzinfo=UTC)
 
     ok, err = apply_from_payloads(
-        collect,
-        llm,
-        memory_dir=memory_dir,
-        state_file=state_file,
-        now=now,
+        _valid_collect(), _valid_llm(), memory_dir=memory_dir, state_file=state_file, now=now
     )
 
     assert ok is True and err is None
@@ -275,46 +283,37 @@ def test_apply_writes_local_minute_ts_for_aware_now(
     added = [e for e in store.active() if e.kind in ("fact", "reflection")]
     assert len(added) == 2
     for entry in added:
-        assert entry.ts == "2026-12-06 02:04"
-        assert entry.id.startswith("m_2026-12-06_")
-    reflection = next(e for e in added if e.kind == "reflection")
-    assert reflection.source == "reflection:20261206T0204-persona-a"
+        assert entry.ts == now
+        assert entry.id.startswith(f"m_{format_timestamp(entry.ts)[:10]}_")
 
 
-def test_apply_writes_naive_now_as_is(tmp_path: Path, tokyo_tz: None) -> None:
-    """Issue #8865: naive now is formatted without timezone conversion."""
+def test_apply_takes_naive_now_in_process_timezone(tmp_path: Path, tokyo_tz: None) -> None:
+    """Issue #8865 / #9386: a naive now gets the process timezone."""
     memory_dir, state_file = _memory_layout(tmp_path)
     persona_dir = memory_dir / "persona-a"
     persona_dir.mkdir()
-    collect = _valid_collect()
-    llm = _valid_llm()
     now = datetime(2026, 12, 6, 2, 4, 54)
 
     ok, err = apply_from_payloads(
-        collect,
-        llm,
-        memory_dir=memory_dir,
-        state_file=state_file,
-        now=now,
+        _valid_collect(), _valid_llm(), memory_dir=memory_dir, state_file=state_file, now=now
     )
 
     assert ok is True and err is None
     store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem="persona-a")
     for entry in store.active():
-        assert entry.ts == "2026-12-06 02:04"
+        assert entry.ts == datetime(2026, 12, 6, 2, 4, 54, tzinfo=JST)
 
 
-def test_apply_keeps_existing_iso_ts_rows(tmp_path: Path, tokyo_tz: None) -> None:
-    """Issue #8865: reflection apply does not rewrite pre-existing ISO ts lines."""
+def test_apply_keeps_existing_semantic_rows(tmp_path: Path) -> None:
+    """Issue #8865: reflection apply does not rewrite pre-existing lines."""
     memory_dir, state_file = _memory_layout(tmp_path)
     persona_dir = memory_dir / "persona-a"
     persona_dir.mkdir()
-    iso_ts = "2026-12-05T17:04:54.382143+00:00"
     existing_id = "m_2026-12-05_0001"
     seed_line = json.dumps(
         {
             "id": existing_id,
-            "ts": iso_ts,
+            "ts": "2026-12-05T17:04:54+00:00",
             "kind": "fact",
             "content": "keep verbatim",
             "subject": "user",
@@ -325,24 +324,19 @@ def test_apply_keeps_existing_iso_ts_rows(tmp_path: Path, tokyo_tz: None) -> Non
     )
     semantic_path = persona_dir / "semantic.jsonl"
     semantic_path.write_text(seed_line + "\n", encoding="utf-8")
-    collect = _valid_collect()
-    llm = _valid_llm()
-    now = datetime(2026, 12, 5, 17, 4, 54, tzinfo=UTC)
 
     ok, err = apply_from_payloads(
-        collect,
-        llm,
+        _valid_collect(),
+        _valid_llm(),
         memory_dir=memory_dir,
         state_file=state_file,
-        now=now,
+        now=datetime(2026, 12, 5, 17, 4, 54, tzinfo=UTC),
     )
 
     assert ok is True and err is None
     assert semantic_path.read_text(encoding="utf-8").splitlines()[0] == seed_line
-    store = SemanticStore(semantic_path, persona_stem="persona-a")
-    kept = store.get(existing_id)
-    assert kept is not None
-    assert kept.ts == iso_ts
+    kept = SemanticStore(semantic_path, persona_stem="persona-a").get(existing_id)
+    assert kept is not None and kept.content == "keep verbatim"
 
 
 def test_apply_writes_semantic_and_advances_last_ts(tmp_path: Path) -> None:
@@ -350,13 +344,13 @@ def test_apply_writes_semantic_and_advances_last_ts(tmp_path: Path) -> None:
     persona_dir = memory_dir / "persona-a"
     persona_dir.mkdir()
     store = SemanticStore(persona_dir / "semantic.jsonl", persona_stem="persona-a")
-    active = store.append("fact", "keep me", "user", "seed", ts=T1)
+    active = store.append("fact", "keep me", "user", "seed", ts=parse_timestamp(T1))
     collect = {
         "version": 1,
         "items": [
             {
                 "persona": "persona-a",
-                "episodes": [json.loads(serialize_entry(_episode(T3)))],
+                "episodes": [_row(_episode(T3))],
                 "active": [],
             }
         ],
@@ -496,95 +490,83 @@ def test_reflect_state_round_trip(tmp_path: Path) -> None:
     assert load_reflect_state(state_file) == loaded
 
 
-def test_collect_with_iso_last_ts_compares_as_time(tmp_path: Path) -> None:
-    """Issue #9381: ISO last_ts still collects later minute-form episodes."""
+def test_collect_compares_last_ts_and_episodes_as_instants(tmp_path: Path) -> None:
+    """Issue #9386: last_ts at +00:00 and episodes at +09:00 compare as instants."""
     persona_dir = tmp_path / "p"
     _write_episodes(
         persona_dir,
         [
-            _episode("2026-12-09 17:00"),
-            _episode("2026-12-09 20:00", "later"),
+            _episode("2026-12-10T09:00:00+09:00", "before"),
+            _episode("2026-12-10T09:25:00+09:00", "same instant"),
+            _episode("2026-12-10T09:26:00+09:00", "after"),
         ],
     )
-    collected = collect_new_episodes(persona_dir, "2026-12-09T17:36:37")
-    contents = [e.content for e in collected]
-    assert contents == ["later"]
+    collected = collect_new_episodes(
+        persona_dir,
+        "2026-12-10T00:25:00+00:00",
+        seen_keys=[_episode_dedupe_key(_episode("2026-12-10T09:25:00+09:00", "same instant"))],
+    )
+    assert [e.content for e in collected] == ["after"]
 
 
-def test_apply_sets_last_ts_to_latest_time_across_formats(
-    tmp_path: Path, tokyo_tz: None
-) -> None:
-    """Issue #9381: mixed timestamp formats advance last_ts by parsed time."""
+def test_apply_sets_last_ts_to_latest_instant_across_offsets(tmp_path: Path) -> None:
+    """Issue #9381 / #9386: last_ts advances to the latest instant, not the largest string."""
     memory_dir, state_file = _memory_layout(tmp_path)
-    persona_dir = memory_dir / "persona-a"
-    persona_dir.mkdir()
+    (memory_dir / "persona-a").mkdir()
+    latest = _episode("2026-12-09T11:00:00+00:00", "c")
     collect = {
         "version": 1,
         "items": [
             {
                 "persona": "persona-a",
                 "episodes": [
-                    json.loads(serialize_entry(_episode("2026-12-09 18:00", "a"))),
-                    json.loads(
-                        serialize_entry(_episode("2026-12-09T19:30:00", "b"))
-                    ),
-                    json.loads(
-                        serialize_entry(_episode("2026-12-09T11:00:00Z", "c"))
-                    ),
+                    _row(_episode("2026-12-09T18:00:00+09:00", "a")),
+                    _row(_episode("2026-12-09T19:30:00+09:00", "b")),
+                    _row(latest),
                 ],
                 "active": [],
             }
         ],
     }
-    llm = _valid_llm()
 
     ok, err = apply_from_payloads(
-        collect,
-        llm,
-        memory_dir=memory_dir,
-        state_file=state_file,
-        now=NOW,
+        collect, _valid_llm(), memory_dir=memory_dir, state_file=state_file, now=NOW
     )
 
     assert ok is True and err is None
     state = load_reflect_state(state_file)
-    assert state["persona-a"]["last_ts"] == "2026-12-09 20:00"
-    assert isinstance(state["persona-a"]["last_keys"], list)
-    assert len(state["persona-a"]["last_keys"]) >= 1
+    assert parse_timestamp(state["persona-a"]["last_ts"]) == latest.ts
+    assert state["persona-a"]["last_keys"] == [_episode_dedupe_key(latest)]
 
 
-def test_collect_keeps_unparseable_timestamp_and_warns(
-    tmp_path: Path, caplog: pytest.LogCaptureFixture
-) -> None:
-    """Issue #9381: bad timestamps are collected and logged once."""
+def test_collect_stops_on_episode_that_is_not_version_2(tmp_path: Path) -> None:
+    """Issue #9386: unreadable timestamps are not collected silently."""
     persona_dir = tmp_path / "p"
-    _write_episodes(
-        persona_dir,
-        [_episode("2026-12-10 09:00", "ok"), _episode("not-a-time", "bad")],
-    )
-    caplog.set_level(logging.WARNING)
-    collected = collect_new_episodes(persona_dir, "2026-12-10 08:00")
-
-    assert [e.content for e in collected] == ["ok", "bad"]
-    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+    _write_episodes(persona_dir, [_episode("2026-12-10T09:00:00+09:00", "ok")])
+    with (persona_dir / "episodes.jsonl").open("a", encoding="utf-8") as f:
+        bad = _row(_episode("2026-12-10T09:00:00+09:00", "bad"))
+        bad["ts"] = "not-a-time"
+        f.write(json.dumps(bad) + "\n")
+    with pytest.raises(MemoryFormatError):
+        collect_new_episodes(persona_dir, "2026-12-10T08:00:00+09:00")
 
 
-def test_collect_same_minute_after_apply_is_neither_lost_nor_repeated(
+def test_collect_same_instant_after_apply_is_neither_lost_nor_repeated(
     tmp_path: Path,
 ) -> None:
-    """Issue #9381: same-minute episodes dedupe via last_keys after apply."""
+    """Issue #9381: episodes at the same instant dedupe via last_keys after apply."""
     memory_dir, state_file = _memory_layout(tmp_path)
     persona_dir = memory_dir / "persona-a"
     persona_dir.mkdir()
-    first = _episode("2026-12-09 17:36", "first")
-    second = _episode("2026-12-09 17:36", "second")
+    first = _episode("2026-12-09T17:36:00+09:00", "first")
+    second = _episode("2026-12-09T17:36:00+09:00", "second")
     _write_episodes(persona_dir, [first])
     collect1 = {
         "version": 1,
         "items": [
             {
                 "persona": "persona-a",
-                "episodes": [json.loads(serialize_entry(first))],
+                "episodes": [_row(first)],
                 "active": [],
             }
         ],

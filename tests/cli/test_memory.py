@@ -96,3 +96,29 @@ def test_dream_forget_no_dream_exits_one(persona_setup: tuple[Path, str]) -> Non
 
     assert result.returncode == 1
     assert "No dream summary found" in result.stderr
+
+
+def test_memory_migrate_dry_run_prints_counts_and_exits_zero(tmp_path: Path) -> None:
+    """Issue #9386: the migrate command reports per-file counts without writing."""
+    store = tmp_path / "memory"
+    store.mkdir()
+    v1_line = (
+        '{"timestamp": "2026-12-10 09:25", "role": "user", "content": "hi", '
+        '"source_tag": "[slack]"}\n'
+    )
+    episodes = store / "alice.jsonl"
+    episodes.write_text(v1_line * 2, encoding="utf-8")
+
+    result = _run_mltgnt(
+        "memory", "migrate",
+        "--chat-dir", str(store),
+        "--timezone", "Asia/Tokyo",
+        "--dry-run",
+        cwd=_worktree_root(),
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert "alice.jsonl" in result.stdout
+    assert "migrate 2" in result.stdout
+    assert episodes.read_text(encoding="utf-8") == v1_line * 2
+    assert not (store / ".memory-format.json").exists()

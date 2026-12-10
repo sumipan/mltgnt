@@ -1,4 +1,4 @@
-"""Tests for mltgnt.memory.episodes (Issue #6238)."""
+"""Tests for mltgnt.memory.episodes (Issue #6238, #9386)."""
 from __future__ import annotations
 
 import json
@@ -10,7 +10,7 @@ from unittest.mock import patch
 import pytest
 
 from mltgnt.config import MemoryConfig
-from mltgnt.memory import append_turn_episodes, parse_jsonl, persona_memory_lock, serialize_entry
+from mltgnt.memory import MemoryRef, append_turn_episodes, entry_to_json, parse_jsonl, persona_memory_lock
 from mltgnt.memory.context import recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
@@ -37,7 +37,7 @@ def test_append_turn_episodes_at_is_readable_by_recent_episodes_text(tmp_path: P
         at=at,
     )
     path = tmp_path / "memory" / "p" / "episodes.jsonl"
-    since = at.astimezone().replace(tzinfo=None) - timedelta(hours=1)
+    since = at - timedelta(hours=1)
     out = recent_episodes_text(path, since=since, max_entries=10)
     assert "typed turn user" in out
     assert "typed turn assistant" in out
@@ -55,7 +55,7 @@ def test_append_turn_episodes_writes_peer_on_both_lines(tmp_path: Path) -> None:
         space_id="C",
         thread_key="T",
         message_id="M-peer",
-        timestamp="2026-11-19 10:00",
+        timestamp="2026-11-19T10:00:00+09:00",
         peer="alice",
     )
     path = tmp_path / "memory" / "p" / "episodes.jsonl"
@@ -68,7 +68,7 @@ def test_append_turn_episodes_writes_peer_on_both_lines(tmp_path: Path) -> None:
 
 
 def test_entries_without_peer_round_trip_unchanged(tmp_path: Path) -> None:
-    """Issue #7323: legacy lines without peer stay key-compatible."""
+    """Issue #7323: lines without peer omit the field and round-trip."""
     config = _config(tmp_path)
     (tmp_path / "memory" / "p").mkdir(parents=True)
     append_turn_episodes(
@@ -79,14 +79,14 @@ def test_entries_without_peer_round_trip_unchanged(tmp_path: Path) -> None:
         space_id="C",
         thread_key="T",
         message_id="M-nopeer",
-        timestamp="2026-11-19 10:00",
+        timestamp="2026-11-19T10:00:00+09:00",
     )
     path = tmp_path / "memory" / "p" / "episodes.jsonl"
     original = path.read_text(encoding="utf-8").strip().splitlines()
     assert all("peer" not in json.loads(line) for line in original)
     entries = parse_jsonl(path)
     assert all(e.peer is None for e in entries)
-    round_tripped = [serialize_entry(e) for e in entries]
+    round_tripped = [entry_to_json(e) for e in entries]
     assert round_tripped == original
 
 
@@ -103,8 +103,8 @@ def test_append_turn_episodes_strips_source_marker_from_assistant_content(tmp_pa
         space_id="C",
         thread_key="T",
         message_id="M-marker",
-        timestamp="2026-09-27 10:00",
-        source_tag="[slack]",
+        timestamp="2026-09-27T10:00:00+09:00",
+        source_tag="slack",
         tool_trace=trace,
         peer="alice",
     )
@@ -113,9 +113,9 @@ def test_append_turn_episodes_strips_source_marker_from_assistant_content(tmp_pa
     assistant = next(e for e in entries if e.role == "assistant")
     assert user.content == "run"
     assert user.peer == "alice"
-    assert user.source_tag == "[slack]"
+    assert user.source == "slack"
     assert assistant.content == "body"
-    assert assistant.source_tag == "[slack]"
+    assert assistant.source == "slack"
     assert assistant.peer == "alice"
     assert assistant.tool_trace == "[tool: search(q='x')]\n[result: ok]"
 
@@ -132,7 +132,7 @@ def test_append_turn_episodes_stores_tool_trace_separately(tmp_path: Path) -> No
         space_id="C",
         thread_key="T",
         message_id="M2",
-        timestamp="2026-09-27 10:00",
+        timestamp="2026-09-27T10:00:00+09:00",
         tool_trace=[{"tool": "search", "args": {"q": "x"}, "result": "ok"}],
     )
     assistant = [e for e in parse_jsonl(tmp_path / "memory" / "p" / "episodes.jsonl") if e.role == "assistant"][0]
@@ -153,7 +153,7 @@ def test_append_turn_episodes_returns_false_on_lock_timeout(tmp_path: Path, capl
                 space_id="C",
                 thread_key="T",
                 message_id="M3",
-                timestamp="2026-09-27 10:00",
+                timestamp="2026-09-27T10:00:00+09:00",
                 lock_timeout_sec=0.05,
             )
         assert not ok
@@ -182,7 +182,7 @@ def test_append_turn_episodes_retry_completes_partial_pair(tmp_path: Path) -> No
             space_id="C",
             thread_key="T",
             message_id="M4",
-            timestamp="2026-09-27 10:00",
+            timestamp="2026-09-27T10:00:00+09:00",
         )
     assert append_turn_episodes(
         config,
@@ -192,9 +192,32 @@ def test_append_turn_episodes_retry_completes_partial_pair(tmp_path: Path) -> No
         space_id="C",
         thread_key="T",
         message_id="M4",
-        timestamp="2026-09-27 10:00",
+        timestamp="2026-09-27T10:00:00+09:00",
     )
     entries = parse_jsonl(tmp_path / "memory" / "p" / "episodes.jsonl")
     base = direct_dedupe_base("C", "T", "M4")
     assert len(entries) == 2
-    assert {e.dedupe_key for e in entries} == {f"{base}:user", f"{base}:assistant"}
+    assert {e.key for e in entries} == {f"{base}:user", f"{base}:assistant"}
+
+
+def test_append_turn_episodes_writes_ref_on_both_lines(tmp_path: Path) -> None:
+    """Issue #9386: both lines carry ref with space, thread and message ids."""
+    config = _config(tmp_path)
+    (tmp_path / "memory" / "p").mkdir(parents=True)
+    append_turn_episodes(
+        config,
+        "p",
+        user_text="u",
+        assistant_text="a",
+        space_id="C:1",
+        thread_key="T:1",
+        message_id="M:ref",
+        at=datetime(2026, 12, 10, 14, 30, tzinfo=UTC),
+    )
+    path = tmp_path / "memory" / "p" / "episodes.jsonl"
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines()]
+    assert [r["role"] for r in rows] == ["user", "assistant"]
+    for row in rows:
+        assert row["ref"] == {"space": "C:1", "thread": "T:1", "message": "M:ref"}
+    expected = MemoryRef(space="C:1", thread="T:1", message="M:ref")
+    assert all(e.ref == expected for e in parse_jsonl(path))

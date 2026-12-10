@@ -6,7 +6,6 @@ import json
 import logging
 import os
 from collections.abc import Callable, Collection, Mapping, Sequence
-from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -14,9 +13,12 @@ from typing import Any
 from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC, schedule_commit
 from mltgnt.memory._format import (
     MemoryEntry,
+    entry_to_json,
     format_timestamp,
     parse_jsonl,
     parse_timestamp,
+    require_store_version,
+    to_storage_datetime,
 )
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflection import (
@@ -81,19 +83,22 @@ def _persona_dirs(memory_dir: Path) -> list[Path]:
 
 
 def _episode_key(entry: Mapping[str, Any]) -> str:
-    dedupe = entry.get("dedupe_key")
-    if dedupe:
-        return str(dedupe)
+    """Identity of a stored episode row: its ``key``, else a hash of ts/role/content."""
+    key = entry.get("key")
+    if key:
+        return str(key)
     parts = (
-        str(entry.get("timestamp") or ""),
+        str(entry.get("ts") or ""),
         str(entry.get("role") or ""),
         str(entry.get("content") or ""),
     )
     return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()
 
 
-def _minute_floor(dt: datetime) -> datetime:
-    return dt.replace(second=0, microsecond=0)
+def _episode_row(entry: MemoryEntry) -> dict[str, Any]:
+    """JSON-ready stored form of an episode."""
+    row: dict[str, Any] = json.loads(entry_to_json(entry))
+    return row
 
 
 def collect_new_episodes(
@@ -102,37 +107,22 @@ def collect_new_episodes(
     *,
     seen_keys: Collection[str] = (),
 ) -> list[MemoryEntry]:
-    ep_path = persona_dir / "episodes.jsonl"
-    if not ep_path.exists():
-        return []
-    all_entries = parse_jsonl(ep_path)
+    """Episodes after ``last_ts`` (stored form), plus unseen ones at exactly ``last_ts``.
+
+    Times are compared as instants, so ``last_ts`` and the episodes may carry
+    different UTC offsets.
+    """
+    require_store_version(persona_dir.parent)
+    all_entries = parse_jsonl(persona_dir / "episodes.jsonl")
     if last_ts is None:
         return all_entries
-    last_parsed = parse_timestamp(last_ts)
-    if last_parsed is None:
-        return all_entries
-
-    last_minute = _minute_floor(last_parsed)
+    last = parse_timestamp(last_ts)
     seen = set(seen_keys)
-    collected: list[MemoryEntry] = []
-    unparseable = 0
-    for entry in all_entries:
-        ep_parsed = parse_timestamp(entry.timestamp)
-        if ep_parsed is None:
-            unparseable += 1
-            collected.append(entry)
-            continue
-        ep_minute = _minute_floor(ep_parsed)
-        key = _episode_key(asdict(entry))
-        if ep_minute > last_minute or ep_minute == last_minute and key not in seen:
-            collected.append(entry)
-    if unparseable:
-        _log.warning(
-            "reflect collect: %d episode(s) with unparseable timestamp in %s",
-            unparseable,
-            persona_dir.name,
-        )
-    return collected
+    return [
+        entry
+        for entry in all_entries
+        if entry.ts > last or entry.ts == last and _episode_key(_episode_row(entry)) not in seen
+    ]
 
 
 def build_collect_payload(
@@ -142,6 +132,7 @@ def build_collect_payload(
     now: datetime,
     persona_filter: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    require_store_version(memory_dir)
     state = load_reflect_state(state_file)
     items: list[dict[str, Any]] = []
     for persona_dir in _persona_dirs(memory_dir):
@@ -160,8 +151,8 @@ def build_collect_payload(
         items.append(
             {
                 "persona": stem,
-                "episodes": [asdict(e) for e in episodes],
-                "active": [asdict(a) for a in active],
+                "episodes": [_episode_row(e) for e in episodes],
+                "active": [a.to_dict() for a in active],
             }
         )
     return {"version": COLLECT_VERSION, "items": items}
@@ -234,9 +225,8 @@ def _apply_one_persona(
         persona_stem=stem,
         commit_debounce_sec=commit_debounce_sec,
     )
-    local_now = now.astimezone() if now.tzinfo is not None else now
-    run_id = f"{local_now.strftime('%Y%m%dT%H%M')}-{stem}"
-    ts = local_now.strftime("%Y-%m-%d %H:%M")
+    ts = to_storage_datetime(now)
+    run_id = f"{ts.strftime('%Y%m%dT%H%M')}-{stem}"
     reflection_body = json.dumps(
         {
             "reflection": llm_row.get("reflection", ""),
@@ -249,22 +239,15 @@ def _apply_one_persona(
     try:
         reflection = parse_reflection(reflection_body)
         apply_reflection(store, reflection, run_id=run_id, ts=ts)
-        prev_last_minute = None
-        if last_ts:
-            prev_parsed = parse_timestamp(last_ts)
-            if prev_parsed is not None:
-                prev_last_minute = _minute_floor(prev_parsed)
+        prev_last = parse_timestamp(last_ts) if last_ts else None
 
-        minute_keys: list[tuple[datetime, str]] = []
-        for row in episodes_raw:
-            if not isinstance(row, dict):
-                continue
-            ep_parsed = parse_timestamp(str(row.get("timestamp") or ""))
-            if ep_parsed is None:
-                continue
-            minute_keys.append((_minute_floor(ep_parsed), _episode_key(row)))
+        ts_keys: list[tuple[datetime, str]] = [
+            (parse_timestamp(str(row.get("ts") or "")), _episode_key(row))
+            for row in episodes_raw
+            if isinstance(row, dict)
+        ]
 
-        if not minute_keys:
+        if not ts_keys:
             _log.info("reflected %s: %d episodes", stem, len(episodes_raw))
             return True, {
                 "last_ts": last_ts,
@@ -272,20 +255,20 @@ def _apply_one_persona(
                 "failures": 0,
             }
 
-        new_minute = max(m for m, _ in minute_keys)
-        new_ts = format_timestamp(new_minute)
-        keys_at_minute = [k for m, k in minute_keys if m == new_minute]
-        if prev_last_minute is not None and new_minute == prev_last_minute:
+        new_last = max(t for t, _ in ts_keys)
+        new_ts = format_timestamp(new_last)
+        keys_at_last = [k for t, k in ts_keys if t == new_last]
+        if prev_last is not None and new_last == prev_last:
             merged: list[str] = []
             seen_k: set[str] = set()
-            for key in prev_last_keys + keys_at_minute:
+            for key in prev_last_keys + keys_at_last:
                 if key in seen_k:
                     continue
                 seen_k.add(key)
                 merged.append(key)
             new_last_keys = merged
         else:
-            new_last_keys = keys_at_minute
+            new_last_keys = keys_at_last
 
         _log.info("reflected %s: %d episodes", stem, len(episodes_raw))
         return True, {
@@ -324,6 +307,7 @@ def apply_from_payloads(
     except ValueError as e:
         return False, str(e)
 
+    require_store_version(memory_dir)
     state = load_reflect_state(state_file)
     any_failure = False
     collect_by_stem = {

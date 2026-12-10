@@ -1,4 +1,4 @@
-"""Tests for mltgnt.memory.api append entry helpers (Issue #9382)."""
+"""Tests for mltgnt.memory.api append entry helpers (Issue #9382, #9386)."""
 from __future__ import annotations
 
 import json
@@ -8,16 +8,16 @@ from pathlib import Path
 import pytest
 
 from mltgnt.config import MemoryConfig
+from mltgnt.memory import MemoryFormatError
 from mltgnt.memory.api import append_memory_entry, memory_file_path
-from mltgnt.memory._format import format_timestamp
 
 
 def _config(tmp_path: Path) -> MemoryConfig:
     return MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory", commit_debounce_sec=3600)
 
 
-def test_append_memory_entry_at_is_stored_in_minute_form(tmp_path: Path) -> None:
-    """Issue #9382 AC-1."""
+def test_append_memory_entry_at_is_stored_as_aware_iso(tmp_path: Path) -> None:
+    """Issue #9382 AC-1 / #9386: ``at`` is stored as the same instant with its offset."""
     config = _config(tmp_path)
     at = datetime(2026, 12, 10, 1, 2, tzinfo=UTC)
     append_memory_entry(
@@ -29,7 +29,8 @@ def test_append_memory_entry_at_is_stored_in_minute_form(tmp_path: Path) -> None
         source_tag="chat",
     )
     line = json.loads(memory_file_path(config, "p").read_text(encoding="utf-8").strip())
-    assert line["timestamp"] == format_timestamp(at)
+    assert datetime.fromisoformat(line["ts"]) == at
+    assert line["ts"].endswith("+00:00")
 
 
 def test_append_memory_entry_rejects_naive_at(tmp_path: Path) -> None:
@@ -50,7 +51,7 @@ def test_append_memory_entry_rejects_naive_at(tmp_path: Path) -> None:
 @pytest.mark.parametrize(
     "kwargs",
     [
-        {"timestamp": "2026-12-10 10:00", "at": datetime(2026, 12, 10, 1, 0, tzinfo=UTC)},
+        {"timestamp": "2026-12-10T10:00:00+09:00", "at": datetime(2026, 12, 10, 1, 0, tzinfo=UTC)},
         {},
     ],
 )
@@ -65,10 +66,48 @@ def test_append_memory_entry_rejects_both_or_neither_time(
     assert not memory_file_path(config, "p").exists()
 
 
-def test_append_memory_entry_string_timestamp_unchanged(tmp_path: Path) -> None:
-    """Issue #9382 AC-6."""
+def test_append_memory_entry_aware_timestamp_string_is_stored(tmp_path: Path) -> None:
+    """Issue #9382 AC-6 / #9386: a stored-form timestamp string is kept as is."""
     config = _config(tmp_path)
-    ts = "2026-12-10 10:00"
+    ts = "2026-12-10T10:00:00+09:00"
     append_memory_entry(config, "p", "user", "hello", ts, source_tag="chat")
     line = json.loads(memory_file_path(config, "p").read_text(encoding="utf-8").strip())
-    assert line["timestamp"] == ts
+    assert line["ts"] == ts
+    assert line["source"] == "chat"
+
+
+@pytest.mark.parametrize(
+    ("timestamp", "source_tag"),
+    [
+        ("2026-12-10 09:25", "slack"),
+        ("2026-12-10T09:25:00", "slack"),
+        ("2026-12-10T09:25:00+09:00", "[slack]"),
+    ],
+)
+def test_append_memory_entry_rejects_old_forms_without_writing(
+    tmp_path: Path,
+    timestamp: str,
+    source_tag: str,
+) -> None:
+    """Issue #9386: naive timestamps and bracketed sources are refused before writing."""
+    config = _config(tmp_path)
+    with pytest.raises(MemoryFormatError):
+        append_memory_entry(config, "p", "user", "hello", timestamp, source_tag=source_tag)
+    assert not memory_file_path(config, "p").exists()
+
+
+def test_append_memory_entry_rejected_input_leaves_existing_file_unchanged(
+    tmp_path: Path,
+) -> None:
+    """Issue #9386: a refused append does not touch earlier records."""
+    config = _config(tmp_path)
+    append_memory_entry(config, "p", "user", "first", "2026-12-10T09:00:00+09:00", source_tag="slack")
+    path = memory_file_path(config, "p")
+    before = path.read_text(encoding="utf-8")
+    with pytest.raises(MemoryFormatError):
+        append_memory_entry(config, "p", "user", "second", "2026-12-10 09:25", source_tag="slack")
+    with pytest.raises(MemoryFormatError):
+        append_memory_entry(
+            config, "p", "user", "third", "2026-12-10T09:25:00+09:00", source_tag="[slack]"
+        )
+    assert path.read_text(encoding="utf-8") == before
