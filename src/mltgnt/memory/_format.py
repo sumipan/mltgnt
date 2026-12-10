@@ -118,7 +118,7 @@ def _ref_from_mapping(data: dict[str, Any]) -> MemoryRef | None:
     space = raw.get("space")
     thread = raw.get("thread")
     message = raw.get("message")
-    if not all(isinstance(v, str) for v in (space, thread, message)):
+    if not isinstance(space, str) or not isinstance(thread, str) or not isinstance(message, str):
         raise MemoryFormatError("ref requires space, thread, message", code="MEMORY_RECORD_INVALID")
     return MemoryRef(space=space, thread=thread, message=message)
 

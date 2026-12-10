@@ -391,7 +391,7 @@ def migrate_store(
             lines = path.read_text(encoding="utf-8").splitlines()
         except OSError:
             continue
-        out_lines: list[str] = []
+        write_lines: list[str] = []
         for idx, line in enumerate(lines, start=1):
             if not line.strip():
                 continue
@@ -402,9 +402,9 @@ def migrate_store(
             if reason and skip_unreadable:
                 continue
             if migrated is not None:
-                out_lines.append(migrated)
+                write_lines.append(migrated)
         tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text("".join(line + "\n" for line in out_lines), encoding="utf-8")
+        tmp.write_text("".join(line + "\n" for line in write_lines), encoding="utf-8")
         os.replace(tmp, path)
 
     write_store_version_marker(chat_dir)
