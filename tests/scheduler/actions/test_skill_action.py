@@ -1,7 +1,9 @@
 """Unit tests for run_skill_action / _determine_exit_code (Issue #2076)."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
@@ -676,3 +678,154 @@ class TestLlmSkillWithoutPersona:
         ok, msg = self._reject_job(tmp_path, action_args)
         assert ok is False
         assert msg == f"job extract: action_args.{key} requires action_args.persona"
+
+
+class TestMarkerRetry:
+    """Issue #9188: one marker-contract retry for scheduled skills."""
+
+    @staticmethod
+    def _skill_result_record(audit_path: Path) -> dict:
+        assert audit_path.is_file()
+        for line in audit_path.read_text(encoding="utf-8").splitlines():
+            rec = json.loads(line)
+            if rec.get("event_type") == "skill_result":
+                return rec
+        raise AssertionError("no skill_result audit record")
+
+    @staticmethod
+    def _run_marker_job(
+        tmp_path: Path,
+        *,
+        meta,
+        enqueue_returns: list[tuple[bool, str]],
+        action_args: dict | None = None,
+    ):
+        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.models import ScheduleJob
+
+        from .skill_helpers import _ENQUEUE
+
+        base_args = {"skill": meta.name}
+        if action_args:
+            base_args.update(action_args)
+        job = ScheduleJob.from_dict(
+            {
+                "id": "marker_job",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": base_args,
+            }
+        )
+        calls: list[dict] = []
+
+        def _fake_enqueue(**kwargs):
+            calls.append(kwargs)
+            return enqueue_returns[len(calls) - 1]
+
+        (tmp_path / "jobs").mkdir(parents=True, exist_ok=True)
+        with patch(_ENQUEUE, side_effect=_fake_enqueue):
+            ok, msg = run_skill_action(
+                job,
+                persona_dir=tmp_path / "unused-personas",
+                skill_registry={meta.name: meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        return ok, msg, calls
+
+    def test_missing_marker_retries_once_then_succeeds(self, tmp_path: Path) -> None:
+        """Issue #9188: retry once when the first reply lacks a declared marker."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, msg, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "no marker"),
+                (True, "PIPELINE_STATUS: DONE"),
+            ],
+        )
+        assert ok is True
+        assert "DONE" in msg
+        assert len(calls) == 2
+        retry_prompt = calls[1]["prompt"]
+        assert "PIPELINE_STATUS_VIOLATION:" in retry_prompt
+        assert 'PIPELINE_STATUS_EXPECTED: ["DONE"]' in retry_prompt
+        assert calls[1]["idempotency_key"] != calls[0]["idempotency_key"]
+        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
+        assert "marker_retry=1" in rec["diagnostics"]
+
+    def test_missing_marker_twice_is_contract_violation(self, tmp_path: Path) -> None:
+        """Issue #9188: second reply still missing marker yields CONTRACT_VIOLATION."""
+        from mltgnt.skill.models import ExitStatus
+
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "no marker"), (True, "no marker")],
+        )
+        assert ok is False
+        assert len(calls) == 2
+        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
+        assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
+
+    def test_side_effect_skill_does_not_retry(self, tmp_path: Path) -> None:
+        """Issue #9188: declared side effects skip retry and fail the contract."""
+        from mltgnt.skill.models import ExitStatus, SideEffectsSpec
+
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta(
+            "marker-skill",
+            tmp_path,
+            side_effects=SideEffectsSpec(network=["slack"]),
+            status_markers=["DONE"],
+        )
+        ok, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "no marker")],
+        )
+        assert ok is False
+        assert len(calls) == 1
+        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
+        assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
+
+    def test_enforce_false_keeps_old_exit_code(self, tmp_path: Path) -> None:
+        """Issue #9188: enforce_status_markers false keeps observe-only exit code."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, msg, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "no marker")],
+            action_args={"enforce_status_markers": False},
+        )
+        assert ok is True
+        assert msg == "no marker"
+        assert len(calls) == 1
+        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
+        assert (
+            "contract_violation: PIPELINE_STATUS marker missing" in rec["diagnostics"]
+        )
+
+    def test_skill_without_markers_does_not_retry(self, tmp_path: Path) -> None:
+        """Issue #9188: skills without status_markers are unchanged."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("plain-skill", tmp_path)
+        ok, msg, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "no marker")],
+        )
+        assert ok is True
+        assert msg == "no marker"
+        assert len(calls) == 1
