@@ -471,12 +471,12 @@ async def _tail(
     deadline = None if timeout_sec is None else monotonic() + timeout_sec
     yield "retry: 1000\n\n"
     while True:
-        today = store.today()
         rows, offset = store.read_from(day, offset)
         for end, row in rows:
             yield _sse(store.enrich(row), f"{day.isoformat()}:{end}")
-        if today > day:
-            day, offset = today, 0
+        next_day = store.next_day(day)
+        if next_day is not None:
+            day, offset = next_day, 0
             continue
         if deadline is not None and monotonic() >= deadline:
             return

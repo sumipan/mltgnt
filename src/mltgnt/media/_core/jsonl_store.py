@@ -235,6 +235,16 @@ class JsonlMessageStore:
                 continue
         return sorted(out)
 
+    def next_day(self, day: date) -> date | None:
+        """Return the next readable day without skipping retained intermediate files."""
+        today = self.today()
+        candidates = [candidate for candidate in self.days() if day < candidate <= today]
+        if candidates:
+            return candidates[0]
+        if day < today:
+            return today
+        return None
+
     def _bookmark_state(self) -> dict[str, bool]:
         state: dict[str, bool] = {}
         for row in self._all_rows():

@@ -107,6 +107,20 @@ def test_memory_store_read_from_restarts_when_offset_ahead(tmp_path: Path) -> No
     assert offset == 3
 
 
+def test_next_day_walks_retained_days_then_today(tmp_path: Path) -> None:
+    """Issue #9378 AC1."""
+    clock = FakeClock(datetime(2026, 1, 5, 10, 0, tzinfo=UTC))
+    store = JsonlMessageStore(tmp_path / "store", clock=clock)
+    store.append(message_id="d5", author="u", text="jan5")
+    clock.now = datetime(2026, 1, 6, 10, 0, tzinfo=UTC)
+    store.append(message_id="d6", author="u", text="jan6")
+    clock.now = datetime(2026, 1, 8, 12, 0, tzinfo=UTC)
+    assert store.next_day(date(2026, 1, 4)) == date(2026, 1, 5)
+    assert store.next_day(date(2026, 1, 5)) == date(2026, 1, 6)
+    assert store.next_day(date(2026, 1, 6)) == date(2026, 1, 8)
+    assert store.next_day(date(2026, 1, 8)) is None
+
+
 def test_webchat_append_keeps_legacy_signature() -> None:
     assert list(inspect.signature(WebChatStore.append).parameters) == [
         "self",
