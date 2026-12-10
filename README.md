@@ -4,7 +4,7 @@
 
 **Building blocks for persona agents that live in chat: who they are (persona), what they remember (memory), what they can do (skills), when they act (scheduler and loop), and where they talk (media).**
 
-Documentation in this file tracks `origin/main` at implementation time (latest release tag `v0.152.1`) and is aligned with `src/mltgnt/` exports, CLI argparse, config dataclasses, and exception types.
+Documentation in this file tracks `origin/main` at implementation time (latest release tag `v0.152.5`) and is aligned with `src/mltgnt/` exports, CLI argparse, config dataclasses, and exception types.
 
 mltgnt is a Python library. It sits between an execution engine and the application that hosts your agents:
 
@@ -18,11 +18,9 @@ All LLM calls and git commits go out through `mltgnt.bridges`, which is the only
 
 ## Status
 
-![Status](https://img.shields.io/badge/status-Pre--1.0%20(v0.152.1)-orange)
+![Status](https://img.shields.io/badge/status-Pre--1.0%20(v0.152.5)-orange)
 
-Pre-1.0. The current release is `0.152.1` (tag `v0.152.1`). A minor release may change the API. See [Public API Stability](#public-api-stability).
-
-**Unreleased on `main` (after `v0.152.1`):** the built-in `patrol` scheduler action defaults `action_args.permission` for the speak skill to `text_only` when omitted (`785e0dd`).
+Pre-1.0. The current release is `0.152.5` (tag `v0.152.5`). A minor release may change the API. See [Public API Stability](#public-api-stability).
 
 ## Not
 
@@ -44,29 +42,29 @@ mltgnt is distributed as git tags. It is not on PyPI.
 # the lower bound in pyproject.toml (ghdag>=0.160.2), then install mltgnt.
 pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.160.2"
 
-pip install "mltgnt @ git+https://github.com/sumipan/mltgnt.git@v0.152.1"
+pip install "mltgnt @ git+https://github.com/sumipan/mltgnt.git@v0.152.5"
 
 # Slack medium (mltgnt.media.slack)
-pip install "mltgnt[slack] @ git+https://github.com/sumipan/mltgnt.git@v0.152.1"
+pip install "mltgnt[slack] @ git+https://github.com/sumipan/mltgnt.git@v0.152.5"
 
 # WebChat medium (mltgnt.media.webchat)
-pip install "mltgnt[webchat] @ git+https://github.com/sumipan/mltgnt.git@v0.152.1"
+pip install "mltgnt[webchat] @ git+https://github.com/sumipan/mltgnt.git@v0.152.5"
 
 # WebChat Web Push (includes the webchat dependencies and pywebpush)
-pip install "mltgnt[webchat-push] @ git+https://github.com/sumipan/mltgnt.git@v0.152.1"
+pip install "mltgnt[webchat-push] @ git+https://github.com/sumipan/mltgnt.git@v0.152.5"
 
 # Hub relay server (mltgnt.media.hub; mltgnt hub serve)
-pip install "mltgnt[hub] @ git+https://github.com/sumipan/mltgnt.git@v0.152.1"
+pip install "mltgnt[hub] @ git+https://github.com/sumipan/mltgnt.git@v0.152.5"
 
 # Development tools (pytest, ruff, mypy, import-linter)
-pip install "mltgnt[dev] @ git+https://github.com/sumipan/mltgnt.git@v0.152.1"
+pip install "mltgnt[dev] @ git+https://github.com/sumipan/mltgnt.git@v0.152.5"
 ```
 
 See [TESTING.md](./TESTING.md) for what tests should and should not pin.
 
 | Item | Value |
 |------|-------|
-| Distribution | `mltgnt` `0.152.1` |
+| Distribution | `mltgnt` `0.152.5` |
 | Python | `>=3.14` |
 | Dependencies | `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, plus `ghdag>=0.160.2` (lower bound in `pyproject.toml`; install ghdag from its git tag first, as above) |
 | Extra `slack` | `slack_sdk>=3.0`, `slack_bolt>=1.18` |
@@ -326,15 +324,31 @@ print(outcome.status, outcome.reason, outcome.message, outcome.artifacts)
 | `should_force_delegate`, `should_preempt_delegate`, `has_work_request`, `is_create_request`, `match_deferred_promise`, `extract_artifact_references` | Deterministic request gates. Their vocabulary comes from the current `LanguagePack` |
 | `PreflightContext`, `run_preflight`, `DirectAgentResult`, `SkillWorkerResult`, `MemoryWorkerResult` | Preflight before dispatch, and worker result types |
 
+#### Persona turn handler
+
+Import from `mltgnt.agent.persona_turn` (not re-exported from `mltgnt.agent.__all__`):
+
+| Names | Purpose |
+|-------|---------|
+| `PersonaTurnConfig`, `PersonaTurnHandler`, `RewriteRequest` | One-turn persona flow: load persona, assemble memory and history, run the LLM via `enqueue_and_wait`, optionally record episodes, return `TurnResult` |
+
+`PersonaTurnConfig` fields: `persona_dir`, `jobs_dir`, `exec_done_dir`, optional `memory` (`MemoryConfig`), `timeout_sec` (default `300`), `history_turns` (`20`), `core_max_bytes` (`4096`), `thread_tail_entries` (`0`), `recent_scope` (`"thread"` \| `"peer"` \| `"persona"`), `recent_hours` (`48`), `recent_entries` (`12`), `recent_per_thread_entries` (`4`), optional `permission`, `max_rewrites` (`0`), optional `core_heading`, `thread_tail_heading`, `recent_heading`.
+
+`PersonaTurnHandler` hooks include `resolve_persona`, `instruction`, `extend_prompt`, `postprocess`, `before_llm`, `on_error`, `should_record`, `episode_id`, `resolve_space`, `memory_dir` (**Unreleased**), `enqueue`, and `now`; each `RewriteRequest` carries `fallback` and optional `then` (**Unreleased**).
+
+`resolve_persona(turn)` may return a persona stem (`str`) or a path to a persona Markdown file (`pathlib.Path`) (**Unreleased**). `memory_dir(persona_stem) -> Path | None` overrides where episodic memory is read and written for that turn (**Unreleased**).
+
+`postprocess` may return a `TurnResult`, text, or `RewriteRequest(addendum, fallback, then=...)`. Rewrites run at most `PersonaTurnConfig.max_rewrites` times; the default `0` skips rewrites and uses `fallback` immediately when a `RewriteRequest` is returned. On LLM failure during a rewrite, `fallback` is used as well. `fallback` may be a `TurnResult`, text, or a callable returning either (**Unreleased**). When `then` is set, a successful rewrite applies `then(turn, content)` instead of `postprocess` (**Unreleased**).
+
 ### `mltgnt.bridges`
 
 | Names | Purpose |
 |-------|---------|
-| `enqueue_dag`, `enqueue_and_wait`, `DagStep` | Build ghdag steps, submit them, and wait for the results |
-| `call_llm` | `(prompt, *, engine="", model="", timeout=120)`. One text call through ghdag |
-| `MltgntHooks`, `create_audit_writer` | ghdag DAG hooks, and the audit writer for `AgentRunner(audit_writer=...)` |
-| `md_read`, `md_write` | Wrappers around `ghdag.files` |
-| `ghdag_bridge`, `llm_adapter`, `hooks_adapter`, `files_adapter` | Submodules. `files_adapter.commit(paths, message, *, sink="memory", trailers=None)` commits through a ghdag VCS sink |
+| `enqueue_dag`, `enqueue_and_wait`, `DagStep` | Import from `mltgnt.bridges.ghdag_bridge`. Build ghdag steps, submit them, and wait for the results |
+| `call_llm` | Import from `mltgnt.bridges.llm_adapter`. `(prompt, *, engine="", model="", timeout=120)`. One text call through ghdag |
+| `RunnerHooks`, `TaskNotice` | Import from `mltgnt.bridges.runner_hooks`. `RunnerHooks` subclasses ghdag `AuditHooks` and optionally delivers `TaskNotice` records on task failure |
+| `md_read`, `md_write` | Import from `mltgnt.bridges.files_adapter`. Wrappers around `ghdag.files` |
+| `ghdag_bridge`, `llm_adapter`, `files_adapter`, `audit_adapter`, `runner_hooks` | Submodules. `mltgnt.bridges.__all__` is exactly `ghdag_bridge`. `files_adapter.commit(paths, message, *, sink="memory", trailers=None)` commits through a ghdag VCS sink |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
@@ -348,10 +362,9 @@ print(outcome.status, outcome.reason, outcome.message, outcome.artifacts)
 | Names | Purpose |
 |-------|---------|
 | `Persona`, `load_persona`, `run_persona_prompt` | `mltgnt.persona.__all__`. `list_personas` lives in `mltgnt.persona.registry` |
-| `PersonaContext` | Resolved persona context for one turn |
 | `PersonaValidationError` | See [Error Reference](#error-reference) |
-| `format_persona_body`, `format_result_for_persona` | Tone formatting, and result text in the persona's voice |
-| `compress_heavy_to_light`, `regenerate_light_block` | LLM compression of the heavy persona block into the light block |
+| `PersonaContext` | `mltgnt.persona.types` — resolved persona context for one turn |
+| `format_persona_body` | `mltgnt.persona.formatter` — tone formatting for persona body text |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
@@ -366,19 +379,19 @@ Persona section headings are canonical English (`Background`, `Values`, `Reactio
 
 ### `mltgnt.memory`
 
+`mltgnt.memory.__all__` (19 names):
+
 | Group | Names |
 |-------|-------|
-| Episodic log | `append_memory_entry`, `append_turn_episodes`, `read_memory_preferences`, `read_memory_tail_text`, `memory_file_path`, `persona_memory_lock`, `tail_utf8_bytes`, `assemble_entries_text`. Optional `peer` on append marks the conversational counterparty on both user and assistant lines |
-| Host wiring | `build_memory_context`, `thread_tail_text`, `recent_episodes_text`, `forced_memory_tool`, `strip_trigger_words`, `build_memory_gate`, `MigrationGuardedMemoryToolExecutor` |
-| Search | `read_memory_by_relevance`, `read_memory_with_sufficiency_check`, `read_memory_iterative` |
-| Entries | `MemoryEntry` (optional `peer` for the counterparty on a turn), `parse_jsonl`, `serialize_entry` |
-| Compaction | `compact`, `needs_compaction`, `CompactionResult`, `LlmCall`, `LlmCallError` |
-| Commits | `flush_memory_commits` |
-| Chroma (optional) | `get_collection`, `query_similar`, `upsert_entry`. `get_collection` returns `None` when `chromadb` is not installed |
-| Constants | `MEMORY_CORRUPT_THRESHOLD_BYTES` (`10`), `MEMORY_DEDUPE_SCAN_BYTES` (`32768`), `MEMORY_DEDUPE_SCAN_LINES` (`200`) |
-| Internal compatibility exports | `_ensure_jsonl`, `_resolve_memory_dir`, `_scan_tail_for_dedupe_key`, `_search_and_score` (underscore-prefixed and unsupported) |
+| Episodic log | `append_memory_entry`, `append_turn_episodes`, `read_memory_tail_text`, `memory_file_path`, `persona_memory_lock`, `tail_utf8_bytes`, `assemble_entries_text`. Optional `at` (`datetime` with timezone) sets the stored timestamp on `append_memory_entry` and `append_turn_episodes` instead of `now` (**Unreleased**). Optional `peer` on append marks the conversational counterparty on both user and assistant lines |
+| Context | `build_memory_context` |
+| Search | `read_memory_by_relevance` |
+| Entries | `MemoryEntry`, `parse_jsonl`, `serialize_entry` |
+| Semantic | `SemanticStore` |
+| Tools | `MEMORY_TOOL_SPECS`, `MemoryToolExecutor`, `MigrationGuardedMemoryToolExecutor`, `build_memory_gate` |
+| Constants | `MEMORY_DEDUPE_SCAN_BYTES`, `MEMORY_DEDUPE_SCAN_LINES` |
 
-`mltgnt.memory.__all__` includes the internal compatibility exports above so the table remains an exact inventory. They are not supported public API despite appearing in `__all__`.
+Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `read_memory_with_sufficiency_check`, `read_memory_iterative` (`mltgnt.memory.search`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `forced_memory_tool`, `strip_trigger_words` (`mltgnt.memory.triggers`); `LlmCallError` (`mltgnt.memory.compaction`); `flush_memory_commits` (`mltgnt.memory._commit`); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
 
 Signatures of the search and dream entry points:
 
@@ -398,13 +411,14 @@ Memory submodules that declare their own `__all__`:
 
 | Module | Names | Purpose |
 |--------|-------|---------|
-| `mltgnt.memory.dream` | `DreamSection`, `DreamSummary`, `read_dream`, `write_dream`, `read_global`, `write_global`, `read_global_summary`, `DreamSelector`, `Synthesizer` | Per-persona `dream.json` and cross-persona `global.json` summaries |
+| `mltgnt.memory.dream` | `DreamSection`, `DreamSummary`, `read_dream`, `write_dream` | Per-persona `dream.json` summaries. `read_global` (`mltgnt.memory.dream.api`), `DreamSelector` (`mltgnt.memory.dream.selector`), and `Synthesizer` (`mltgnt.memory.dream.synthesizer`) are imported from their submodules |
 | `mltgnt.memory.semantic` | `SemanticStore`, `SemanticEntry`, `KINDS`, `STATUSES`, `validate_entry`, `normalize_content` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)` over `semantic.jsonl`. Kinds: `fact`, `preference`, `commitment`, `caveat`, `self`, `reflection`. Statuses: `active`, `superseded` |
 | `mltgnt.memory.context` | `build_memory_context`, `thread_tail_text`, `recent_episodes_text` | Deterministic assembly of semantic core plus episodic tail / cross-thread recent text (no LLM) |
 | `mltgnt.memory.episodes` | `append_turn_episodes` | Append one direct-chat user/assistant pair under a shared lock |
 | `mltgnt.memory.triggers` | `forced_memory_tool`, `strip_trigger_words` | `LanguagePack` remember/forget trigger detection and stripping |
-| `mltgnt.memory.tools` | `MemoryToolExecutor`, `MemoryGate`, `MigrationGuardedMemoryToolExecutor`, `build_memory_gate`, `MEMORY_TOOL_SPECS`, `MEMORY_TOOL_NAMES`, `query_terms` | `remember` / `recall` / `forget` tools in `ToolExecutor` form. `build_memory_gate` compiles `secret_patterns` into `MemoryGate.secret_check` |
-| `mltgnt.memory.reflection` | `build_reflection_prompt`, `parse_reflection`, `apply_reflection`, `ReflectionResult`, `ReflectionAdd`, `ApplyReport`, `ReflectionParseError` | Reflection prompt, parser, and applier for a `SemanticStore` |
+| `mltgnt.memory.turn_records` | `direct_dedupe_base`, `format_tool_trace_block`, `observe_dedupe_key`, `patrol_dedupe_key`, `scheduled_dedupe_base` (no `__all__`; import from the module) | Dedupe keys and tool-trace formatting for turn records |
+| `mltgnt.memory.tools` | `MigrationGuardedMemoryToolExecutor`, `build_memory_gate` | `mltgnt.memory.tools.__all__`. `MemoryToolExecutor` and `MEMORY_TOOL_SPECS` are re-exported from `mltgnt.memory`; `MemoryGate` / `MEMORY_TOOL_NAMES` / `query_terms` live in the module but are not in `__all__` |
+| `mltgnt.memory.reflection` | `ReflectionParseError` | `mltgnt.memory.reflection.__all__`. `parse_reflection`, `apply_reflection`, `ReflectionResult`, `ReflectionAdd`, and `ApplyReport` are importable from the module |
 | `mltgnt.memory.reflect_job` | `COLLECT_VERSION`, `LLM_VERSION`, `apply_from_payloads`, `build_collect_payload`, `collect_new_episodes`, `load_reflect_state`, `save_reflect_state`, `validate_llm_payload` | collect / validate / apply steps and `.reflect-state.json` shape for the reflection job (no LLM) |
 | `mltgnt.memory.core_render` | `render_core`, `MANDATORY_KINDS`, `OPTIONAL_KINDS` | `render_core(entries, *, max_bytes=4096, heading="## Memory")`. `caveat` and `commitment` entries are always kept |
 | `mltgnt.memory.archive` | `archive_episodes` | `archive_episodes(persona_dir, *, now, keep_days=90) -> int`. Moves old episodes into monthly files |
@@ -434,7 +448,7 @@ When `recent_peer` is omitted, every other thread within the time window is elig
 | `match_pipeline` (import from `mltgnt.skill.matcher`) | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> list[SkillMatchResult]`. Splits on ` | ` and delegates each segment to `match` |
 | `build_extra_context` (import from `mltgnt.skill.context`) | Extra prompt context from skill knowledge files and persona memory |
 | `lint_skill_meta` (import from `mltgnt.skill.lint`) | Validates skill frontmatter |
-| `SkillMeta`, `SkillFile`, `SkillRegistry`, `SkillRunResult`, `SkillMatchResult`, `ArtifactSpec`, `ProducesSpec`, `ConsumesSpec` | Data types |
+| `SkillMeta`, `SkillFile`, `SkillRunResult`, `SkillMatchResult`, `ArtifactSpec`, `ProducesSpec`, `ConsumesSpec` | Data types |
 
 When `engine` is `None` or empty, `match` stops after slash, literal, and trigger matching (no LLM). When `engine` is set and `model` is omitted, the LLM matcher uses the ghdag default for that engine (`claude` uses `claude-haiku-4-5-20251001`).
 
@@ -455,33 +469,26 @@ Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for
 
 | Names | Purpose |
 |-------|---------|
-| `resolve_persona` | Pick the persona that responds to a message in a space or conversation |
-| `find_observers_in_space` | The other personas present in a space |
-| `load_channel_persona_map` | Build the space-to-persona map from persona frontmatter |
-| `SpacePersonaEntry`, `RoutingRule`, `evaluate` | Routing entries and first-match rules |
-| `detect_nickname` | Detect a mention by persona nickname |
-| `extract_triage_section` | `(markdown, *, pack=None) -> str \| None`. Body of `## Light`, falling back to `## Triage`, then to legacy headings that `pack.persona_section_aliases` maps to `Light` or `Triage` (`pack` defaults to `get_language_pack()`) |
-| `extract_json_object`, `prepare_profile_for_triage`, `TRIAGE_PROFILE_MAX_CHARS` (`6000`) | Other triage helpers |
-| `ChannelPersonaEntry` | Deprecated. See [Deprecated API](#deprecated-api) |
+| `SpacePersonaEntry`, `load_channel_persona_map` | `mltgnt.routing.__all__` — persona roles per space from persona frontmatter |
+| `resolve_persona`, `find_observers_in_space`, `detect_nickname` | `mltgnt.routing.channel_router` |
+| `extract_triage_section`, `prepare_profile_for_triage`, `TRIAGE_PROFILE_MAX_CHARS` (`6000`) | `mltgnt.routing.triage` |
+| `AgenticSkillDiscoverer`, `DiscoverResult` | `mltgnt.routing.agentic_discover` |
 
 ### `mltgnt.conversation`
 
 | Names | Purpose |
 |-------|---------|
-| `configure`, `get_config`, `ConversationConfig` | Set and read the active conversation paths. `get_config` raises `RuntimeError` before `configure` is called |
-| `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage` | Re-exported from `mltgnt.interfaces.turn`. `TurnInput.author_id` is the medium-specific id of whoever wrote this turn's text (from `MediaEvent.author` or the drained inbox) |
-| `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store`, `fake_media` | Submodules: per-conversation queue (`drained_attachments` collects image metadata; `drained_author` picks a single inbox author for `author_id`), session ledger, log compaction, thread index, persona bindings, and a `TurnInput` builder that needs no real medium |
+| `configure` | `(ConversationConfig)`. The only supported way to inject conversation-layer storage paths and thresholds. It forwards to `thread_queue`, `session_store`, `thread_index`, `thread_persona_store`, and `session_compact`; those submodules no longer export `configure` in their `__all__` lists (**Unreleased**) |
+| `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage` | Import from `mltgnt.conversation.types` (re-exported from `mltgnt.interfaces.turn`). `TurnInput.author_id` is the medium-specific id of whoever wrote this turn's text (from `MediaEvent.author` or the drained inbox) |
+| `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` | Submodules: per-conversation queue (`drained_attachments` collects image metadata; `drained_author` picks a single inbox author for `author_id`), session ledger, log compaction, thread index, and persona bindings |
 
 ### `mltgnt.scheduler`
 
 | Names | Purpose |
 |-------|---------|
-| `PersonaScheduler` | Runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
-| `ScheduleJob` | One job definition |
-| `SchedulePaths` | `SchedulePaths(state_dir)`. Per-day state files (`done`, `planned`, `missed`, `failed`, `skipped`) |
-| `load_schedule_jobs` | `(yaml_path, *, default_timezone="Asia/Tokyo")` |
-| `atomic_write_text` | Atomic file write used for state files |
-| `_hash_offset` | Internal compatibility export; underscore-prefixed and unsupported |
+| `PersonaScheduler`, `ScheduleJob`, `atomic_write_text` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
+| `SchedulePaths` | `mltgnt.scheduler.state` — `SchedulePaths(state_dir)` with per-day state files (`done`, `planned`, `missed`, `failed`, `skipped`) |
+| `load_schedule_jobs` | `mltgnt.scheduler.loader` — `(yaml_path, *, default_timezone="Asia/Tokyo")` |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
@@ -494,11 +501,11 @@ Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for
 
 | Package | Names |
 |---------|-------|
-| `mltgnt.daemon` | `DaemonComponent`, `DaemonRunner(*, pid_file, components, logger=None)`, `PidLock(pid_file)`, `SkillWatcherComponent(registry, interval=5.0)` |
-| `mltgnt.config` | `PersonaConfig`, `MemoryConfig`, `SchedulerConfig`, `ConversationConfig`, `DEFAULT_WEIGHT_MAP` |
+| `mltgnt.daemon` | `DaemonComponent`, `DaemonRunner(*, pid_file, components, logger=None)` |
+| `mltgnt.config` | `PersonaConfig`, `MemoryConfig`, `SchedulerConfig`, `ConversationConfig`, `SkillConfig`, `set_skill_config` (`__all__`); `DEFAULT_WEIGHT_MAP` and `get_skill_config` are also importable |
 | `mltgnt.config.language` | `LanguagePack`, `EN`, `get_language_pack`, `set_language_pack`. The last three can also be imported from `mltgnt.config` |
 
-`mltgnt.daemon.__all__` is exactly `DaemonComponent`, `DaemonRunner`, `PidLock`, and `SkillWatcherComponent`.
+`mltgnt.daemon.__all__` is exactly `DaemonComponent` and `DaemonRunner`.
 
 ### `mltgnt.interfaces`
 
@@ -506,7 +513,11 @@ Dependency-free DTOs and Protocols that every layer shares.
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.interfaces` | `PersonaProtocol`, `PersonaFMBase`, `Message`, `ChatInput`, `ChatOutput`, `ChatInputBase`, `ChatOutputBase`, `TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage`, `HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport`, `SlackClientProtocol` (deprecated) |
+| `mltgnt.interfaces` | `PersonaProtocol`, `PersonaFMBase`, `Message`, `ChatInputBase`, `ChatOutputBase` |
+| `mltgnt.interfaces.types` | `ChatInput`, `ChatOutput`, `Message` |
+| `mltgnt.interfaces.turn` | `TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage` |
+| `mltgnt.interfaces.hub` | `HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport` |
+| `mltgnt.interfaces.id_map` | `resolve`, `storage_key`, `storage_key_from_conversation_id`, `to_conversation_id` |
 | `mltgnt.interfaces.media` | `Status`, `MediaClient`, `adapt_client` |
 
 | Name | Kind | Signature / fields | Defined in |
@@ -526,13 +537,13 @@ Dependency-free DTOs and Protocols that every layer shares.
 
 ### `mltgnt.media`
 
-`mltgnt.media` re-exports 27 names from `mltgnt.media._core` (see `mltgnt.media.__all__`; does not import `media.slack` / `media.webchat` at package import time). Slack and WebChat adapters are still imported from their subpackages below.
+`mltgnt.media` re-exports 29 names (see `mltgnt.media.__all__`; does not import `media.slack` / `media.webchat` at package import time). Slack and WebChat adapters are still imported from their subpackages below.
 
 `mltgnt.media._core` (independent of any medium):
 
 | Module | Main names | Purpose |
 |--------|------------|---------|
-| `types` | `MediaEvent`, `OutboundMessage` | `MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None)`. `OutboundMessage(text, space_id, thread_id=None)` |
+| `types` | `MediaEvent` | `MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None)` |
 | `client` | `MediaClient`, `Status`, `adapt_client` | Re-exports `mltgnt.interfaces.media` |
 | `config` | `MediaConfig` | See [Media settings](#media-settings) |
 | `bridge` | `MediaBridge` | `MediaBridge(client, handler, config, hooks=None, *, pending_prefix="pending-")`. `handle_event(event)` runs one turn and either posts a reply or records a pending task. `deliver_result(uid, body, *, post_options=None)` posts the result of a delegated task. `MediaBridge.release(space, conversation_id) -> None` releases a conversation left `running` after the host process restarted: it drains the messages queued for it and runs them as the next turn. Do not call it while a turn is running on that conversation |
@@ -541,7 +552,7 @@ Dependency-free DTOs and Protocols that every layer shares.
 | `watchers` | `ExecDoneHandler`, `ProgressWatcher`, `DeliveryReconciler`, `catchup_pending_on_startup`, `iter_pending_with_done`, `CATCHUP_STATES` | Job completion, catch-up at startup, delivery reconciliation, progress polling |
 | `progress` | `ProgressState`, `finalize_progress`, `status_for_done_marker`, `status_label`, `summarize_tool_use_block`, `summarize_work_loop_step` | Progress message text |
 | `plan_gate` | `PlanGate`, `PlanState`, `is_approval`, `expire_pending`, `AWAITING_STATE`, `PENDING_KEY` | Plan approval state machine |
-| `cancel` | `CancelOutcome`, `handle_cancel`, `is_cancel_request`, `find_pending_uids` | Cancel requests posted in a thread |
+| `cancel` | `is_cancel_request` | Cancel-word detection (`mltgnt.media.__all__` re-exports `is_cancel_request`) |
 | `enqueue_guard` | `enqueue_or_report` | Posts `LanguagePack.enqueue_failed_text` when a submission fails |
 | `pending` | `PendingStore` | One JSON record per pending request |
 | `id_map` | `to_conversation_id`, `resolve`, `storage_key`, `storage_key_from_conversation_id` | Converts between a conversation id and `(space, thread)` |
@@ -586,7 +597,7 @@ Dependency-free DTOs and Protocols that every layer shares.
 | `client` | `HubClient`, `UrllibTransport` | `HubClient(config, *, persona, transport=None, display=None)` is a `MediaClient` over the hub HTTP API; optional `display` sets `HubMessage.display` on outbound posts. `UrllibTransport` implements `HubTransport`. Both expose **`HubClient.last_error`** and **`UrllibTransport.last_error`** (`str | None`) with structured reasons such as **`http:<status>:<reason>`** on HTTP API rejection; transport return types are unchanged. |
 | `inbound` | `to_media_event` | Hub poll payload → `MediaEvent` (uses `space_prefix` + room id) |
 | `subscriber` | `HubSubscriber` | `DaemonComponent` that polls rooms, persists cursors under `cursor_dir`, and calls `handle_event` |
-| `server` | `HubServerConfig`, `load_server_config`, `create_app`, `serve`, `parse_cursor`, `purge_expired_daily_files` | FastAPI relay with per-room `JsonlMessageStore`, bearer auth from `token_env`, guard checks, SSE poll |
+| `server` | `HubServerConfig`, `load_server_config`, `create_app`, `serve`, `parse_cursor`, `purge_expired_daily_files` | FastAPI relay with per-room `JsonlMessageStore`, bearer auth from `token_env`, guard checks, SSE poll. `load_server_config` raises `ConfigError` on invalid YAML, missing tokens, or unknown top-level / `guard` keys (**Unreleased**; messages cite `unknown keys` and suggest close matches) |
 
 Hub envelopes live in `mltgnt.interfaces.hub` (`HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport`) so core layers never import `mltgnt.media.hub`.
 
@@ -608,100 +619,41 @@ Names exported from submodule `__all__` lists that are not repeated in the table
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
-| `AdmitResult` | class | proceed, queued, status | `mltgnt.conversation.thread_queue` |
-| `AgenticSkillDiscoverer` | class | see source | `mltgnt.routing.agentic_discover` |
-| `DEFAULT_COMMIT_DEBOUNCE_SEC` | constant | 300.0 | `mltgnt.memory._commit` |
-| `DaemonRunner` | class | see source | `mltgnt.daemon._runner` |
-| `DiscoverResult` | frozen dataclass | kind, skill, candidates, trace | `mltgnt.routing.agentic_discover` |
-| `DiscoverRound` | frozen dataclass | query, candidates, verdict | `mltgnt.routing.agentic_discover` |
-| `DiscoverVerdict` | frozen dataclass | kind, skill_name, next_query, reason, top_candidates | `mltgnt.memory._sufficiency` |
-| `IterativeRetriever` | class | see source | `mltgnt.memory._iterative` |
-| `LOCK` | constant | see source | `mltgnt.conversation.thread_persona_store` |
-| `PersonaTurnConfig` | frozen dataclass | persona_dir, jobs_dir, exec_done_dir, memory, timeout_sec, history_turns, core_max_bytes, thread_tail_entries, recent_scope, recent_hours, recent_entries, recent_per_thread_entries, permission | `mltgnt.conversation.persona_turn` |
-| `PersonaTurnHandler` | class | (config, *, resolve_persona, instruction=None, extend_prompt=None, postprocess=None, enqueue=..., now=None); `handle(turn) -> TurnResult` | `mltgnt.conversation.persona_turn` |
-| `PidLock` | class | see source | `mltgnt.daemon._pidlock` |
-| `PromoteCandidate` | frozen dataclass | topic, summary, source_entries, recurrence | `mltgnt.memory.compaction` |
-| `SearchAction` | frozen dataclass | source, query | `mltgnt.memory._sufficiency` |
-| `SearchResult` | frozen dataclass | source, entries | `mltgnt.memory._iterative` |
-| `SessionRecord` | frozen dataclass | engine, session_id, created_at, parent_session_id, is_compacted, summary_tokens | `mltgnt.conversation.session_store` |
-| `SkillSearchFn` | constant | see source | `mltgnt.memory._iterative` |
-| `SkillWatcherComponent` | class | see source | `mltgnt.daemon._skill_watcher` |
-| `SufficiencyResult` | frozen dataclass | sufficient, action | `mltgnt.memory._sufficiency` |
-| `THREAD_QUEUE_DIR` | constant | None | `mltgnt.conversation.thread_queue` |
-| `_build_section_prompt` | function | (section_text, target_bytes) | `mltgnt.memory.compaction` |
-| `_check_date_coverage` | function | (observed_ranges, final_text) | `mltgnt.memory.compaction` |
-| `_compact_section` | function | (section_name, section_text, target_bytes, llm_call, *) | `mltgnt.memory.compaction` |
-| `_compress_rollup_chunk` | function | (promoted, llm_call, *) | `mltgnt.memory.compaction` |
-| `_default_outbound_filter` | function | (text) | `mltgnt.media.hub.config` |
-| `_effective_bytes_for_ratio` | function | (text) | `mltgnt.memory.compaction` |
-| `_entries_to_body` | function | (entries) | `mltgnt.memory.compaction` |
-| `_entry_to_block` | function | (e) | `mltgnt.memory.compaction` |
-| `_extract_and_merge_preferences` | function | (existing_prefs, recent_text, target_bytes, llm_call, *) | `mltgnt.memory.compaction` |
-| `_extract_chunk_date_range` | function | (promoted) | `mltgnt.memory.compaction` |
-| `_promote_mid_to_long` | function | (compacted, mid_term_cap, long_term_cap, llm_call, *) | `mltgnt.memory.compaction` |
-| `_promote_with_compression` | function | (section_name, existing_body, incoming_body, cap_bytes, llm_call, *) | `mltgnt.memory.compaction` |
-| `_redistribute_entries` | function | (entries, now, config, *) | `mltgnt.memory.compaction` |
-| `_rollup_recent_chunk` | function | (recent_body, rollup_chunk) | `mltgnt.memory.compaction` |
-| `_sanitize_phase1_output` | function | (text, *) | `mltgnt.memory.compaction` |
-| `_strip_heading` | function | (section_text) | `mltgnt.memory.compaction` |
-| `_strip_observe_entries` | function | (body) | `mltgnt.memory.compaction` |
-| `append_entry` | function | (conversation_id, posted_ts, uid, result_path, order_path) | `mltgnt.conversation.thread_index` |
-| `append_turn` | function | (conversation_id, role, content, persona_id, *) | `mltgnt.conversation.session_store` |
-| `audit_path` | function | () | `mltgnt.conversation.session_compact` |
-| `build_composite_instruction` | function | (entries) | `mltgnt.conversation.thread_queue` |
-| `build_notification_payload` | function | (row, *) | `mltgnt.media.webchat.push` |
-| `build_prompt` | function | (turns_to_compact, existing_compacted) | `mltgnt.conversation.session_compact` |
-| `configure_llm_factory` | function | (factory) | `mltgnt.conversation.session_compact` |
-| `configure_on_set` | function | (callback) | `mltgnt.conversation.thread_persona_store` |
-| `configure_paths` | function | (*) | `mltgnt.conversation.session_store` |
-| `configure_resume_check` | function | (check) | `mltgnt.conversation.session_store` |
-| `drain_to_turn_input` | function | (conversation_id, *) | `mltgnt.conversation.thread_queue` |
-| `drained_author` | function | (entries) | `mltgnt.conversation.thread_queue` |
-| `drained_entries_meta` | function | (entries) | `mltgnt.conversation.thread_queue` |
-| `dream_json_path` | function | (persona_dir, *) | `mltgnt.memory.dream.api` |
-| `dream_summary_from_dict` | function | (data) | `mltgnt.memory.dream._format` |
-| `dream_summary_to_dict` | function | (summary) | `mltgnt.memory.dream._format` |
-| `estimate_tokens` | function | (turns) | `mltgnt.conversation.session_compact` |
-| `extract_promote_candidates` | function | (entries, *) | `mltgnt.memory.compaction` |
-| `finish_turn` | function | (thread_key) | `mltgnt.conversation.thread_queue` |
-| `format_turns_for_prompt` | function | (turns_to_compact, existing_compacted) | `mltgnt.conversation.session_compact` |
-| `gc_sessions` | function | (*) | `mltgnt.conversation.session_store` |
-| `global_json_path` | function | (chat_dir, *) | `mltgnt.memory.dream.api` |
-| `invalidate_ledger` | function | (key) | `mltgnt.conversation.session_store` |
-| `invalidate_session` | function | (conversation_id) | `mltgnt.conversation.session_store` |
-| `is_expired` | function | (ts, *) | `mltgnt.conversation.thread_persona_store` |
-| `is_stale` | function | (state, stale_after_sec) | `mltgnt.conversation.thread_queue` |
-| `judge_for_discover` | function | (query, collected_text, skill_names, llm_call) | `mltgnt.memory._sufficiency` |
-| `judge_sufficiency` | function | (query, collected_text, llm_call) | `mltgnt.memory._sufficiency` |
-| `latest_session` | function | (conversation_id) | `mltgnt.conversation.session_store` |
-| `load_turns` | function | (conversation_id) | `mltgnt.conversation.session_store` |
-| `load_turns_safe` | function | (conversation_id, *) | `mltgnt.conversation.session_compact` |
-| `lookup_ledger` | function | (key, *) | `mltgnt.conversation.session_store` |
-| `lookup_result_path` | function | (conversation_id, posted_ts, *) | `mltgnt.conversation.thread_index` |
-| `read_dream_summary` | function | (config, persona_stem) | `mltgnt.memory.dream.api` |
-| `read_state` | function | (thread_key) | `mltgnt.conversation.thread_queue` |
-| `record_job` | function | (conversation_id, uuid) | `mltgnt.conversation.thread_queue` |
-| `record_job_by_key` | function | (thread_key, uuid) | `mltgnt.conversation.thread_queue` |
-| `record_ledger_entry` | function | (key, engine, session_id) | `mltgnt.conversation.session_store` |
-| `record_session` | function | (conversation_id, engine, session_id) | `mltgnt.conversation.session_store` |
-| `register_bot_post` | function | (conversation_id, posted_ts, uid, *) | `mltgnt.conversation.thread_index` |
-| `resume_supported` | function | (engine) | `mltgnt.conversation.session_store` |
-| `run_dream_action` | function | (job, *) | `mltgnt.scheduler.actions.dream` |
-| `safe_asset_path` | function | (assets_dir, name) | `mltgnt.media.webchat.app` |
-| `schedule_commit` | function | (path, persona, kind, *) | `mltgnt.memory._commit` |
-| `session_exists` | function | (conversation_id) | `mltgnt.conversation.session_store` |
-| `session_path` | function | (conversation_id) | `mltgnt.conversation.session_store` |
-| `sessions_dir` | function | () | `mltgnt.conversation.session_store` |
-| `set_config_provider` | function | (fn) | `mltgnt.conversation.thread_queue` |
-| `set_lock_registry` | function | (locks) | `mltgnt.conversation.thread_queue` |
-| `set_persona` | function | (conversation_id, persona) | `mltgnt.conversation.thread_persona_store` |
-| `set_post_content_writer` | function | (fn) | `mltgnt.conversation.thread_index` |
-| `thread_queue_config` | function | () | `mltgnt.conversation.thread_queue` |
-| `ttl_days` | function | () | `mltgnt.conversation.thread_persona_store` |
-| `validate_delete_body` | function | (body) | `mltgnt.media.webchat.push` |
-| `validate_header_meters_url` | function | (value) | `mltgnt.media.webchat.config` |
-| `validate_subscription` | function | (body) | `mltgnt.media.webchat.push` |
-| `write_post_content` | function | (uid, content) | `mltgnt.conversation.thread_index` |
+| `ack_reply` | | see source | `mltgnt.patrol` |
+| `append_entry` | | see source | `mltgnt.conversation.thread_index` |
+| `append_turn` | | see source | `mltgnt.conversation.session_store` |
+| `audit_path` | | see source | `mltgnt.conversation.session_compact` |
+| `build_prompt` | | see source | `mltgnt.conversation.session_compact` |
+| `configure_llm_factory` | | see source | `mltgnt.conversation.session_compact` |
+| `configure_on_set` | | see source | `mltgnt.conversation.thread_persona_store` |
+| `configure_paths` | | see source | `mltgnt.conversation.session_store` |
+| `configure_resume_check` | | see source | `mltgnt.conversation.session_store` |
+| `estimate_tokens` | | see source | `mltgnt.conversation.session_compact` |
+| `format_turns_for_prompt` | | see source | `mltgnt.conversation.session_compact` |
+| `gc_sessions` | | see source | `mltgnt.conversation.session_store` |
+| `invalidate_ledger` | | see source | `mltgnt.conversation.session_store` |
+| `invalidate_session` | | see source | `mltgnt.conversation.session_store` |
+| `is_expired` | | see source | `mltgnt.conversation.thread_persona_store` |
+| `is_stale` | | see source | `mltgnt.conversation.thread_queue` |
+| `latest_session` | | see source | `mltgnt.conversation.session_store` |
+| `load_turns` | | see source | `mltgnt.conversation.session_store` |
+| `load_turns_safe` | | see source | `mltgnt.conversation.session_compact` |
+| `LOCK` | | see source | `mltgnt.conversation.thread_persona_store` |
+| `lookup_ledger` | | see source | `mltgnt.conversation.session_store` |
+| `lookup_result_path` | | see source | `mltgnt.conversation.thread_index` |
+| `read_state` | | see source | `mltgnt.conversation.thread_queue` |
+| `record_ledger_entry` | | see source | `mltgnt.conversation.session_store` |
+| `register_bot_post` | | see source | `mltgnt.conversation.thread_index` |
+| `resume_supported` | | see source | `mltgnt.conversation.session_store` |
+| `save_images` | | see source | `mltgnt.media.slack.media_store` |
+| `session_exists` | | see source | `mltgnt.conversation.session_store` |
+| `session_path` | | see source | `mltgnt.conversation.session_store` |
+| `SessionRecord` | | see source | `mltgnt.conversation.session_store` |
+| `sessions_dir` | | see source | `mltgnt.conversation.session_store` |
+| `set_persona` | | see source | `mltgnt.conversation.thread_persona_store` |
+| `set_post_content_writer` | | see source | `mltgnt.conversation.thread_index` |
+| `thread_queue_config` | | see source | `mltgnt.conversation.thread_queue` |
+| `THREAD_QUEUE_DIR` | | see source | `mltgnt.conversation.thread_queue` |
 
 ## Protocols / Extension Points
 
@@ -736,7 +688,7 @@ All packages live under `src/mltgnt/`.
 | `cli` | `mltgnt` console entry point (`run`, `memory dream`, `hub serve`) |
 | `config` | Frozen config dataclasses and `LanguagePack` |
 | `conversation` | Per-conversation queue, session ledger, thread index, persona bindings |
-| `daemon` | `DaemonRunner`, PID lock, `SkillWatcherComponent` |
+| `daemon` | `DaemonRunner` supervises `DaemonComponent` instances (PID locking is internal to `DaemonRunner`) |
 | `interfaces` | Dependency-free DTOs and Protocols (`media`, `turn`, `hub` envelopes) |
 | `media` | `MediaBridge` core (`_core`, shared `jsonl_store`) plus `slack`, `webchat`, and `hub` adapters |
 | `memory` | Episodic log, compaction, semantic store, dream summaries (`dream`), search |
@@ -756,6 +708,8 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 |--------|----------------|----------------|
 | `mltgnt.__init__` | mltgnt — building blocks for persona agents that live in chat (persona, memory, skills, scheduler and loop, media). | entry |
 | `mltgnt.__main__` | Console-script entry: calls `mltgnt.cli.main.main` for `python -m mltgnt`. | entry |
+| `mltgnt._llm_reply` | Normalize line-oriented LLM replies for strict token checks. | shared |
+| `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. | shared |
 | `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop + decision-layer skeleton (#3318). | L2 → L3–L5 |
 | `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. | L2 → L3–L5 |
 | `mltgnt.agent._runner` | mltgnt.agent._runner — generic agent loop. | L2 → L3–L5 |
@@ -763,14 +717,15 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.agent.deterministic_gate` | Deterministic gate (no side effects, medium-agnostic) (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.dispatch_decision` | Dispatch decision skeleton (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.dispatch_preflight` | Preflight skeleton before dispatch (#3318). | L2 → L3–L5 |
+| `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow (#7434). | L2 → L3–L5 |
 | `mltgnt.agent.plan` | mltgnt.agent.plan — work plan data structure and JSON contract (#3855). | L2 → L3–L5 |
 | `mltgnt.agent.reflexion` | mltgnt.agent.reflexion — deterministic default Reflexion evaluator (#3855). | L2 → L3–L5 |
 | `mltgnt.agent.work_loop` | mltgnt.agent.work_loop — generic work loop with optional skill delegation. | L2 → L3–L5 |
-| `mltgnt.bridges.__init__` | Re-exports ghdag bridge helpers (`call_llm`, `enqueue_dag`, `enqueue_and_wait`). | L4 → L5 (+ ghdag) |
+| `mltgnt.bridges.__init__` | Re-exports the `ghdag_bridge` submodule. | L4 → L5 (+ ghdag) |
 | `mltgnt.bridges.audit_adapter` | Maps mltgnt audit records onto ghdag `DagHooks` callbacks. | L4 → L5 (+ ghdag) |
 | `mltgnt.bridges.files_adapter` | mltgnt.bridges.files_adapter | L4 → L5 (+ ghdag) |
 | `mltgnt.bridges.ghdag_bridge` | mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + wait_for_result. | L4 → L5 (+ ghdag) |
-| `mltgnt.bridges.hooks_adapter` | mltgnt.bridges.hooks_adapter — audit_writer callback factory for AgentRunner + DagHooks adapter. | L4 → L5 (+ ghdag) |
+| `mltgnt.bridges.runner_hooks` | `RunnerHooks` audit hooks with optional `TaskNotice` delivery on task failure. | L4 → L5 (+ ghdag) |
 | `mltgnt.bridges.llm_adapter` | mltgnt.bridges.llm_adapter | L4 → L5 (+ ghdag) |
 | `mltgnt.cli.__init__` | CLI package root (`run`, `memory`, `hub` subcommand modules). | entry (CLI) |
 | `mltgnt.cli.hub` | mltgnt.cli.hub — hub serve subcommand. | entry (CLI) |
@@ -780,36 +735,31 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.config.__init__` | mltgnt.config — host-independent configuration dataclasses. | cross-cutting (any layer) |
 | `mltgnt.config.language` | mltgnt.config.language — language-pack dataclass for locale-specific vocabulary. | cross-cutting (any layer) |
 | `mltgnt.conversation.__init__` | mltgnt.conversation — media-agnostic conversation layer (#3317). | L3 → L4–L5 |
-| `mltgnt.conversation.fake_media` | Fake media layer — build TurnInput without Slack (#3317). | L3 → L4–L5 |
-| `mltgnt.conversation.persona_turn` | Standard one-turn persona conversation flow (#7434). | L3 → L4–L5 |
 | `mltgnt.conversation.session_compact` | Automatic compaction of conversation logs (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.session_store` | Conversation-layer session ledger and turn log (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.thread_index` | Conversation-layer thread index (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.thread_persona_store` | JSONL persistence for conversation-bound personas (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.thread_queue` | Conversation-layer wait queue (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.types` | Conversation-layer boundary types — re-export mltgnt.interfaces.turn (#3317). | L3 → L4–L5 |
-| `mltgnt.daemon.__init__` | Re-exports `DaemonRunner`, PID lock types, and `SkillWatcherComponent`. | L1 → L2–L5 |
-| `mltgnt.daemon._pidlock` | PID file lock so only one daemon process owns a host directory. | L1 → L2–L5 |
+| `mltgnt.daemon.__init__` | Re-exports `DaemonComponent` and `DaemonRunner`. | L1 → L2–L5 |
+| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`. | L1 → L2–L5 |
 | `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. | L1 → L2–L5 |
-| `mltgnt.daemon._skill_watcher` | mltgnt.daemon._skill_watcher — DaemonComponent that watches skills/ and hot-reloads. | L1 → L2–L5 |
 | `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. | shared |
-| `mltgnt.interfaces.__init__` | Re-exports turn, media, hub, and persona boundary types (no mltgnt imports). | L5 (no inward deps) |
+| `mltgnt.interfaces.__init__` | Re-exports persona and DTO boundary types (`PersonaProtocol`, `PersonaFMBase`, `Message`, `ChatInputBase`, `ChatOutputBase`). | L5 (no inward deps) |
 | `mltgnt.interfaces.hub` | Hub envelope types and transport boundary (no media-layer imports). | L5 (no inward deps) |
+| `mltgnt.interfaces.id_map` | Opaque conversation id <-> (space, thread) mapping. | L5 (no inward deps) |
 | `mltgnt.interfaces.media` | Media-agnostic client contract (MediaClient / Status) and the legacy adapter. | L5 (no inward deps) |
 | `mltgnt.interfaces.persona` | Persona-related DTOs shared across layers (no upward imports). | L5 (no inward deps) |
-| `mltgnt.interfaces.slack` | Legacy Slack client Protocol superseded by `MediaClient` (deprecated). | L5 (no inward deps) |
 | `mltgnt.interfaces.turn` | Conversation-layer boundary types (neck: TurnInput / TurnResult) and TurnHandler Protocol. | L5 (no inward deps) |
 | `mltgnt.interfaces.types` | L1 DTO — type definitions for the interfaces layer. | L5 (no inward deps) |
 | `mltgnt.media.__init__` | Media layer (Slack / WebChat implementations live in submodules). | L1 → L2–L5 |
 | `mltgnt.media._core.__init__` | Media-agnostic core shared by media implementations. | L1 → L2–L5 |
 | `mltgnt.media._core.bridge` | Media-agnostic flow of one turn: MediaEvent -> admit -> TurnHandler -> post -> finalize. | L1 → L2–L5 |
 | `mltgnt.media._core.cancel` | Cancel a conversation's jobs from the thread. | L1 → L2–L5 |
-| `mltgnt.media._core.client` | Re-export of the MediaClient contract defined in ``mltgnt.interfaces.media``. | L1 → L2–L5 |
 | `mltgnt.media._core.component` | Supervise a media bridge: run it, report each exit, restart with backoff. | L1 → L2–L5 |
 | `mltgnt.media._core.config` | Settings shared by media implementations. Implementations subclass MediaConfig. | L1 → L2–L5 |
 | `mltgnt.media._core.enqueue_guard` | Guard a job enqueue: a failure is reported in the thread instead of being dropped. | L1 → L2–L5 |
 | `mltgnt.media._core.hooks` | Host hook points around one media turn. | L1 → L2–L5 |
-| `mltgnt.media._core.id_map` | Opaque conversation id <-> (space, thread) mapping. | L1 → L2–L5 |
 | `mltgnt.media._core.jsonl_store` | Append-only JSONL message store (one file per day). Shared by webchat and hub. | L1 → L2–L5 |
 | `mltgnt.media._core.pending` | Pending-request metadata store (one JSON file per request id). | L1 → L2–L5 |
 | `mltgnt.media._core.plan_gate` | Plan approval state machine: `awaiting` -> `approved`, `rejected`, or `expired`. | L1 → L2–L5 |
@@ -875,16 +825,13 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. | L3 → L4–L5 |
 | `mltgnt.memory.triggers` | mltgnt.memory.triggers — LanguagePack trigger word detection. | L3 → L4–L5 |
 | `mltgnt.persona.__init__` | mltgnt.persona — persona management module | L3 → L4–L5 |
-| `mltgnt.persona.compress` | mltgnt.persona.compress | L3 → L4–L5 |
 | `mltgnt.persona.extractor` | mltgnt.persona.extractor — H2 section parse and light/heavy text extract (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.formatter` | mltgnt.persona.formatter — tone formatting and persona prefixes (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.frontmatter` | mltgnt.persona.frontmatter | L3 → L4–L5 |
 | `mltgnt.persona.loader` | mltgnt.persona.loader | L3 → L4–L5 |
-| `mltgnt.persona.memory` | mltgnt.persona.memory — media-agnostic helpers for persona memory (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.phrases` | mltgnt.persona.phrases — read ops.phrases (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.registry` | mltgnt.persona.registry | L3 → L4–L5 |
 | `mltgnt.persona.resolve` | mltgnt.persona.resolve — choose responder and PersonaContext (#3318). | L3 → L4–L5 |
-| `mltgnt.persona.result_format` | mltgnt.persona.result_format — LLM call skeleton for persona formatting (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.runner` | mltgnt.persona.runner | L3 → L4–L5 |
 | `mltgnt.persona.schema` | mltgnt.persona.schema | L3 → L4–L5 |
 | `mltgnt.persona.types` | mltgnt.persona.types — persona-layer boundary data (#3318). | L3 → L4–L5 |
@@ -902,6 +849,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.skill.requires` | SKILL.md `requires` frontmatter parsing and `missing_requires` checks. | L3 → L4–L5 |
 | `mltgnt.scheduler.actions.dream` | mltgnt.scheduler.actions.dream — memory_dream schedule action. | L2 → L3–L5 |
 | `mltgnt.scheduler.actions.skill` | Runs a scheduled skill step; optional fan-out uses ghdag reply blocks. | L2 → L3–L5 |
+| `mltgnt.scheduler.actions.turn` | `turn` schedule action: runs a `TurnHandler` for a scheduled job. | L2 → L3–L5 |
 | `mltgnt.scheduler.base_runner` | mltgnt.scheduler.base_runner — shared ABC for the tick loop. | L2 → L3–L5 |
 | `mltgnt.scheduler.fanout` | `fanout_prompt_suffix`: prompt appendix for ghdag `children` reply blocks. | L2 → L3–L5 |
 | `mltgnt.scheduler.loader` | Parses scheduler YAML into validated job definitions. | L2 → L3–L5 |
@@ -909,7 +857,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.scheduler.runner` | Tick loop: fire due jobs and invoke registered actions. | L2 → L3–L5 |
 | `mltgnt.scheduler.state` | Persisted run ledger, pruning, and idempotency keys. | L2 → L3–L5 |
 | `mltgnt.skill.__init__` | mltgnt.skill — load and run Markdown-based skill files. | L3 → L4–L5 |
-| `mltgnt.skill._registry` | mltgnt.skill._registry — skill registry. | L3 → L4–L5 |
 | `mltgnt.skill.context` | mltgnt.skill.context — build extra_context from knowledge + memory. | L3 → L4–L5 |
 | `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V14). | L3 → L4–L5 |
 | `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. | L3 → L4–L5 |
@@ -942,7 +889,7 @@ These variables are read by ghdag but change how mltgnt behaves:
 | `ENABLE_GIT` | `1`, `true`, or `yes` turns on git commits of memory files. Otherwise the ghdag sink does nothing |
 | `GHDAG_VCS_CONFIG` | Path to the ghdag VCS sink YAML. It must define the `memory` sink for memory commits to happen |
 
-Memory appends, the final compaction write, and `dream.json` / `global.json` writes schedule a commit on the ghdag `memory` sink. Commits are debounced per path by `MemoryConfig.commit_debounce_sec` (`<= 0` commits immediately). Commit failures are logged and never raised. `mltgnt.memory.flush_memory_commits()` commits pending paths right away, and it also runs at process exit.
+Memory appends, the final compaction write, and `dream.json` / `global.json` writes schedule a commit on the ghdag `memory` sink. Commits are debounced per path by `MemoryConfig.commit_debounce_sec` (`<= 0` commits immediately). Commit failures are logged and never raised. `mltgnt.memory._commit.flush_memory_commits()` commits pending paths right away, and it also runs at process exit.
 
 ### Config dataclasses (`mltgnt.config`)
 
@@ -953,7 +900,7 @@ All of them are frozen dataclasses.
 | `PersonaConfig` | - | `weight_map` (copy of `DEFAULT_WEIGHT_MAP`), `section_aliases` (copy of `get_language_pack().persona_section_aliases` when the config is built; empty with `EN`), `exclude_stems` (`frozenset()`) |
 | `MemoryConfig` | `chat_dir` | `chat_memory_dir` (`None`), `inject_max_bytes` (`10240`), `inject_max_entries` (`12`), `preferences_max_bytes` (`5120`), `lock_timeout_sec` (`30.0`), `lock_stale_threshold_sec` (`300.0`), `raw_days` (`7`), `mid_weeks` (`3`), `compact_threshold_bytes` (`40960`), `compact_target_bytes` (`25600`), `preferences_section_name`, `protected_layers` (`("caveat",)`), `timezone` (`"Asia/Tokyo"`), `dream_model` (`""`), `dream_engine` (`"claude"`), `use_dream_summary` (`False`), `dream_dir_name` (`"memory"`), `commit_debounce_sec` (`300.0`), `global_dream_exclude_personas` (`()`) |
 | `SchedulerConfig` | `schedule_yaml`, `state_dir` | `timezone` (`"Asia/Tokyo"`), `salt` (`""`) |
-| `SkillConfig` | - | `passthrough_env` (`()`). Configure with `set_skill_config(SkillConfig(...))` at process entry; read with `get_skill_config()`. Not in `mltgnt.config.__all__` but importable from `mltgnt.config` |
+| `SkillConfig` | - | `passthrough_env` (`()`). Part of `mltgnt.config.__all__` with `set_skill_config`; read with `get_skill_config()` (also importable from `mltgnt.config`) |
 | `ConversationConfig` | `queue_dir`, `sessions_dir`, `ledger_dir`, `thread_index_dir`, `thread_persona_path` | `posts_dir` (`None`), `audit_path` (`None`), `stale_after_sec` (`3600`), `max_queued` (`20`), `cleanup_ttl_days` (`14`), `thread_persona_ttl_days` (`30`) |
 
 `DEFAULT_WEIGHT_MAP` maps `Background`, `Values`, `Reaction patterns`, and `Tone` to `heavy`, `Output format` to `reference`, and `Light` to `light`. Its `get` also resolves alias keys through the current `LanguagePack.persona_section_aliases`.
@@ -1014,7 +961,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 |-------|--------|---------|
 | Request gates | `work_request_markers`, `create_request_markers`, `deferred_patterns` | `mltgnt.agent.deterministic_gate` |
 | Persona text | `compress_prompt_template`, `v21_required_sections`, `v21_example_section`, `meta_header_needles`, `dedupe_opener_re`, `persona_cut_re`, `persona_end_re`, `exclude_stems` | `mltgnt.persona`, persona listing |
-| Persona headings | `persona_section_aliases` (default `{}`) | Maps localized legacy headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `regenerate_light_block`, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
+| Persona headings | `persona_section_aliases` (default `{}`) | Maps localized legacy headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
 | Compaction | `phase1_meta_prefixes` (default `()`), `phase1_meta_markers` (default `()`) | Extra line prefixes and substrings that memory compaction drops from Phase 1 LLM output, on top of the English ones |
 | Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.media._core.cancel` |
 | Media | `approval_words`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | `mltgnt.media._core` |
@@ -1024,7 +971,7 @@ The first ten fields (request gates, persona text up to `persona_cut_re`, and `e
 
 ### Scheduler jobs
 
-`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `ScheduleJob.from_dict` validates each entry and raises `ValueError` on invalid input.
+`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` rejects unknown top-level schedule YAML keys (**Unreleased**) with `ValueError` messages that include `unknown keys` and close-match hints. `ScheduleJob.from_dict` validates each entry, rejects unknown job fields the same way, and raises `ValueError` on other invalid input.
 
 If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory. Once per calendar day the scheduler prunes state files older than `state_keep_days` (default `30`) with `SchedulePaths.prune`.
 
@@ -1053,14 +1000,14 @@ If an action raises an exception, the job is marked failed with `<ExceptionType>
 | Key | Default | Effect |
 |-----|---------|--------|
 | `skill`, `persona` | required | Skill name and persona name |
-| `argv` | `[]` | Arguments joined into `$ARGUMENTS`. `upstream_output` is appended |
+| `argv` | `[]` | Arguments joined into `$ARGUMENTS`. `upstream_output` from chained jobs is appended for LLM skills; for script-only skills (`SkillMeta.run`), upstream bytes are written under `jobs/upstream/` and the path is passed in the `MLTGNT_UPSTREAM_FILE` environment variable (**Unreleased**) prepended to the shell command |
 | `engine`, `model` | persona frontmatter | LLM engine and model |
 | `permission` | `null` | Passed to ghdag |
 | `task_timeout_sec` | `null` | Positive number of seconds, sent to ghdag as the task execution limit. Invalid values are ignored with a warning |
 | `knowledge_count`, `memory_max_bytes`, `memory_exclude_source_tags` | `0`, `0`, `null` | Opt-in context from skill knowledge files and persona memory |
 | `enable_pipeline` | `false` | Match a skill pipeline, compose it, type-check it, and run it with `enqueue_dag` |
 | `enable_fanout` | `false` | Append `fanout_prompt_suffix` to the skill prompt so the engine may return a ghdag reply block with `children`; `fanout_children_count` in `mltgnt.bridges.ghdag_bridge` parses how many child tasks were emitted |
-| `enforce_status_markers` | `false` | Fail the job when the `PIPELINE_STATUS` markers in the result do not match the skill contract |
+| `enforce_status_markers` | `true` | Default `true` (**Unreleased**; `v0.152.5` defaulted to `false`). When `true`, a missing or unexpected `PIPELINE_STATUS` marker fails the job after at most one rewrite: eligible skills get one extra prompt, then fail if markers still do not match. No rewrite when `enable_fanout` is `true`, or when the skill declares `side_effects` with `writes`, `network`, or `mutates` (those cases fail immediately) |
 | `result_frontmatter` | `false` | Write skill I/O frontmatter at the top of the result |
 
 `action_args` of the built-in `patrol` action:
@@ -1072,7 +1019,7 @@ If an action raises an exception, the job is marked failed with `<ExceptionType>
 | `quiet` | defaults below | Mapping read by `mltgnt.patrol.rules.QuietConfig.from_mapping`. Keys: `active_hours` (`[start, end]`, default `[7, 23]`), `active_weekdays` (ISO weekdays 1-7, default all), `after_user_min` (`30`), `between_posts_min` (`120`), `daily_cap` (`3`), `per_target_daily_cap` (`2`), `speak_windows` (`HH:MM` list, default `["13:00", "17:00", "21:00"]`), `speak_window_minutes` (`30`), `text_max_chars` (`400`). Unknown keys or bad values fail the job |
 | `cover_all` | `false` | Boolean. When `true`, the speak reply must target every eligible candidate id |
 | `engine`, `model` | unset | Non-empty strings. Applied to the speak skill only; they are removed from the observe step |
-| `permission` | `text_only` (Unreleased) | Non-empty string. ghdag permission for the speak skill only. Audit lines record the effective value |
+| `permission` | `text_only` | Non-empty string. ghdag permission for the speak skill only when omitted in `action_args` (patrol default). Audit lines record the effective value |
 
 Other `action_args` (for example `persona`) are passed to both skills as in the `skill` action.
 
@@ -1128,7 +1075,7 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |
 | `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `check_declarations` or declaration frontmatter validation fails |
 | `SkillIOTypeError` | `mltgnt.bridges.ghdag_bridge` | `MltgntError`, `TypeError` | `SKILL_IO_TYPE_MISMATCH` | `enqueue_dag` or `compose_pipeline` finds a skill I/O type mismatch between steps (turn the check off with `SKILL_IO_TYPECHECK=0`) |
-| `LlmCallError` | `mltgnt.memory.compaction` (exported by `mltgnt.memory`) | `MltgntError`, `RuntimeError` | `MLTGNT_ERROR` | For hosts to signal that an injected `llm_call` failed during compaction. mltgnt never raises it itself |
+| `LlmCallError` | `mltgnt.memory.compaction` | `MltgntError`, `RuntimeError` | `MLTGNT_ERROR` | For hosts to signal that an injected `llm_call` failed during compaction. mltgnt never raises it itself; import from `mltgnt.memory.compaction` (not re-exported from `mltgnt.memory`) |
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `parse_reflection` gets no JSON object, invalid JSON, or fields of the wrong type |
 | `WorkLoopDeadline` | `mltgnt.agent.work_loop` (exported by `mltgnt.agent`) | `Exception` | — | For the host's `llm_call` to raise when the time budget is spent. `run_work_loop` catches it and returns `BLOCKED` (`deadline_before_plan` or `deadline`) |
 
@@ -1136,9 +1083,9 @@ Built-in exceptions raised by the public API:
 
 | Exception | Raised by |
 |-----------|-----------|
-| `ValueError` | `ScheduleJob.from_dict`, `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `system_default_engine`, `regenerate_light_block` (no `## Heavy` block), `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
+| `ValueError` | `ScheduleJob.from_dict`, `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `system_default_engine`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `adapt_client`, `set_language_pack` |
-| `RuntimeError` | `mltgnt.conversation.get_config` before `configure`; `build_app` / `start_socket_mode` when the token variable is unset |
+| `RuntimeError` | Conversation-layer helpers used before `mltgnt.conversation.configure`; `build_app` / `start_socket_mode` when the token variable is unset |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |
 
 ## Public API Stability
@@ -1148,16 +1095,11 @@ Pre-1.0 SemVer policy for git tags:
 - Versions follow `0.Y.Z`. A minor release (`0.Y.0`) may change the API. A patch release does not. Changes are recorded in `CHANGELOG.md`.
 - The supported surface is subpackage `__all__` lists (the package root `mltgnt.__all__` is intentionally empty), `mltgnt.interfaces` (including `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`), `mltgnt.agent.__all__`, `mltgnt.media.__all__`, the CLI, and the configuration schema described here. Other modules under those packages may change in any minor release.
 - A renamed or removed API usually keeps a deprecated alias for at least one minor release. Exceptions are marked `BREAKING` in `CHANGELOG.md`. For example, `0.125.0` added the keyword-only `pack` parameter to `extract_triage_section` and moved the legacy heading aliases into `LanguagePack.persona_section_aliases`.
-- Pin an exact tag in production, for example `@v0.152.1` (update when releasing).
+- Pin an exact tag in production, for example `@v0.152.5` (update when releasing).
 
 ## Deprecated API
 
-Deprecated aliases still exported in the current tree:
-
-| Deprecated | Module | Replacement | Warning |
-|------------|--------|-------------|---------|
-| `SlackClientProtocol` (`post_message`) | `mltgnt.interfaces.slack`, `mltgnt.interfaces` | `MediaClient` | One `DeprecationWarning` when such a client goes through `adapt_client` (including `PersonaScheduler(slack=...)`). It is wrapped so that `post` calls `post_message`. Removal is planned for a future minor release |
-| `ChannelPersonaEntry` | `mltgnt.routing` | `SpacePersonaEntry` | None (plain alias) |
+No deprecated aliases are exported in the current tree.
 
 ## License
 
