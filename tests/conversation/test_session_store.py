@@ -113,7 +113,7 @@ def test_load_turns_skips_unreadable_lines_with_warning(isolated_store, caplog) 
     assert turns[0]["content"] == "a"
     assert turns[1]["content"] == "c"
     assert any(
-        "skipped" in rec.message and "2" in rec.message
+        "skipped" in rec.message and "lines [2]" in rec.getMessage()
         for rec in caplog.records
         if rec.name == "mltgnt.conversation.session_store"
     )
