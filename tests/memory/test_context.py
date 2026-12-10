@@ -97,11 +97,13 @@ def test_recent_episodes_skips_invalid_timestamps(
     assert "good" in out
     assert "bad ts" not in out
     assert "empty ts" not in out
-    assert any(
-        "unparseable" in r.message.lower() or "skipped" in r.message.lower()
+    debug_records = [
+        r
         for r in caplog.records
-        if r.levelno == logging.DEBUG
-    )
+        if r.levelno == logging.DEBUG and r.name == "mltgnt.memory.context"
+    ]
+    assert len(debug_records) == 1
+    assert "skipped 2 " in debug_records[0].getMessage()
 
 
 def test_recent_episodes_reads_all_stored_timestamp_forms(tmp_path: Path) -> None:
@@ -118,7 +120,7 @@ def test_recent_episodes_reads_all_stored_timestamp_forms(tmp_path: Path) -> Non
         for i, (label, ts) in enumerate(cases)
     ]
     _write_episodes(path, entries)
-    since = datetime(2026, 12, 8, 0, 0)
+    since = datetime(2026, 12, 7, 0, 0)
     out = recent_episodes_text(path, since=since, max_entries=10)
     for label, _ts in cases:
         assert label in out

@@ -1,6 +1,7 @@
 """PersonaTurnHandler — standard one-turn flow (#7434)."""
 from __future__ import annotations
 
+import re
 import textwrap
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -16,7 +17,6 @@ from mltgnt.agent.persona_turn import (
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, parse_jsonl, serialize_entry
-from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.context import recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
@@ -645,9 +645,12 @@ def test_episode_timestamp_uses_minute_form(tmp_path: Path, clock) -> None:
     handler.handle(TurnInput(conversation_id="C1:thread-a", text="user msg", author_id="alice"))
 
     entries = parse_jsonl(mem / "episodes.jsonl")
-    expected = format_timestamp(clock())
+    now_val = clock()
+    local = now_val.astimezone() if now_val.tzinfo is not None else now_val
+    expected = local.strftime("%Y-%m-%d %H:%M")
     assert len(entries) == 2
     for entry in entries:
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2} \d{2}:\d{2}", entry.timestamp)
         assert entry.timestamp == expected
 
 
