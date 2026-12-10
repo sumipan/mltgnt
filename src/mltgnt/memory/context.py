@@ -1,17 +1,23 @@
 """mltgnt.memory.context — deterministic memory context assembly."""
 from __future__ import annotations
 
+import logging
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from mltgnt.config.language import LanguagePack
-from mltgnt.memory._format import MemoryEntry, assemble_entries_text, parse_jsonl
+from mltgnt.memory._format import (
+    MemoryEntry,
+    assemble_entries_text,
+    parse_jsonl,
+    parse_timestamp,
+)
 from mltgnt.memory.core_render import render_core
 from mltgnt.memory.semantic import SemanticStore
 
 __all__: list[str] = []
 
-_TIMESTAMP_FMT = "%Y-%m-%d %H:%M"
+_log = logging.getLogger(__name__)
 
 _DEFAULT_CORE_HEADING = "## Memory (core)"
 _DEFAULT_THREAD_TAIL_HEADING = "## Recent turns in this thread"
@@ -47,11 +53,10 @@ def thread_tail_text(
     return assemble_entries_text(entries[-max_entries:]).strip()
 
 
-def _parse_timestamp(ts: str) -> datetime | None:
-    try:
-        return datetime.strptime(ts, _TIMESTAMP_FMT)
-    except ValueError:
-        return None
+def _naive_local(dt: datetime) -> datetime:
+    if dt.tzinfo is not None:
+        return dt.astimezone().replace(tzinfo=None)
+    return dt
 
 
 def _thread_group_key(dedupe_key: str | None) -> str:
@@ -89,16 +94,30 @@ def recent_episodes_text(
     if max_entries <= 0 or not episodes_path.exists():
         return ""
     exclude_needle = f":{exclude_thread_key}:" if exclude_thread_key else None
+    since_local = _naive_local(since)
     selected = []
+    skipped_unparseable = 0
+    first_skipped: str | None = None
     for entry in parse_jsonl(episodes_path):
         if exclude_needle and exclude_needle in (entry.dedupe_key or ""):
             continue
-        parsed = _parse_timestamp(entry.timestamp)
-        if parsed is None or parsed < since:
+        parsed = parse_timestamp(entry.timestamp)
+        if parsed is None:
+            skipped_unparseable += 1
+            if first_skipped is None:
+                first_skipped = entry.timestamp
+            continue
+        if parsed < since_local:
             continue
         if peer is not None and (entry.peer is None or entry.peer != peer):
             continue
         selected.append(entry)
+    if skipped_unparseable:
+        _log.debug(
+            "skipped %d episodic entries with unparseable timestamps; first=%r",
+            skipped_unparseable,
+            first_skipped,
+        )
     selected = _cap_entries_per_thread(selected, per_thread_entries)
     if not selected:
         return ""

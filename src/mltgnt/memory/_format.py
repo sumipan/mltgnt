@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -15,6 +16,28 @@ from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.memory.turn_records import RESULT_LINE_PREFIX, TOOL_LINE_PREFIX
 
 __all__: list[str] = []
+
+
+def parse_timestamp(ts: str) -> datetime | None:
+    """Parse an episodic timestamp string into a naive local datetime."""
+    text = ts.strip()
+    if not text:
+        return None
+    normalized = text.replace("Z", "+00:00") if text.endswith("Z") else text
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is not None:
+        return parsed.astimezone().replace(tzinfo=None)
+    return parsed
+
+
+def format_timestamp(dt: datetime) -> str:
+    """Format a datetime as the episodic storage minute form."""
+    local = dt.astimezone() if dt.tzinfo is not None else dt
+    return local.replace(tzinfo=None).strftime("%Y-%m-%d %H:%M")
+
 
 @dataclass
 class MemoryEntry:
