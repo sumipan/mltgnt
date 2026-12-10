@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import tempfile
 from dataclasses import dataclass
@@ -38,6 +39,10 @@ __all__ = [
 ]
 
 _JST = timezone(timedelta(hours=9))
+_log = logging.getLogger(__name__)
+
+_KIND_TURN = "turn"
+_KIND_COMPACTED = "compacted"
 
 # Query to the engine layer (resume disabled when unset)
 _ResumeCheck = Callable[[str], bool]
@@ -231,7 +236,7 @@ def append_turn(
     path.parent.mkdir(parents=True, exist_ok=True)
     persona_val = persona_id if persona_id is not None else persona
     entry: dict = {
-        "kind": "turn",
+        "kind": _KIND_TURN,
         "role": role,
         "persona": persona_val,
         "content": content,
@@ -246,12 +251,38 @@ def append_turn(
         f.flush()
 
 
+def _read_entries(path: Path) -> tuple[list[dict], list[int]]:
+    if not path.is_file():
+        return [], []
+    lines = path.read_text(encoding="utf-8").splitlines()
+    entries: list[dict] = []
+    unreadable: list[int] = []
+    for line_no, line in enumerate(lines, start=1):
+        if not line.strip():
+            continue
+        try:
+            parsed = json.loads(line)
+        except json.JSONDecodeError:
+            unreadable.append(line_no)
+            continue
+        if not isinstance(parsed, dict):
+            unreadable.append(line_no)
+            continue
+        entries.append(parsed)
+    return entries, unreadable
+
+
 def load_turns(conversation_id: str) -> list[dict]:
     path = session_path(conversation_id)
-    if not path.exists():
-        return []
-    lines = path.read_text(encoding="utf-8").splitlines()
-    return [json.loads(line) for line in lines if line.strip()]
+    entries, unreadable = _read_entries(path)
+    if unreadable:
+        _log.warning(
+            "session_store: skipped %d unreadable line(s) in %s: lines %s",
+            len(unreadable),
+            path,
+            unreadable,
+        )
+    return entries
 
 
 def session_exists(conversation_id: str) -> bool:
