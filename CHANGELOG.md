@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## v0.153.1
+
+### Added
+
+- patrol: tag approval proposals with a short ID matched in replies (#9470)
+
 ## v0.153.0
 
 ### Added
