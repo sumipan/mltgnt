@@ -369,7 +369,7 @@ def _read_inbox_entries(
             raw = json.loads(path.read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, json.JSONDecodeError):
             raw = None
-        if raw is not None and _inbox_entry_is_readable(path, raw):
+        if isinstance(raw, dict) and _inbox_entry_is_readable(path, raw):
             readable.append((path, raw))
         else:
             rejected.append(path)
