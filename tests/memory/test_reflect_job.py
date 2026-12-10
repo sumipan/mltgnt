@@ -1,10 +1,13 @@
 """Tests for mltgnt.memory.reflect_job (Issue #6239)."""
 from __future__ import annotations
 
+import hashlib
 import json
+import logging
 import os
 import subprocess
 import time
+from dataclasses import asdict
 from datetime import datetime, timezone, UTC
 from pathlib import Path
 from unittest.mock import MagicMock
@@ -109,11 +112,34 @@ def _git_memory_layout(work: Path) -> tuple[Path, Path]:
     return memory_dir, state_file
 
 
+def _episode_dedupe_key(entry: MemoryEntry) -> str:
+    data = asdict(entry)
+    dedupe = data.get("dedupe_key")
+    if dedupe:
+        return str(dedupe)
+    parts = (
+        str(data.get("timestamp") or ""),
+        str(data.get("role") or ""),
+        str(data.get("content") or ""),
+    )
+    return hashlib.sha1("\x1f".join(parts).encode()).hexdigest()
+
+
 def test_collect_returns_only_episodes_after_last_ts(tmp_path: Path) -> None:
     memory_dir, state_file = _memory_layout(tmp_path)
     persona_a = memory_dir / "persona-a"
-    _write_episodes(persona_a, [_episode(T1), _episode(T2), _episode(T3)])
-    save_reflect_state(state_file, {"persona-a": {"last_ts": T2, "failures": 0}})
+    at_t2 = _episode(T2)
+    _write_episodes(persona_a, [_episode(T1), at_t2, _episode(T3)])
+    save_reflect_state(
+        state_file,
+        {
+            "persona-a": {
+                "last_ts": T2,
+                "last_keys": [_episode_dedupe_key(at_t2)],
+                "failures": 0,
+            }
+        },
+    )
 
     payload = build_collect_payload(memory_dir, state_file=state_file, now=NOW)
 
@@ -468,6 +494,118 @@ def test_reflect_state_round_trip(tmp_path: Path) -> None:
     assert loaded == {"persona-a": {"last_ts": T2, "failures": 0}}
     assert not (tmp_path / "state.json.tmp").exists()
     assert load_reflect_state(state_file) == loaded
+
+
+def test_collect_with_iso_last_ts_compares_as_time(tmp_path: Path) -> None:
+    """Issue #9381: ISO last_ts still collects later minute-form episodes."""
+    persona_dir = tmp_path / "p"
+    _write_episodes(
+        persona_dir,
+        [
+            _episode("2026-12-09 17:00"),
+            _episode("2026-12-09 20:00", "later"),
+        ],
+    )
+    collected = collect_new_episodes(persona_dir, "2026-12-09T17:36:37")
+    contents = [e.content for e in collected]
+    assert contents == ["later"]
+
+
+def test_apply_sets_last_ts_to_latest_time_across_formats(
+    tmp_path: Path, tokyo_tz: None
+) -> None:
+    """Issue #9381: mixed timestamp formats advance last_ts by parsed time."""
+    memory_dir, state_file = _memory_layout(tmp_path)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir()
+    collect = {
+        "version": 1,
+        "items": [
+            {
+                "persona": "persona-a",
+                "episodes": [
+                    json.loads(serialize_entry(_episode("2026-12-09 18:00", "a"))),
+                    json.loads(
+                        serialize_entry(_episode("2026-12-09T19:30:00", "b"))
+                    ),
+                    json.loads(
+                        serialize_entry(_episode("2026-12-09T11:00:00Z", "c"))
+                    ),
+                ],
+                "active": [],
+            }
+        ],
+    }
+    llm = _valid_llm()
+
+    ok, err = apply_from_payloads(
+        collect,
+        llm,
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=NOW,
+    )
+
+    assert ok is True and err is None
+    state = load_reflect_state(state_file)
+    assert state["persona-a"]["last_ts"] == "2026-12-09 20:00"
+    assert isinstance(state["persona-a"]["last_keys"], list)
+    assert len(state["persona-a"]["last_keys"]) >= 1
+
+
+def test_collect_keeps_unparseable_timestamp_and_warns(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #9381: bad timestamps are collected and logged once."""
+    persona_dir = tmp_path / "p"
+    _write_episodes(
+        persona_dir,
+        [_episode("2026-12-10 09:00", "ok"), _episode("not-a-time", "bad")],
+    )
+    caplog.set_level(logging.WARNING)
+    collected = collect_new_episodes(persona_dir, "2026-12-10 08:00")
+
+    assert [e.content for e in collected] == ["ok", "bad"]
+    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+
+
+def test_collect_same_minute_after_apply_is_neither_lost_nor_repeated(
+    tmp_path: Path,
+) -> None:
+    """Issue #9381: same-minute episodes dedupe via last_keys after apply."""
+    memory_dir, state_file = _memory_layout(tmp_path)
+    persona_dir = memory_dir / "persona-a"
+    persona_dir.mkdir()
+    first = _episode("2026-12-09 17:36", "first")
+    second = _episode("2026-12-09 17:36", "second")
+    _write_episodes(persona_dir, [first])
+    collect1 = {
+        "version": 1,
+        "items": [
+            {
+                "persona": "persona-a",
+                "episodes": [json.loads(serialize_entry(first))],
+                "active": [],
+            }
+        ],
+    }
+    ok, err = apply_from_payloads(
+        collect1,
+        _valid_llm(),
+        memory_dir=memory_dir,
+        state_file=state_file,
+        now=NOW,
+    )
+    assert ok is True and err is None
+
+    _write_episodes(persona_dir, [first, second])
+    state = load_reflect_state(state_file)
+    collected = collect_new_episodes(
+        persona_dir,
+        state["persona-a"]["last_ts"],
+        seen_keys=state["persona-a"]["last_keys"],
+    )
+    assert [e.content for e in collected] == ["second"]
 
 
 def test_collect_new_episodes_filters_by_last_ts(tmp_path: Path) -> None:
