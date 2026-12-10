@@ -225,7 +225,7 @@ def _run_approved_proposals(
         meta = skill_registry.get(appr.skill)
         if meta is None:
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            post(job, f"{appr.declaration}: failed", appr.post_id)
+            post(job, f"{appr.declaration}: failed", appr.thread_id)
             append_patrol_approval_audit(
                 audit_path,
                 job_id=job.id,
@@ -243,7 +243,7 @@ def _run_approved_proposals(
                 break
         if decl is None:
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            post(job, f"{appr.declaration}: failed", appr.post_id)
+            post(job, f"{appr.declaration}: failed", appr.thread_id)
             append_patrol_approval_audit(
                 audit_path,
                 job_id=job.id,
@@ -266,7 +266,7 @@ def _run_approved_proposals(
         result = run_approved(job, line, idem)
         if result.status == "done":
             body = result.text or f"{appr.declaration}: done"
-            post(job, body, appr.post_id)
+            post(job, body, appr.thread_id)
             set_approval_status(state_dir, job.id, appr.post_id, "done", now)
             append_patrol_approval_audit(
                 audit_path,
@@ -278,7 +278,7 @@ def _run_approved_proposals(
                 timestamp=now,
             )
         else:
-            post(job, f"{appr.declaration}: failed", appr.post_id)
+            post(job, f"{appr.declaration}: failed", appr.thread_id)
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
             append_patrol_approval_audit(
                 audit_path,
@@ -604,7 +604,7 @@ def run_patrol_action(
         only_id = reply.targets[0]
         for post_rec in reversed(state.posts.posts):
             if any(t.id == only_id for t in post_rec.targets):
-                thread = post_rec.post_id
+                thread = post_rec.thread_id
                 break
 
     space = space_for_job(job)
@@ -615,6 +615,7 @@ def run_patrol_action(
     post_id = post(job, post_text, thread)
     if post_id is None:
         return False, f"job {job.id}: patrol post failed"
+    thread_id = thread if thread is not None else post_id
 
     snapshots = tuple(
         PostTargetSnapshot(id=c.id, signature=c.signature) for c in selected
@@ -626,6 +627,7 @@ def run_patrol_action(
             job.id,
             PatrolApproval(
                 post_id=post_id,
+                thread_id=thread_id,
                 space=space,
                 skill=speak_skill,
                 declaration=proposal_line.declaration.name,
@@ -652,6 +654,7 @@ def run_patrol_action(
         job.id,
         space=space,
         post_id=post_id,
+        thread_id=thread_id,
         posted_at=resolved_now,
         targets=snapshots,
         urgent_only=urgent_only,
