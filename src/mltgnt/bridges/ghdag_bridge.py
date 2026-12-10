@@ -368,7 +368,10 @@ def enqueue_dag(
         permission: Built-in permission name (a key of ghdag ``PERMISSIONS``) or a
             caller-built ghdag ``Permission`` value (per-job ``allowed_tools`` /
             ``disallowed_tools`` / ``stream`` and so on), applied to every step.
-            None uses the ghdag default.
+            None: ghdag ``TaskQueue`` applies the ``text_only`` preset (the
+            exec.jsonl record carries ``safe_default_applied``). Pass a broader
+            preset such as ``dangerous_full_access`` explicitly to widen it.
+            Shell engine jobs get no permission flags either way.
         task_timeout_sec: ghdag task execution limit in seconds, applied to every
             step. None uses the host default.
 
@@ -532,7 +535,11 @@ def enqueue_and_wait(
         exec_done_dir: Location for done markers (jobs/done/<uuid>)
         permission: Built-in permission name (a key of ghdag ``PERMISSIONS``) or a
             caller-built ghdag ``Permission`` value (per-job ``allowed_tools`` /
-            ``disallowed_tools`` / ``stream`` and so on). None uses the ghdag default.
+            ``disallowed_tools`` / ``stream`` and so on).
+            None: ghdag ``TaskQueue`` applies the ``text_only`` preset (the
+            exec.jsonl record carries ``safe_default_applied``). Pass a broader
+            preset such as ``dangerous_full_access`` explicitly to widen it.
+            Shell engine jobs get no permission flags either way.
         run_result: Skill runner result; write result frontmatter when skill_io=v1
         task_timeout_sec: ghdag task execution limit in seconds. None uses the host default.
 
