@@ -2,9 +2,37 @@
 from __future__ import annotations
 
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 
-from mltgnt.memory._format import MemoryEntry, assemble_entries_text, parse_jsonl, serialize_entry
+from mltgnt.memory._format import (
+    MemoryEntry,
+    assemble_entries_text,
+    format_timestamp,
+    parse_jsonl,
+    parse_timestamp,
+    serialize_entry,
+)
+
+
+def test_parse_timestamp_reads_all_stored_forms() -> None:
+    """Issue #9370 AC-1: episodic timestamp strings round-trip through parse_timestamp."""
+    assert parse_timestamp("2026-12-10 09:25") == datetime(2026, 12, 10, 9, 25)
+    assert parse_timestamp("2026-12-10T09:25:19") == datetime(2026, 12, 10, 9, 25, 19)
+    expected_utc_local = (
+        datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC).astimezone().replace(tzinfo=None)
+    )
+    assert parse_timestamp("2026-12-10T00:25:19+00:00") == expected_utc_local
+    assert parse_timestamp("2026-12-10T00:25:19Z") == expected_utc_local
+    assert parse_timestamp("") is None
+    assert parse_timestamp("not-a-date") is None
+
+
+def test_format_timestamp_writes_local_minute_form() -> None:
+    """Issue #9370 AC-2: format_timestamp uses the local minute form."""
+    assert format_timestamp(datetime(2026, 12, 10, 9, 25, 19)) == "2026-12-10 09:25"
+    aware = datetime(2026, 12, 10, 0, 25, 19, tzinfo=UTC)
+    assert format_timestamp(aware) == aware.astimezone().strftime("%Y-%m-%d %H:%M")
 
 
 def test_assemble_entries_text_puts_single_bracket_tag_in_heading() -> None:
