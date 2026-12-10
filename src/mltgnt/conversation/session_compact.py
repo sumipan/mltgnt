@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import fcntl
 import json
+import logging
 import os
 import time
 from dataclasses import dataclass, field
@@ -13,7 +14,14 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from mltgnt.conversation.session_store import load_turns, session_path, storage_key
+from mltgnt.conversation.session_store import (
+    _KIND_COMPACTED,
+    _KIND_TURN,
+    _read_entries,
+    load_turns,
+    session_path,
+    storage_key,
+)
 
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
@@ -31,6 +39,7 @@ __all__ = [
 ]
 
 _JST = timezone(timedelta(hours=9))
+_log = logging.getLogger(__name__)
 
 _LlmFactory = Callable[[], Callable[[str], str]]
 _llm_factory: _LlmFactory | None = None
@@ -130,6 +139,39 @@ def audit_path() -> Path:
     )
 
 
+def _no_op_compaction(turn_entries: list[dict]) -> CompactionResult:
+    before_turns = len(turn_entries)
+    before_chars = sum(len(t.get("content", "")) for t in turn_entries)
+    return CompactionResult(
+        before_turns=before_turns,
+        after_turns=before_turns,
+        before_chars=before_chars,
+        after_chars=before_chars,
+        summary_chars=0,
+        personas=[],
+    )
+
+
+def _middle_entries_preserved(
+    entries: list[dict],
+    *,
+    to_compact: list[dict],
+) -> tuple[list[dict], int]:
+    compact_ids = {id(t) for t in to_compact}
+    middle: list[dict] = []
+    kept_other = 0
+    for entry in entries:
+        kind = entry.get("kind")
+        if kind == _KIND_COMPACTED:
+            continue
+        if kind == _KIND_TURN and id(entry) in compact_ids:
+            continue
+        middle.append(entry)
+        if kind not in (_KIND_TURN, _KIND_COMPACTED):
+            kept_other += 1
+    return middle, kept_other
+
+
 def compact(
     conversation_id: str,
     *,
@@ -137,12 +179,24 @@ def compact(
     llm_call: Callable[[str], str] | None = None,
 ) -> CompactionResult:
     call = llm_call or _make_llm_call()
+    path = session_path(conversation_id)
 
-    turns_snapshot = load_turns(conversation_id)
-    snapshot_len = len(turns_snapshot)
+    entries_snapshot, unreadable = _read_entries(path)
+    if unreadable:
+        _log.warning(
+            "session_compact: skipping compaction for %s: unreadable lines %s",
+            conversation_id,
+            unreadable,
+        )
+        turn_entries = [t for t in entries_snapshot if t.get("kind") == _KIND_TURN]
+        return _no_op_compaction(turn_entries)
 
-    turn_entries = [t for t in turns_snapshot if t.get("kind") == "turn"]
-    existing_compacted = [t for t in turns_snapshot if t.get("kind") == "compacted"]
+    snapshot_len = len(entries_snapshot)
+
+    turn_entries = [t for t in entries_snapshot if t.get("kind") == _KIND_TURN]
+    existing_compacted = [
+        t for t in entries_snapshot if t.get("kind") == _KIND_COMPACTED
+    ]
 
     before_turns = len(turn_entries)
     before_chars = sum(len(t.get("content", "")) for t in turn_entries)
@@ -150,16 +204,8 @@ def compact(
     keep_count = max(len(turn_entries) // 3, 5)
 
     if len(turn_entries) <= 5:
-        return CompactionResult(
-            before_turns=before_turns,
-            after_turns=before_turns,
-            before_chars=before_chars,
-            after_chars=before_chars,
-            summary_chars=0,
-            personas=[],
-        )
+        return _no_op_compaction(turn_entries)
 
-    to_keep = turn_entries[-keep_count:]
     to_compact = turn_entries[:-keep_count]
 
     personas: list[str] = []
@@ -175,12 +221,17 @@ def compact(
     prev_covered = sum(c.get("covered_turns", 0) for c in existing_compacted)
     covered_turns = prev_covered + len(to_compact)
 
+    middle, kept_other_lines = _middle_entries_preserved(
+        entries_snapshot,
+        to_compact=to_compact,
+    )
+
     prompt = build_prompt(to_compact, existing_compacted)
     summary = call(prompt).strip()
 
     now_ts = datetime.now(_JST).isoformat()
     compacted_entry = {
-        "kind": "compacted",
+        "kind": _KIND_COMPACTED,
         "ts": now_ts,
         "content": summary,
         "summary": summary,
@@ -190,27 +241,38 @@ def compact(
     summary_chars = len(summary)
 
     key = storage_key(conversation_id)
-    lock_path = session_path(conversation_id).parent / f".{key}.lock"
+    lock_path = path.parent / f".{key}.lock"
 
+    wrote_file = False
     if not dry_run:
         with open(lock_path, "w") as lock_fd:
             fcntl.flock(lock_fd, fcntl.LOCK_EX)
             try:
-                turns_current = load_turns(conversation_id)
-                new_turns = turns_current[snapshot_len:]
-                final_entries = [compacted_entry] + to_keep + new_turns
+                turns_current, unreadable_now = _read_entries(path)
+                if unreadable_now:
+                    _log.warning(
+                        "session_compact: skipping compaction for %s: "
+                        "unreadable lines %s",
+                        conversation_id,
+                        unreadable_now,
+                    )
+                    return _no_op_compaction(turn_entries)
 
-                path = session_path(conversation_id)
+                new_turns = turns_current[snapshot_len:]
+                final_entries = [compacted_entry] + middle + new_turns
+
                 tmp = path.parent / f".{path.name}.tmp"
                 tmp.write_text(
-                    "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries) + "\n",
+                    "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries)
+                    + "\n",
                     encoding="utf-8",
                 )
                 os.replace(tmp, path)
+                wrote_file = True
             finally:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)
     else:
-        final_entries = [compacted_entry] + to_keep
+        final_entries = [compacted_entry] + middle
 
     after_turns = len(final_entries)
     after_chars = sum(
@@ -227,7 +289,7 @@ def compact(
         personas=personas,
     )
 
-    if not dry_run:
+    if wrote_file:
         record = {
             "source": "session_compact",
             "event_type": "session_compaction",
@@ -238,6 +300,7 @@ def compact(
             "after_chars": after_chars,
             "summary_chars": summary_chars,
             "personas": personas,
+            "kept_other_lines": kept_other_lines,
             "ts": now_ts,
         }
         audit = audit_path()

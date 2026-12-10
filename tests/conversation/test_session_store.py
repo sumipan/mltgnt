@@ -92,6 +92,33 @@ def test_gc_sessions(isolated_store):
     assert deleted == 1
 
 
+def test_load_turns_skips_unreadable_lines_with_warning(isolated_store, caplog) -> None:
+    import logging
+
+    from mltgnt.conversation import session_store as ss
+
+    caplog.set_level(logging.WARNING, logger="mltgnt.conversation.session_store")
+    cid = "C-warn:1.0"
+    path = ss.session_path(cid)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        '{"kind": "turn", "role": "user", "content": "a", "ts": "t"}',
+        "{broken",
+        '{"kind": "turn", "role": "user", "content": "c", "ts": "t"}',
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+    turns = ss.load_turns(cid)
+    assert len(turns) == 2
+    assert turns[0]["content"] == "a"
+    assert turns[1]["content"] == "c"
+    assert any(
+        "skipped" in rec.message and "lines [2]" in rec.getMessage()
+        for rec in caplog.records
+        if rec.name == "mltgnt.conversation.session_store"
+    )
+
+
 def test_public_api_exports():
     import mltgnt.conversation as conversation
 
