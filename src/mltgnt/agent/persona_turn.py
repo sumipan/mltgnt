@@ -403,7 +403,10 @@ class PersonaTurnHandler:
             return
         record_cfg = memory_cfg
         record_stem = persona_stem
-        if self._memory_dir is not None and mem_dir is not None:
+        if self._memory_dir is not None:
+            if mem_dir is None:
+                # Host's memory_dir returned None: no memory for this turn.
+                return
             record_cfg = replace(memory_cfg, chat_memory_dir=mem_dir.parent)
             record_stem = mem_dir.name
         try:

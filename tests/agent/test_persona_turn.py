@@ -934,6 +934,32 @@ def test_memory_dir_is_used_for_read_and_record(tmp_path: Path) -> None:
     handler_two.handle(TurnInput(conversation_id="C1:2.0", text="second user"))
 
 
+def test_memory_dir_returning_none_skips_read_and_record(tmp_path: Path) -> None:
+    _persona_dir(tmp_path)
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "done").mkdir(exist_ok=True)
+    seen: list[str] = []
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant-one"
+
+    handler = PersonaTurnHandler(
+        _turn_config(tmp_path),
+        resolve_persona=lambda _turn: "persona-a",
+        memory_dir=lambda stem: seen.append(stem),
+        enqueue=enqueue,
+        now=lambda: datetime(2026, 11, 19, 12, 0),
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="first user"))
+
+    assert result == TurnResult(kind="reply", text="assistant-one")
+    assert seen == ["persona-a"]
+    memory_root = tmp_path / "memory"
+    assert not (memory_root / "persona-a" / "episodes.jsonl").exists()
+    assert not (memory_root / "persona-a.jsonl").exists()
+
+
 def test_legacy_flat_memory_file_is_not_switched_to_directory(tmp_path: Path) -> None:
     _persona_dir(tmp_path)
     (tmp_path / "memory").mkdir(parents=True, exist_ok=True)
