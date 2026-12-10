@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from mltgnt.memory.context import thread_tail_text
 from mltgnt.memory._format import (
     MEMORY_FORMAT_MARKER,
     MemoryEntry,
@@ -19,6 +20,7 @@ from mltgnt.memory._format import (
     format_timestamp,
     parse_jsonl,
     parse_timestamp,
+    require_store_version,
     write_store_version_marker,
 )
 
@@ -98,6 +100,33 @@ def test_entry_from_json_rejects_legacy_fields() -> None:
     with pytest.raises(MemoryFormatError) as exc:
         entry_from_json(legacy, line_no=3)
     assert exc.value.code == "MEMORY_RECORD_INVALID"
+
+
+def test_require_store_version_rejects_version_one_marker(tmp_path: Path) -> None:
+    """Issue #9386: version-1 marker blocks reads before migrate."""
+    root = tmp_path / "memory"
+    root.mkdir()
+    (root / MEMORY_FORMAT_MARKER).write_text('{"version": 1}\n', encoding="utf-8")
+    (root / "p.jsonl").write_text(
+        json.dumps(
+            {
+                "ts": "2026-12-10T10:00:00+09:00",
+                "role": "user",
+                "content": "x",
+                "source": "chat",
+            },
+            ensure_ascii=False,
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(MemoryFormatError) as exc:
+        require_store_version(root)
+    assert exc.value.code == "MEMORY_FORMAT_OUTDATED"
+    assert "mltgnt memory migrate" in (exc.value.hint or "")
+    with pytest.raises(MemoryFormatError) as exc_read:
+        thread_tail_text(root / "p.jsonl", space_id="S", thread_key="T", max_entries=5)
+    assert exc_read.value.code == "MEMORY_FORMAT_OUTDATED"
 
 
 def test_entry_from_json_rejects_naive_ts_in_v2_store(tmp_path: Path) -> None:

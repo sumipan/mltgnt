@@ -17,6 +17,7 @@ from mltgnt.memory._format import (
     format_timestamp,
     parse_jsonl,
     parse_timestamp,
+    require_store_version,
 )
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflection import (
@@ -103,6 +104,7 @@ def collect_new_episodes(
     *,
     seen_keys: Collection[str] = (),
 ) -> list[MemoryEntry]:
+    require_store_version(persona_dir.parent)
     ep_path = persona_dir / "episodes.jsonl"
     if not ep_path.exists():
         return []
@@ -126,6 +128,7 @@ def build_collect_payload(
     now: datetime,
     persona_filter: Sequence[str] | None = None,
 ) -> dict[str, Any]:
+    require_store_version(memory_dir)
     state = load_reflect_state(state_file)
     items: list[dict[str, Any]] = []
     for persona_dir in _persona_dirs(memory_dir):

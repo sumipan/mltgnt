@@ -9,12 +9,14 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mltgnt.config import MemoryConfig
+from mltgnt.memory._format import write_store_version_marker
 from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
 
 _TOKYO = ZoneInfo("Asia/Tokyo")
 
 
 def _store(tmp_path: Path, *, with_lock: bool = False) -> SemanticStore:
+    write_store_version_marker(tmp_path)
     config = None
     if with_lock:
         config = MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory")
@@ -130,7 +132,13 @@ def test_concurrent_append_assigns_unique_ids(tmp_path: Path) -> None:
 
     def worker(label: str) -> None:
         barrier.wait()
-        store.append("fact", f"note-{label}", "user", "s", ts=datetime.now(_TOKYO))
+        store.append(
+            "fact",
+            f"note-{label}",
+            "user",
+            "s",
+            ts=datetime(2026, 1, 1, 12, int(label), tzinfo=_TOKYO),
+        )
 
     threads = [Thread(target=worker, args=(str(i),)) for i in range(2)]
     for thread in threads:

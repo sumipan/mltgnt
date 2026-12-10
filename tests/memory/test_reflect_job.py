@@ -602,7 +602,22 @@ def test_collect_same_minute_after_apply_is_neither_lost_nor_repeated(
     assert [e.content for e in collected] == ["second"]
 
 
+def test_collect_new_episodes_respects_last_ts_across_timezones(tmp_path: Path) -> None:
+    """Issue #9386: +00:00 last_ts and +09:00 episodes compare by instant."""
+    memory_dir = tmp_path / "memory"
+    memory_dir.mkdir()
+    write_store_version_marker(memory_dir)
+    persona_dir = memory_dir / "p"
+    last_ts = "2026-12-10T01:00:00+00:00"
+    older = _episode("2026-12-10T09:30:00+09:00", "older")
+    newer = _episode("2026-12-10T10:30:00+09:00", "newer")
+    _write_episodes(persona_dir, [older, newer])
+    collected = collect_new_episodes(persona_dir, last_ts)
+    assert [e.content for e in collected] == ["newer"]
+
+
 def test_collect_new_episodes_filters_by_last_ts(tmp_path: Path) -> None:
+    write_store_version_marker(tmp_path)
     persona_dir = tmp_path / "p"
     _write_episodes(persona_dir, [_episode(T1), _episode(T3)])
     assert collect_new_episodes(persona_dir, None) == [_episode(T1), _episode(T3)]

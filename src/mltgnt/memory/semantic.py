@@ -21,7 +21,12 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from mltgnt.memory._commit import schedule_commit
-from mltgnt.memory._format import MemoryFormatError, format_timestamp, parse_timestamp
+from mltgnt.memory._format import (
+    MemoryFormatError,
+    format_timestamp,
+    parse_timestamp,
+    require_store_version,
+)
 
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
@@ -116,8 +121,12 @@ class SemanticStore:
         self.commit_debounce_sec = commit_debounce_sec
         self._memory_config = memory_config
 
+    def _chat_memory_dir(self) -> Path:
+        return self.path.parent.parent
+
     def entries(self) -> list[SemanticEntry]:
         """All entries in file order. Broken lines are skipped."""
+        require_store_version(self._chat_memory_dir())
         return [e for _, e in self._read_lines() if e is not None]
 
     def active(self) -> list[SemanticEntry]:

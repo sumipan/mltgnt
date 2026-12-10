@@ -6,6 +6,7 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from mltgnt.memory._format import write_store_version_marker
 from mltgnt.memory.archive import archive_episodes
 
 _TZ = ZoneInfo("Asia/Tokyo")
@@ -16,6 +17,7 @@ def _line(ts: str, content: str) -> str:
 
 
 def test_archive_moves_old_lines_by_month(tmp_path: Path) -> None:
+    write_store_version_marker(tmp_path)
     persona_dir = tmp_path / "p"
     persona_dir.mkdir()
     lines = [
@@ -49,6 +51,7 @@ def test_archive_moves_old_lines_by_month(tmp_path: Path) -> None:
 
 
 def test_archive_nothing_to_move(tmp_path: Path) -> None:
+    write_store_version_marker(tmp_path)
     persona_dir = tmp_path / "p"
     persona_dir.mkdir()
     episodes = persona_dir / "episodes.jsonl"

@@ -11,6 +11,7 @@ from mltgnt.memory._format import (
     assemble_entries_text,
     entry_matches_thread,
     parse_jsonl,
+    require_store_version,
     thread_group_key,
 )
 from mltgnt.memory.core_render import render_core
@@ -19,6 +20,13 @@ from mltgnt.memory.semantic import SemanticStore
 __all__: list[str] = []
 
 _log = logging.getLogger(__name__)
+
+
+def _chat_memory_dir_for_episodes(episodes_path: Path) -> Path:
+    if episodes_path.name == "episodes.jsonl":
+        return episodes_path.parent.parent
+    return episodes_path.parent
+
 
 _DEFAULT_CORE_HEADING = "## Memory (core)"
 _DEFAULT_THREAD_TAIL_HEADING = "## Recent turns in this thread"
@@ -35,6 +43,7 @@ def thread_tail_text(
     """Return the tail of episodic lines for one thread (``ref`` equality)."""
     if max_entries <= 0 or not thread_key or not episodes_path.exists():
         return ""
+    require_store_version(_chat_memory_dir_for_episodes(episodes_path))
     entries = [
         e
         for e in parse_jsonl(episodes_path)
@@ -76,6 +85,7 @@ def recent_episodes_text(
     """Return recent episodic lines since ``since``, optionally excluding one thread."""
     if max_entries <= 0 or not episodes_path.exists():
         return ""
+    require_store_version(_chat_memory_dir_for_episodes(episodes_path))
     if since.tzinfo is None:
         since = since.replace(tzinfo=datetime.now().astimezone().tzinfo)
     selected = []

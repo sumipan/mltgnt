@@ -5,7 +5,7 @@ import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from mltgnt.memory._format import entry_from_json, entry_to_json, parse_jsonl
+from mltgnt.memory._format import entry_from_json, entry_to_json, parse_jsonl, require_store_version
 
 __all__ = ["archive_episodes"]
 
@@ -13,6 +13,7 @@ __all__ = ["archive_episodes"]
 def archive_episodes(persona_dir: Path, *, now: datetime, keep_days: int = 90) -> int:
     """Archive episodes older than ``keep_days``. Returns the number of lines moved."""
     persona_dir = Path(persona_dir)
+    require_store_version(persona_dir.parent)
     path = persona_dir / "episodes.jsonl"
     try:
         text = path.read_text(encoding="utf-8")
