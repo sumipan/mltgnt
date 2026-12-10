@@ -492,16 +492,15 @@ def test_push_disabled_when_pywebpush_missing(tmp_path: Path, monkeypatch: pytes
 
 def test_poll_notifies_last_minute_message_once_across_midnight(tmp_path: Path) -> None:
     """Issue #9378 AC2."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    utc = UTC
     clock = FakeClock()
-    clock.now = datetime(2026, 1, 5, 22, 0, tzinfo=utc)
+    clock.now = datetime(2026, 1, 5, 22, 0, tzinfo=UTC)
     store = WebChatStore(tmp_path / "w", clock=clock)
     store.append(message_id="seed", author="user", text="earlier")
     day5 = store.today()
     offset = store.path_for(day5).stat().st_size
-    clock.now = datetime(2026, 1, 5, 23, 59, tzinfo=utc)
+    clock.now = datetime(2026, 1, 5, 23, 59, tzinfo=UTC)
     store.append(message_id="late", author="bot", text="midnight")
     sent: list[dict[str, str]] = []
     subs = PushSubscriptionStore(tmp_path / "w")
@@ -516,7 +515,7 @@ def test_poll_notifies_last_minute_message_once_across_midnight(tmp_path: Path) 
         poll_interval_sec=0,
     )
     worker._positions["general"] = (day5, offset)
-    clock.now = datetime(2026, 1, 6, 0, 0, tzinfo=utc)
+    clock.now = datetime(2026, 1, 6, 0, 0, tzinfo=UTC)
     worker._poll_channel("general", store)
     worker._poll_channel("general", store)
     assert len(sent) == 1
@@ -525,20 +524,19 @@ def test_poll_notifies_last_minute_message_once_across_midnight(tmp_path: Path) 
 
 def test_poll_reads_skipped_days_in_order(tmp_path: Path) -> None:
     """Issue #9378 AC3."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
-    utc = UTC
     clock = FakeClock()
-    clock.now = datetime(2026, 1, 5, 10, 0, tzinfo=utc)
+    clock.now = datetime(2026, 1, 5, 10, 0, tzinfo=UTC)
     store = WebChatStore(tmp_path / "w", clock=clock)
     store.append(message_id="d5", author="user", text="day5")
     day5 = store.today()
     offset = store.path_for(day5).stat().st_size
-    clock.now = datetime(2026, 1, 6, 10, 0, tzinfo=utc)
+    clock.now = datetime(2026, 1, 6, 10, 0, tzinfo=UTC)
     store.append(message_id="d6", author="bot", text="six")
-    clock.now = datetime(2026, 1, 7, 10, 0, tzinfo=utc)
+    clock.now = datetime(2026, 1, 7, 10, 0, tzinfo=UTC)
     store.append(message_id="d7", author="bot", text="seven")
-    clock.now = datetime(2026, 1, 8, 10, 0, tzinfo=utc)
+    clock.now = datetime(2026, 1, 8, 10, 0, tzinfo=UTC)
     sent: list[dict[str, str]] = []
     subs = PushSubscriptionStore(tmp_path / "w")
     subs.upsert({"endpoint": "https://push.example/x", "keys": {"p256dh": "a", "auth": "b"}})
