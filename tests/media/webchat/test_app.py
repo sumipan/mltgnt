@@ -220,6 +220,30 @@ async def test_tail_reads_skipped_days_in_order(tmp_path: Path) -> None:
     assert [f["id"].split(":")[0] for f in events] == ["2026-01-05", "2026-01-06", "2026-01-07"]
 
 
+class _LeavesOnSecondCheck:
+    def __init__(self) -> None:
+        self.checks = 0
+
+    async def is_disconnected(self) -> bool:
+        self.checks += 1
+        return self.checks > 1
+
+
+async def test_tail_keeps_a_message_written_just_before_midnight_after_a_read(tmp_path: Path) -> None:
+    clock = FakeClock()
+    store = WebChatStore(tmp_path / "w", clock=clock)
+    store.append(message_id="m1", author="u", text="first")
+    frames = []
+    async for frame in _tail(_LeavesOnSecondCheck(), store, (DAY, 0), 0.0, None):
+        frames.append(frame)
+        if '"first"' in frame:
+            clock.now = datetime(2026, 1, 5, 23, 59, tzinfo=UTC)
+            store.append(message_id="m2", author="u", text="late")
+            clock.now = datetime(2026, 1, 6, 0, 0, tzinfo=UTC)
+    events = _frames("".join(frames))
+    assert [json.loads(f["data"])["text"] for f in events] == ["first", "late"]
+
+
 async def test_tail_stops_when_the_client_leaves(tmp_path: Path) -> None:
     store = WebChatStore(tmp_path / "w", clock=FakeClock())
     frames = [f async for f in _tail(_Disconnected(), store, (DAY, 0), 0.0, None)]

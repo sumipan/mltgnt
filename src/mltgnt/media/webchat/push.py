@@ -236,13 +236,14 @@ class PushWorker:
     def _poll_channel(self, slug: str, store: WebChatStore) -> None:
         day, offset = self._positions[slug]
         while not self._stop.is_set():
+            # Decide before reading: rows written after this read must not be left behind.
+            next_day = store.next_day(day)
             rows, offset = store.read_from(day, offset)
             self._positions[slug] = (day, offset)
             for _end, row in rows:
                 if self._stop.is_set():
                     return
                 self._maybe_notify(row, slug)
-            next_day = store.next_day(day)
             if next_day is None:
                 break
             day, offset = next_day, 0
