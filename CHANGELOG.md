@@ -6,6 +6,10 @@
 
 - scheduler: add memory_reflect action for per-persona reflection via DAG jobs (#9562)
 
+### Changed
+
+- scheduler: repair only the missing status marker line, including side-effect and fanout skills (#9600)
+
 ## v0.153.1
 
 ### Added
