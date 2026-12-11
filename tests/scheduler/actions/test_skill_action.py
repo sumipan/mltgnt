@@ -842,8 +842,8 @@ class TestLlmSkillWithoutPersona:
         assert msg == f"job extract: action_args.{key} requires action_args.persona"
 
 
-class TestMarkerRetry:
-    """Issue #9188: one marker-contract retry for scheduled skills."""
+class TestMarkerRepair:
+    """Issue #9600: repair only the status marker line after a contract violation."""
 
     @staticmethod
     def _skill_result_record(audit_path: Path) -> dict:
@@ -897,8 +897,8 @@ class TestMarkerRetry:
             )
         return ok, msg, calls
 
-    def test_missing_marker_retries_once_then_succeeds(self, tmp_path: Path) -> None:
-        """Issue #9188: retry once when the first reply lacks a declared marker."""
+    def test_missing_marker_repair_succeeds(self, tmp_path: Path) -> None:
+        """Issue #9600: missing marker is repaired with a single marker line."""
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
@@ -906,19 +906,280 @@ class TestMarkerRetry:
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "no marker"),
+                (True, "work done"),
                 (True, "PIPELINE_STATUS: DONE"),
             ],
         )
         assert ok is True
-        assert "DONE" in msg
+        assert msg == "work done\nPIPELINE_STATUS: DONE"
         assert len(calls) == 2
-        retry_prompt = calls[1]["prompt"]
-        assert "PIPELINE_STATUS_VIOLATION:" in retry_prompt
-        assert 'PIPELINE_STATUS_EXPECTED: ["DONE"]' in retry_prompt
-        assert calls[1]["idempotency_key"] != calls[0]["idempotency_key"]
+        assert calls[1]["idempotency_key"].endswith(":marker_repair")
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
-        assert "marker_retry=1" in rec["diagnostics"]
+        assert "marker_repair=1" in rec["diagnostics"]
+        assert "repaired_marker=DONE" in rec["diagnostics"]
+
+    def test_repair_prompt_excludes_skill_body(self, tmp_path: Path) -> None:
+        """Issue #9600: repair prompt has the first reply, not the skill system prompt."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        _, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "work done"),
+                (True, "PIPELINE_STATUS: DONE"),
+            ],
+        )
+        repair_prompt = calls[1]["prompt"]
+        assert "work done" in repair_prompt
+        assert "DONE" in repair_prompt
+        assert "skill body" not in repair_prompt
+
+    def test_repair_permission_is_text_only(self, tmp_path: Path) -> None:
+        """Issue #9600: repair job always uses text_only permission."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        _, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "work done"),
+                (True, "PIPELINE_STATUS: DONE"),
+            ],
+            action_args={"permission": "dangerous_full_access"},
+        )
+        assert calls[0]["permission"] == "dangerous_full_access"
+        assert calls[1]["permission"] == "text_only"
+
+    def test_side_effect_skill_gets_repair(self, tmp_path: Path) -> None:
+        """Issue #9600: skills with side effects receive marker repair."""
+        from mltgnt.skill.models import SideEffectsSpec
+
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta(
+            "marker-skill",
+            tmp_path,
+            side_effects=SideEffectsSpec(network=["slack"]),
+            status_markers=["DONE"],
+        )
+        ok, msg, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "work done"),
+                (True, "PIPELINE_STATUS: DONE"),
+            ],
+        )
+        assert ok is True
+        assert len(calls) == 2
+        assert msg.endswith("PIPELINE_STATUS: DONE")
+
+    def test_fanout_job_gets_repair(self, tmp_path: Path) -> None:
+        """Issue #9600: fan-out jobs get marker repair without fan-out suffix."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        _, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "work done"),
+                (True, "PIPELINE_STATUS: DONE"),
+            ],
+            action_args={"enable_fanout": True},
+        )
+        assert len(calls) == 2
+        assert "```ghdag" in calls[0]["prompt"]
+        assert "```ghdag" not in calls[1]["prompt"]
+
+    def test_undeclared_marker_gets_repair(self, tmp_path: Path) -> None:
+        """Issue #9600: undeclared marker on first reply triggers repair."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        _, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "PIPELINE_STATUS: FOO"),
+                (True, "PIPELINE_STATUS: DONE"),
+            ],
+        )
+        assert len(calls) == 2
+        assert calls[1]["idempotency_key"].endswith(":marker_repair")
+
+    def test_repair_without_marker_is_contract_violation(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #9600: repair without a valid marker yields CONTRACT_VIOLATION."""
+        from mltgnt.skill.models import ExitStatus
+
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "work done"), (True, "still no marker")],
+        )
+        assert ok is False
+        assert len(calls) == 2
+        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
+        assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
+        assert "repaired_marker=<absent>" in rec["diagnostics"]
+
+    def test_repair_job_failure_is_contract_violation(self, tmp_path: Path) -> None:
+        """Issue #9600: failed repair job yields CONTRACT_VIOLATION."""
+        from mltgnt.skill.models import ExitStatus
+
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, _, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "work done"), (False, "timeout")],
+        )
+        assert ok is False
+        assert len(calls) == 2
+        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
+        assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
+
+    def test_repair_colon_marker_with_reason(self, tmp_path: Path) -> None:
+        """Issue #9600: colon marker with reason is appended as one line."""
+        from mltgnt.skill.models import ProducesSpec, SkillMeta
+
+        skill_dir = tmp_path / "skills" / "colon-marker"
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        skill_file = skill_dir / "SKILL.md"
+        skill_file.write_text(
+            "---\n"
+            "name: colon-marker\n"
+            "description: test skill\n"
+            "skill_io: v1\n"
+            "produces:\n"
+            "  content_type: text/plain\n"
+            "  status_markers:\n"
+            "    - DONE\n"
+            '    - "REJECTED:"\n'
+            "---\n\nskill body",
+            encoding="utf-8",
+        )
+        meta = SkillMeta(
+            name="colon-marker",
+            description="test skill",
+            argument_hint="",
+            model=None,
+            path=skill_file,
+            skill_io="v1",
+            produces=ProducesSpec(
+                content_type="text/plain",
+                status_markers=["DONE", "REJECTED:"],
+            ),
+        )
+        ok, msg, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "work done"),
+                (True, "REJECTED:no data"),
+            ],
+        )
+        assert ok is True
+        assert len(calls) == 2
+        assert msg.splitlines()[-1] == "REJECTED:no data"
+
+    def test_repair_extra_lines_dropped(self, tmp_path: Path) -> None:
+        """Issue #9600: only the marker line is merged into the first reply."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, msg, _ = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[
+                (True, "work done"),
+                (True, "Sure.\nPIPELINE_STATUS: DONE"),
+            ],
+        )
+        assert ok is True
+        assert msg == "work done\nPIPELINE_STATUS: DONE"
+        assert "Sure." not in msg
+
+    def test_first_reply_with_marker_skips_repair(self, tmp_path: Path) -> None:
+        """Issue #9600: valid marker on first reply skips repair."""
+        from .skill_helpers import _make_skill_meta
+
+        meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        ok, msg, calls = self._run_marker_job(
+            tmp_path,
+            meta=meta,
+            enqueue_returns=[(True, "PIPELINE_STATUS: DONE")],
+        )
+        assert ok is True
+        assert msg == "PIPELINE_STATUS: DONE"
+        assert len(calls) == 1
+
+    def test_declarations_processed_once_after_repair(self, tmp_path: Path) -> None:
+        """Issue #9600: declarations run once on the repaired result message."""
+        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import Declaration, SkillMeta
+
+        from .skill_helpers import _ENQUEUE, _make_skill_meta
+
+        base = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
+        meta = SkillMeta(
+            name=base.name,
+            description=base.description,
+            argument_hint=base.argument_hint,
+            model=base.model,
+            path=base.path,
+            skill_io=base.skill_io,
+            produces=base.produces,
+            declarations=[Declaration(name="CTX", run=("true",), payload="none")],
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "marker_job",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "action_args": {"skill": meta.name},
+            }
+        )
+        calls: list[dict] = []
+        enqueue_returns = [
+            (True, "CTX\nwork done"),
+            (True, "PIPELINE_STATUS: DONE"),
+        ]
+
+        def _fake_enqueue(*_args, **kwargs):
+            calls.append(kwargs)
+            return enqueue_returns[len(calls) - 1]
+
+        (tmp_path / "jobs").mkdir(parents=True, exist_ok=True)
+        with (
+            patch(_ENQUEUE, side_effect=_fake_enqueue),
+            patch(
+                "mltgnt.scheduler.actions.skill._process_scheduler_declarations",
+                return_value=(True, "posted"),
+            ) as decl_mock,
+        ):
+            ok, _ = run_skill_action(
+                job,
+                persona_dir=tmp_path / "unused-personas",
+                skill_registry={meta.name: meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        assert ok is True
+        assert len(calls) == 2
+        decl_mock.assert_called_once()
 
     def test_missing_marker_twice_is_contract_violation(self, tmp_path: Path) -> None:
         """Issue #9188: second reply still missing marker yields CONTRACT_VIOLATION."""
@@ -934,28 +1195,6 @@ class TestMarkerRetry:
         )
         assert ok is False
         assert len(calls) == 2
-        rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
-        assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
-
-    def test_side_effect_skill_does_not_retry(self, tmp_path: Path) -> None:
-        """Issue #9188: declared side effects skip retry and fail the contract."""
-        from mltgnt.skill.models import ExitStatus, SideEffectsSpec
-
-        from .skill_helpers import _make_skill_meta
-
-        meta = _make_skill_meta(
-            "marker-skill",
-            tmp_path,
-            side_effects=SideEffectsSpec(network=["slack"]),
-            status_markers=["DONE"],
-        )
-        ok, _, calls = self._run_marker_job(
-            tmp_path,
-            meta=meta,
-            enqueue_returns=[(True, "no marker")],
-        )
-        assert ok is False
-        assert len(calls) == 1
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
         assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
 
