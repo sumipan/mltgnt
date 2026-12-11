@@ -14,6 +14,7 @@ from typing import Any
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces import id_map
 from mltgnt.media.slack.config import SlackMediaConfig
+from mltgnt.media.slack.mrkdwn import markdown_to_mrkdwn
 
 POST_EXTRA_KEYS: frozenset[str] = frozenset(
     {"username", "icon_emoji", "icon_url", "blocks", "reply_broadcast", "silent"}
@@ -100,7 +101,8 @@ class SlackClient:
         all_chunk_keys = {"username", "icon_emoji", "icon_url"}
         first_chunk_only_keys = {"blocks", "reply_broadcast"}
         first_ts: str | None = None
-        for chunk in split_text(text, self._config.chunk_max_chars):
+        converted = markdown_to_mrkdwn(text)
+        for chunk in split_text(converted, self._config.chunk_max_chars):
             kwargs: dict[str, Any] = {"channel": space, "text": chunk}
             reply_to = thread or first_ts
             if reply_to:
@@ -140,7 +142,7 @@ class SlackClient:
             return False
         channel, ts = located
         try:
-            self._web.chat_update(channel=channel, ts=ts, text=text, **validated)
+            self._web.chat_update(channel=channel, ts=ts, text=markdown_to_mrkdwn(text), **validated)
         except Exception as exc:
             _log.warning("slack client: chat_update failed channel=%s ts=%s: %s", channel, ts, _api_error(exc))
             return False
