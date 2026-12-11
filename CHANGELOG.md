@@ -2,13 +2,21 @@
 
 ## Unreleased
 
+## v0.153.2
+
 ### Added
 
 - scheduler: add memory_reflect action for per-persona reflection via DAG jobs (#9562)
+- scheduler: expose in-flight jobs as state/running JSON files
+- scheduler: repair missing status markers without rerunning skill (#9600)
 
 ### Changed
 
 - scheduler: repair only the missing status marker line, including side-effect and fanout skills (#9600)
+
+### Fixed
+
+- media/slack: convert Markdown in SlackClient and pad mrkdwn markers (#9560)
 
 ## v0.153.1
 
