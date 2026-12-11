@@ -5,6 +5,9 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+import pytest
+
+from mltgnt.config import MemoryConfig
 from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
 from mltgnt.scheduler import PersonaScheduler
@@ -87,3 +90,37 @@ def test_record_to_memory_values_are_stored_by_memory(tmp_path: Path) -> None:
         ("user", "scheduled", fired_at),
         ("assistant", "scheduled", fired_at),
     ]
+
+
+def test_registers_memory_reflect_with_chat_memory_dir(tmp_path: Path) -> None:
+    """Issue #9562: memory_reflect registers when chat_memory_dir is set."""
+    mem_dir = tmp_path / "memory"
+    mem_dir.mkdir()
+    config = MemoryConfig(
+        chat_dir=tmp_path,
+        chat_memory_dir=mem_dir,
+        use_dream_summary=False,
+        commit_debounce_sec=None,
+    )
+    job = ScheduleJob.from_dict(
+        {
+            "id": "reflect",
+            "mode": "scheduled",
+            "action": "memory_reflect",
+            "notify": "silent",
+            "every_day_at": "10:00",
+        }
+    )
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[],
+        memory_config=config,
+        repo_root=tmp_path,
+    )
+    ok, _msg = sch.execute_action(job)
+    assert ok is True
+
+    bare = PersonaScheduler(slack=None, state_dir=tmp_path / "state2", jobs=[])
+    with pytest.raises(ValueError):
+        bare.execute_action(job)
