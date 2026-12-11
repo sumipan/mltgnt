@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import threading
 from dataclasses import replace
@@ -546,6 +547,44 @@ class PersonaScheduler(BaseRunner):
             _log.info("chain_every_run: %s -> %s", upstream.id, dep.id)
             self._spawn_job(dep, d, upstream_output=output)
 
+    def _write_running(self, job_id: str) -> None:
+        try:
+            started_at = datetime.now(ZoneInfo(self._default_tz)).isoformat(
+                timespec="seconds"
+            )
+            payload = json.dumps(
+                {"job_id": job_id, "started_at": started_at, "pid": os.getpid()}
+            )
+            atomic_write_text(self.paths.running_path(job_id), payload)
+        except OSError as exc:
+            _log.warning("failed to write running file for %s: %s", job_id, exc)
+
+    def _remove_running(self, job_id: str) -> None:
+        try:
+            self.paths.running_path(job_id).unlink(missing_ok=True)
+        except OSError as exc:
+            _log.warning("failed to remove running file for %s: %s", job_id, exc)
+
+    def _clear_stale_running(self) -> None:
+        running_dir = self.paths.running_dir
+        if not running_dir.is_dir():
+            return
+        my_pid = os.getpid()
+        for path in running_dir.glob("*.json"):
+            remove = True
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                if isinstance(data, dict) and data.get("pid") == my_pid:
+                    remove = False
+            except (OSError, json.JSONDecodeError, TypeError, ValueError):
+                pass
+            if not remove:
+                continue
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as exc:
+                _log.warning("failed to remove stale running file %s: %s", path, exc)
+
     def _spawn_job(
         self,
         job: ScheduleJob,
@@ -622,6 +661,7 @@ class PersonaScheduler(BaseRunner):
             finally:
                 with self._run_lock:
                     self._running.discard(job.id)
+                self._remove_running(job.id)
                 if on_finish:
                     on_finish()
 
@@ -636,6 +676,7 @@ class PersonaScheduler(BaseRunner):
                     )
                 return
             self._running.add(job.id)
+        self._write_running(job.id)
         threading.Thread(target=runner, name=f"sec-sched-{job.id}", daemon=True).start()
 
     def tick(self, now: Optional[datetime] = None) -> None:
@@ -811,6 +852,7 @@ class PersonaScheduler(BaseRunner):
         if self._thread and self._thread.is_alive():
             return
         self._stop.clear()
+        self._clear_stale_running()
 
         def _run() -> None:
             self.loop()

@@ -30,6 +30,10 @@ class SchedulePaths:
         self.failed_dir = state_dir / "failed"
         self.skipped_dir = state_dir / "skipped"
         self.interval_dir = state_dir / "interval"
+        self.running_dir = state_dir / "running"
+
+    def running_path(self, job_id: str) -> Path:
+        return self.running_dir / f"{job_id}.json"
 
     def done_path(self, job_id: str, d: date) -> Path:
         return self.done_dir / f"{job_id}_{d.isoformat()}.done"
