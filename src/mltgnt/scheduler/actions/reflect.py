@@ -10,10 +10,9 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC
-from mltgnt.memory._format import format_timestamp, to_storage_datetime
+from mltgnt.memory._format import entry_to_json, format_timestamp, to_storage_datetime
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflect_job import (
-    _episode_row,
     advance_state,
     collect_new_episodes,
     load_reflect_state,
@@ -234,7 +233,7 @@ def run_reflect_action(
             skipped += 1
             continue
 
-        episode_rows = [_episode_row(e) for e in taken]
+        episode_rows = [json.loads(entry_to_json(e)) for e in taken]
         chars = sum(len(e.content) for e in taken)
         store = SemanticStore(
             persona_memory_dir / "semantic.jsonl",
