@@ -64,10 +64,12 @@ def _validate_reflect_args(job: ScheduleJob) -> str | None:
         raw = aa[key]
         if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
             return f"action_args.{key} must be a list of strings"
-    if "max_chars" in aa and not isinstance(aa["max_chars"], int):
-        return "action_args.max_chars must be an integer"
-    if "failure_threshold" in aa and not isinstance(aa["failure_threshold"], int):
-        return "action_args.failure_threshold must be an integer"
+    for key in ("max_chars", "failure_threshold"):
+        if key not in aa:
+            continue
+        raw = aa[key]
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+            return f"action_args.{key} must be a positive integer"
     return None
 
 

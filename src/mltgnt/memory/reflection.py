@@ -5,7 +5,7 @@ import json
 import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime, UTC
+from datetime import UTC, datetime
 from typing import Any
 
 from mltgnt.exceptions import MltgntError
@@ -67,8 +67,6 @@ def check_reflection(
     """Return human-readable violation messages (empty when valid)."""
     violations: list[str] = []
     active = set(active_ids)
-    from datetime import timezone
-
     probe_ts = datetime(1970, 1, 1, tzinfo=UTC)
     for add in result.add:
         probe = SemanticEntry(
