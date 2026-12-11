@@ -82,6 +82,85 @@ def _persona_dirs(memory_dir: Path) -> list[Path]:
     )
 
 
+def persona_stems(memory_dir: Path) -> list[str]:
+    """Persona directory names under the memory store root."""
+    return [d.name for d in _persona_dirs(memory_dir)]
+
+
+def select_batch(
+    episodes: Sequence[MemoryEntry],
+    max_chars: int,
+) -> tuple[list[MemoryEntry], int]:
+    """Take oldest episodes up to ``max_chars`` total content length.
+
+    Does not split a same-timestamp group unless it is the first group and
+    alone exceeds ``max_chars`` (then the whole first group is taken).
+    """
+    if not episodes or max_chars <= 0:
+        return [], len(episodes)
+
+    groups: list[list[MemoryEntry]] = []
+    for entry in episodes:
+        if groups and groups[-1][0].ts == entry.ts:
+            groups[-1].append(entry)
+        else:
+            groups.append([entry])
+
+    taken: list[MemoryEntry] = []
+    char_total = 0
+    for index, group in enumerate(groups):
+        group_chars = sum(len(e.content) for e in group)
+        if index == 0 and group_chars > max_chars:
+            return list(group), len(episodes) - len(group)
+        if char_total + group_chars > max_chars:
+            break
+        taken.extend(group)
+        char_total += group_chars
+
+    return taken, len(episodes) - len(taken)
+
+
+def advance_state(
+    persona_state: Mapping[str, Any],
+    taken: Sequence[MemoryEntry],
+) -> dict[str, Any]:
+    """Advance ``last_ts`` / ``last_keys`` after a successful reflection batch."""
+    if not taken:
+        raise ValueError("taken must not be empty")
+    last_instant = max(e.ts for e in taken)
+    new_ts = format_timestamp(last_instant)
+    keys_at_last = [
+        _episode_key(_episode_row(e)) for e in taken if e.ts == last_instant
+    ]
+    prev_last_ts = persona_state.get("last_ts")
+    prev_last_keys = list(persona_state.get("last_keys") or [])
+    if prev_last_ts is not None and parse_timestamp(prev_last_ts) == last_instant:
+        merged: list[str] = []
+        seen: set[str] = set()
+        for key in prev_last_keys + keys_at_last:
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(key)
+        new_last_keys = merged
+    else:
+        new_last_keys = keys_at_last
+    return {
+        "last_ts": new_ts,
+        "last_keys": new_last_keys,
+        "failures": 0,
+    }
+
+
+def record_failure(persona_state: Mapping[str, Any]) -> dict[str, Any]:
+    """Increment ``failures`` without advancing cursor fields."""
+    return {
+        "last_ts": persona_state.get("last_ts"),
+        "last_keys": list(persona_state.get("last_keys") or []),
+        "failures": int(persona_state.get("failures", 0)) + 1,
+    }
+
+
 def _episode_key(entry: Mapping[str, Any]) -> str:
     """Identity of a stored episode row: its ``key``, else a hash of ts/role/content."""
     key = entry.get("key")
