@@ -1,7 +1,10 @@
 """Tests for PersonaScheduler memory recording (Issue #9382)."""
 from __future__ import annotations
 
-from datetime import datetime
+import json
+import os
+import threading
+from datetime import date, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -124,3 +127,151 @@ def test_registers_memory_reflect_with_chat_memory_dir(tmp_path: Path) -> None:
     bare = PersonaScheduler(slack=None, state_dir=tmp_path / "state2", jobs=[])
     with pytest.raises(ValueError):
         bare.execute_action(job)
+
+
+def _scheduled_hold_job(job_id: str = "running_job") -> ScheduleJob:
+    return ScheduleJob.from_dict(
+        {
+            "id": job_id,
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "hold",
+            "notify": "silent",
+        }
+    )
+
+
+def test_spawn_job_writes_running_file_while_running(tmp_path: Path) -> None:
+    """Issue #9595 AC1."""
+    job = _scheduled_hold_job()
+    entered = threading.Event()
+    release = threading.Event()
+    sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
+
+    def hold_action(_j: ScheduleJob) -> tuple[bool, str]:
+        entered.set()
+        release.wait()
+        return True, ""
+
+    sch.register_action("hold", hold_action)
+    sch.reload_jobs()
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
+    assert entered.wait()
+    running_path = sch.paths.running_path(job.id)
+    assert running_path.is_file()
+    payload = json.loads(running_path.read_text(encoding="utf-8"))
+    assert payload["job_id"] == job.id
+    assert payload["pid"] == os.getpid()
+    datetime.fromisoformat(payload["started_at"])
+    release.set()
+    assert finished.wait()
+    assert not running_path.is_file()
+
+
+def test_spawn_job_removes_running_file_on_success(tmp_path: Path) -> None:
+    """Issue #9595 AC2."""
+    job = ScheduleJob.from_dict(
+        {
+            "id": "running_job",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "noop",
+            "notify": "silent",
+        }
+    )
+    sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
+    sch.reload_jobs()
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
+    assert finished.wait()
+    assert not sch.paths.running_path(job.id).is_file()
+
+
+def test_spawn_job_removes_running_file_on_exception(tmp_path: Path) -> None:
+    """Issue #9595 AC3."""
+    job = ScheduleJob.from_dict(
+        {
+            "id": "boom",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "boom",
+            "notify": "silent",
+        }
+    )
+    sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
+
+    def boom_action(_j: ScheduleJob) -> tuple[bool, str]:
+        raise RuntimeError("boom")
+
+    sch.register_action("boom", boom_action)
+    sch.reload_jobs()
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
+    assert finished.wait()
+    assert not sch.paths.running_path(job.id).is_file()
+
+
+def test_start_background_removes_running_file_of_other_pid(tmp_path: Path) -> None:
+    """Issue #9595 AC4."""
+    state_dir = tmp_path / "state"
+    job = _scheduled_hold_job("bg")
+    sch = PersonaScheduler(slack=None, state_dir=state_dir, jobs=[job])
+    stale = state_dir / "running" / "old.json"
+    stale.parent.mkdir(parents=True)
+    stale.write_text(
+        json.dumps({"job_id": "old", "pid": os.getpid() + 1}),
+        encoding="utf-8",
+    )
+    sch.start_background()
+    try:
+        assert not stale.is_file()
+    finally:
+        sch.stop()
+
+
+def test_start_background_keeps_running_file_of_own_pid(tmp_path: Path) -> None:
+    """Issue #9595 AC5."""
+    state_dir = tmp_path / "state"
+    job = _scheduled_hold_job("bg_own")
+    sch = PersonaScheduler(slack=None, state_dir=state_dir, jobs=[job])
+    mine = state_dir / "running" / "mine.json"
+    mine.parent.mkdir(parents=True)
+    mine.write_text(
+        json.dumps({"job_id": "mine", "pid": os.getpid()}),
+        encoding="utf-8",
+    )
+    sch.start_background()
+    try:
+        assert mine.is_file()
+    finally:
+        sch.stop()
+
+
+def test_spawn_job_runs_when_running_dir_is_not_writable(tmp_path: Path) -> None:
+    """Issue #9595 AC6."""
+    state_dir = tmp_path / "state"
+    state_dir.mkdir()
+    running_file = state_dir / "running"
+    running_file.write_text("not a directory", encoding="utf-8")
+    job = ScheduleJob.from_dict(
+        {
+            "id": "running_job",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "count_once",
+            "notify": "silent",
+        }
+    )
+    calls: list[str] = []
+    sch = PersonaScheduler(slack=None, state_dir=state_dir, jobs=[job])
+    sch.register_action(
+        "count_once", lambda j: (calls.append(j.id) or True, "")
+    )
+    sch.reload_jobs()
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
+    assert finished.wait()
+    assert calls == [job.id]
+    done = sch.paths.done_path(job.id, date(2026, 6, 1))
+    assert done.is_file()
