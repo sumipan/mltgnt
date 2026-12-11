@@ -10,11 +10,11 @@ _INLINE_CODE_RE = re.compile(r"`[^`\n]+`")
 
 # Issue #9560 — sample from a real Slack reply (bold, list, punctuation-adjacent code).
 _REAL_REPLY_SAMPLE = (
-    "**\u3084\u3063\u305f\u3053\u3068**\n"
-    "- \u4e00\u3064\u3081\n"
-    "\u6d41\u3057\u305f\u3088\u3002`--by human`\u306b\u3057\u305f\u306e\u306f\u3001"
-    "\u3051\u3069\u3001`tools.gh`\u306b\u306f `pr close` \u304c\u306a\u304f\u3066\u3001"
-    "**#9531 \u306f\u307e\u3060\u5f85\u3063\u3066\u308b**\u3088"
+    "**\u0444\u0438\u0436\u0433\u043c**\n"
+    "- \u0447\u0439\u0443\n"
+    "\u044b\u0434\u0436\u0445\u3002`--by human`\u043f\u0434\u0436\u0440\u0441\u3001"
+    "\u0432\u043d\u3001`tools.gh`\u043f\u0441 `pr close` \u0430\u043e\u0431\u043a\u3001"
+    "**#9531 \u0441\u0442\u0437\u044a\u0438\u043a\u0446**\u0445"
 )
 
 
@@ -69,24 +69,24 @@ def test_normalize_markdown_residual() -> None:
 
 def test_code_pads_after_fullwidth_punctuation() -> None:
     """Issue #9560."""
-    assert mrkdwn.markdown_to_mrkdwn("\u6d41\u3057\u305f\u3088\u3002`--by human`\u306b\u3057\u305f") == (
-        "\u6d41\u3057\u305f\u3088\u3002 `--by human` \u306b\u3057\u305f"
+    assert mrkdwn.markdown_to_mrkdwn("\u044b\u0434\u0436\u0445\u3002`--by human`\u043f\u0434\u0436") == (
+        "\u044b\u0434\u0436\u0445\u3002 `--by human` \u043f\u0434\u0436"
     )
-    assert mrkdwn.markdown_to_mrkdwn("\u3051\u3069\u3001`tools.gh`\u306b\u306f") == (
-        "\u3051\u3069\u3001 `tools.gh` \u306b\u306f"
+    assert mrkdwn.markdown_to_mrkdwn("\u0432\u043d\u3001`tools.gh`\u043f\u0441") == (
+        "\u0432\u043d\u3001 `tools.gh` \u043f\u0441"
     )
 
 
 def test_bold_close_pads_before_kana() -> None:
     """Issue #9560."""
-    assert mrkdwn.markdown_to_mrkdwn("**\u5f85\u3063\u3066\u308b**\u3088") == "*\u5f85\u3063\u3066\u308b* \u3088"
-    assert mrkdwn.markdown_to_mrkdwn("\u307e\u3060**\u5f85\u3063\u3066\u308b**") == "\u307e\u3060 *\u5f85\u3063\u3066\u308b*"
+    assert mrkdwn.markdown_to_mrkdwn("**\u044a\u0438\u043a\u0446**\u0445") == "*\u044a\u0438\u043a\u0446* \u0445"
+    assert mrkdwn.markdown_to_mrkdwn("\u0442\u0437**\u044a\u0438\u043a\u0446**") == "\u0442\u0437 *\u044a\u0438\u043a\u0446*"
 
 
 def test_italic_and_strike_pad_next_to_fullwidth() -> None:
     """Issue #9560."""
-    assert mrkdwn.markdown_to_mrkdwn("~~\u6d88\u3059~~\u3001") == "~\u6d88\u3059~ \u3001"
-    assert mrkdwn.markdown_to_mrkdwn("\u3002__\u5f37\u8abf__\u3001") == "\u3002 _\u5f37\u8abf_ \u3001"
+    assert mrkdwn.markdown_to_mrkdwn("~~\u044c\u0435~~\u3001") == "~\u044c\u0435~ \u3001"
+    assert mrkdwn.markdown_to_mrkdwn("\u3002__\u0449\u044e__\u3001") == "\u3002 _\u0449\u044e_ \u3001"
 
 
 def test_no_pad_next_to_space_edge_or_ascii() -> None:
@@ -95,13 +95,13 @@ def test_no_pad_next_to_space_edge_or_ascii() -> None:
     assert mrkdwn.markdown_to_mrkdwn("(`x`)") == "(`x`)"
     assert mrkdwn.markdown_to_mrkdwn("`x`") == "`x`"
     assert mrkdwn.markdown_to_mrkdwn("**a**(b)") == "*a*(b)"
-    unchanged = "\u306b\u3000`x`"
+    unchanged = "\u043f\u3000`x`"
     assert mrkdwn.markdown_to_mrkdwn(unchanged) == unchanged
 
 
 def test_code_block_content_unchanged() -> None:
     """Issue #9560."""
-    text = "```\n**x**\u306f`y`\u3002\n```"
+    text = "```\n**x**\u0441`y`\u3002\n```"
     assert mrkdwn.markdown_to_mrkdwn(text) == text
 
 

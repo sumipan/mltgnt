@@ -286,9 +286,9 @@ def test_split_text_prefers_newlines() -> None:
 def test_post_converts_markdown(tmp_path: Path) -> None:
     """Issue #9560."""
     web = FakeWebClient()
-    _client(tmp_path, web).post("**やったこと**\n- 一つめ\n[s](https://e.test)", "C1")
+    _client(tmp_path, web).post("**\u0444\u0438\u0436\u0433\u043c**\n- \u0447\u0439\u0443\n[s](https://e.test)", "C1")
     assert web.calls_of("chat_postMessage")[0]["text"] == (
-        "*やったこと*\n• 一つめ\n<https://e.test|s>"
+        "*\u0444\u0438\u0436\u0433\u043c*\n• \u0447\u0439\u0443\n<https://e.test|s>"
     )
 
 
@@ -296,8 +296,8 @@ def test_update_converts_markdown(tmp_path: Path) -> None:
     """Issue #9560."""
     web = FakeWebClient()
     client = _client(tmp_path, web)
-    assert client.update("C1:9.9", "# 見出し\n**x** です") is True
-    assert web.calls_of("chat_update")[0]["text"] == "*見出し*\n*x* です"
+    assert client.update("C1:9.9", "# \u044d\u0448\u0434\n**x** \u043b\u0435") is True
+    assert web.calls_of("chat_update")[0]["text"] == "*\u044d\u0448\u0434*\n*x* \u043b\u0435"
 
 
 def test_post_splits_after_conversion(tmp_path: Path) -> None:
