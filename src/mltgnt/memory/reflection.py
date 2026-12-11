@@ -3,9 +3,9 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from mltgnt.exceptions import MltgntError
@@ -57,6 +57,32 @@ def _extract_object(text: str) -> Any:
         return json.loads(text[start:end + 1])
     except json.JSONDecodeError as exc:
         raise ReflectionParseError(f"invalid JSON: {exc}") from exc
+
+
+def check_reflection(
+    result: ReflectionResult,
+    *,
+    active_ids: Collection[str],
+) -> list[str]:
+    """Return human-readable violation messages (empty when valid)."""
+    violations: list[str] = []
+    active = set(active_ids)
+    probe_ts = datetime(1970, 1, 1, tzinfo=UTC)
+    for add in result.add:
+        probe = SemanticEntry(
+            id="",
+            ts=probe_ts,
+            kind=add.kind,
+            content=add.content,
+            subject=add.subject,
+            source="probe",
+        )
+        for code in validate_entry(probe):
+            violations.append(f"add: {code} (kind={add.kind!r}, subject={add.subject!r})")
+    for entry_id in result.supersede:
+        if entry_id not in active:
+            violations.append(f"supersede: unknown or inactive id {entry_id!r}")
+    return violations
 
 
 def parse_reflection(text: str) -> ReflectionResult:

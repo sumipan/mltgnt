@@ -1,0 +1,345 @@
+"""Scheduler memory_reflect action: per-persona reflection via DAG jobs."""
+from __future__ import annotations
+
+import json
+import logging
+from collections.abc import Callable, Sequence
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC
+from mltgnt.memory._format import entry_to_json, format_timestamp, to_storage_datetime
+from mltgnt.memory.archive import archive_episodes
+from mltgnt.memory.reflect_job import (
+    advance_state,
+    collect_new_episodes,
+    load_reflect_state,
+    persona_stems,
+    record_failure,
+    save_reflect_state,
+    select_batch,
+)
+from mltgnt.memory.reflection import (
+    ReflectionParseError,
+    apply_reflection,
+    check_reflection,
+    parse_reflection,
+)
+from mltgnt.memory.semantic import SemanticStore
+from mltgnt.persona import load_persona
+from mltgnt.persona.schema import system_default_engine
+from mltgnt.scheduler.models import ScheduleJob, _unknown_keys_message
+
+_log = logging.getLogger(__name__)
+
+_DEFAULT_PERMISSION = "text_only"
+_DEFAULT_MAX_CHARS = 100_000
+_DEFAULT_FAILURE_THRESHOLD = 3
+
+_REFLECT_ARG_KEYS: frozenset[str] = frozenset({
+    "engine",
+    "model",
+    "permission",
+    "personas",
+    "exclude",
+    "max_chars",
+    "failure_threshold",
+})
+
+
+def _validate_reflect_args(job: ScheduleJob) -> str | None:
+    unknown = sorted(k for k in job.action_args if k not in _REFLECT_ARG_KEYS)
+    if unknown:
+        return _unknown_keys_message(f"job {job.id}", unknown, _REFLECT_ARG_KEYS)
+    aa = job.action_args
+    for key in ("engine", "model", "permission"):
+        if key in aa and (not isinstance(aa[key], str) or not aa[key]):
+            return f"action_args.{key} must be a non-empty string"
+    for key in ("personas", "exclude"):
+        if key not in aa:
+            continue
+        raw = aa[key]
+        if not isinstance(raw, list) or not all(isinstance(x, str) for x in raw):
+            return f"action_args.{key} must be a list of strings"
+    for key in ("max_chars", "failure_threshold"):
+        if key not in aa:
+            continue
+        raw = aa[key]
+        if isinstance(raw, bool) or not isinstance(raw, int) or raw <= 0:
+            return f"action_args.{key} must be a positive integer"
+    return None
+
+
+def _resolve_targets(job: ScheduleJob, memory_dir: Path) -> list[str]:
+    stems = persona_stems(memory_dir)
+    aa = job.action_args
+    if "personas" in aa:
+        want = set(aa["personas"])
+        stems = [s for s in stems if s in want]
+    if "exclude" in aa:
+        banned = set(aa["exclude"])
+        stems = [s for s in stems if s not in banned]
+    return stems
+
+
+def _engine_model(
+    job: ScheduleJob,
+    *,
+    persona_dir: Path,
+    stem: str,
+) -> tuple[str, str | None]:
+    aa = job.action_args
+    if aa.get("engine"):
+        return str(aa["engine"]), aa.get("model") or None
+    try:
+        persona = load_persona(stem, persona_dir=persona_dir)
+        engine = persona.fm.engine or system_default_engine()
+        model = persona.fm.model or aa.get("model") or None
+    except Exception:
+        engine = system_default_engine()
+        model = aa.get("model") or None
+    return engine, model
+
+
+def _build_reflect_prompt(
+    *,
+    stem: str,
+    episodes: Sequence[Any],
+    active: Sequence[dict[str, Any]],
+) -> str:
+    episode_block = json.dumps(episodes, ensure_ascii=False, indent=2)
+    active_block = json.dumps(active, ensure_ascii=False, indent=2)
+    return (
+        "You are reviewing recent conversation episodes for a persona and updating "
+        "long-term semantic memory.\n\n"
+        f"Persona: {stem}\n\n"
+        "Recent episodes (oldest first):\n"
+        f"{episode_block}\n\n"
+        "Currently active semantic memories:\n"
+        f"{active_block}\n\n"
+        "Respond with a single JSON object (no markdown fence) with:\n"
+        '- "reflection": string summary of what you learned\n'
+        '- "add": array of {"kind", "content", "subject"} objects to append\n'
+        '- "supersede": array of memory ids to mark superseded\n\n'
+        "Use memory kinds and subjects that the store accepts. "
+        "Write reflection and add content in the same language as the episodes.\n"
+    )
+
+
+def _build_retry_prompt(base: str, violations: Sequence[str]) -> str:
+    lines = [base.rstrip(), "", "Previous reply violated the contract:"]
+    lines.extend(f"- {v}" for v in violations)
+    lines.append("Fix the JSON and respond again.")
+    return "\n".join(lines) + "\n"
+
+
+def append_reflect_audit(
+    audit_path: Path,
+    *,
+    job_id: str,
+    persona: str,
+    outcome: str,
+    episodes: int,
+    chars: int,
+    remaining: int,
+    reason: str,
+    timestamp: datetime,
+) -> None:
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    entry = {
+        "kind": "memory_reflect",
+        "job_id": job_id,
+        "persona": persona,
+        "outcome": outcome,
+        "episodes": episodes,
+        "chars": chars,
+        "remaining": remaining,
+        "reason": reason,
+        "ts": format_timestamp(timestamp),
+    }
+    with audit_path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+
+
+def run_reflect_action(
+    job: ScheduleJob,
+    *,
+    memory_dir: Path,
+    persona_dir: Path,
+    repo_root: Path,
+    commit_debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
+    now: datetime | None = None,
+    enqueue: Callable[..., tuple[bool, str]] | None = None,
+) -> tuple[bool, str]:
+    from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
+
+    enqueue_fn = enqueue or enqueue_and_wait
+
+    arg_err = _validate_reflect_args(job)
+    if arg_err is not None:
+        return False, arg_err
+
+    resolved_now = now or datetime.now(ZoneInfo(job.timezone or "UTC"))
+    if resolved_now.tzinfo is None:
+        return False, f"job {job.id}: memory_reflect requires timezone-aware clock"
+
+    aa = job.action_args
+    max_chars = int(aa.get("max_chars", _DEFAULT_MAX_CHARS))
+    failure_threshold = int(aa.get("failure_threshold", _DEFAULT_FAILURE_THRESHOLD))
+    permission = aa.get("permission", _DEFAULT_PERMISSION)
+    timeout = float(job.timeout_seconds or 600)
+    jobs_dir = repo_root / "jobs"
+    exec_done_dir = jobs_dir / "done"
+    audit_path = jobs_dir / "audit.jsonl"
+    state_file = memory_dir / ".reflect-state.json"
+    fired_iso = format_timestamp(resolved_now)
+    targets = _resolve_targets(job, memory_dir)
+
+    state = load_reflect_state(state_file)
+    applied = 0
+    skipped = 0
+    failed_lines: list[str] = []
+    remaining_lines: list[str] = []
+    job_ok = True
+
+    for stem in targets:
+        persona_memory_dir = memory_dir / stem
+        archive_episodes(persona_memory_dir, now=resolved_now)
+        persona_state = state.get(stem) or {"last_ts": None, "last_keys": [], "failures": 0}
+        last_ts = persona_state.get("last_ts")
+        last_keys = persona_state.get("last_keys") or []
+        episodes = collect_new_episodes(
+            persona_memory_dir, last_ts, seen_keys=last_keys,
+        )
+        if not episodes:
+            skipped += 1
+            append_reflect_audit(
+                audit_path,
+                job_id=job.id,
+                persona=stem,
+                outcome="no_episodes",
+                episodes=0,
+                chars=0,
+                remaining=0,
+                reason="",
+                timestamp=resolved_now,
+            )
+            continue
+
+        taken, remaining_count = select_batch(episodes, max_chars)
+        if not taken:
+            skipped += 1
+            continue
+
+        episode_rows = [json.loads(entry_to_json(e)) for e in taken]
+        chars = sum(len(e.content) for e in taken)
+        store = SemanticStore(
+            persona_memory_dir / "semantic.jsonl",
+            persona_stem=stem,
+            commit_debounce_sec=commit_debounce_sec,
+        )
+        active = [a.to_dict() for a in store.active()]
+        prompt = _build_reflect_prompt(stem=stem, episodes=episode_rows, active=active)
+        engine, model = _engine_model(job, persona_dir=persona_dir, stem=stem)
+        idem_base = f"reflect:{job.id}:{fired_iso}:{stem}"
+
+        active_ids = {e.id for e in store.active()}
+
+        def _call_llm(body: str, *, retry: bool) -> tuple[bool, str]:
+            key = f"{idem_base}:retry" if retry else idem_base
+            agent_dir = persona_dir / stem
+            return enqueue_fn(
+                body,
+                engine,
+                model,
+                timeout,
+                key,
+                jobs_dir,
+                exec_done_dir,
+                persona_name=stem,
+                persona_dir=agent_dir if agent_dir.is_dir() else persona_dir,
+                permission=permission,
+            )
+
+        def _try_apply(body: str) -> tuple[bool, list[str]]:
+            try:
+                reflection = parse_reflection(body)
+            except ReflectionParseError as exc:
+                return False, [str(exc).splitlines()[0]]
+            violations = check_reflection(reflection, active_ids=active_ids)
+            if violations:
+                return False, violations
+            ts = to_storage_datetime(resolved_now)
+            run_id = f"{ts.strftime('%Y%m%dT%H%M')}-{stem}"
+            try:
+                apply_reflection(store, reflection, run_id=run_id, ts=ts)
+            except Exception as exc:
+                line = str(exc).splitlines()[0] if str(exc) else "apply failed"
+                return False, [line]
+            return True, []
+
+        ok, raw = _call_llm(prompt, retry=False)
+        reason = ""
+        outcome = "failed"
+
+        if not ok:
+            reason = raw.splitlines()[0] if raw else "enqueue failed"
+            persona_state = record_failure(persona_state)
+            failed_lines.append(f"{stem}: {reason}")
+        else:
+            success, problems = _try_apply(raw)
+            if success:
+                persona_state = advance_state(persona_state, taken)
+                applied += 1
+                outcome = "applied"
+            else:
+                ok2, raw2 = _call_llm(
+                    _build_retry_prompt(prompt, problems), retry=True,
+                )
+                if not ok2:
+                    reason = raw2.splitlines()[0] if raw2 else "retry enqueue failed"
+                    persona_state = record_failure(persona_state)
+                    failed_lines.append(f"{stem}: {reason}")
+                else:
+                    success2, problems2 = _try_apply(raw2)
+                    if success2:
+                        persona_state = advance_state(persona_state, taken)
+                        applied += 1
+                        outcome = "applied"
+                    else:
+                        reason = problems2[0]
+                        persona_state = record_failure(persona_state)
+                        failed_lines.append(f"{stem}: {reason}")
+
+        if int(persona_state.get("failures", 0)) >= failure_threshold:
+            job_ok = False
+
+        state[stem] = persona_state
+        save_reflect_state(state_file, state, commit_debounce_sec=commit_debounce_sec)
+
+        if remaining_count > 0:
+            remaining_lines.append(f"{stem}: {remaining_count}")
+
+        append_reflect_audit(
+            audit_path,
+            job_id=job.id,
+            persona=stem,
+            outcome=outcome,
+            episodes=len(taken),
+            chars=chars,
+            remaining=remaining_count,
+            reason=reason,
+            timestamp=resolved_now,
+        )
+
+    parts: list[str] = [
+        f"applied {applied}",
+        f"no new episodes {skipped}",
+    ]
+    if failed_lines:
+        parts.append("failed: " + "; ".join(failed_lines))
+    if remaining_lines:
+        parts.append("remaining: " + "; ".join(remaining_lines))
+    return job_ok, ", ".join(parts)

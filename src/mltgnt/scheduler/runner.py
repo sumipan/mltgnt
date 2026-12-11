@@ -178,6 +178,20 @@ class PersonaScheduler(BaseRunner):
 
             self.register_action("memory_dream", _memory_dream_action)
 
+        if memory_config is not None and memory_config.chat_memory_dir is not None:
+            from mltgnt.scheduler.actions.reflect import run_reflect_action
+
+            def _memory_reflect_action(job: ScheduleJob) -> tuple[bool, str]:
+                return run_reflect_action(
+                    job,
+                    memory_dir=memory_config.chat_memory_dir,
+                    persona_dir=self.persona_dir,
+                    repo_root=self.repo_root,
+                    commit_debounce_sec=memory_config.commit_debounce_sec,
+                )
+
+            self.register_action("memory_reflect", _memory_reflect_action)
+
         if turn_handler is not None:
             from mltgnt.scheduler.actions.turn import run_turn_action
 

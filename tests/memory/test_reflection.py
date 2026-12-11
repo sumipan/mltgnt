@@ -12,6 +12,7 @@ from mltgnt.memory.reflection import (
     ReflectionParseError,
     ReflectionResult,
     apply_reflection,
+    check_reflection,
     parse_reflection,
 )
 from mltgnt.memory.semantic import SemanticStore
@@ -61,6 +62,27 @@ def test_apply_validates_and_dedupes(tmp_path: Path) -> None:
     report = apply_reflection(store, ReflectionResult(reflection="", add=adds), run_id="r1", ts=TS)
     assert report.rejected == [("Likes tea", "duplicate"), ("x", "invalid_kind"), ("y", "invalid_subject")]
     assert len(report.added) == 1
+
+
+def test_check_reflection_reports_violations(tmp_path: Path) -> None:
+    """Issue #9562: invalid add kinds and supersede ids are reported."""
+    store = _store(tmp_path)
+    active = store.append("fact", "seed", "user", "s", ts=TS)
+    bad = ReflectionResult(
+        reflection="",
+        add=(ReflectionAdd(kind="unknown", content="x", subject="user"),),
+        supersede=("m_missing",),
+    )
+    violations = check_reflection(bad, active_ids={active.id})
+    assert any("invalid_kind" in v for v in violations)
+    assert any("m_missing" in v for v in violations)
+
+    ok = ReflectionResult(
+        reflection="fine",
+        add=(ReflectionAdd(kind="fact", content="new", subject="user"),),
+        supersede=(),
+    )
+    assert check_reflection(ok, active_ids={active.id}) == []
 
 
 def test_apply_supersede_and_reflection(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
