@@ -55,6 +55,24 @@ def _default_wikilink(target: str, label: str) -> str:
     return label
 
 
+def _pad_adjacent(ch: str | None) -> bool:
+    """Whether to insert a space between a format marker and ``ch``."""
+    return not (ch is None or ch.isspace() or ord(ch) < 128)
+
+
+def _pad_format_replacement(m: re.Match[str], inner: str, open_m: str, close_m: str) -> str:
+    s = m.string
+    start, end = m.start(), m.end()
+    before = s[start - 1] if start > 0 else None
+    after = s[end] if end < len(s) else None
+    out = f"{open_m}{inner}{close_m}"
+    if _pad_adjacent(before):
+        out = f" {out}"
+    if _pad_adjacent(after):
+        out = f"{out} "
+    return out
+
+
 def markdown_to_mrkdwn(text: str, *, wikilink: Callable[[str, str], str] | None = None) -> str:
     """Convert standard Markdown to Slack mrkdwn.
 
@@ -77,7 +95,16 @@ def markdown_to_mrkdwn(text: str, *, wikilink: Callable[[str, str], str] | None 
     inline_codes: list[str] = []
 
     def stash_inline(m: re.Match[str]) -> str:
-        inline_codes.append(m.group(0))
+        code = m.group(0)
+        s = m.string
+        start, end = m.start(), m.end()
+        before = s[start - 1] if start > 0 else None
+        after = s[end] if end < len(s) else None
+        if _pad_adjacent(before):
+            code = f" {code}"
+        if _pad_adjacent(after):
+            code = f"{code} "
+        inline_codes.append(code)
         return f"\x00INLINE{len(inline_codes) - 1}\x00"
 
     t = re.sub(r"`[^`\n]+`", stash_inline, t)
@@ -91,12 +118,21 @@ def markdown_to_mrkdwn(text: str, *, wikilink: Callable[[str, str], str] | None 
     t = _WIKILINK_RE.sub(replace_wikilink, t)
     t = re.sub(r"\[([^\]]+)\]\(([^)]+)\)", r"<\2|\1>", t)
 
+    def replace_bold(m: re.Match[str]) -> str:
+        return _pad_format_replacement(m, m.group(1), "*", "*")
+
+    def replace_italic(m: re.Match[str]) -> str:
+        return _pad_format_replacement(m, m.group(1), "_", "_")
+
+    def replace_strike(m: re.Match[str]) -> str:
+        return _pad_format_replacement(m, m.group(1), "~", "~")
+
     prev = None
     while prev != t:
         prev = t
-        t = re.sub(r"\*\*(.+?)\*\*", r"*\1*", t)
-    t = re.sub(r"(?<![\w])__([^_\n]+?)__(?![\w])", r"_\1_", t)
-    t = re.sub(r"~~(.+?)~~", r"~\1~", t)
+        t = re.sub(r"\*\*(.+?)\*\*", replace_bold, t)
+    t = re.sub(r"(?<![\w])__([^_\n]+?)__(?![\w])", replace_italic, t)
+    t = re.sub(r"~~(.+?)~~", replace_strike, t)
 
     fixed: list[str] = []
     for line in t.splitlines():

@@ -281,3 +281,28 @@ def test_split_text_prefers_newlines() -> None:
     assert split_text("ab\ncdefg", 5) == ["ab", "cdefg"]
     assert split_text("abcdefg", 3) == ["abc", "def", "g"]
     assert "".join(split_text("x\n" * 40, 7)).count("x") == 40
+
+
+def test_post_converts_markdown(tmp_path: Path) -> None:
+    """Issue #9560."""
+    web = FakeWebClient()
+    _client(tmp_path, web).post("**やったこと**\n- 一つめ\n[s](https://e.test)", "C1")
+    assert web.calls_of("chat_postMessage")[0]["text"] == (
+        "*やったこと*\n• 一つめ\n<https://e.test|s>"
+    )
+
+
+def test_update_converts_markdown(tmp_path: Path) -> None:
+    """Issue #9560."""
+    web = FakeWebClient()
+    client = _client(tmp_path, web)
+    assert client.update("C1:9.9", "# 見出し\n**x** です") is True
+    assert web.calls_of("chat_update")[0]["text"] == "*見出し*\n*x* です"
+
+
+def test_post_splits_after_conversion(tmp_path: Path) -> None:
+    """Issue #9560."""
+    web = FakeWebClient()
+    _client(tmp_path, web, chunk_max_chars=5).post("**abcd**", "C1")
+    posts = web.calls_of("chat_postMessage")
+    assert [p["text"] for p in posts] == ["*abcd", "*"]
