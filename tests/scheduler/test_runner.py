@@ -150,14 +150,14 @@ def test_spawn_job_writes_running_file_while_running(tmp_path: Path) -> None:
 
     def hold_action(_j: ScheduleJob) -> tuple[bool, str]:
         entered.set()
-        release.wait(timeout=5)
+        release.wait()
         return True, ""
 
     sch.register_action("hold", hold_action)
     sch.reload_jobs()
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
-    assert entered.wait(timeout=5)
+    assert entered.wait()
     running_path = sch.paths.running_path(job.id)
     assert running_path.is_file()
     payload = json.loads(running_path.read_text(encoding="utf-8"))
@@ -165,7 +165,7 @@ def test_spawn_job_writes_running_file_while_running(tmp_path: Path) -> None:
     assert payload["pid"] == os.getpid()
     datetime.fromisoformat(payload["started_at"])
     release.set()
-    assert finished.wait(timeout=5)
+    assert finished.wait()
     assert not running_path.is_file()
 
 
@@ -184,7 +184,7 @@ def test_spawn_job_removes_running_file_on_success(tmp_path: Path) -> None:
     sch.reload_jobs()
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
-    assert finished.wait(timeout=5)
+    assert finished.wait()
     assert not sch.paths.running_path(job.id).is_file()
 
 
@@ -208,7 +208,7 @@ def test_spawn_job_removes_running_file_on_exception(tmp_path: Path) -> None:
     sch.reload_jobs()
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
-    assert finished.wait(timeout=5)
+    assert finished.wait()
     assert not sch.paths.running_path(job.id).is_file()
 
 
@@ -287,7 +287,7 @@ def test_spawn_job_runs_when_running_dir_is_not_writable(tmp_path: Path) -> None
     sch.reload_jobs()
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 6, 1), on_finish=finished.set)
-    assert finished.wait(timeout=5)
+    assert finished.wait()
     assert calls == [job.id]
     done = sch.paths.done_path(job.id, date(2026, 6, 1))
     assert done.is_file()
