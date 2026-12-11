@@ -310,17 +310,8 @@ def _contract_violation_diagnostics(diagnostics: list[str]) -> bool:
     return any(d.startswith("contract_violation:") for d in diagnostics)
 
 
-def _marker_retry_allowed(meta: SkillMeta, action_args: dict[str, Any]) -> bool:
-    if action_args.get("enable_fanout"):
-        return False
-    se = meta.side_effects
-    if se is None:
-        return True
-    return not se.writes and not se.network and not se.mutates
-
-
-def _build_marker_retry_prompt(
-    prompt: str,
+def _build_marker_repair_prompt(
+    first_reply: str,
     diagnostics: list[str],
     expected_markers: list[str],
 ) -> str:
@@ -334,25 +325,54 @@ def _build_marker_retry_prompt(
         elif d.startswith("marker=<absent>"):
             got = "<absent>"
     lines = [
-        prompt.rstrip(),
-        "",
+        "The scheduled skill reply below is missing a valid status marker.",
         f"PIPELINE_STATUS_VIOLATION: {violation_detail}",
         f"PIPELINE_STATUS_GOT: {got}",
         f"PIPELINE_STATUS_EXPECTED: {json.dumps(expected_markers, ensure_ascii=False)}",
+        "",
         (
-            "PIPELINE_STATUS_GUIDANCE: Put exactly one of the expected markers "
-            "on the first or last line of the reply."
+            "Choose exactly one marker from the expected list that fits the reply "
+            "content. Return only that single line — nothing else."
         ),
+        (
+            "Use PIPELINE_STATUS: <value> when the marker is a plain token. "
+            "When an expected marker ends with ':', put the reason after the "
+            "colon on the same line. Do not rewrite the reply body."
+        ),
+        "",
+        "<<<REPLY",
+        first_reply.rstrip("\n"),
+        "REPLY>>>",
     ]
     return "\n".join(lines) + "\n"
 
 
-def _append_marker_retry_audit(
+def _compose_repaired_reply(
+    first_reply: str,
+    repair_reply: str,
+    expected_markers: list[str],
+) -> str | None:
+    marker = _extract_status_marker(repair_reply, expected_markers)
+    if marker is None or not _matches_expected(marker, expected_markers):
+        return None
+    for line in repair_reply.splitlines():
+        stripped = line.strip()
+        if not stripped:
+            continue
+        line_marker = _extract_status_marker(stripped, expected_markers)
+        if line_marker is not None and _matches_expected(line_marker, expected_markers):
+            base = first_reply.rstrip("\n")
+            return f"{base}\n{stripped}" if base else stripped
+    return None
+
+
+def _append_marker_repair_audit(
     diagnostics: list[str],
     first_attempt_diagnostics: list[str],
+    repaired_marker: str | None,
 ) -> list[str]:
     out = list(diagnostics)
-    out.append("marker_retry=1")
+    out.append("marker_repair=1")
     for d in first_attempt_diagnostics:
         if (
             d.startswith("contract_violation:")
@@ -360,6 +380,10 @@ def _append_marker_retry_audit(
             or d.startswith("marker=<absent>")
         ):
             out.append(f"first_attempt: {d}")
+    if repaired_marker is not None:
+        out.append(f"repaired_marker={repaired_marker}")
+    else:
+        out.append("repaired_marker=<absent>")
     return out
 
 
@@ -739,6 +763,7 @@ def run_skill_action(
     )
 
     first_attempt_diagnostics: list[str] | None = None
+    repaired_marker_audit: str | None = None
     _, first_diag = _resolve_exit_code(
         ok, msg, expected_markers, enforce=False
     )
@@ -747,26 +772,39 @@ def run_skill_action(
         and ok
         and expected_markers
         and _contract_violation_diagnostics(first_diag)
-        and _marker_retry_allowed(meta, aa)
     ):
         first_attempt_diagnostics = first_diag
-        retry_prompt = _build_marker_retry_prompt(
-            prompt, first_diag, expected_markers
+        first_reply = msg
+        repair_prompt = _build_marker_repair_prompt(
+            first_reply, first_diag, expected_markers
         )
         request_id = str(uuid.uuid4())
-        ok, msg = enqueue_and_wait(
-            prompt=retry_prompt,
+        repair_ok, repair_msg = enqueue_and_wait(
+            prompt=repair_prompt,
             engine=engine,
             model=resolved_model,
             timeout=job.timeout_seconds or 120,
-            idempotency_key=f"{base_idem}:marker_retry",
+            idempotency_key=f"{base_idem}:marker_repair",
             jobs_dir=repo_root / "jobs",
             exec_done_dir=repo_root / "jobs" / "done",
             request_id=request_id,
-            permission=permission,
-            run_result=run_output if aa.get("result_frontmatter", False) else None,
+            permission="text_only",
+            run_result=None,
             task_timeout_sec=task_timeout_sec,
         )
+        if repair_ok:
+            composed = _compose_repaired_reply(
+                first_reply, repair_msg, expected_markers
+            )
+            if composed is not None:
+                repaired_marker_audit = _extract_status_marker(
+                    repair_msg, expected_markers
+                )
+                msg = composed
+            else:
+                repaired_marker_audit = None
+        else:
+            repaired_marker_audit = None
 
     if write_patterns:
         after = _snapshot_writes(write_patterns, repo_root)
@@ -815,8 +853,8 @@ def run_skill_action(
         ok, msg, expected_markers, enforce=enforce
     )
     if first_attempt_diagnostics is not None:
-        diagnostics = _append_marker_retry_audit(
-            diagnostics, first_attempt_diagnostics
+        diagnostics = _append_marker_repair_audit(
+            diagnostics, first_attempt_diagnostics, repaired_marker_audit
         )
     run_output.exit_code = exit_code
     run_output.diagnostics = diagnostics
