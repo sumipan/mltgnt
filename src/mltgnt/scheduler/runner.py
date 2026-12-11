@@ -574,7 +574,7 @@ class PersonaScheduler(BaseRunner):
             remove = True
             try:
                 data = json.loads(path.read_text(encoding="utf-8"))
-                if data.get("pid") == my_pid:
+                if isinstance(data, dict) and data.get("pid") == my_pid:
                     remove = False
             except (OSError, json.JSONDecodeError, TypeError, ValueError):
                 pass
