@@ -25,11 +25,13 @@ from mltgnt.memory._format import (
 )
 from mltgnt.memory.reflect_job import (
     LLM_VERSION,
+    advance_state,
     apply_from_payloads,
     build_collect_payload,
     collect_new_episodes,
     load_reflect_state,
     save_reflect_state,
+    select_batch,
     validate_llm_payload,
 )
 from mltgnt.memory.semantic import SemanticStore
@@ -588,6 +590,46 @@ def test_collect_same_instant_after_apply_is_neither_lost_nor_repeated(
         seen_keys=state["persona-a"]["last_keys"],
     )
     assert [e.content for e in collected] == ["second"]
+
+
+def test_select_batch_respects_max_chars() -> None:
+    """Issue #9562: batch content stays within max_chars."""
+    episodes = [
+        _episode(f"2026-01-01T10:{i:02d}:00+09:00", "a" * 100)
+        for i in range(3)
+    ]
+    taken, remaining = select_batch(episodes, max_chars=100)
+    assert sum(len(e.content) for e in taken) <= 100
+    assert remaining == len(episodes) - len(taken)
+
+
+def test_select_batch_keeps_same_ts_group() -> None:
+    """Issue #9562: same-ts groups are not split unless they are the first group."""
+    ts = "2026-01-01T10:00:00+09:00"
+    prefix = [_episode("2026-01-01T09:00:00+09:00", "x" * 60)]
+    same_ts = [_episode(ts, "y" * 30) for _ in range(3)]
+    taken, remaining = select_batch(prefix + same_ts, max_chars=100)
+    assert len(taken) == 1
+    assert taken[0].content == "x" * 60
+    assert remaining == 3
+
+    only_same = same_ts
+    taken2, remaining2 = select_batch(only_same, max_chars=50)
+    assert len(taken2) == 3
+    assert remaining2 == 0
+
+
+def test_advance_state_then_collect_returns_nothing(tmp_path: Path) -> None:
+    """Issue #9562: after advance_state, collect_new_episodes at last_ts yields nothing."""
+    persona_dir = tmp_path / "p"
+    at_ts = _episode("2026-12-09T17:36:00+09:00", "first")
+    sibling = _episode("2026-12-09T17:36:00+09:00", "second")
+    _write_episodes(persona_dir, [at_ts, sibling])
+    state = advance_state({"last_ts": None, "last_keys": [], "failures": 0}, [at_ts, sibling])
+    collected = collect_new_episodes(
+        persona_dir, state["last_ts"], seen_keys=state["last_keys"],
+    )
+    assert collected == []
 
 
 def test_collect_new_episodes_filters_by_last_ts(tmp_path: Path) -> None:
