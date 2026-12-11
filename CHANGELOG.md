@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- scheduler: add memory_reflect action for per-persona reflection via DAG jobs (#9562)
+
 ## v0.153.1
 
 ### Added

@@ -97,36 +97,37 @@ def test_enqueues_one_job_per_persona(tmp_path: Path) -> None:
 
 def test_state_less_persona_continues_next_run(tmp_path: Path) -> None:
     memory_dir, repo = _layout(tmp_path)
+    bodies = [f"episode-{i}-" + "z" * 70 for i in range(5)]
     entries = [
-        _episode(f"2026-01-01T10:{i:02d}:00+09:00", "z" * 80)
-        for i in range(5)
+        _episode(f"2026-01-01T10:{i:02d}:00+09:00", body)
+        for i, body in enumerate(bodies)
     ]
     _write_persona(memory_dir, "solo", entries)
+    prompts: list[str] = []
 
-    def fake_enqueue(_prompt: str, *_a, **_k) -> tuple[bool, str]:
+    def fake_enqueue(prompt: str, *_a, **_k) -> tuple[bool, str]:
+        prompts.append(prompt)
         return True, _valid_reply()
 
-    run_reflect_action(
-        _job(max_chars=100),
-        memory_dir=memory_dir,
-        persona_dir=tmp_path / "agents",
-        repo_root=repo,
-        commit_debounce_sec=None,
-        now=NOW,
-        enqueue=fake_enqueue,
-    )
-    run_reflect_action(
-        _job(max_chars=100),
-        memory_dir=memory_dir,
-        persona_dir=tmp_path / "agents",
-        repo_root=repo,
-        commit_debounce_sec=None,
-        now=NOW,
-        enqueue=fake_enqueue,
-    )
+    for _ in range(2):
+        run_reflect_action(
+            _job(max_chars=100),
+            memory_dir=memory_dir,
+            persona_dir=tmp_path / "agents",
+            repo_root=repo,
+            commit_debounce_sec=None,
+            now=NOW,
+            enqueue=fake_enqueue,
+        )
+
+    assert len(prompts) == 2
+    assert bodies[0] in prompts[0]
+    assert all(b not in prompts[0] for b in bodies[1:])
+    assert bodies[1] in prompts[1]
+    assert all(b not in prompts[1] for b in bodies[:1] + bodies[2:])
     state = load_reflect_state(memory_dir / ".reflect-state.json")
     assert state["solo"]["failures"] == 0
-    assert state["solo"]["last_ts"] is not None
+    assert parse_timestamp(state["solo"]["last_ts"]) == entries[1].ts
 
 
 def test_invalid_reply_retries_once_then_fails(tmp_path: Path) -> None:
@@ -245,6 +246,7 @@ def test_threshold_fails_job_with_reason(tmp_path: Path) -> None:
 
     assert ok is False
     assert "p1" in msg
+    assert "again" in msg
 
 
 def test_success_resets_failures(tmp_path: Path) -> None:
