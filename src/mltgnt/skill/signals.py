@@ -5,6 +5,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
+from mltgnt.skill.declarations import DeclaredLine, split_declarations
 from mltgnt.skill.models import SkillMeta
 
 _NAME_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
@@ -20,6 +21,14 @@ class StatusSplit:
     violation: str
 
 
+@dataclass(frozen=True)
+class SignalSplit:
+    body: str
+    status: str | None
+    declarations: tuple[DeclaredLine, ...]
+    violations: tuple[str, ...]
+
+
 def status_markers_of(meta: SkillMeta) -> list[str]:
     if meta.produces is None:
         return []
@@ -33,7 +42,7 @@ def status_markers_of(meta: SkillMeta) -> list[str]:
     return out
 
 
-def _is_name_shape(word: str) -> bool:
+def is_name_shape(word: str) -> bool:
     return bool(_NAME_SHAPE_RE.match(word))
 
 
@@ -68,14 +77,14 @@ def _parse_trailing_line(
 
     decls = [_decl_prefix(d) for d in markers]
     for decl in decls:
-        if not decl.endswith(":") and not _is_name_shape(decl) and stripped == decl:
+        if not decl.endswith(":") and not is_name_shape(decl) and stripped == decl:
             return "keep_stop", decl, ""
     for decl in decls:
         if decl.endswith(":"):
             if stripped.startswith(decl):
                 reason = stripped[len(decl) :].strip()
                 return "remove", decl.rstrip(":"), reason
-        elif _is_name_shape(decl) and stripped == decl:
+        elif is_name_shape(decl) and stripped == decl:
             return "remove", decl, ""
 
     return "stop", None, ""
@@ -145,3 +154,21 @@ def split_status_lines(text: str, status_markers: Sequence[str]) -> StatusSplit:
             violation = f"P4: unknown status {status}"
 
     return StatusSplit(body=body, status=status, violation=violation)
+
+
+def split_signals(text: str, meta: SkillMeta) -> SignalSplit:
+    """Strip declaration lines then trailing status markers from skill output."""
+    decl_body, declared = split_declarations(text, {meta.name: meta})
+    status_split = split_status_lines(decl_body, status_markers_of(meta))
+    violations: list[str] = []
+    if status_split.violation:
+        violations.append(status_split.violation)
+    for line in declared:
+        if line.mark == "unreadable":
+            violations.append(f"{line.declaration.name}: unreadable payload")
+    return SignalSplit(
+        body=status_split.body,
+        status=status_split.status,
+        declarations=tuple(declared),
+        violations=tuple(violations),
+    )

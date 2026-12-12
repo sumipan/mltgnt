@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- cli: add `mltgnt skill lint` and `mltgnt skill explain`; warn on invalid status marker names (V15) and the reserved `PIPELINE_STATUS` declaration name (V16) (#9757)
+
 ### Fixed
 
 - scheduler: deliver chained upstream output to LLM skill prompts without `$ARGUMENTS` (#9565)
