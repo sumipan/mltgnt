@@ -18,6 +18,7 @@ from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ExitStatus, SkillMeta
 
 _STATUS_MARKER_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
+_ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
 
 
 def _declaration_context(
@@ -554,10 +555,12 @@ def run_skill_action(
 ) -> tuple[bool, str]:
     """Run the skill action; return (success, message).
 
-    Chained upstream output (``ScheduleJob.upstream_output``): LLM skills receive
-    it appended to the user message; script-only skills (``SkillMeta.run``) get a
-    UTF-8 file under ``jobs/upstream/`` and the path in ``MLTGNT_UPSTREAM_FILE``
-    prepended to the shell command (raw bytes, no stripping when writing).
+    Chained upstream output (``ScheduleJob.upstream_output``): LLM skills —
+    it fills ``$ARGUMENTS``; when the skill body has no ``$ARGUMENTS``, it goes
+    into an ``## Upstream output`` section appended to the instruction.
+    Script-only skills (``SkillMeta.run``) get a UTF-8 file under ``jobs/upstream/``
+    and the path in ``MLTGNT_UPSTREAM_FILE`` prepended to the shell command (raw
+    bytes, no stripping when writing).
     """
     aa = job.action_args
     skill_name = aa.get("skill")
@@ -655,8 +658,8 @@ def run_skill_action(
     argv_str = " ".join(str(x) for x in argv_list) if argv_list else ""
     upstream_output = (getattr(job, "upstream_output", None) or "").strip()
     if upstream_output:
-        # chain_every_run: hand the upstream job's output to the skill as the
-        # tail of the user message so the persona can act on it.
+        # chain_every_run: fills $ARGUMENTS; when the body has none, it goes into
+        # an ## Upstream output section appended to the instruction.
         argv_str = f"{argv_str}\n\n{upstream_output}".strip() if argv_str else upstream_output
 
     knowledge_count_cfg = aa.get("knowledge_count", 0)
@@ -711,6 +714,9 @@ def run_skill_action(
             permission=aa.get("permission"),
             task_timeout_sec=task_timeout_sec,
         )
+
+    if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
+        prompt = f"{prompt}\n\n## Upstream output\n\n{upstream_output}"
 
     permission = aa.get("permission")
     if aa.get("enable_fanout", False):
