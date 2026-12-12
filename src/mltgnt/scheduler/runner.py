@@ -960,9 +960,14 @@ class PersonaScheduler(BaseRunner):
     def start_background(self) -> None:
         if self._thread and self._thread.is_alive():
             return
-        missing = self._missing_declaration_receivers(self._load_jobs())
-        if missing:
-            raise DeclarationError(missing)
+        try:
+            startup_jobs = self._load_jobs()
+        except ConfigError:
+            startup_jobs = None
+        if startup_jobs is not None:
+            missing = self._missing_declaration_receivers(startup_jobs)
+            if missing:
+                raise DeclarationError(missing)
         self._stop.clear()
         self._clear_stale_running()
 

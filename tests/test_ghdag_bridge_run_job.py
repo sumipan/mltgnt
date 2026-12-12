@@ -7,11 +7,16 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from ghdag.io.done import mark_done
 
 from mltgnt.bridges.ghdag_bridge import run_job
 from mltgnt.skill.outcome import Outcome
 from tests.ghdag_bridge_helpers import _make_jobs_dir
+
+
+def _write_done_marker(done_dir: Path, step_uuid: str, exit_code: int) -> None:
+    done_dir.mkdir(parents=True, exist_ok=True)
+    body = "0" if exit_code == 0 else str(exit_code)
+    (done_dir / step_uuid).write_text(body, encoding="utf-8")
 
 
 def _setup_success(
@@ -33,7 +38,7 @@ def _setup_success(
     (jobs_dir / result_name).write_text(content, encoding="utf-8")
     done_dir = jobs_dir / "done"
     done_dir.mkdir(exist_ok=True)
-    mark_done(done_dir, step_uuid, 0)
+    _write_done_marker(done_dir, step_uuid, 0)
     exec_line = json.dumps(
         {
             "uuid": step_uuid,
@@ -87,7 +92,7 @@ def test_run_job_failed_exit_includes_tail_and_stderr(tmp_path: Path) -> None:
     stderr_file.write_text("stderr text", encoding="utf-8")
     done_dir = jobs_dir / "done"
     done_dir.mkdir(exist_ok=True)
-    mark_done(done_dir, step_uuid, 1)
+    _write_done_marker(done_dir, step_uuid, 1)
     exec_line = json.dumps({"uuid": step_uuid, "result_path": str(jobs_dir / result_name)})
     with patch(
         "ghdag.pipeline.TaskQueue",

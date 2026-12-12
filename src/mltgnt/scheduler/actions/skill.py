@@ -6,6 +6,7 @@ import re
 import shlex
 import sys
 import uuid
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from collections.abc import Callable
@@ -15,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from mltgnt.scheduler.fanout import fanout_prompt_suffix
 from mltgnt.scheduler.models import ScheduleJob
-from mltgnt.skill.models import ExitStatus, SkillMeta
+from mltgnt.skill.models import ExitStatus, SkillMeta, SkillRunResult
 from mltgnt.skill.outcome import Outcome
 
 _STATUS_MARKER_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
@@ -557,6 +558,271 @@ def _resolve_task_timeout_sec(job_id: str, raw: object) -> float | None:
     return None
 
 
+@dataclass
+class _SkillJobParts:
+    skill_name: str
+    meta: SkillMeta
+    aa: dict[str, Any]
+    task_timeout_sec: float | None
+
+
+def _resolve_skill_job_parts(
+    job: ScheduleJob,
+    skill_registry: dict[str, Any],
+) -> tuple[_SkillJobParts | None, str]:
+    aa = job.action_args
+    skill_name = aa.get("skill")
+    if not skill_name:
+        return None, f"job {job.id}: action_args.skill is not set"
+    meta = skill_registry.get(skill_name)
+    if meta is None:
+        return None, f"Skill not found: {skill_name}"
+    task_timeout_sec = _resolve_task_timeout_sec(job.id, aa.get("task_timeout_sec"))
+    return _SkillJobParts(skill_name, meta, aa, task_timeout_sec), ""
+
+
+@dataclass
+class _SkillPersonaContext:
+    persona: Any | None
+    engine: str
+    model: str | None
+    context_persona_name: str
+    chat_persona_name: str
+
+
+def _resolve_skill_persona_context(
+    job: ScheduleJob,
+    aa: dict[str, Any],
+    persona_dir: Path,
+) -> tuple[_SkillPersonaContext | None, str]:
+    from mltgnt.persona.schema import system_default_engine
+
+    persona_name = aa.get("persona")
+    if persona_name:
+        from mltgnt.persona import load_persona
+
+        try:
+            persona = load_persona(persona_name, persona_dir=persona_dir)
+        except FileNotFoundError as e:
+            return None, f"Persona file not found: {e}"
+        except Exception as e:
+            return None, f"Persona load failed {persona_name}: {e}"
+        engine = aa.get("engine") or (persona.fm.engine or None)
+        model = aa.get("model") or (persona.fm.model or None)
+        return (
+            _SkillPersonaContext(persona, engine, model, persona_name, persona.name),
+            "",
+        )
+    if aa.get("enable_pipeline", False):
+        return (
+            None,
+            f"job {job.id}: action_args.enable_pipeline requires action_args.persona",
+        )
+    memory_max_raw = aa.get("memory_max_bytes", 0)
+    if (
+        not isinstance(memory_max_raw, bool)
+        and isinstance(memory_max_raw, (int, float))
+        and memory_max_raw > 0
+    ):
+        return (
+            None,
+            f"job {job.id}: action_args.memory_max_bytes requires action_args.persona",
+        )
+    return (
+        _SkillPersonaContext(
+            None,
+            aa.get("engine") or system_default_engine(),
+            aa.get("model") or None,
+            "",
+            "",
+        ),
+        "",
+    )
+
+
+def _build_script_skill_command(
+    job: ScheduleJob,
+    meta: SkillMeta,
+    aa: dict[str, Any],
+    repo_root: Path,
+) -> tuple[tuple[str, str] | None, str]:
+    """Return ((command, request_id), err) where err is \"\" on success."""
+    from mltgnt.skill.declarations import build_run_command
+
+    argv_raw = aa.get("argv")
+    if argv_raw is None:
+        argv_tuple: tuple[str, ...] = ()
+    elif isinstance(argv_raw, list) and all(isinstance(x, str) for x in argv_raw):
+        argv_tuple = tuple(argv_raw)
+    else:
+        return None, f"job {job.id}: action_args.argv must be a list of strings"
+    try:
+        command = build_run_command(meta.run, meta.path.parent, argv_tuple)
+    except ValueError as e:
+        return None, f"job {job.id}: {e}"
+    request_id = str(uuid.uuid4())
+    upstream_path = _write_upstream_file(job, repo_root, request_id)
+    if upstream_path is not None:
+        command = (
+            f"MLTGNT_UPSTREAM_FILE={shlex.quote(str(upstream_path))} "
+            f"{command}"
+        )
+    return (command, request_id), ""
+
+
+@dataclass
+class _LlmSkillPrep:
+    skill_file: Any
+    argv_str: str
+    extra_context: str | None
+    knowledge_count_audit: int
+    memory_bytes_audit: int
+    knowledge_count_cfg: int
+    memory_max_bytes_cfg: int
+    memory_exclude_source_tags_cfg: list[str] | None
+    run_output: SkillRunResult
+    prompt: str
+    resolved_model: str | None
+    decl_context: dict[str, Any] | None
+    fired_at: datetime
+
+
+def _prepare_llm_skill_run(
+    job: ScheduleJob,
+    *,
+    meta: SkillMeta,
+    skill_name: str,
+    aa: dict[str, Any],
+    persona_ctx: _SkillPersonaContext,
+    repo_root: Path,
+    default_tz: str,
+    declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None,
+) -> tuple[_LlmSkillPrep | None, str]:
+    from mltgnt.interfaces.types import ChatInput, Message
+    from mltgnt.skill import load
+    from mltgnt.skill import runner as skill_runner
+    from mltgnt.skill.context import build_extra_context
+
+    skill_file = load(meta)
+    argv_str = _pipeline_argv(job)
+    knowledge_count_cfg = aa.get("knowledge_count", 0)
+    memory_max_bytes_cfg = aa.get("memory_max_bytes", 0)
+    memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags", None)
+    extra_context = build_extra_context(
+        meta,
+        repo_root,
+        persona_ctx.context_persona_name,
+        knowledge_count=knowledge_count_cfg,
+        memory_max_bytes=memory_max_bytes_cfg,
+        memory_exclude_source_tags=memory_exclude_source_tags_cfg,
+    )
+    knowledge_count_audit, memory_bytes_audit = _audit_stats_from_extra_context(
+        extra_context
+    )
+    chat_input = ChatInput(
+        source="scheduler",
+        session_key=job.id,
+        messages=[Message(role="user", content=argv_str or "")],
+        persona_name=persona_ctx.chat_persona_name,
+        model=persona_ctx.model,
+    )
+    run_output = skill_runner.run(
+        skill_file,
+        persona_ctx.persona,
+        argv_str,
+        chat_input,
+        extra_context=extra_context,
+    )
+    prompt = next(
+        m["content"] for m in run_output.chat_input.messages if m["role"] == "system"
+    )
+    resolved_model = run_output.chat_input.model
+    upstream_output = (getattr(job, "upstream_output", None) or "").strip()
+    if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
+        prompt = f"{prompt}\n\n## Upstream output\n\n{upstream_output}"
+
+    permission = aa.get("permission")
+    if aa.get("enable_fanout", False):
+        perm_for_fanout = permission if isinstance(permission, str) else None
+        prompt = prompt + fanout_prompt_suffix(perm_for_fanout)
+
+    decl_context: dict[str, Any] | None = None
+    fired_at: datetime
+    if meta.declarations:
+        fired_at = datetime.now(ZoneInfo(default_tz))
+        context, err = _declaration_context(job, fired_at, declaration_context)
+        if err:
+            return None, err
+        decl_context = context
+        from mltgnt.skill.declarations import DeclarationError, check_declarations
+
+        try:
+            check_declarations({skill_name: meta}, provided=frozenset(decl_context))
+        except DeclarationError as e:
+            return None, f"job {job.id}: {e}"
+    else:
+        fired_at = datetime.now(ZoneInfo(default_tz))
+
+    return (
+        _LlmSkillPrep(
+            skill_file=skill_file,
+            argv_str=argv_str,
+            extra_context=extra_context,
+            knowledge_count_audit=knowledge_count_audit,
+            memory_bytes_audit=memory_bytes_audit,
+            knowledge_count_cfg=knowledge_count_cfg,
+            memory_max_bytes_cfg=memory_max_bytes_cfg,
+            memory_exclude_source_tags_cfg=memory_exclude_source_tags_cfg,
+            run_output=run_output,
+            prompt=prompt,
+            resolved_model=resolved_model,
+            decl_context=decl_context,
+            fired_at=fired_at,
+        ),
+        "",
+    )
+
+
+def _write_llm_skill_post_run_audits(
+    *,
+    repo_root: Path,
+    skill_name: str,
+    job_id: str,
+    knowledge_count_audit: int,
+    memory_bytes_audit: int,
+    ok: bool,
+    msg: str,
+    expected_markers: list[str],
+    enforce: bool,
+    first_attempt_diagnostics: list[str] | None,
+    repaired_marker_audit: str | None,
+) -> tuple[int, list[str]]:
+    exit_code, diagnostics = _resolve_exit_code(
+        ok, msg, expected_markers, enforce=enforce
+    )
+    if first_attempt_diagnostics is not None:
+        diagnostics = _append_marker_repair_audit(
+            diagnostics, first_attempt_diagnostics, repaired_marker_audit
+        )
+    audit_path = repo_root / "jobs" / "audit.jsonl"
+    if knowledge_count_audit > 0 or memory_bytes_audit > 0:
+        _write_context_injection_audit(
+            audit_path,
+            skill_name=skill_name,
+            job_id=job_id,
+            knowledge_count=knowledge_count_audit,
+            memory_bytes=memory_bytes_audit,
+        )
+    _write_skill_result_audit(
+        audit_path,
+        skill_name=skill_name,
+        job_id=job_id,
+        exit_code=exit_code,
+        diagnostics=diagnostics,
+    )
+    return exit_code, diagnostics
+
+
 def run_approved_declaration(
     job: ScheduleJob,
     line: Any,
@@ -602,42 +868,23 @@ def run_skill_action(
     and the path in ``MLTGNT_UPSTREAM_FILE`` prepended to the shell command (raw
     bytes, no stripping when writing).
     """
-    aa = job.action_args
-    skill_name = aa.get("skill")
-    if not skill_name:
-        return False, f"job {job.id}: action_args.skill is not set"
-
-    meta = skill_registry.get(skill_name)
-    if meta is None:
-        return False, f"Skill not found: {skill_name}"
-
-    task_timeout_sec = _resolve_task_timeout_sec(job.id, aa.get("task_timeout_sec"))
+    parts, err = _resolve_skill_job_parts(job, skill_registry)
+    if parts is None:
+        return False, err
+    skill_name, meta, aa, task_timeout_sec = (
+        parts.skill_name,
+        parts.meta,
+        parts.aa,
+        parts.task_timeout_sec,
+    )
 
     if meta.run:
-        from mltgnt.skill.declarations import build_run_command
-
-        argv_raw = aa.get("argv")
-        if argv_raw is None:
-            argv_tuple: tuple[str, ...] = ()
-        elif isinstance(argv_raw, list) and all(isinstance(x, str) for x in argv_raw):
-            argv_tuple = tuple(argv_raw)
-        else:
-            return False, f"job {job.id}: action_args.argv must be a list of strings"
-
-        try:
-            command = build_run_command(meta.run, meta.path.parent, argv_tuple)
-        except ValueError as e:
-            return False, f"job {job.id}: {e}"
-
         from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
-        request_id = str(uuid.uuid4())
-        upstream_path = _write_upstream_file(job, repo_root, request_id)
-        if upstream_path is not None:
-            command = (
-                f"MLTGNT_UPSTREAM_FILE={shlex.quote(str(upstream_path))} "
-                f"{command}"
-            )
+        built, err = _build_script_skill_command(job, meta, aa, repo_root)
+        if built is None:
+            return False, err
+        command, request_id = built
         ok, msg = enqueue_and_wait(
             command,
             "shell",
@@ -659,143 +906,51 @@ def run_skill_action(
             )
         return ok, msg
 
-    from mltgnt.persona.schema import system_default_engine
+    persona_ctx, perr = _resolve_skill_persona_context(job, aa, persona_dir)
+    if persona_ctx is None:
+        return False, perr
 
-    persona_name = aa.get("persona")
-    if persona_name:
-        from mltgnt.persona import load_persona
-
-        try:
-            persona = load_persona(persona_name, persona_dir=persona_dir)
-        except FileNotFoundError as e:
-            return False, f"Persona file not found: {e}"
-        except Exception as e:
-            return False, f"Persona load failed {persona_name}: {e}"
-
-        engine = aa.get("engine") or (persona.fm.engine or None)
-        model = aa.get("model") or (persona.fm.model or None)
-        context_persona_name = persona_name
-        chat_persona_name = persona.name
-    else:
-        if aa.get("enable_pipeline", False):
-            return (
-                False,
-                f"job {job.id}: action_args.enable_pipeline requires action_args.persona",
-            )
-        memory_max_raw = aa.get("memory_max_bytes", 0)
-        if (
-            not isinstance(memory_max_raw, bool)
-            and isinstance(memory_max_raw, (int, float))
-            and memory_max_raw > 0
-        ):
-            return (
-                False,
-                f"job {job.id}: action_args.memory_max_bytes requires action_args.persona",
-            )
-        persona = None
-        engine = aa.get("engine") or system_default_engine()
-        model = aa.get("model") or None
-        context_persona_name = ""
-        chat_persona_name = ""
-
-    from mltgnt.skill import load
-    from mltgnt.skill.context import build_extra_context
-
-    skill_file = load(meta)
-
-    argv_list = aa.get("argv", [])
-    argv_str = " ".join(str(x) for x in argv_list) if argv_list else ""
-    upstream_output = (getattr(job, "upstream_output", None) or "").strip()
-    if upstream_output:
-        # chain_every_run: fills $ARGUMENTS; when the body has none, it goes into
-        # an ## Upstream output section appended to the instruction.
-        argv_str = f"{argv_str}\n\n{upstream_output}".strip() if argv_str else upstream_output
-
-    knowledge_count_cfg = aa.get("knowledge_count", 0)
-    memory_max_bytes_cfg = aa.get("memory_max_bytes", 0)
-    memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags", None)
-    extra_context = build_extra_context(
-        meta,
-        repo_root,
-        context_persona_name,
-        knowledge_count=knowledge_count_cfg,
-        memory_max_bytes=memory_max_bytes_cfg,
-        memory_exclude_source_tags=memory_exclude_source_tags_cfg,
+    prep, perr = _prepare_llm_skill_run(
+        job,
+        meta=meta,
+        skill_name=skill_name,
+        aa=aa,
+        persona_ctx=persona_ctx,
+        repo_root=repo_root,
+        default_tz=default_tz,
+        declaration_context=declaration_context,
     )
-    knowledge_count_audit, memory_bytes_audit = _audit_stats_from_extra_context(
-        extra_context
-    )
+    if prep is None:
+        return False, perr
 
-    from mltgnt.interfaces.types import ChatInput, Message
-    from mltgnt.skill import runner as skill_runner
+    run_output = prep.run_output
+    decl_context = prep.decl_context
+    fired_at = prep.fired_at
+    permission = aa.get("permission")
 
-    chat_input = ChatInput(
-        source="scheduler",
-        session_key=job.id,
-        messages=[Message(role="user", content=argv_str or "")],
-        persona_name=chat_persona_name,
-        model=model,
-    )
-    run_output = skill_runner.run(
-        skill_file, persona, argv_str, chat_input, extra_context=extra_context
-    )
-
-    prompt = next(m["content"] for m in run_output.chat_input.messages if m["role"] == "system")
-    resolved_model = run_output.chat_input.model
-
-    # Prefer enable_pipeline (also when fanout is set together)
     if aa.get("enable_pipeline", False):
         return _run_pipeline_action(
             job,
-            argv_str=argv_str,
-            engine=engine,
-            resolved_model=resolved_model,
-            persona=persona,
+            argv_str=prep.argv_str,
+            engine=persona_ctx.engine,
+            resolved_model=prep.resolved_model,
+            persona=persona_ctx.persona,
             skill_registry=skill_registry,
             repo_root=repo_root,
             default_tz=default_tz,
-            knowledge_count_cfg=knowledge_count_cfg,
-            memory_max_bytes_cfg=memory_max_bytes_cfg,
-            memory_exclude_source_tags_cfg=memory_exclude_source_tags_cfg,
-            knowledge_count_audit=knowledge_count_audit,
-            memory_bytes_audit=memory_bytes_audit,
+            knowledge_count_cfg=prep.knowledge_count_cfg,
+            memory_max_bytes_cfg=prep.memory_max_bytes_cfg,
+            memory_exclude_source_tags_cfg=prep.memory_exclude_source_tags_cfg,
+            knowledge_count_audit=prep.knowledge_count_audit,
+            memory_bytes_audit=prep.memory_bytes_audit,
             skill_name=skill_name,
-            permission=aa.get("permission"),
+            permission=permission,
             task_timeout_sec=task_timeout_sec,
         )
 
-    if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
-        prompt = f"{prompt}\n\n## Upstream output\n\n{upstream_output}"
-
-    permission = aa.get("permission")
-    if aa.get("enable_fanout", False):
-        perm_for_fanout = permission if isinstance(permission, str) else None
-        prompt = prompt + fanout_prompt_suffix(perm_for_fanout)
-
     from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
 
-    decl_context: dict[str, Any] | None = None
-    fired_at: datetime
-    if meta.declarations:
-        fired_at = datetime.now(ZoneInfo(default_tz))
-        context, err = _declaration_context(
-            job, fired_at, declaration_context
-        )
-        if err:
-            return False, err
-        decl_context = context
-        from mltgnt.skill.declarations import DeclarationError, check_declarations
-
-        try:
-            check_declarations(
-                {skill_name: meta},
-                provided=frozenset(decl_context),
-            )
-        except DeclarationError as e:
-            return False, f"job {job.id}: {e}"
-    else:
-        fired_at = datetime.now(ZoneInfo(default_tz))
-
+    prompt = prep.prompt
     write_patterns = meta.side_effects.writes if meta.side_effects else []
     before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
 
@@ -805,8 +960,8 @@ def run_skill_action(
     request_id = str(uuid.uuid4())
     ok, msg = enqueue_and_wait(
         prompt=prompt,
-        engine=engine,
-        model=resolved_model,
+        engine=persona_ctx.engine,
+        model=prep.resolved_model,
         timeout=job.timeout_seconds or 120,
         idempotency_key=base_idem,
         jobs_dir=repo_root / "jobs",
@@ -836,8 +991,8 @@ def run_skill_action(
         request_id = str(uuid.uuid4())
         repair_ok, repair_msg = enqueue_and_wait(
             prompt=repair_prompt,
-            engine=engine,
-            model=resolved_model,
+            engine=persona_ctx.engine,
+            model=prep.resolved_model,
             timeout=job.timeout_seconds or 120,
             idempotency_key=f"{base_idem}:marker_repair",
             jobs_dir=repo_root / "jobs",
@@ -872,15 +1027,6 @@ def run_skill_action(
             actual_writes=actual,
         )
 
-    if knowledge_count_audit > 0 or memory_bytes_audit > 0:
-        _write_context_injection_audit(
-            repo_root / "jobs" / "audit.jsonl",
-            skill_name=skill_name,
-            job_id=job.id,
-            knowledge_count=knowledge_count_audit,
-            memory_bytes=memory_bytes_audit,
-        )
-
     if aa.get("enable_fanout", False):
         audit_path = repo_root / "jobs" / "audit.jsonl"
         if ok:
@@ -904,23 +1050,22 @@ def run_skill_action(
                 ok=False,
             )
 
-    exit_code, diagnostics = _resolve_exit_code(
-        ok, msg, expected_markers, enforce=enforce
+    exit_code, diagnostics = _write_llm_skill_post_run_audits(
+        repo_root=repo_root,
+        skill_name=skill_name,
+        job_id=job.id,
+        knowledge_count_audit=prep.knowledge_count_audit,
+        memory_bytes_audit=prep.memory_bytes_audit,
+        ok=ok,
+        msg=msg,
+        expected_markers=expected_markers,
+        enforce=enforce,
+        first_attempt_diagnostics=first_attempt_diagnostics,
+        repaired_marker_audit=repaired_marker_audit,
     )
-    if first_attempt_diagnostics is not None:
-        diagnostics = _append_marker_repair_audit(
-            diagnostics, first_attempt_diagnostics, repaired_marker_audit
-        )
     run_output.exit_code = exit_code
     run_output.diagnostics = diagnostics
     run_output.content = msg
-    _write_skill_result_audit(
-        repo_root / "jobs" / "audit.jsonl",
-        skill_name=skill_name,
-        job_id=job.id,
-        exit_code=exit_code,
-        diagnostics=diagnostics,
-    )
     if run_output.exit_code == ExitStatus.SUCCESS:
         if meta.declarations:
             assert decl_context is not None
@@ -1204,43 +1349,23 @@ def run_skill(
 ) -> Outcome:
     """Run a scheduled skill job and return a structured Outcome (Issue #9705)."""
 
-    aa = job.action_args
-    skill_name = aa.get("skill")
-    if not skill_name:
-        return Outcome.failed("USAGE_ERROR", f"job {job.id}: action_args.skill is not set")
-
-    meta = skill_registry.get(skill_name)
-    if meta is None:
-        return Outcome.failed("USAGE_ERROR", f"Skill not found: {skill_name}")
-
-    task_timeout_sec = _resolve_task_timeout_sec(job.id, aa.get("task_timeout_sec"))
+    parts, err = _resolve_skill_job_parts(job, skill_registry)
+    if parts is None:
+        return Outcome.failed("USAGE_ERROR", err)
+    skill_name, meta, aa, task_timeout_sec = (
+        parts.skill_name,
+        parts.meta,
+        parts.aa,
+        parts.task_timeout_sec,
+    )
 
     if meta.run:
-        from mltgnt.skill.declarations import build_run_command
-
-        argv_raw = aa.get("argv")
-        if argv_raw is None:
-            argv_tuple: tuple[str, ...] = ()
-        elif isinstance(argv_raw, list) and all(isinstance(x, str) for x in argv_raw):
-            argv_tuple = tuple(argv_raw)
-        else:
-            return Outcome.failed(
-                "USAGE_ERROR", f"job {job.id}: action_args.argv must be a list of strings"
-            )
-        try:
-            command = build_run_command(meta.run, meta.path.parent, argv_tuple)
-        except ValueError as e:
-            return Outcome.failed("USAGE_ERROR", f"job {job.id}: {e}")
-
         from mltgnt.bridges.ghdag_bridge import run_job_with_reply
 
-        request_id = str(uuid.uuid4())
-        upstream_path = _write_upstream_file(job, repo_root, request_id)
-        if upstream_path is not None:
-            command = (
-                f"MLTGNT_UPSTREAM_FILE={shlex.quote(str(upstream_path))} "
-                f"{command}"
-            )
+        built, err = _build_script_skill_command(job, meta, aa, repo_root)
+        if built is None:
+            return Outcome.failed("USAGE_ERROR", err)
+        command, request_id = built
         job_outcome, _reply = run_job_with_reply(
             command,
             "shell",
@@ -1262,61 +1387,45 @@ def run_skill(
             )
         return job_outcome
 
-    from mltgnt.persona.schema import system_default_engine
+    persona_ctx, perr = _resolve_skill_persona_context(job, aa, persona_dir)
+    if persona_ctx is None:
+        return Outcome.failed("USAGE_ERROR", perr)
 
-    persona_name = aa.get("persona")
-    if persona_name:
-        from mltgnt.persona import load_persona
+    prep, perr = _prepare_llm_skill_run(
+        job,
+        meta=meta,
+        skill_name=skill_name,
+        aa=aa,
+        persona_ctx=persona_ctx,
+        repo_root=repo_root,
+        default_tz=default_tz,
+        declaration_context=declaration_context,
+    )
+    if prep is None:
+        return Outcome.failed("USAGE_ERROR", perr)
 
-        try:
-            persona = load_persona(persona_name, persona_dir=persona_dir)
-        except FileNotFoundError as e:
-            return Outcome.failed("USAGE_ERROR", f"Persona file not found: {e}")
-        except Exception as e:
-            return Outcome.failed("USAGE_ERROR", f"Persona load failed {persona_name}: {e}")
-        engine = aa.get("engine") or (persona.fm.engine or None)
-        model = aa.get("model") or (persona.fm.model or None)
-        context_persona_name = persona_name
-        chat_persona_name = persona.name
-    else:
-        if aa.get("enable_pipeline", False):
-            return Outcome.failed(
-                "USAGE_ERROR",
-                f"job {job.id}: action_args.enable_pipeline requires action_args.persona",
-            )
-        memory_max_raw = aa.get("memory_max_bytes", 0)
-        if (
-            not isinstance(memory_max_raw, bool)
-            and isinstance(memory_max_raw, (int, float))
-            and memory_max_raw > 0
-        ):
-            return Outcome.failed(
-                "USAGE_ERROR",
-                f"job {job.id}: action_args.memory_max_bytes requires action_args.persona",
-            )
-        persona = None
-        engine = aa.get("engine") or system_default_engine()
-        model = aa.get("model") or None
-        context_persona_name = ""
-        chat_persona_name = ""
+    run_output = prep.run_output
+    decl_context = prep.decl_context
+    fired_at = prep.fired_at
+    permission = aa.get("permission")
 
     if aa.get("enable_pipeline", False):
         ok_pipe, msg_pipe = _run_pipeline_action(
             job,
-            argv_str=_pipeline_argv(job),
-            engine=engine,
-            resolved_model=model,
-            persona=persona,
+            argv_str=prep.argv_str,
+            engine=persona_ctx.engine,
+            resolved_model=prep.resolved_model,
+            persona=persona_ctx.persona,
             skill_registry=skill_registry,
             repo_root=repo_root,
             default_tz=default_tz,
-            knowledge_count_cfg=aa.get("knowledge_count", 0),
-            memory_max_bytes_cfg=aa.get("memory_max_bytes", 0),
-            memory_exclude_source_tags_cfg=aa.get("memory_exclude_source_tags", None),
-            knowledge_count_audit=0,
-            memory_bytes_audit=0,
+            knowledge_count_cfg=prep.knowledge_count_cfg,
+            memory_max_bytes_cfg=prep.memory_max_bytes_cfg,
+            memory_exclude_source_tags_cfg=prep.memory_exclude_source_tags_cfg,
+            knowledge_count_audit=prep.knowledge_count_audit,
+            memory_bytes_audit=prep.memory_bytes_audit,
             skill_name=skill_name,
-            permission=aa.get("permission"),
+            permission=permission,
             task_timeout_sec=task_timeout_sec,
         )
         if not ok_pipe:
@@ -1335,98 +1444,61 @@ def run_skill(
         split = split_status_lines(msg_pipe, status_markers_of(meta))
         return Outcome.ok(split.body, status=split.status)
 
-    from mltgnt.skill import load
-    from mltgnt.skill.context import build_extra_context
-    from mltgnt.interfaces.types import ChatInput, Message
-    from mltgnt.skill import runner as skill_runner
-
-    skill_file = load(meta)
-    argv_str = _pipeline_argv(job)
-    knowledge_count_cfg = aa.get("knowledge_count", 0)
-    memory_max_bytes_cfg = aa.get("memory_max_bytes", 0)
-    memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags", None)
-    extra_context = build_extra_context(
-        meta,
-        repo_root,
-        context_persona_name,
-        knowledge_count=knowledge_count_cfg,
-        memory_max_bytes=memory_max_bytes_cfg,
-        memory_exclude_source_tags=memory_exclude_source_tags_cfg,
-    )
-    chat_input = ChatInput(
-        source="scheduler",
-        session_key=job.id,
-        messages=[Message(role="user", content=argv_str or "")],
-        persona_name=chat_persona_name,
-        model=model,
-    )
-    run_output = skill_runner.run(
-        skill_file, persona, argv_str, chat_input, extra_context=extra_context
-    )
-    prompt = next(m["content"] for m in run_output.chat_input.messages if m["role"] == "system")
-    resolved_model = run_output.chat_input.model
-    upstream_output = (getattr(job, "upstream_output", None) or "").strip()
-    if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
-        prompt = f"{prompt}\n\n## Upstream output\n\n{upstream_output}"
-
-    permission = aa.get("permission")
-    if aa.get("enable_fanout", False):
-        perm_for_fanout = permission if isinstance(permission, str) else None
-        prompt = prompt + fanout_prompt_suffix(perm_for_fanout)
-
-    prompt = _append_pipeline_status_order_hint(prompt, meta)
-
-    decl_context: dict[str, Any] | None = None
-    fired_at: datetime
-    if meta.declarations:
-        fired_at = datetime.now(ZoneInfo(default_tz))
-        context, err = _declaration_context(job, fired_at, declaration_context)
-        if err:
-            return Outcome.failed("USAGE_ERROR", err)
-        decl_context = context
-        from mltgnt.skill.declarations import DeclarationError, check_declarations
-
-        try:
-            check_declarations({skill_name: meta}, provided=frozenset(decl_context))
-        except DeclarationError as e:
-            return Outcome.failed("USAGE_ERROR", f"job {job.id}: {e}")
-    else:
-        fired_at = datetime.now(ZoneInfo(default_tz))
-
     from mltgnt.bridges.ghdag_bridge import fanout_children_count, run_job_with_reply
 
+    prompt = _append_pipeline_status_order_hint(prep.prompt, meta)
     write_patterns = meta.side_effects.writes if meta.side_effects else []
     before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
     enforce = bool(aa.get("enforce_status_markers", True))
     expected_markers = run_output.expected_markers
     base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
-    request_id = str(uuid.uuid4())
     job_outcome, _job_reply = run_job_with_reply(
         prompt=prompt,
-        engine=engine,
-        model=resolved_model,
+        engine=persona_ctx.engine,
+        model=prep.resolved_model,
         timeout=float(job.timeout_seconds or 120),
         idempotency_key=base_idem,
         jobs_dir=repo_root / "jobs",
         exec_done_dir=repo_root / "jobs" / "done",
-        request_id=request_id,
+        request_id=str(uuid.uuid4()),
         permission=permission,
         task_timeout_sec=task_timeout_sec,
     )
 
-    if job_outcome.outcome != "ok":
-        return job_outcome
-    msg = job_outcome.body
+    ok = job_outcome.outcome == "ok"
+    msg = job_outcome.body if ok else ""
+    first_attempt_diagnostics: list[str] | None = None
+    repaired_marker_audit: str | None = None
 
+    if not ok:
+        _write_llm_skill_post_run_audits(
+            repo_root=repo_root,
+            skill_name=skill_name,
+            job_id=job.id,
+            knowledge_count_audit=prep.knowledge_count_audit,
+            memory_bytes_audit=prep.memory_bytes_audit,
+            ok=False,
+            msg=job_outcome.detail or job_outcome.body,
+            expected_markers=expected_markers,
+            enforce=enforce,
+            first_attempt_diagnostics=None,
+            repaired_marker_audit=None,
+        )
+        return job_outcome
+
+    _, first_diag = _resolve_exit_code(ok, msg, expected_markers, enforce=False)
     violation_detail = _contract_violation_detail(
         msg, meta, expected_markers, enforce=enforce
     )
     if violation_detail is not None:
-        repair_prompt = _build_marker_repair_prompt(msg, [], expected_markers)
+        first_attempt_diagnostics = first_diag
+        repair_prompt = _build_marker_repair_prompt(
+            msg, first_diag, expected_markers
+        )
         repair_outcome, _repair_reply = run_job_with_reply(
             prompt=repair_prompt,
-            engine=engine,
-            model=resolved_model,
+            engine=persona_ctx.engine,
+            model=prep.resolved_model,
             timeout=float(job.timeout_seconds or 120),
             idempotency_key=f"{base_idem}:marker_repair",
             jobs_dir=repo_root / "jobs",
@@ -1436,13 +1508,31 @@ def run_skill(
             task_timeout_sec=task_timeout_sec,
         )
         if repair_outcome.outcome == "ok":
-            composed = _compose_repaired_reply(msg, repair_outcome.body, expected_markers)
+            composed = _compose_repaired_reply(
+                msg, repair_outcome.body, expected_markers
+            )
             if composed is not None:
+                repaired_marker_audit = _extract_status_marker(
+                    repair_outcome.body, expected_markers
+                )
                 msg = composed
                 violation_detail = _contract_violation_detail(
                     msg, meta, expected_markers, enforce=enforce
                 )
         if violation_detail is not None:
+            _write_llm_skill_post_run_audits(
+                repo_root=repo_root,
+                skill_name=skill_name,
+                job_id=job.id,
+                knowledge_count_audit=prep.knowledge_count_audit,
+                memory_bytes_audit=prep.memory_bytes_audit,
+                ok=True,
+                msg=msg,
+                expected_markers=expected_markers,
+                enforce=enforce,
+                first_attempt_diagnostics=first_attempt_diagnostics,
+                repaired_marker_audit=repaired_marker_audit,
+            )
             return Outcome.failed("CONTRACT_VIOLATION", violation_detail)
 
     if write_patterns:
@@ -1467,6 +1557,20 @@ def run_skill(
                 children=children,
                 ok=True,
             )
+
+    _write_llm_skill_post_run_audits(
+        repo_root=repo_root,
+        skill_name=skill_name,
+        job_id=job.id,
+        knowledge_count_audit=prep.knowledge_count_audit,
+        memory_bytes_audit=prep.memory_bytes_audit,
+        ok=True,
+        msg=msg,
+        expected_markers=expected_markers,
+        enforce=enforce,
+        first_attempt_diagnostics=first_attempt_diagnostics,
+        repaired_marker_audit=repaired_marker_audit,
+    )
 
     from mltgnt.skill.signals import split_signals
 
