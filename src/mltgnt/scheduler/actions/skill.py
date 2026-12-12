@@ -1470,9 +1470,9 @@ def run_skill(
 
     from mltgnt.skill.signals import split_signals
 
-    split = split_signals(msg, meta)
-    body = split.body
-    status = split.status
+    signal_split = split_signals(msg, meta)
+    body = signal_split.body
+    status = signal_split.status
 
     if status == "INVALID_STATE":
         return Outcome.failed("INVALID_STATE", body)
@@ -1482,10 +1482,10 @@ def run_skill(
         return Outcome.ok(body, status="REJECTED")
 
     run_lines = tuple(
-        line for line in split.declarations if line.declaration.run
+        line for line in signal_split.declarations if line.declaration.run
     )
     runless_decls = tuple(
-        line for line in split.declarations if not line.declaration.run and line.mark == "ok"
+        line for line in signal_split.declarations if not line.declaration.run and line.mark == "ok"
     )
 
     if meta.declarations and decl_context is not None and run_lines:
