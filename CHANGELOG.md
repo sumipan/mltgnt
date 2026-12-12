@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- scheduler: deliver chained upstream output to LLM skill prompts without `$ARGUMENTS` (#9565)
+
 ## v0.153.2
 
 ### Added
