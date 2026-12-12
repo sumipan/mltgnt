@@ -3,14 +3,15 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.skill.models import SkillMeta
 
-from tests.scheduler.actions.skill_helpers import _FANOUT_RESPONSE
+from mltgnt.skill.outcome import Outcome
 
-_ENQUEUE = "mltgnt.bridges.ghdag_bridge.enqueue_and_wait"
+_RUN_JOB = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
 _ENQUEUE_DAG = "mltgnt.bridges.ghdag_bridge.enqueue_dag"
 
 
@@ -67,18 +68,21 @@ def test_reply_block_children_are_left_to_ghdag(tmp_path: Path) -> None:
 
     def _fake_enqueue(**kwargs):
         enqueue_calls.append(kwargs)
-        return True, _FANOUT_RESPONSE
+        # wait_result returns the body without the reply block, plus the parsed reply.
+        reply = SimpleNamespace(
+            status="ok", children=({"id": "child-1"}, {"id": "child-2"})
+        )
+        return Outcome.ok("normal response text\n"), reply
 
     with (
-        patch(_ENQUEUE, side_effect=_fake_enqueue),
+        patch(_RUN_JOB, side_effect=_fake_enqueue),
         patch(_ENQUEUE_DAG) as mock_dag,
     ):
-        ok, msg = sch.execute_action(job)
+        result = sch.execute_action(job)
 
     assert len(enqueue_calls) == 1
     mock_dag.assert_not_called()
-    assert ok is True
-    assert msg == _FANOUT_RESPONSE
+    assert result == Outcome.ok("normal response text\n")
 
     audit_lines = (tmp_path / "jobs" / "audit.jsonl").read_text().splitlines()
     fanout_records = [

@@ -531,3 +531,221 @@ def test_spawn_job_keeps_declaration_marker_line_when_names_overlap(
     sch._spawn_job(job, date(2026, 8, 6), on_finish=finished.set)
     assert finished.wait()
     assert slack.posts == ["NOTE_SAVE: unreadable payload"]
+
+
+def test_spawn_job_invokes_runless_declaration_receiver_before_post(
+    tmp_path: Path,
+) -> None:
+    """Issue #9705 AC15."""
+    from mltgnt.skill.declarations import DeclaredLine
+    from mltgnt.skill.models import Declaration
+    from mltgnt.skill.outcome import Outcome
+
+    skill_name = "later-skill"
+    decl = Declaration(name="LATER", run=(), payload="text")
+    meta = _skill_meta_with_markers(
+        tmp_path,
+        skill_name,
+        ["ACCEPTED"],
+        declarations=[decl],
+    )
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+    calls: list[str] = []
+
+    def receiver(_job: ScheduleJob, line: DeclaredLine) -> None:
+        assert line.payload == "x"
+        calls.append(line.payload)
+
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+        declaration_receivers={"LATER": receiver},
+    )
+    sch._skill_registry = {skill_name: meta}
+    line = DeclaredLine(
+        skill=skill_name,
+        skill_dir=meta.path.parent,
+        declaration=decl,
+        payload="x",
+        raw="LATER: x",
+    )
+    sch.execute_action = lambda _j: Outcome.ok(  # type: ignore[method-assign]
+        "body",
+        status="ACCEPTED",
+        declarations=(line,),
+    )
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 12, 12), on_finish=finished.set)
+    assert finished.wait()
+    assert calls == ["x"]
+    assert slack.posts == ["body"]
+
+
+def test_start_background_does_not_raise_on_broken_schedule_yaml(
+    tmp_path: Path,
+) -> None:
+    bad_yaml = tmp_path / "schedule.yaml"
+    bad_yaml.write_text(":\n  bad: [\n", encoding="utf-8")
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        yaml_path=bad_yaml,
+    )
+    sch.start_background()
+    try:
+        assert sch._thread is not None
+        assert sch._thread.is_alive()
+    finally:
+        sch.stop()
+
+
+def test_start_background_raises_when_runless_declaration_has_no_receiver(
+    tmp_path: Path,
+) -> None:
+    """Issue #9705 AC16."""
+    from mltgnt.skill.declarations import DeclarationError
+    from mltgnt.skill.models import Declaration
+
+    skill_name = "later-skill"
+    meta = _skill_meta_with_markers(
+        tmp_path,
+        skill_name,
+        ["ACCEPTED"],
+        declarations=[Declaration(name="LATER", run=(), payload="text")],
+    )
+    job = _scheduled_skill_job(skill_name)
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    with pytest.raises(DeclarationError) as exc:
+        sch.start_background()
+    assert "LATER" in "\n".join(exc.value.reasons)
+    assert sch._thread is None
+
+
+def test_spawn_job_posts_declaration_failed_when_receiver_raises(
+    tmp_path: Path,
+) -> None:
+    """Issue #9705 AC17."""
+    from mltgnt.skill.declarations import DeclaredLine
+    from mltgnt.skill.models import Declaration
+    from mltgnt.skill.outcome import Outcome
+
+    skill_name = "later-skill"
+    decl = Declaration(name="LATER", run=(), payload="text")
+    meta = _skill_meta_with_markers(
+        tmp_path,
+        skill_name,
+        ["ACCEPTED"],
+        declarations=[decl],
+    )
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+
+    def receiver(_job: ScheduleJob, _line: DeclaredLine) -> None:
+        raise RuntimeError("boom")
+
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+        declaration_receivers={"LATER": receiver},
+    )
+    sch._skill_registry = {skill_name: meta}
+    line = DeclaredLine(
+        skill=skill_name,
+        skill_dir=meta.path.parent,
+        declaration=decl,
+        payload="x",
+        raw="LATER: x",
+    )
+    sch.execute_action = lambda _j: Outcome.ok(  # type: ignore[method-assign]
+        "body",
+        declarations=(line,),
+    )
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 12, 13), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts
+    assert "DECLARATION_FAILED" in slack.posts[0]
+
+
+def test_spawn_job_skipped_outcome_does_not_post(tmp_path: Path) -> None:
+    """Issue #9705 AC18."""
+    from mltgnt.skill.outcome import Outcome
+
+    skill_name = "demo"
+    meta = _skill_meta_with_markers(tmp_path, skill_name, ["ACCEPTED"])
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.execute_action = lambda _j: Outcome.skipped("NOTHING")  # type: ignore[method-assign]
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 12, 14), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == []
+
+
+def test_spawn_job_failed_outcome_posts_code_and_output_tail(
+    tmp_path: Path,
+) -> None:
+    """Issue #9705 AC19."""
+    from mltgnt.skill.outcome import Outcome
+
+    job = _scheduled_skill_job("demo")
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    detail = "x" * 1000
+    sch.execute_action = lambda _j: Outcome.failed(  # type: ignore[method-assign]
+        "FAILED_EXIT", detail
+    )
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 12, 15), on_finish=finished.set)
+    assert finished.wait()
+    assert "FAILED_EXIT" in slack.posts[0]
+    assert detail[-400:][-20:] in slack.posts[0]
+
+
+def test_spawn_job_tuple_action_still_posts_and_marks_done(tmp_path: Path) -> None:
+    """Issue #9705 AC20."""
+    job = ScheduleJob.from_dict(
+        {
+            "id": "custom",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "custom",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+        }
+    )
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch.register_action("custom", lambda _j: (True, "x"))
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 12, 16), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == ["x"]

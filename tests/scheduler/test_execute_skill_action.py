@@ -10,6 +10,7 @@ from pathlib import Path
 
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.skill.models import Declaration, SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 
 
@@ -67,14 +68,30 @@ def _skill_job(**overrides) -> ScheduleJob:
     return ScheduleJob.from_dict(defaults)
 
 
-_ENQUEUE = "mltgnt.bridges.ghdag_bridge.enqueue_and_wait"
+_RUN_JOB = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
+
+
+def _tuple_result(result: Outcome | tuple[bool, str]) -> tuple[bool, str]:
+    if isinstance(result, Outcome):
+        if result.outcome == "ok":
+            return True, result.body
+        if result.outcome == "skipped":
+            return True, ""
+        return False, result.detail or result.code or ""
+    return result
+
 
 def _enqueue_side_effect(return_value=(True, "")):
     captured: list[dict] = []
 
     def _fake(**kwargs):
         captured.append(kwargs)
-        return return_value
+        ok, msg = return_value
+        if ok:
+            return Outcome.ok(msg), None
+        if isinstance(msg, str) and msg.startswith("timeout"):
+            return Outcome.failed("TIMEOUT", msg), None
+        return Outcome.failed("OTHER", msg), None
 
     return captured, _fake
 
@@ -86,8 +103,8 @@ def test_skill_action_success(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, "Response text"))
-    with patch(_ENQUEUE, side_effect=_fake):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, side_effect=_fake):
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     _enqueue_kw = _capt[-1]
     assert ok is True
@@ -101,7 +118,7 @@ def test_skill_action_persona_in_prompt(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -118,7 +135,7 @@ def test_skill_action_engine_explicit(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "engine": "gemini"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -132,7 +149,7 @@ def test_skill_action_model_explicit(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "model": "claude-opus-4-6"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -146,7 +163,7 @@ def test_skill_action_engine_fallback_to_persona(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -160,7 +177,7 @@ def test_skill_action_model_fallback_to_persona(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -174,7 +191,7 @@ def test_skill_action_no_argv(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -187,8 +204,8 @@ def test_skill_action_engine_error(tmp_path: Path) -> None:
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
 
-    with patch(_ENQUEUE, return_value=(False, "engine error detail")):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.failed("ENGINE_ERROR", "engine error detail"), None)):
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert "engine error detail" in msg
@@ -200,8 +217,8 @@ def test_skill_action_timeout(tmp_path: Path) -> None:
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
 
-    with patch(_ENQUEUE, return_value=(False, "timeout (120s)")):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.failed("TIMEOUT", "timeout (120s)"), None)):
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert msg == "timeout (120s)"
@@ -213,8 +230,8 @@ def test_skill_action_rejected(tmp_path: Path) -> None:
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
 
-    with patch(_ENQUEUE, return_value=(False, "rejected: REJECTED")):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.failed("REJECTED", "rejected: REJECTED"), None)):
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert msg == "rejected: REJECTED"
@@ -226,8 +243,8 @@ def test_skill_action_empty_result(tmp_path: Path) -> None:
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
 
-    with patch(_ENQUEUE, return_value=(False, "empty_result: EMPTY_RESULT")):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.failed("EMPTY_RESULT", "empty_result: EMPTY_RESULT"), None)):
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert msg == "empty_result: EMPTY_RESULT"
@@ -240,7 +257,7 @@ def test_skill_action_idempotency_key_format(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -262,7 +279,7 @@ def test_skill_action_request_id_uuid_v4(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -275,7 +292,7 @@ def test_skill_action_missing_skill_name(tmp_path: Path) -> None:
     sch, _ = _make_skill_scheduler(tmp_path)
     job = _skill_job(action_args={"persona": "persona-a"})
 
-    ok, msg = sch.execute_action(job)
+    ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert "action_args.skill" in msg
@@ -287,8 +304,8 @@ def test_skill_action_llm_without_persona(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill"})
 
     _capt, _fake = _enqueue_side_effect((True, "Response text"))
-    with patch(_ENQUEUE, side_effect=_fake):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, side_effect=_fake):
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
     assert msg == "Response text"
@@ -300,7 +317,7 @@ def test_skill_action_skill_not_found(tmp_path: Path) -> None:
     _make_persona(tmp_path, "persona-a")
     job = _skill_job(action_args={"skill": "nonexistent-skill", "persona": "persona-a"})
 
-    ok, msg = sch.execute_action(job)
+    ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert "Skill not found" in msg
@@ -313,7 +330,7 @@ def test_skill_action_persona_file_not_found(tmp_path: Path) -> None:
     # Don't make a persona file
     job = _skill_job(action_args={"skill": "test-skill", "persona": "Not Found"})
 
-    ok, msg = sch.execute_action(job)
+    ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is False
     assert "Persona file not found" in msg
@@ -347,7 +364,7 @@ def test_skill_action_substitutes_skill_dir(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -365,7 +382,7 @@ def test_skill_action_substitutes_arguments(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "argv": ["hello", "world"]})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -381,7 +398,7 @@ def test_skill_action_substitutes_persona_name(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -397,7 +414,7 @@ def test_skill_action_arguments_empty_when_no_argv(tmp_path: Path) -> None:
     job = _skill_job()
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -413,7 +430,7 @@ def test_skill_action_model_from_skill_meta(tmp_path: Path) -> None:
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "model": "opus"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
@@ -429,12 +446,12 @@ def test_skill_action_model_action_args_when_skill_meta_none(tmp_path: Path) -> 
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "model": "opus"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
-    with patch(_ENQUEUE, side_effect=_fake):
+    with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
     assert _enqueue_kw["model"] == "opus"
-_ENQUEUE_DAG = "mltgnt.bridges.ghdag_bridge.enqueue_dag"
+_RUN_JOB_DAG = "mltgnt.bridges.ghdag_bridge.enqueue_dag"
 
 
 def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
@@ -447,9 +464,9 @@ def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
         "enable_fanout": True,
     })
 
-    with patch(_ENQUEUE, return_value=(True, "fanout Normal response without")), \
-         patch(_ENQUEUE_DAG) as mock_dag:
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.ok("fanout Normal response without"), None)), \
+         patch(_RUN_JOB_DAG) as mock_dag:
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
     assert msg == "fanout Normal response without"
@@ -507,17 +524,27 @@ def test_execute_action_declaration_context_reaches_declaration_input(
 
     def fake_enqueue(*args, **kwargs):
         calls.append({"args": args, "kwargs": kwargs})
-        idx = len(calls)
-        if idx == 1:
-            return True, "NOTE\n"
+        return Outcome.ok("NOTE\n"), None
+
+    decl_calls: list[str] = []
+
+    def fake_decl_enqueue(command, *args, **kwargs):
+        decl_calls.append(command)
         return True, '{"text": ""}'
 
-    with patch(_ENQUEUE, side_effect=fake_enqueue):
-        ok, _msg = sch.execute_action(job)
+    with (
+        patch(_RUN_JOB, side_effect=fake_enqueue),
+        patch(
+            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+            side_effect=fake_decl_enqueue,
+        ),
+    ):
+        ok, _msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
-    assert len(calls) == 2
-    cmd = calls[1]["args"][0]
+    assert len(calls) == 1
+    assert decl_calls
+    cmd = decl_calls[0]
     input_path = Path(shlex.split(cmd)[-1])
     data = json.loads(input_path.read_text(encoding="utf-8"))
     assert data["context"]["note_path"] == "notes/today.md"
@@ -534,9 +561,9 @@ def test_fanout_disabled_does_not_call_enqueue_dag(tmp_path: Path) -> None:
 
     from tests.scheduler.actions.skill_helpers import _FANOUT_RESPONSE
 
-    with patch(_ENQUEUE, return_value=(True, _FANOUT_RESPONSE)), \
-         patch(_ENQUEUE_DAG) as mock_dag:
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.ok(_FANOUT_RESPONSE), None)), \
+         patch(_RUN_JOB_DAG) as mock_dag:
+        ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
     mock_dag.assert_not_called()
@@ -598,8 +625,8 @@ def test_script_skill_warns_when_status_line_missing(tmp_path: Path) -> None:
     sch._skill_registry = {"script-skill": meta}
     job = _skill_job(action_args={"skill": "script-skill"})
     audit_path = tmp_path / "jobs" / "audit.jsonl"
-    with patch(_ENQUEUE, return_value=(True, "report body")):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.ok("report body"), None)):
+        ok, msg = _tuple_result(sch.execute_action(job))
     assert ok is True
     assert msg == "report body"
     recs = _audit_skill_results(audit_path)
@@ -614,8 +641,8 @@ def test_script_skill_warns_on_unknown_pipeline_status(tmp_path: Path) -> None:
     sch._skill_registry = {"script-skill": meta}
     job = _skill_job(action_args={"skill": "script-skill"})
     audit_path = tmp_path / "jobs" / "audit.jsonl"
-    with patch(_ENQUEUE, return_value=(True, "report body\nPIPELINE_STATUS: FOO")):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, return_value=(Outcome.ok("report body\nPIPELINE_STATUS: FOO"), None)):
+        ok, msg = _tuple_result(sch.execute_action(job))
     assert ok is True
     recs = _audit_skill_results(audit_path)
     assert any(
@@ -630,7 +657,6 @@ def test_enable_pipeline_warns_when_final_step_lacks_status_line(
     from unittest.mock import AsyncMock
 
     from mltgnt.skill.models import SkillMatchResult
-    from tests.scheduler.actions.skill_helpers import _ENQUEUE_DAG
 
     sch, meta = _make_skill_scheduler(tmp_path)
     from tests.scheduler.actions.skill_helpers import _make_skill_meta
@@ -661,9 +687,9 @@ def test_enable_pipeline_warns_when_final_step_lacks_status_line(
             new_callable=AsyncMock,
             return_value=match_results,
         ),
-        patch(_ENQUEUE_DAG, return_value=[(True, "report body")]),
+        patch(_RUN_JOB_DAG, return_value=[(True, "report body")]),
     ):
-        ok, msg = sch.execute_action(job)
+        ok, msg = _tuple_result(sch.execute_action(job))
     assert ok is True
     recs = _audit_skill_results(audit_path)
     assert any(
@@ -692,10 +718,10 @@ def test_llm_skill_accepts_pipeline_status_rejected_without_repair(
 
     def fake_enqueue(**kwargs):
         calls.append(kwargs)
-        return True, "PIPELINE_STATUS: REJECTED"
+        return Outcome.ok("PIPELINE_STATUS: REJECTED"), None
 
-    with patch(_ENQUEUE, side_effect=fake_enqueue):
-        ok, msg = sch.execute_action(job)
+    with patch(_RUN_JOB, side_effect=fake_enqueue):
+        ok, msg = _tuple_result(sch.execute_action(job))
     assert ok is True
     assert len(calls) == 1
 
@@ -704,14 +730,24 @@ def test_run_skill_action_keeps_status_line_in_return_message(
     tmp_path: Path,
 ) -> None:
     """Issue #9681 AC8."""
-    from tests.scheduler.actions.skill_helpers import _make_skill_meta
+    from mltgnt.scheduler.actions.skill import run_skill_action
+    from tests.scheduler.actions.skill_helpers import (
+        _ENQUEUE,
+        _make_persona,
+        _make_skill_meta,
+        _skill_job,
+    )
 
-    sch, _ = _make_skill_scheduler(tmp_path)
     meta = _make_skill_meta("test-skill", tmp_path, status_markers=["ACCEPTED"])
-    sch._skill_registry = {"test-skill": meta}
-    _make_persona(tmp_path, "persona-a")
+    persona_dir = _make_persona(tmp_path, "persona-a")
     job = _skill_job()
     with patch(_ENQUEUE, return_value=(True, "report body\nACCEPTED")):
-        ok, msg = sch.execute_action(job)
+        ok, msg = run_skill_action(
+            job,
+            persona_dir=persona_dir,
+            skill_registry={"test-skill": meta},
+            default_tz="Asia/Tokyo",
+            repo_root=tmp_path,
+        )
     assert ok is True
     assert msg == "report body\nACCEPTED"

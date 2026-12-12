@@ -509,3 +509,17 @@ class TestImportOrder:
                 text=True,
             )
             assert proc.returncode == 0, proc.stderr
+
+
+def test_runless_declaration_parses_with_empty_run() -> None:
+    """Issue #9705 AC3."""
+    decl = parse_declaration_item({"name": "LATER", "payload": "text"})
+    assert decl.run == ()
+
+
+def test_runless_declaration_rejects_approval_without_run() -> None:
+    """Issue #9705 AC3."""
+    with pytest.raises(ValueError):
+        parse_declaration_item(
+            {"name": "LATER", "payload": "text", "approval": True}
+        )

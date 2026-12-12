@@ -59,7 +59,7 @@ def is_path_like_arg(arg: str, *, index: int) -> bool:
 
 
 def parse_run_frontmatter(raw: object) -> tuple[str, ...]:
-    """Parse frontmatter ``run``; ``None`` becomes ``()``."""
+    """Parse frontmatter ``run``; absent key becomes ``()``."""
     if raw is None:
         return ()
     if not isinstance(raw, list) or not raw:
@@ -109,6 +109,11 @@ def _declaration_line_prefix() -> str:
         + re.escape(ideographic_comma)
         + r"])\s*)?"
     )
+
+
+def declaration_line_re(names: Collection[str]) -> re.Pattern[str]:
+    """Public wrapper for declaration-line tolerant parsing."""
+    return _declaration_line_re(names)
 
 
 def _declaration_line_re(names: Collection[str]) -> re.Pattern[str]:
@@ -278,6 +283,12 @@ def run_declaration(
             detail="approval required",
         )
 
+    if not line.declaration.run:
+        return DeclarationResult(
+            status="failed",
+            detail=f"declaration {line.declaration.name} has no run",
+        )
+
     input_dir = jobs_dir / "declarations"
     input_path = input_dir / f"{idempotency_key}.json"
     command = build_run_command(
@@ -355,9 +366,20 @@ def parse_declaration_item(item: dict) -> Declaration:
     payload = item.get("payload", "none")
     if not isinstance(payload, str) or payload not in _ALLOWED_PAYLOADS:
         raise ValueError(f"declaration payload must be none, text, or json: {payload!r}")
-    if "run" not in item:
-        raise ValueError("declaration run must be a non-empty list of strings: None")
-    run_tuple = parse_run_frontmatter(item.get("run"))
+    if "run" in item:
+        run_tuple = parse_run_frontmatter(item.get("run"))
+    else:
+        run_tuple = ()
+    if not run_tuple:
+        if item.get("approval") is True:
+            raise ValueError(
+                f"declaration {name!r} with approval requires run commands"
+            )
+        needs_raw_check = item.get("needs", [])
+        if needs_raw_check:
+            raise ValueError(
+                f"declaration {name!r} with needs requires run commands"
+            )
     needs_raw = item.get("needs", [])
     if needs_raw is None:
         needs_raw = []

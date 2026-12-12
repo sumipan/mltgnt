@@ -67,11 +67,13 @@ def _skill_job(skill_name: str, **overrides: object) -> ScheduleJob:
 
 
 def _fake_enqueue(repo_root: Path):
+    from mltgnt.skill.outcome import Outcome
+
     def _enqueue(*args, **kwargs):
         jobs_dir = repo_root / "jobs"
         jobs_dir.mkdir(parents=True, exist_ok=True)
         (jobs_dir / "enqueued.marker").write_text("1", encoding="utf-8")
-        return True, ""
+        return Outcome.ok(""), None
 
     return _enqueue
 
@@ -91,7 +93,7 @@ def test_scheduled_skill_with_unmet_requires_is_skipped_and_notified(
             return "msg-id"
 
     monkeypatch.setattr(
-        "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
         _fake_enqueue(tmp_path),
     )
 
@@ -127,7 +129,7 @@ def test_scheduled_skill_with_met_or_no_requires_runs(
         SkillConfig(provided_capabilities=lambda: frozenset({"cap-a"}))
     )
     monkeypatch.setattr(
-        "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
         _fake_enqueue(tmp_path),
     )
 
@@ -158,7 +160,7 @@ def test_scheduled_skill_runs_without_provider(
     _write_run_skill(tmp_path, "skill-needs", ["cap-b"])
     set_skill_config(SkillConfig())
     monkeypatch.setattr(
-        "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
         _fake_enqueue(tmp_path),
     )
 
@@ -223,7 +225,7 @@ def test_dependent_of_skipped_skill_job_is_skipped(
         SkillConfig(provided_capabilities=lambda: frozenset({"cap-a"}))
     )
     monkeypatch.setattr(
-        "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
         _fake_enqueue(tmp_path),
     )
     dep = _skill_job("skill-unmet", id="dep_job")
