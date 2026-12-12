@@ -12,13 +12,12 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ghdag.dag import ReplyBlockError, parse_reply_block
 from ghdag.llm import Permission
 from ghdag.files import md_read
 from ghdag.pipeline import OrderBuilder
-
-from ghdag.core.reply_block import ReplyBlock
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import SkillMatchResult, SkillMeta, SkillRunResult
@@ -646,7 +645,7 @@ def _order_to_result_filename(exec_line: str) -> str:
     return f"{prefix}-result-{uuid}.md"
 
 
-def _task_outcome_to_code(outcome: str, reply: ReplyBlock | None) -> str:
+def _task_outcome_to_code(outcome: str, reply: Any | None) -> str:
     if outcome == "failed_exit":
         return "FAILED_EXIT"
     if outcome == "empty_result":
@@ -683,7 +682,7 @@ def run_job_with_reply(
     permission: str | Permission | None = None,
     order_builder: OrderBuilder | None = None,
     task_timeout_sec: float | None = None,
-) -> tuple[Outcome, ReplyBlock | None]:
+) -> tuple[Outcome, Any | None]:
     """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
     from ghdag.pipeline import InlineOrderBuilder, TaskQueue, wait_result
     from ghdag.workflow import StepConfig

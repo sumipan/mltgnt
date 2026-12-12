@@ -584,6 +584,24 @@ def test_spawn_job_invokes_runless_declaration_receiver_before_post(
     assert slack.posts == ["body"]
 
 
+def test_start_background_does_not_raise_on_broken_schedule_yaml(
+    tmp_path: Path,
+) -> None:
+    bad_yaml = tmp_path / "schedule.yaml"
+    bad_yaml.write_text(":\n  bad: [\n", encoding="utf-8")
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        yaml_path=bad_yaml,
+    )
+    sch.start_background()
+    try:
+        assert sch._thread is not None
+        assert sch._thread.is_alive()
+    finally:
+        sch.stop()
+
+
 def test_start_background_raises_when_runless_declaration_has_no_receiver(
     tmp_path: Path,
 ) -> None:
