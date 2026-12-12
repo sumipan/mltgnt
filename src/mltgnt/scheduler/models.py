@@ -101,7 +101,8 @@ class ScheduleJob:
     on_exit: Optional[OnExitPolicy] = None
     # chained + chain_every_run: fire right after every successful run of a
     # depends_on job (not once per day). The upstream job's output text is
-    # handed over via ``upstream_output`` (LLM skill: appended to user input;
+    # handed over via ``upstream_output`` (LLM skill: fills ``$ARGUMENTS``; when
+    # the body has none, an ``## Upstream output`` section is appended;
     # script-only skill: UTF-8 file; path in env ``MLTGNT_UPSTREAM_FILE``).
     chain_every_run: bool = False
     upstream_output: Optional[str] = None  # runtime only; never parsed from YAML
