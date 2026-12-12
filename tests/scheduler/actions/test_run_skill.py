@@ -256,3 +256,54 @@ def test_script_skill_strips_status_line(tmp_path: Path) -> None:
             repo_root=tmp_path,
         )
     assert outcome == Outcome.ok("report", status="DONE")
+
+
+def test_llm_skill_pipeline_skipped_without_contract_violation_audit(
+    tmp_path: Path,
+) -> None:
+    """Issue #9708 AC2."""
+    (tmp_path / "jobs").mkdir()
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    run_calls: list[int] = []
+
+    def _side(**kwargs):
+        run_calls.append(1)
+        return Outcome.ok("body\nPIPELINE_STATUS: SKIPPED"), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = run_skill(
+            _job(),
+            persona_dir=_persona(tmp_path),
+            skill_registry={"demo": meta},
+            default_tz="Asia/Tokyo",
+            repo_root=tmp_path,
+        )
+    assert outcome == Outcome.skipped("SKIPPED")
+    assert len(run_calls) == 1
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    if audit_path.is_file():
+        assert "contract_violation" not in audit_path.read_text(encoding="utf-8")
+
+
+def test_script_skill_pipeline_skipped_without_status_warning_audit(
+    tmp_path: Path,
+) -> None:
+    """Issue #9708 AC3."""
+    import dataclasses
+
+    meta = dataclasses.replace(_meta(tmp_path, markers=["DONE"]), run=("true",))
+    with patch(
+        _RUN,
+        side_effect=lambda *a, **k: (Outcome.ok("PIPELINE_STATUS: SKIPPED"), None),
+    ):
+        outcome = run_skill(
+            _job(action_args={"skill": "demo"}),
+            persona_dir=_persona(tmp_path),
+            skill_registry={"demo": meta},
+            default_tz="Asia/Tokyo",
+            repo_root=tmp_path,
+        )
+    assert outcome == Outcome.skipped("SKIPPED")
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    if audit_path.is_file():
+        assert "status_warning" not in audit_path.read_text(encoding="utf-8")

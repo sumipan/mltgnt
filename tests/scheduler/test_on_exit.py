@@ -196,3 +196,45 @@ def test_fuzzy_window_dep_skipped_propagates_skip(tmp_path: Path) -> None:
     assert sch.paths.skipped_path(child.id, d).is_file()
     assert not sch.paths.done_path(child.id, d).is_file()
     assert not sch.paths.failed_path(child.id, d).is_file()
+
+
+def test_reload_jobs_warns_on_exit_deprecated_once(tmp_path: Path, caplog) -> None:
+    """Issue #9708 AC6."""
+    import logging
+
+    job_with = ScheduleJob.from_dict(
+        {
+            "id": "uses_on_exit",
+            "mode": "scheduled",
+            "every_day_at": "09:00",
+            "action": "noop",
+            "notify": "silent",
+            "on_exit": {"nonzero": "skip"},
+        }
+    )
+    job_without = ScheduleJob.from_dict(
+        {
+            "id": "plain_job",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "noop",
+            "notify": "silent",
+        }
+    )
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path,
+        jobs=[job_with, job_without],
+    )
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        sch.reload_jobs()
+        sch.reload_jobs()
+    on_exit_msgs = [
+        r.message
+        for r in caplog.records
+        if r.levelno == logging.WARNING and "on_exit is deprecated" in r.message
+    ]
+    assert len(on_exit_msgs) == 1
+    assert "uses_on_exit" in on_exit_msgs[0]
+    assert "PIPELINE_STATUS: SKIPPED" in on_exit_msgs[0]
