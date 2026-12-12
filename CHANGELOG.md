@@ -10,10 +10,12 @@
 - scheduler: `PersonaScheduler.declaration_receivers` — host hooks for run-less declaration delivery at startup
 - skill: run-less declaration lines on `Outcome.declarations` for scheduled LLM skills
 - cli: add `mltgnt skill lint` and `mltgnt skill explain`; warn on invalid status marker names (V15) and the reserved `PIPELINE_STATUS` declaration name (V16) (#9757)
+- skill: reserved status word `PIPELINE_STATUS: SKIPPED`; `run_job` and `run_skill` map it to `Outcome.skipped("SKIPPED")` (#9708)
 
 ### Changed
 
 - scheduler: scheduled failure posts now include the tail of the job output
+- scheduler: `PersonaScheduler.reload_jobs` warns once per job that `on_exit` is deprecated; print `PIPELINE_STATUS: SKIPPED` and exit 0 instead (#9708)
 
 ### Fixed
 
