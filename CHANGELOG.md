@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.153.3
+
 ### Added
 
 - skill: `Outcome` — structured skill run results with outcome codes and optional status/declarations
@@ -11,16 +13,28 @@
 - skill: run-less declaration lines on `Outcome.declarations` for scheduled LLM skills
 - cli: add `mltgnt skill lint` and `mltgnt skill explain`; warn on invalid status marker names (V15) and the reserved `PIPELINE_STATUS` declaration name (V16) (#9757)
 - skill: reserved status word `PIPELINE_STATUS: SKIPPED`; `run_job` and `run_skill` map it to `Outcome.skipped("SKIPPED")` (#9708)
+- scheduler: strip skill status markers from scheduled Slack posts
+- skill: add lint and explain CLI for skill declarations
+- scheduler: add Outcome, run_job, and run_skill boundary
+- scheduler: map PIPELINE_STATUS SKIPPED to Outcome.skipped
 
 ### Changed
 
 - scheduler: scheduled failure posts now include the tail of the job output
 - scheduler: `PersonaScheduler.reload_jobs` warns once per job that `on_exit` is deprecated; print `PIPELINE_STATUS: SKIPPED` and exit 0 instead (#9708)
+- keep scheduler comments in English for the no-CJK rule
 
 ### Fixed
 
 - scheduler: deliver chained upstream output to LLM skill prompts without `$ARGUMENTS` (#9565)
 - scheduler: strip trailing skill status lines from scheduled posts, memory and chained output; warn on missing or unknown status lines for script and pipeline skills (#9681)
+- address CP2 review findings (#9681)
+- address CP2 review findings (#9757)
+- repair: rename signal split variable to satisfy mypy (#9705)
+- repair: dedupe run_skill paths, audits, and shallow ghdag imports (#9705)
+- address CP2 review findings (#9705)
+- repair: satisfy SIM910 for memory_exclude_source_tags get (#9705)
+- address CP2 review findings (#9708)
 
 ## v0.153.2
 
