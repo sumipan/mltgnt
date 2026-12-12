@@ -61,6 +61,14 @@ def test_body_without_status_lines_is_returned_unchanged() -> None:
     assert split.violation == "P3: status line missing"
 
 
+def test_decorated_pipeline_status_line_is_stripped() -> None:
+    """Issue #9705 AC2."""
+    split = split_status_lines("body\n- **PIPELINE_STATUS: ACCEPTED**", ["ACCEPTED"])
+    assert split.body == "body"
+    assert split.status == "ACCEPTED"
+    assert split.violation == ""
+
+
 def test_split_signals_strips_status_and_declaration_lines(tmp_path: Path) -> None:
     """Issue #9757 AC4."""
     skill_md = tmp_path / "demo" / "SKILL.md"

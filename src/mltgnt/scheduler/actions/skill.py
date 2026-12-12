@@ -16,9 +16,16 @@ from zoneinfo import ZoneInfo
 from mltgnt.scheduler.fanout import fanout_prompt_suffix
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ExitStatus, SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 _STATUS_MARKER_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
 _ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
+
+PIPELINE_STATUS_PLAIN_TOKEN_HINT = (
+    "Use PIPELINE_STATUS: <value> when the marker is a plain token. "
+    "When an expected marker ends with ':', put the reason after the "
+    "colon on the same line. Do not rewrite the reply body."
+)
 
 
 def _declaration_context(
@@ -82,6 +89,9 @@ def _process_scheduler_declarations(
     extras: list[str] = []
 
     for i, line in enumerate(lines):
+        if not line.declaration.run:
+            extras.append(line.raw)
+            continue
         idem = f"scheduler:{job.id}:{fired_at.isoformat()}:decl:{i}"
         result = run_declaration(
             line,
@@ -337,11 +347,7 @@ def _build_marker_repair_prompt(
             "Choose exactly one marker from the expected list that fits the reply "
             "content. Return only that single line — nothing else."
         ),
-        (
-            "Use PIPELINE_STATUS: <value> when the marker is a plain token. "
-            "When an expected marker ends with ':', put the reason after the "
-            "colon on the same line. Do not rewrite the reply body."
-        ),
+        PIPELINE_STATUS_PLAIN_TOKEN_HINT,
         "",
         "<<<REPLY",
         first_reply.rstrip("\n"),
@@ -1051,3 +1057,461 @@ def _run_pipeline_action(
             job_id=job.id,
         )
     return True, final_msg
+
+
+def _append_pipeline_status_order_hint(prompt: str, meta: SkillMeta) -> str:
+    from mltgnt.skill.signals import is_name_shape, status_markers_of
+
+    markers = status_markers_of(meta)
+    if not markers:
+        return prompt
+    if any(":" in m for m in markers):
+        return prompt
+    if not all(is_name_shape(m) for m in markers):
+        return prompt
+    if meta.run:
+        return prompt
+    decl_names = [d.name for d in meta.declarations]
+    marker_lines = "\n".join(f"- {m}" for m in markers)
+    sections = [
+        "",
+        "## Pipeline status",
+        "End the reply with exactly one trailing line:",
+        "PIPELINE_STATUS: <value>",
+        "Allowed values:",
+        marker_lines,
+    ]
+    if decl_names:
+        decl_lines = "\n".join(f"- {name}: <payload>" for name in decl_names)
+        sections.extend(
+            [
+                "",
+                "Place each declaration on its own line before the status line:",
+                decl_lines,
+            ]
+        )
+    sections.append("")
+    sections.append(PIPELINE_STATUS_PLAIN_TOKEN_HINT)
+    return prompt.rstrip("\n") + "\n".join(sections) + "\n"
+
+
+def _runless_declarations_from_text(
+    text: str,
+    meta: SkillMeta,
+) -> tuple[str, tuple]:
+    from mltgnt.skill.declarations import DeclaredLine, split_declarations
+
+    if not text.strip():
+        return text, ()
+    body, found = split_declarations(text, {meta.name: meta})
+    runless: list[DeclaredLine] = [
+        line for line in found if not line.declaration.run and line.mark == "ok"
+    ]
+    return body, tuple(runless)
+
+
+def _process_run_declarations_outcome(
+    job: ScheduleJob,
+    *,
+    skill_name: str,
+    meta: SkillMeta,
+    body: str,
+    run_lines: tuple,
+    fired_at: datetime,
+    repo_root: Path,
+    context: dict[str, Any],
+) -> Outcome:
+    from mltgnt.skill.declarations import run_declaration
+
+    jobs_dir = repo_root / "jobs"
+    exec_done_dir = jobs_dir / "done"
+    timeout = float(job.timeout_seconds or 120)
+    extras: list[str] = []
+    extra_decls: list = []
+
+    for i, line in enumerate(run_lines):
+        idem = f"scheduler:{job.id}:{fired_at.isoformat()}:decl:{i}"
+        result = run_declaration(
+            line,
+            context=context,
+            jobs_dir=jobs_dir,
+            exec_done_dir=exec_done_dir,
+            timeout=timeout,
+            idempotency_key=idem,
+        )
+        if result.status == "failed":
+            return Outcome.failed(
+                "DECLARATION_FAILED",
+                f"job {job.id}: declaration {line.declaration.name} "
+                f"failed: {result.detail}",
+            )
+        if result.status == "needs_approval":
+            extras.append(f"{line.declaration.name}: not run (approval required)")
+            _write_declaration_approval_audit(
+                repo_root / "jobs" / "audit.jsonl",
+                skill_name=skill_name,
+                job_id=job.id,
+                declaration=line.declaration.name,
+            )
+        elif result.status == "unreadable":
+            extras.append(f"{line.declaration.name}: unreadable payload")
+        elif result.status == "done" and result.text:
+            handler_body, nested = _runless_declarations_from_text(result.text, meta)
+            extra_decls.extend(nested)
+            if handler_body.strip():
+                extras.append(handler_body.strip())
+
+    out = body.rstrip()
+    if extras:
+        joined = "\n\n".join(extras)
+        out = f"{out}\n\n{joined}" if out else joined
+    return Outcome.ok(out, declarations=tuple(extra_decls))
+
+
+def _contract_violation_detail(
+    msg: str,
+    meta: SkillMeta,
+    expected_markers: list[str],
+    *,
+    enforce: bool,
+) -> str | None:
+    if not enforce or not expected_markers:
+        return None
+    _, diag = _resolve_exit_code(True, msg, expected_markers, enforce=True)
+    if not _contract_violation_diagnostics(diag):
+        return None
+    from mltgnt.skill.signals import split_signals
+
+    probe = split_signals(msg, meta)
+    if probe.status is not None or probe.declarations:
+        return None
+    tail = msg[-2000:] if len(msg) > 2000 else msg
+    violation = next(
+        (d.removeprefix("contract_violation:").strip() for d in diag if d.startswith("contract_violation:")),
+        "PIPELINE_STATUS marker missing",
+    )
+    return f"{tail}\nP3: status line missing" if "missing" in violation.lower() else f"{tail}\n{violation}"
+
+
+def run_skill(
+    job: ScheduleJob,
+    *,
+    persona_dir: Path,
+    skill_registry: dict[str, Any],
+    default_tz: str,
+    repo_root: Path,
+    declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
+) -> Outcome:
+    """Run a scheduled skill job and return a structured Outcome (Issue #9705)."""
+
+    aa = job.action_args
+    skill_name = aa.get("skill")
+    if not skill_name:
+        return Outcome.failed("USAGE_ERROR", f"job {job.id}: action_args.skill is not set")
+
+    meta = skill_registry.get(skill_name)
+    if meta is None:
+        return Outcome.failed("USAGE_ERROR", f"Skill not found: {skill_name}")
+
+    task_timeout_sec = _resolve_task_timeout_sec(job.id, aa.get("task_timeout_sec"))
+
+    if meta.run:
+        from mltgnt.skill.declarations import build_run_command
+
+        argv_raw = aa.get("argv")
+        if argv_raw is None:
+            argv_tuple: tuple[str, ...] = ()
+        elif isinstance(argv_raw, list) and all(isinstance(x, str) for x in argv_raw):
+            argv_tuple = tuple(argv_raw)
+        else:
+            return Outcome.failed(
+                "USAGE_ERROR", f"job {job.id}: action_args.argv must be a list of strings"
+            )
+        try:
+            command = build_run_command(meta.run, meta.path.parent, argv_tuple)
+        except ValueError as e:
+            return Outcome.failed("USAGE_ERROR", f"job {job.id}: {e}")
+
+        from mltgnt.bridges.ghdag_bridge import run_job_with_reply
+
+        request_id = str(uuid.uuid4())
+        upstream_path = _write_upstream_file(job, repo_root, request_id)
+        if upstream_path is not None:
+            command = (
+                f"MLTGNT_UPSTREAM_FILE={shlex.quote(str(upstream_path))} "
+                f"{command}"
+            )
+        job_outcome, _reply = run_job_with_reply(
+            command,
+            "shell",
+            "bash",
+            float(job.timeout_seconds or 120),
+            f"scheduler:{job.id}:{datetime.now(ZoneInfo(default_tz)).isoformat()}",
+            repo_root / "jobs",
+            repo_root / "jobs" / "done",
+            request_id=request_id,
+            task_timeout_sec=task_timeout_sec,
+        )
+        if job_outcome.outcome == "ok":
+            _log_status_line_warning(
+                meta=meta,
+                msg=job_outcome.body,
+                repo_root=repo_root,
+                skill_name=skill_name,
+                job_id=job.id,
+            )
+        return job_outcome
+
+    from mltgnt.persona.schema import system_default_engine
+
+    persona_name = aa.get("persona")
+    if persona_name:
+        from mltgnt.persona import load_persona
+
+        try:
+            persona = load_persona(persona_name, persona_dir=persona_dir)
+        except FileNotFoundError as e:
+            return Outcome.failed("USAGE_ERROR", f"Persona file not found: {e}")
+        except Exception as e:
+            return Outcome.failed("USAGE_ERROR", f"Persona load failed {persona_name}: {e}")
+        engine = aa.get("engine") or (persona.fm.engine or None)
+        model = aa.get("model") or (persona.fm.model or None)
+        context_persona_name = persona_name
+        chat_persona_name = persona.name
+    else:
+        if aa.get("enable_pipeline", False):
+            return Outcome.failed(
+                "USAGE_ERROR",
+                f"job {job.id}: action_args.enable_pipeline requires action_args.persona",
+            )
+        memory_max_raw = aa.get("memory_max_bytes", 0)
+        if (
+            not isinstance(memory_max_raw, bool)
+            and isinstance(memory_max_raw, (int, float))
+            and memory_max_raw > 0
+        ):
+            return Outcome.failed(
+                "USAGE_ERROR",
+                f"job {job.id}: action_args.memory_max_bytes requires action_args.persona",
+            )
+        persona = None
+        engine = aa.get("engine") or system_default_engine()
+        model = aa.get("model") or None
+        context_persona_name = ""
+        chat_persona_name = ""
+
+    if aa.get("enable_pipeline", False):
+        ok_pipe, msg_pipe = _run_pipeline_action(
+            job,
+            argv_str=_pipeline_argv(job),
+            engine=engine,
+            resolved_model=model,
+            persona=persona,
+            skill_registry=skill_registry,
+            repo_root=repo_root,
+            default_tz=default_tz,
+            knowledge_count_cfg=aa.get("knowledge_count", 0),
+            memory_max_bytes_cfg=aa.get("memory_max_bytes", 0),
+            memory_exclude_source_tags_cfg=aa.get("memory_exclude_source_tags", None),
+            knowledge_count_audit=0,
+            memory_bytes_audit=0,
+            skill_name=skill_name,
+            permission=aa.get("permission"),
+            task_timeout_sec=task_timeout_sec,
+        )
+        if not ok_pipe:
+            return Outcome.failed("PIPELINE_FAILED", msg_pipe)
+        from mltgnt.skill.signals import split_status_lines, status_markers_of
+
+        job_meta = skill_registry.get(skill_name)
+        if job_meta is not None:
+            _log_status_line_warning(
+                meta=job_meta,
+                msg=msg_pipe,
+                repo_root=repo_root,
+                skill_name=skill_name,
+                job_id=job.id,
+            )
+        split = split_status_lines(msg_pipe, status_markers_of(meta))
+        return Outcome.ok(split.body, status=split.status)
+
+    from mltgnt.skill import load
+    from mltgnt.skill.context import build_extra_context
+    from mltgnt.interfaces.types import ChatInput, Message
+    from mltgnt.skill import runner as skill_runner
+
+    skill_file = load(meta)
+    argv_str = _pipeline_argv(job)
+    knowledge_count_cfg = aa.get("knowledge_count", 0)
+    memory_max_bytes_cfg = aa.get("memory_max_bytes", 0)
+    memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags", None)
+    extra_context = build_extra_context(
+        meta,
+        repo_root,
+        context_persona_name,
+        knowledge_count=knowledge_count_cfg,
+        memory_max_bytes=memory_max_bytes_cfg,
+        memory_exclude_source_tags=memory_exclude_source_tags_cfg,
+    )
+    chat_input = ChatInput(
+        source="scheduler",
+        session_key=job.id,
+        messages=[Message(role="user", content=argv_str or "")],
+        persona_name=chat_persona_name,
+        model=model,
+    )
+    run_output = skill_runner.run(
+        skill_file, persona, argv_str, chat_input, extra_context=extra_context
+    )
+    prompt = next(m["content"] for m in run_output.chat_input.messages if m["role"] == "system")
+    resolved_model = run_output.chat_input.model
+    upstream_output = (getattr(job, "upstream_output", None) or "").strip()
+    if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
+        prompt = f"{prompt}\n\n## Upstream output\n\n{upstream_output}"
+
+    permission = aa.get("permission")
+    if aa.get("enable_fanout", False):
+        perm_for_fanout = permission if isinstance(permission, str) else None
+        prompt = prompt + fanout_prompt_suffix(perm_for_fanout)
+
+    prompt = _append_pipeline_status_order_hint(prompt, meta)
+
+    decl_context: dict[str, Any] | None = None
+    fired_at: datetime
+    if meta.declarations:
+        fired_at = datetime.now(ZoneInfo(default_tz))
+        context, err = _declaration_context(job, fired_at, declaration_context)
+        if err:
+            return Outcome.failed("USAGE_ERROR", err)
+        decl_context = context
+        from mltgnt.skill.declarations import DeclarationError, check_declarations
+
+        try:
+            check_declarations({skill_name: meta}, provided=frozenset(decl_context))
+        except DeclarationError as e:
+            return Outcome.failed("USAGE_ERROR", f"job {job.id}: {e}")
+    else:
+        fired_at = datetime.now(ZoneInfo(default_tz))
+
+    from mltgnt.bridges.ghdag_bridge import fanout_children_count, run_job_with_reply
+
+    write_patterns = meta.side_effects.writes if meta.side_effects else []
+    before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
+    enforce = bool(aa.get("enforce_status_markers", True))
+    expected_markers = run_output.expected_markers
+    base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
+    request_id = str(uuid.uuid4())
+    job_outcome, _job_reply = run_job_with_reply(
+        prompt=prompt,
+        engine=engine,
+        model=resolved_model,
+        timeout=float(job.timeout_seconds or 120),
+        idempotency_key=base_idem,
+        jobs_dir=repo_root / "jobs",
+        exec_done_dir=repo_root / "jobs" / "done",
+        request_id=request_id,
+        permission=permission,
+        task_timeout_sec=task_timeout_sec,
+    )
+
+    if job_outcome.outcome != "ok":
+        return job_outcome
+    msg = job_outcome.body
+
+    violation_detail = _contract_violation_detail(
+        msg, meta, expected_markers, enforce=enforce
+    )
+    if violation_detail is not None:
+        repair_prompt = _build_marker_repair_prompt(msg, [], expected_markers)
+        repair_outcome, _repair_reply = run_job_with_reply(
+            prompt=repair_prompt,
+            engine=engine,
+            model=resolved_model,
+            timeout=float(job.timeout_seconds or 120),
+            idempotency_key=f"{base_idem}:marker_repair",
+            jobs_dir=repo_root / "jobs",
+            exec_done_dir=repo_root / "jobs" / "done",
+            request_id=str(uuid.uuid4()),
+            permission="text_only",
+            task_timeout_sec=task_timeout_sec,
+        )
+        if repair_outcome.outcome == "ok":
+            composed = _compose_repaired_reply(msg, repair_outcome.body, expected_markers)
+            if composed is not None:
+                msg = composed
+                violation_detail = _contract_violation_detail(
+                    msg, meta, expected_markers, enforce=enforce
+                )
+        if violation_detail is not None:
+            return Outcome.failed("CONTRACT_VIOLATION", violation_detail)
+
+    if write_patterns:
+        after = _snapshot_writes(write_patterns, repo_root)
+        actual = _compute_write_diff(before, after)
+        _write_side_effect_audit(
+            repo_root / "jobs" / "audit.jsonl",
+            skill_name=skill_name,
+            job_id=job.id,
+            declared_writes=write_patterns,
+            actual_writes=actual,
+        )
+
+    if aa.get("enable_fanout", False):
+        audit_path = repo_root / "jobs" / "audit.jsonl"
+        children = fanout_children_count(msg)
+        if children is not None:
+            _write_fanout_audit(
+                audit_path,
+                skill_name=skill_name,
+                job_id=job.id,
+                children=children,
+                ok=True,
+            )
+
+    from mltgnt.skill.signals import split_signals
+
+    split = split_signals(msg, meta)
+    body = split.body
+    status = split.status
+
+    if status == "INVALID_STATE":
+        return Outcome.failed("INVALID_STATE", body)
+    if status == "ALREADY_APPLIED":
+        return Outcome.ok(body, status="ALREADY_APPLIED")
+    if status == "REJECTED":
+        return Outcome.ok(body, status="REJECTED")
+
+    run_lines = tuple(
+        line for line in split.declarations if line.declaration.run
+    )
+    runless_decls = tuple(
+        line for line in split.declarations if not line.declaration.run and line.mark == "ok"
+    )
+
+    if meta.declarations and decl_context is not None and run_lines:
+        decl_outcome = _process_run_declarations_outcome(
+            job,
+            skill_name=skill_name,
+            meta=meta,
+            body=body,
+            run_lines=run_lines,
+            fired_at=fired_at,
+            repo_root=repo_root,
+            context=decl_context,
+        )
+        if decl_outcome.outcome != "ok":
+            return decl_outcome
+        body = decl_outcome.body
+        runless_decls = runless_decls + decl_outcome.declarations
+
+    return Outcome.ok(body, status=status, declarations=runless_decls)
+
+
+def _pipeline_argv(job: ScheduleJob) -> str:
+    aa = job.action_args
+    argv_list = aa.get("argv", [])
+    argv_str = " ".join(str(x) for x in argv_list) if argv_list else ""
+    upstream_output = (getattr(job, "upstream_output", None) or "").strip()
+    if upstream_output:
+        argv_str = f"{argv_str}\n\n{upstream_output}".strip() if argv_str else upstream_output
+    return argv_str

@@ -14,7 +14,9 @@ from zoneinfo import ZoneInfo
 
 from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.media import adapt_client
-from mltgnt.scheduler.actions.skill import run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill, run_skill_action
+from mltgnt.skill.declarations import DeclaredLine, DeclarationError
+from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler.base_runner import BaseRunner
 from mltgnt.scheduler.loader import load_schedule_jobs
 from mltgnt.scheduler.models import (
@@ -81,6 +83,7 @@ class PersonaScheduler(BaseRunner):
         turn_handler: Optional["TurnHandler"] = None,
         state_keep_days: int = 30,
         declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
+        declaration_receivers: dict[str, Callable[[ScheduleJob, DeclaredLine], None]] | None = None,
     ) -> None:
         if state_dir is not None:
             resolved_state_dir = state_dir
@@ -146,6 +149,7 @@ class PersonaScheduler(BaseRunner):
         self._persona_post_kwargs_resolver = persona_post_kwargs_resolver
         self._append_memory_fn = append_memory_fn
         self._declaration_context = declaration_context
+        self._declaration_receivers = dict(declaration_receivers or {})
         self._actions: dict[str, ActionFn] = dict(actions or {})
 
         from mltgnt.skill import discover
@@ -153,7 +157,7 @@ class PersonaScheduler(BaseRunner):
 
         self.register_action(
             "skill",
-            lambda job: run_skill_action(
+            lambda job: run_skill(
                 job,
                 persona_dir=self.persona_dir,
                 skill_registry=self._skill_registry,
@@ -211,7 +215,7 @@ class PersonaScheduler(BaseRunner):
         def _patrol_action(job: ScheduleJob) -> tuple[bool, str]:
             return run_patrol_action(
                 job,
-                run_skill=lambda skill_job: run_skill_action(
+                skill_runner=lambda skill_job: run_skill_action(
                     skill_job,
                     persona_dir=self.persona_dir,
                     skill_registry=self._skill_registry,
@@ -270,6 +274,27 @@ class PersonaScheduler(BaseRunner):
                 cycled.append(jid)
         return cycled
 
+    def _missing_declaration_receivers(self, jobs: list[ScheduleJob]) -> list[str]:
+        reasons: list[str] = []
+        for job in jobs:
+            if job.action != "skill":
+                continue
+            skill_name = job.action_args.get("skill")
+            if not skill_name or not isinstance(skill_name, str):
+                continue
+            meta = self._skill_registry.get(skill_name)
+            if meta is None:
+                continue
+            for decl in meta.declarations:
+                if decl.run:
+                    continue
+                if decl.name not in self._declaration_receivers:
+                    reasons.append(
+                        f"job {job.id!r} skill {skill_name!r} "
+                        f"declaration {decl.name!r} has no receiver"
+                    )
+        return reasons
+
     def reload_jobs(self) -> None:
         with self._jobs_lock:
             try:
@@ -281,6 +306,10 @@ class PersonaScheduler(BaseRunner):
             if cycled:
                 _log.warning("Cycle detected. Disabling: %s", cycled)
                 jobs = [j for j in jobs if j.id not in cycled]
+            missing = self._missing_declaration_receivers(jobs)
+            if missing:
+                _log.error("declaration receivers missing: %s", "; ".join(missing))
+                return
             self._jobs = jobs
 
     def notify_channel(self, job: ScheduleJob) -> str:
@@ -521,7 +550,7 @@ class PersonaScheduler(BaseRunner):
             return []
         raise ValueError(f"Unsupported action: {job.action}")
 
-    def execute_action(self, job: ScheduleJob) -> tuple[bool, str]:
+    def execute_action(self, job: ScheduleJob) -> Outcome | tuple[bool, str]:
         if job.action == "noop":
             _log.debug("noop: %s", job.id)
             return True, ""
@@ -620,47 +649,113 @@ class PersonaScheduler(BaseRunner):
                                     requires_skip_message(skill_name, missing),
                                 )
                                 return
-                ok, msg = self.execute_action(job_run)
-                if ok:
-                    if job_run.action == "skill":
-                        skill_name = job_run.action_args.get("skill")
-                        if skill_name:
-                            meta = self._skill_registry.get(skill_name)
-                            if meta is not None:
-                                from mltgnt.skill.signals import (
-                                    split_status_lines,
-                                    status_markers_of,
+                action_result = self.execute_action(job_run)
+                if isinstance(action_result, Outcome):
+                    outcome = action_result
+                    if outcome.outcome == "ok":
+                        msg = outcome.body
+                        for line in outcome.declarations:
+                            if line.declaration.run or line.mark != "ok":
+                                continue
+                            receiver = self._declaration_receivers.get(
+                                line.declaration.name
+                            )
+                            if receiver is None:
+                                continue
+                            try:
+                                receiver(job_run, line)
+                            except Exception as exc:
+                                fail_detail = (
+                                    f"job {job.id}: declaration "
+                                    f"{line.declaration.name} failed: {exc}"
                                 )
-
-                                split = split_status_lines(
-                                    msg, status_markers_of(meta)
+                                if marks_state:
+                                    self._mark_failed(job, d, reason=fail_detail[:400])
+                                fail_text = (
+                                    f"[schedule] Job failed `{job.id}`\n"
+                                    f"```\nDECLARATION_FAILED\n{fail_detail[-400:]}\n```"
                                 )
-                                msg = split.body
-                    if marks_state:
-                        self._mark_done(job, d)
-                    _log.info("success: %s", job.id)
-                    if msg:
-                        self._post(job, msg)
-                    self._record_to_memory(job, msg, True, fired_at)
-                    self._fire_chain_every_run(job, d, msg)
-                else:
-                    if job.on_exit is not None and job.on_exit.nonzero == "skip":
+                                self._post(job, fail_text)
+                                self._record_to_memory(
+                                    job, fail_text, False, fired_at
+                                )
+                                return
+                        if marks_state:
+                            self._mark_done(job, d)
+                        _log.info("success: %s", job.id)
+                        if msg:
+                            self._post(job, msg)
+                        self._record_to_memory(job, msg, True, fired_at)
+                        self._fire_chain_every_run(job, d, msg)
+                    elif outcome.outcome == "skipped":
                         if marks_state:
                             self._mark_skipped(job, d)
-                        _log.info("skip (on_exit): %s", job.id)
+                        _log.info("skip (outcome): %s", job.id)
                     else:
+                        if (
+                            job.on_exit is not None
+                            and job.on_exit.nonzero == "skip"
+                        ):
+                            if marks_state:
+                                self._mark_skipped(job, d)
+                            _log.info("skip (on_exit): %s", job.id)
+                        else:
+                            code = outcome.code or "FAILED"
+                            detail = outcome.detail or ""
+                            if marks_state:
+                                self._mark_failed(job, d, reason=detail[:400])
+                            _log.error("failure: %s: %s", job.id, code)
+                            snippet = detail.strip()[-400:] if detail.strip() else "(no details)"
+                            if len(detail.strip()) > 400:
+                                snippet = "…" + snippet
+                            fail_text = (
+                                f"[schedule] Job failed `{job.id}`\n"
+                                f"```\n{code}\n{snippet}\n```"
+                            )
+                            self._post(job, fail_text)
+                            self._record_to_memory(job, fail_text, False, fired_at)
+                else:
+                    ok, msg = action_result
+                    if ok:
+                        if job_run.action == "skill":
+                            skill_name = job_run.action_args.get("skill")
+                            if skill_name:
+                                meta = self._skill_registry.get(skill_name)
+                                if meta is not None:
+                                    from mltgnt.skill.signals import (
+                                        split_status_lines,
+                                        status_markers_of,
+                                    )
+
+                                    split = split_status_lines(
+                                        msg, status_markers_of(meta)
+                                    )
+                                    msg = split.body
                         if marks_state:
-                            self._mark_failed(job, d, reason=msg[:400])
-                        _log.error("failure: %s: %s", job.id, msg)
-                        snippet = msg.strip()[-400:] if msg.strip() else "(no details)"
-                        if len(msg.strip()) > 400:
-                            snippet = "…" + snippet
-                        fail_text = (
-                            f"[schedule] Job failed `{job.id}`\n"
-                            f"```\n{snippet}\n```"
-                        )
-                        self._post(job, fail_text)
-                        self._record_to_memory(job, fail_text, False, fired_at)
+                            self._mark_done(job, d)
+                        _log.info("success: %s", job.id)
+                        if msg:
+                            self._post(job, msg)
+                        self._record_to_memory(job, msg, True, fired_at)
+                        self._fire_chain_every_run(job, d, msg)
+                    else:
+                        if job.on_exit is not None and job.on_exit.nonzero == "skip":
+                            if marks_state:
+                                self._mark_skipped(job, d)
+                            _log.info("skip (on_exit): %s", job.id)
+                        else:
+                            if marks_state:
+                                self._mark_failed(job, d, reason=msg[:400])
+                            _log.error("failure: %s: %s", job.id, msg)
+                            snippet = msg.strip()[-400:] if msg.strip() else "(no details)"
+                            if len(msg.strip()) > 400:
+                                snippet = "…" + snippet
+                            fail_text = (
+                                f"[schedule] Job failed `{job.id}`\n"
+                                f"```\n{snippet}\n```"
+                            )
+                            self._post(job, fail_text)
+                            self._record_to_memory(job, fail_text, False, fired_at)
             except Exception as exc:
                 _log.exception("exception: %s", job.id)
                 reason = f"{type(exc).__name__}: {exc}"
@@ -865,6 +960,9 @@ class PersonaScheduler(BaseRunner):
     def start_background(self) -> None:
         if self._thread and self._thread.is_alive():
             return
+        missing = self._missing_declaration_receivers(self._load_jobs())
+        if missing:
+            raise DeclarationError(missing)
         self._stop.clear()
         self._clear_stale_running()
 

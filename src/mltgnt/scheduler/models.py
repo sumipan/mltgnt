@@ -2,7 +2,10 @@ from __future__ import annotations
 
 import difflib
 from dataclasses import dataclass, field
-from typing import Any, Callable, Literal, Optional
+from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Union
+
+if TYPE_CHECKING:
+    from mltgnt.skill.outcome import Outcome
 
 
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
@@ -255,4 +258,4 @@ class ScheduleJob:
         return s_min, e_min, span
 
 
-ActionFn = Callable[["ScheduleJob"], tuple[bool, str]]
+ActionFn = Callable[["ScheduleJob"], Union["Outcome", tuple[bool, str]]]
