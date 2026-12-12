@@ -5,6 +5,7 @@ from typing import Optional
 from mltgnt.cli import hub as hub_module
 from mltgnt.cli import memory as memory_module
 from mltgnt.cli import run as run_module
+from mltgnt.cli import skill as skill_module
 from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
 
 
@@ -45,6 +46,7 @@ def main(argv: Optional[list[str]] = None) -> None:
 
     memory_module.register(subparsers)
     hub_module.register(subparsers)
+    skill_module.register(subparsers)
 
     args = parser.parse_args(argv)
 
@@ -60,6 +62,8 @@ def main(argv: Optional[list[str]] = None) -> None:
             raise SystemExit(memory_module.execute(args))
         if args.subcommand == "hub":
             raise SystemExit(hub_module.execute(args))
+        if args.subcommand == "skill":
+            raise SystemExit(skill_module.execute(args))
     except MltgntError as exc:
         _report_mltgnt_error(exc)
         raise SystemExit(_exit_code_for_mltgnt_error(exc)) from exc

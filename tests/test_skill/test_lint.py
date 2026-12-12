@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from mltgnt.skill.lint import lint_skill_meta
+from mltgnt.skill.loader import discover
 
 
 def _path(name: str = "review") -> Path:
@@ -356,6 +357,60 @@ class TestLintPass:
             _path(),
         )
         assert errors == []
+
+
+class TestLintV15V16:
+    def test_v15_invalid_status_marker_words_one_warning_line(self) -> None:
+        """Issue #9757 AC1."""
+        errors = lint_skill_meta(
+            {
+                "name": "review",
+                "description": "desc",
+                "produces": {
+                    "status_markers": ["ACCEPTED", "REJECTED:", "ACCEPTED:X"],
+                },
+            },
+            _path(),
+        )
+        v15 = [e for e in errors if e.startswith("V15:")]
+        assert len(v15) == 1
+        assert v15[0].endswith("(warning)")
+        assert "REJECTED:" in v15[0]
+        assert "ACCEPTED:X" in v15[0]
+
+    def test_v16_reserved_pipeline_status_declaration(self) -> None:
+        """Issue #9757 AC2."""
+        errors = lint_skill_meta(
+            {
+                "name": "review",
+                "description": "desc",
+                "produces": {"status_markers": ["DONE"]},
+                "declarations": [{"name": "PIPELINE_STATUS", "payload": "text"}],
+            },
+            _path(),
+        )
+        v16 = [e for e in errors if e.startswith("V16:")]
+        assert len(v16) == 1
+        assert v16[0].endswith("(warning)")
+
+    def test_discover_keeps_skill_with_invalid_status_markers(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #9757 AC3."""
+        skill_dir = tmp_path / "warn-only"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: warn-only\n"
+            "description: desc\n"
+            "produces:\n"
+            "  status_markers:\n"
+            "    - 'REJECTED:'\n"
+            "---\n\n",
+            encoding="utf-8",
+        )
+        skills = discover([tmp_path])
+        assert "warn-only" in skills
 
 
 class TestLintV7TypeOnly:
