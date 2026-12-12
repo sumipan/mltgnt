@@ -41,3 +41,18 @@ def test_trailing_pipeline_status_overrides_bare_marker() -> None:
     assert split.body == "report body"
     assert split.status == "REJECTED"
     assert split.violation == ""
+
+
+def test_prefix_marker_with_trailing_space_is_stripped() -> None:
+    """Declarations are compared after trimming surrounding whitespace."""
+    split = split_status_lines("body\nREJECTED:missing argument", ["REJECTED: "])
+    assert split.body == "body\nmissing argument"
+    assert split.status == "REJECTED"
+    assert split.violation == ""
+
+
+def test_body_without_status_lines_is_returned_unchanged() -> None:
+    text = "line one\r\nline two\n"
+    split = split_status_lines(text, ["ACCEPTED"])
+    assert split.body == text
+    assert split.violation == "P3: status line missing"

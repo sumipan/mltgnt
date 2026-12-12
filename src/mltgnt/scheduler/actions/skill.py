@@ -1039,16 +1039,15 @@ def _run_pipeline_action(
         if not step_ok:
             return False, f"pipeline: step '{steps[i].id}' failed: {step_msg}"
     final_msg = dag_results[-1][1] if dag_results else ""
-    step_skill_name = (
-        steps[-1].skill_name if steps and steps[-1].skill_name else skill_name
-    )
-    step_meta = skill_registry.get(step_skill_name)
-    if step_meta is not None:
+    # Check against the job's own skill: the same declarations the scheduler
+    # strips with in _spawn_job.
+    job_meta = skill_registry.get(skill_name)
+    if job_meta is not None:
         _log_status_line_warning(
-            meta=step_meta,
+            meta=job_meta,
             msg=final_msg,
             repo_root=repo_root,
-            skill_name=step_skill_name,
+            skill_name=skill_name,
             job_id=job.id,
         )
     return True, final_msg

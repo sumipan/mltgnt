@@ -5,6 +5,7 @@
 ### Fixed
 
 - scheduler: deliver chained upstream output to LLM skill prompts without `$ARGUMENTS` (#9565)
+- scheduler: strip trailing skill status lines from scheduled posts, memory and chained output; warn on missing or unknown status lines for script and pipeline skills (#9681)
 
 ## v0.153.2
 

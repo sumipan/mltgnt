@@ -26,7 +26,7 @@ def status_markers_of(meta: SkillMeta) -> list[str]:
     decl_names = {d.name for d in meta.declarations}
     out: list[str] = []
     for marker in meta.produces.status_markers:
-        key = marker.rstrip(":").strip()
+        key = marker.strip().rstrip(":")
         if key in decl_names:
             continue
         out.append(marker)
@@ -66,16 +66,17 @@ def _parse_trailing_line(
         rest = remainder[len(word) :].strip()
         return "remove", word, rest
 
-    for decl in markers:
+    decls = [_decl_prefix(d) for d in markers]
+    for decl in decls:
+        if not decl.endswith(":") and not _is_name_shape(decl) and stripped == decl:
+            return "keep_stop", decl, ""
+    for decl in decls:
         if decl.endswith(":"):
-            prefix = _decl_prefix(decl)
-            if stripped.startswith(prefix):
-                reason = stripped[len(prefix) :].strip()
-                return "remove", prefix.rstrip(":"), reason
+            if stripped.startswith(decl):
+                reason = stripped[len(decl) :].strip()
+                return "remove", decl.rstrip(":"), reason
         elif _is_name_shape(decl) and stripped == decl:
             return "remove", decl, ""
-        elif stripped == decl:
-            return "keep_stop", decl, ""
 
     return "stop", None, ""
 
@@ -83,11 +84,8 @@ def _parse_trailing_line(
 def _known_status_word(word: str, markers: Sequence[str]) -> bool:
     if word in _RESERVED_STATUS_WORDS:
         return True
-    for decl in markers:
-        if decl.endswith(":"):
-            if word == _decl_prefix(decl).rstrip(":"):
-                return True
-        elif decl == word or (not _is_name_shape(decl) and word == decl):
+    for decl in (_decl_prefix(d) for d in markers):
+        if word == (decl.rstrip(":") if decl.endswith(":") else decl):
             return True
     return False
 
@@ -119,7 +117,8 @@ def split_status_lines(text: str, status_markers: Sequence[str]) -> StatusSplit:
         if kind == "stop":
             break
         if kind == "keep_stop":
-            status = word
+            if status is None:
+                status = word
             break
         in_status_run = True
         remove_indices.append(idx)
@@ -129,12 +128,11 @@ def split_status_lines(text: str, status_markers: Sequence[str]) -> StatusSplit:
             reasons.insert(0, reason)
         idx -= 1
 
-    if not remove_indices and status is None and not reasons:
+    if not remove_indices:
         body = text
     else:
-        remove_set = set(remove_indices)
-        kept = [lines[i] for i in range(len(lines)) if i not in remove_set]
-        body = "\n".join(kept)
+        # The status run (plus blank lines) always extends to the end of text.
+        body = "\n".join(lines[: min(remove_indices)]).rstrip("\n")
         if reasons:
             extra = "\n".join(reasons)
             body = f"{body}\n{extra}" if body else extra
