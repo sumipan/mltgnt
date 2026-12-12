@@ -130,15 +130,15 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
     if has_scripts and not (path.parent / "README.md").is_file():
         errors.append("V13: skills with scripts/ should have README.md (warning)")
 
-    # V15–V16: status marker shape and reserved declaration names (Issue #9757)
+    # V15: status marker shape (Issue #9757)
     if produces is not None and isinstance(produces, dict):
         markers = produces.get("status_markers")
-        if not isinstance(markers, list):
+        if markers is not None and not isinstance(markers, list):
             errors.append(
                 f"V15: produces.status_markers must be a list, "
                 f"got {type(markers).__name__} (warning)"
             )
-        else:
+        elif markers:
             invalid: list[str] = []
             for marker in markers:
                 if not isinstance(marker, str):
@@ -152,15 +152,15 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
                     + " (warning)"
                 )
 
-        decls_raw = fm.get("declarations")
-        if isinstance(decls_raw, list) and all(isinstance(d, dict) for d in decls_raw):
-            for item in decls_raw:
-                name = item.get("name")
-                if name == "PIPELINE_STATUS":
-                    errors.append(
-                        "V16: declarations must not use reserved name "
-                        "PIPELINE_STATUS (warning)"
-                    )
-                    break
+    # V16: reserved declaration name (Issue #9757)
+    decls_raw = fm.get("declarations")
+    if (
+        isinstance(decls_raw, list)
+        and all(isinstance(d, dict) for d in decls_raw)
+        and any(item.get("name") == "PIPELINE_STATUS" for item in decls_raw)
+    ):
+        errors.append(
+            "V16: declarations must not use reserved name PIPELINE_STATUS (warning)"
+        )
 
     return errors

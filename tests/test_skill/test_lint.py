@@ -393,6 +393,30 @@ class TestLintV15V16:
         assert len(v16) == 1
         assert v16[0].endswith("(warning)")
 
+    def test_v15_silent_when_status_markers_absent(self) -> None:
+        errors = lint_skill_meta(
+            {
+                "name": "review",
+                "description": "desc",
+                "produces": {"content_type": "text/markdown"},
+            },
+            _path(),
+        )
+        assert not [e for e in errors if e.startswith("V15:")]
+
+    def test_v15_non_list_status_markers_warns(self) -> None:
+        errors = lint_skill_meta(
+            {
+                "name": "review",
+                "description": "desc",
+                "produces": {"status_markers": "ACCEPTED"},
+            },
+            _path(),
+        )
+        v15 = [e for e in errors if e.startswith("V15:")]
+        assert len(v15) == 1
+        assert v15[0].endswith("(warning)")
+
     def test_discover_keeps_skill_with_invalid_status_markers(
         self, tmp_path: Path
     ) -> None:
