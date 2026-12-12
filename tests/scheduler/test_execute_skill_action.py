@@ -540,3 +540,178 @@ def test_fanout_disabled_does_not_call_enqueue_dag(tmp_path: Path) -> None:
 
     assert ok is True
     mock_dag.assert_not_called()
+
+
+def _audit_skill_results(audit_path: Path) -> list[dict]:
+    if not audit_path.is_file():
+        return []
+    out: list[dict] = []
+    for line in audit_path.read_text(encoding="utf-8").splitlines():
+        rec = json.loads(line)
+        if rec.get("event_type") == "skill_result":
+            out.append(rec)
+    return out
+
+
+def _make_script_skill_meta(
+    tmp_path: Path, name: str, status_markers: list[str]
+) -> SkillMeta:
+    import sys
+
+    from mltgnt.skill.models import ProducesSpec
+
+    skill_dir = tmp_path / "skills" / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    script = skill_dir / "run.py"
+    script.write_text("print('ok')\n", encoding="utf-8")
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\n"
+        f"name: {name}\n"
+        "description: script\n"
+        "skill_io: v1\n"
+        "produces:\n"
+        "  status_markers:\n"
+        f"    - {status_markers[0]}\n"
+        "run:\n"
+        f"  - {sys.executable}\n"
+        "  - run.py\n"
+        "---\n\n",
+        encoding="utf-8",
+    )
+    return SkillMeta(
+        name=name,
+        description="script",
+        argument_hint="",
+        model=None,
+        path=skill_file,
+        skill_io="v1",
+        produces=ProducesSpec(status_markers=list(status_markers)),
+        run=(sys.executable, "run.py"),
+    )
+
+
+def test_script_skill_warns_when_status_line_missing(tmp_path: Path) -> None:
+    """Issue #9681 AC6."""
+    sch, _ = _make_skill_scheduler(tmp_path, "script-skill")
+    meta = _make_script_skill_meta(tmp_path, "script-skill", ["ACCEPTED"])
+    sch._skill_registry = {"script-skill": meta}
+    job = _skill_job(action_args={"skill": "script-skill"})
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    with patch(_ENQUEUE, return_value=(True, "report body")):
+        ok, msg = sch.execute_action(job)
+    assert ok is True
+    assert msg == "report body"
+    recs = _audit_skill_results(audit_path)
+    assert len(recs) == 1
+    assert "status_warning: P3: status line missing" in recs[0]["diagnostics"]
+
+
+def test_script_skill_warns_on_unknown_pipeline_status(tmp_path: Path) -> None:
+    """Issue #9681 AC14."""
+    sch, _ = _make_skill_scheduler(tmp_path, "script-skill")
+    meta = _make_script_skill_meta(tmp_path, "script-skill", ["ACCEPTED"])
+    sch._skill_registry = {"script-skill": meta}
+    job = _skill_job(action_args={"skill": "script-skill"})
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    with patch(_ENQUEUE, return_value=(True, "report body\nPIPELINE_STATUS: FOO")):
+        ok, msg = sch.execute_action(job)
+    assert ok is True
+    recs = _audit_skill_results(audit_path)
+    assert any(
+        "status_warning: P4: unknown status FOO" in d for d in recs[-1]["diagnostics"]
+    )
+
+
+def test_enable_pipeline_warns_when_final_step_lacks_status_line(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC15."""
+    from unittest.mock import AsyncMock
+
+    from mltgnt.skill.models import SkillMatchResult
+    from tests.scheduler.actions.skill_helpers import _ENQUEUE_DAG
+
+    sch, meta = _make_skill_scheduler(tmp_path)
+    from tests.scheduler.actions.skill_helpers import _make_skill_meta
+
+    meta = _make_skill_meta("test-skill", tmp_path, status_markers=["ACCEPTED"])
+    sch._skill_registry = {"test-skill": meta}
+    _make_persona(tmp_path, "persona-a")
+    job = _skill_job(
+        action_args={
+            "skill": "test-skill",
+            "persona": "persona-a",
+            "enable_pipeline": True,
+            "argv": ["x"],
+        }
+    )
+    match_results = [
+        SkillMatchResult(
+            decisive=meta,
+            candidates=[meta],
+            rationale="slash:test-skill",
+            arguments="x",
+        )
+    ]
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    with (
+        patch(
+            "mltgnt.skill.matcher.match_pipeline",
+            new_callable=AsyncMock,
+            return_value=match_results,
+        ),
+        patch(_ENQUEUE_DAG, return_value=[(True, "report body")]),
+    ):
+        ok, msg = sch.execute_action(job)
+    assert ok is True
+    recs = _audit_skill_results(audit_path)
+    assert any(
+        "status_warning: P3: status line missing" in d for d in recs[-1]["diagnostics"]
+    )
+
+
+def test_llm_skill_accepts_pipeline_status_rejected_without_repair(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC7."""
+    from tests.scheduler.actions.skill_helpers import _make_skill_meta
+
+    sch, _ = _make_skill_scheduler(tmp_path)
+    meta = _make_skill_meta("test-skill", tmp_path, status_markers=["ACCEPTED"])
+    sch._skill_registry = {"test-skill": meta}
+    _make_persona(tmp_path, "persona-a")
+    job = _skill_job(
+        action_args={
+            "skill": "test-skill",
+            "persona": "persona-a",
+            "enforce_status_markers": True,
+        }
+    )
+    calls: list[dict] = []
+
+    def fake_enqueue(**kwargs):
+        calls.append(kwargs)
+        return True, "PIPELINE_STATUS: REJECTED"
+
+    with patch(_ENQUEUE, side_effect=fake_enqueue):
+        ok, msg = sch.execute_action(job)
+    assert ok is True
+    assert len(calls) == 1
+
+
+def test_run_skill_action_keeps_status_line_in_return_message(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC8."""
+    from tests.scheduler.actions.skill_helpers import _make_skill_meta
+
+    sch, _ = _make_skill_scheduler(tmp_path)
+    meta = _make_skill_meta("test-skill", tmp_path, status_markers=["ACCEPTED"])
+    sch._skill_registry = {"test-skill": meta}
+    _make_persona(tmp_path, "persona-a")
+    job = _skill_job()
+    with patch(_ENQUEUE, return_value=(True, "report body\nACCEPTED")):
+        ok, msg = sch.execute_action(job)
+    assert ok is True
+    assert msg == "report body\nACCEPTED"
