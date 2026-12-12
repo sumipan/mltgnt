@@ -773,6 +773,12 @@ def run_job(
         order_builder=order_builder,
         task_timeout_sec=task_timeout_sec,
     )
+    if outcome.outcome == "ok":
+        from mltgnt.skill.signals import split_status_lines
+
+        split = split_status_lines(outcome.body, [])
+        if split.status == "SKIPPED":
+            return Outcome.skipped("SKIPPED")
     return outcome
 
 

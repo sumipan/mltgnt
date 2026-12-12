@@ -15,7 +15,9 @@ from mltgnt.skill.models import SkillMeta
 _NAME_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _PIPELINE_STATUS_LINE_RE = declaration_line_re(["PIPELINE_STATUS"])
 
-_RESERVED_STATUS_WORDS = frozenset({"ALREADY_APPLIED", "INVALID_STATE", "REJECTED"})
+_RESERVED_STATUS_WORDS = frozenset(
+    {"ALREADY_APPLIED", "INVALID_STATE", "REJECTED", "SKIPPED"}
+)
 
 
 @dataclass(frozen=True)
