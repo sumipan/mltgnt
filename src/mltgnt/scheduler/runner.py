@@ -622,6 +622,20 @@ class PersonaScheduler(BaseRunner):
                                 return
                 ok, msg = self.execute_action(job_run)
                 if ok:
+                    if job_run.action == "skill":
+                        skill_name = job_run.action_args.get("skill")
+                        if skill_name:
+                            meta = self._skill_registry.get(skill_name)
+                            if meta is not None:
+                                from mltgnt.skill.signals import (
+                                    split_status_lines,
+                                    status_markers_of,
+                                )
+
+                                split = split_status_lines(
+                                    msg, status_markers_of(meta)
+                                )
+                                msg = split.body
                     if marks_state:
                         self._mark_done(job, d)
                     _log.info("success: %s", job.id)

@@ -298,6 +298,8 @@ def _extract_status_marker(
 
 def _matches_expected(marker: str, expected_markers: list[str]) -> bool:
     """Whether the extracted marker matches any of expected_markers."""
+    if marker == "REJECTED" or marker.startswith("REJECTED:"):
+        return True
     for decl in expected_markers:
         if decl.endswith(":"):
             if marker.startswith(decl):
@@ -462,6 +464,38 @@ def _write_fanout_audit(
         print(f"skill_fanout_audit: write failed: {e}", file=sys.stderr)
 
 
+def _log_status_line_warning(
+    *,
+    meta: SkillMeta,
+    msg: str,
+    repo_root: Path,
+    skill_name: str,
+    job_id: str,
+) -> None:
+    from mltgnt.skill.signals import split_status_lines, status_markers_of
+
+    markers = status_markers_of(meta)
+    if not markers:
+        return
+    split = split_status_lines(msg, markers)
+    if not split.violation:
+        return
+    print(f"scheduler skill status: {split.violation}", file=sys.stderr)
+    diagnostics = [
+        f"status_warning: {split.violation}",
+        f"expected_markers={markers}",
+    ]
+    audit_path = repo_root / "jobs" / "audit.jsonl"
+    audit_path.parent.mkdir(parents=True, exist_ok=True)
+    _write_skill_result_audit(
+        audit_path,
+        skill_name=skill_name,
+        job_id=job_id,
+        exit_code=ExitStatus.SUCCESS,
+        diagnostics=diagnostics,
+    )
+
+
 def _write_skill_result_audit(
     audit_path: Path,
     *,
@@ -598,7 +632,7 @@ def run_skill_action(
                 f"MLTGNT_UPSTREAM_FILE={shlex.quote(str(upstream_path))} "
                 f"{command}"
             )
-        return enqueue_and_wait(
+        ok, msg = enqueue_and_wait(
             command,
             "shell",
             "bash",
@@ -609,6 +643,15 @@ def run_skill_action(
             request_id=request_id,
             task_timeout_sec=task_timeout_sec,
         )
+        if ok:
+            _log_status_line_warning(
+                meta=meta,
+                msg=msg,
+                repo_root=repo_root,
+                skill_name=skill_name,
+                job_id=job.id,
+            )
+        return ok, msg
 
     from mltgnt.persona.schema import system_default_engine
 
@@ -995,4 +1038,17 @@ def _run_pipeline_action(
     for i, (step_ok, step_msg) in enumerate(dag_results):
         if not step_ok:
             return False, f"pipeline: step '{steps[i].id}' failed: {step_msg}"
-    return True, dag_results[-1][1] if dag_results else ""
+    final_msg = dag_results[-1][1] if dag_results else ""
+    step_skill_name = (
+        steps[-1].skill_name if steps and steps[-1].skill_name else skill_name
+    )
+    step_meta = skill_registry.get(step_skill_name)
+    if step_meta is not None:
+        _log_status_line_warning(
+            meta=step_meta,
+            msg=final_msg,
+            repo_root=repo_root,
+            skill_name=step_skill_name,
+            job_id=job.id,
+        )
+    return True, final_msg
