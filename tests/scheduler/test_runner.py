@@ -291,3 +291,243 @@ def test_spawn_job_runs_when_running_dir_is_not_writable(tmp_path: Path) -> None
     assert calls == [job.id]
     done = sch.paths.done_path(job.id, date(2026, 6, 1))
     assert done.is_file()
+
+
+def _skill_meta_with_markers(
+    tmp_path: Path,
+    name: str,
+    status_markers: list[str],
+    *,
+    declarations: list | None = None,
+):
+    from mltgnt.skill.models import ProducesSpec, SkillMeta
+
+    skill_dir = tmp_path / "skills" / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        f"---\nname: {name}\ndescription: t\nskill_io: v1\n---\n\nbody",
+        encoding="utf-8",
+    )
+    decls = declarations or []
+    return SkillMeta(
+        name=name,
+        description="t",
+        argument_hint="",
+        model=None,
+        path=skill_file,
+        skill_io="v1",
+        produces=ProducesSpec(status_markers=list(status_markers)),
+        declarations=decls,
+    )
+
+
+def _scheduled_skill_job(skill_name: str, job_id: str = "sched_skill") -> ScheduleJob:
+    return ScheduleJob.from_dict(
+        {
+            "id": job_id,
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "skill",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+            "action_args": {"skill": skill_name},
+        }
+    )
+
+
+class _FakeSlack:
+    def __init__(self) -> None:
+        self.posts: list[str] = []
+
+    def post(self, text: str, channel: str, thread_ts=None, extra=None) -> str:
+        self.posts.append(text)
+        return "msg-id"
+
+
+def test_spawn_job_strips_trailing_accepted_from_skill_post(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC1."""
+    skill_name = "report-skill"
+    meta = _skill_meta_with_markers(tmp_path, skill_name, ["ACCEPTED"])
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.execute_action = lambda _j: (True, "report body\nACCEPTED")  # type: ignore[method-assign]
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 8, 1), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == ["report body"]
+
+
+def test_spawn_job_does_not_post_when_only_status_line_remains(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC2."""
+    skill_name = "quiet-skill"
+    meta = _skill_meta_with_markers(tmp_path, skill_name, ["ACCEPTED"])
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.execute_action = lambda _j: (True, "ACCEPTED")  # type: ignore[method-assign]
+    finished = threading.Event()
+    d = date(2026, 8, 2)
+    sch._spawn_job(job, d, on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == []
+    assert sch.paths.done_path(job.id, d).is_file()
+
+
+def test_spawn_job_moves_rejected_prefix_reason_into_posted_body(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC3."""
+    skill_name = "reject-skill"
+    meta = _skill_meta_with_markers(tmp_path, skill_name, ["REJECTED:"])
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.execute_action = lambda _j: (True, "REJECTED:missing argument")  # type: ignore[method-assign]
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 8, 3), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == ["missing argument"]
+
+
+def test_spawn_job_chain_and_memory_use_stripped_skill_body(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC5."""
+    skill_name = "upstream-skill"
+    meta = _skill_meta_with_markers(tmp_path, skill_name, ["ACCEPTED"])
+    upstream = ScheduleJob.from_dict(
+        {
+            "id": "upstream",
+            "mode": "interval",
+            "interval_minutes": 10,
+            "action": "skill",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+            "action_args": {"skill": skill_name},
+            "on_exit": {"nonzero": "skip"},
+            "persona": "persona-a",
+            "memory": True,
+        }
+    )
+    downstream = ScheduleJob.from_dict(
+        {
+            "id": "downstream",
+            "mode": "chained",
+            "chain_every_run": True,
+            "depends_on": ["upstream"],
+            "action": "capture",
+            "notify": "silent",
+        }
+    )
+    memory_calls: list[str] = []
+    chain_outputs: list[str] = []
+
+    def append_memory_fn(*args, **kwargs):
+        if args[1] == "assistant":
+            memory_calls.append(args[2])
+        return True
+
+    sch = PersonaScheduler(
+        slack=_FakeSlack(),
+        state_dir=tmp_path / "state",
+        jobs=[upstream, downstream],
+        repo_root=tmp_path,
+        append_memory_fn=append_memory_fn,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.execute_action = lambda _j: (True, "report body\nACCEPTED")  # type: ignore[method-assign]
+    orig_fire = sch._fire_chain_every_run
+
+    def track_chain(up: ScheduleJob, d: date, output: str) -> None:
+        chain_outputs.append(output)
+        orig_fire(up, d, output)
+
+    sch._fire_chain_every_run = track_chain  # type: ignore[method-assign]
+    finished = threading.Event()
+    sch._spawn_job(upstream, date(2026, 8, 4), on_finish=finished.set)
+    assert finished.wait()
+    assert chain_outputs == ["report body"]
+    assert memory_calls == ["report body"]
+
+
+def test_spawn_job_leaves_registered_action_status_line_in_post(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC9."""
+    job = ScheduleJob.from_dict(
+        {
+            "id": "host_action",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "host_custom",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+        }
+    )
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch.register_action(
+        "host_custom", lambda _j: (True, "report body\nACCEPTED")
+    )
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 8, 5), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == ["report body\nACCEPTED"]
+
+
+def test_spawn_job_keeps_declaration_marker_line_when_names_overlap(
+    tmp_path: Path,
+) -> None:
+    """Issue #9681 AC10."""
+    from mltgnt.skill.models import Declaration
+
+    skill_name = "note-skill"
+    meta = _skill_meta_with_markers(
+        tmp_path,
+        skill_name,
+        ["NOTE_SAVE:"],
+        declarations=[Declaration(name="NOTE_SAVE", run=("true",))],
+    )
+    job = _scheduled_skill_job(skill_name)
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.execute_action = lambda _j: (True, "NOTE_SAVE: unreadable payload")  # type: ignore[method-assign]
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 8, 6), on_finish=finished.set)
+    assert finished.wait()
+    assert slack.posts == ["NOTE_SAVE: unreadable payload"]
