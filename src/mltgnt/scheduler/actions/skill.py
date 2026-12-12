@@ -556,7 +556,8 @@ def run_skill_action(
     """Run the skill action; return (success, message).
 
     Chained upstream output (``ScheduleJob.upstream_output``): LLM skills —
-    ``$ARGUMENTS`` に入る。本文に無ければ、指示の末尾の ``## Upstream output`` の節に入る。
+    it fills ``$ARGUMENTS``; when the skill body has no ``$ARGUMENTS``, it goes
+    into an ``## Upstream output`` section appended to the instruction.
     Script-only skills (``SkillMeta.run``) get a UTF-8 file under ``jobs/upstream/``
     and the path in ``MLTGNT_UPSTREAM_FILE`` prepended to the shell command (raw
     bytes, no stripping when writing).
@@ -657,8 +658,8 @@ def run_skill_action(
     argv_str = " ".join(str(x) for x in argv_list) if argv_list else ""
     upstream_output = (getattr(job, "upstream_output", None) or "").strip()
     if upstream_output:
-        # chain_every_run: $ARGUMENTS に入る。本文に無ければ、指示の末尾の
-        # ## Upstream output の節に入る。
+        # chain_every_run: fills $ARGUMENTS; when the body has none, it goes into
+        # an ## Upstream output section appended to the instruction.
         argv_str = f"{argv_str}\n\n{upstream_output}".strip() if argv_str else upstream_output
 
     knowledge_count_cfg = aa.get("knowledge_count", 0)
