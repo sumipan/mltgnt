@@ -1377,15 +1377,19 @@ def run_skill(
             request_id=request_id,
             task_timeout_sec=task_timeout_sec,
         )
-        if job_outcome.outcome == "ok":
-            _log_status_line_warning(
-                meta=meta,
-                msg=job_outcome.body,
-                repo_root=repo_root,
-                skill_name=skill_name,
-                job_id=job.id,
-            )
-        return job_outcome
+        if job_outcome.outcome != "ok":
+            return job_outcome
+        _log_status_line_warning(
+            meta=meta,
+            msg=job_outcome.body,
+            repo_root=repo_root,
+            skill_name=skill_name,
+            job_id=job.id,
+        )
+        from mltgnt.skill.signals import split_status_lines, status_markers_of
+
+        split = split_status_lines(job_outcome.body, status_markers_of(meta))
+        return Outcome.ok(split.body, status=split.status)
 
     persona_ctx, perr = _resolve_skill_persona_context(job, aa, persona_dir)
     if persona_ctx is None:

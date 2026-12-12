@@ -237,3 +237,22 @@ def test_order_pipeline_status_hint_appended(tmp_path: Path) -> None:
             repo_root=tmp_path,
         )
     assert "## Pipeline status" not in captured[0]
+
+
+def test_script_skill_strips_status_line(tmp_path: Path) -> None:
+    """Script-only skills keep the scheduler's status-line split."""
+    import dataclasses
+
+    meta = dataclasses.replace(_meta(tmp_path, markers=["DONE"]), run=("true",))
+    with patch(
+        _RUN,
+        side_effect=lambda *a, **k: (Outcome.ok("report\nPIPELINE_STATUS: DONE"), None),
+    ):
+        outcome = run_skill(
+            _job(),
+            persona_dir=_persona(tmp_path),
+            skill_registry={"demo": meta},
+            default_tz="Asia/Tokyo",
+            repo_root=tmp_path,
+        )
+    assert outcome == Outcome.ok("report", status="DONE")
