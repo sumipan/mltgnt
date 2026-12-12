@@ -707,7 +707,7 @@ def _prepare_llm_skill_run(
     argv_str = _pipeline_argv(job)
     knowledge_count_cfg = aa.get("knowledge_count", 0)
     memory_max_bytes_cfg = aa.get("memory_max_bytes", 0)
-    memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags", None)
+    memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags")
     extra_context = build_extra_context(
         meta,
         repo_root,
