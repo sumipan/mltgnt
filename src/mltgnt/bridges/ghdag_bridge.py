@@ -12,6 +12,7 @@ import sys
 import time
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import Any
 
 from ghdag.dag import ReplyBlockError, parse_reply_block
 from ghdag.llm import Permission
@@ -20,6 +21,7 @@ from ghdag.pipeline import OrderBuilder
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import SkillMatchResult, SkillMeta, SkillRunResult
+from mltgnt.skill.outcome import Outcome
 from mltgnt.skill.runner import write_result_frontmatter
 
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
@@ -641,6 +643,137 @@ def _order_to_result_filename(exec_line: str) -> str:
     prefix = m.group(1).split("/")[-1]
     uuid = m.group(2)
     return f"{prefix}-result-{uuid}.md"
+
+
+def _task_outcome_to_code(outcome: str, reply: Any | None) -> str:
+    if outcome == "failed_exit":
+        return "FAILED_EXIT"
+    if outcome == "empty_result":
+        return "EMPTY_RESULT"
+    if outcome == "engine_error":
+        return "ENGINE_ERROR"
+    if outcome == "rejected" or (reply is not None and reply.status == "rejected"):
+        return "REJECTED"
+    return "OTHER"
+
+
+def _failed_detail_from_task(tr) -> str:
+    parts: list[str] = []
+    if tr.output_tail:
+        parts.append(tr.output_tail)
+    if tr.done:
+        parts.append(tr.done.strip().splitlines()[0].strip())
+    if tr.stderr_path:
+        parts.append(tr.stderr_path)
+    return "\n".join(p for p in parts if p)
+
+
+def run_job_with_reply(
+    prompt: str,
+    engine: str,
+    model: str | None,
+    timeout: float,
+    idempotency_key: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    correlation_id: str | None = None,
+    parent_correlation_id: str | None = None,
+    request_id: str | None = None,
+    permission: str | Permission | None = None,
+    order_builder: OrderBuilder | None = None,
+    task_timeout_sec: float | None = None,
+) -> tuple[Outcome, Any | None]:
+    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
+    from ghdag.pipeline import InlineOrderBuilder, TaskQueue, wait_result
+    from ghdag.workflow import StepConfig
+
+    api = TaskQueue(
+        state_dir=jobs_dir / ".pipeline-state",
+        exec_jsonl_path=jobs_dir / "exec.jsonl",
+        order_builder=order_builder or InlineOrderBuilder(),
+        queue_dir=str(jobs_dir),
+    )
+
+    if not api.check_idempotency(idempotency_key):
+        return Outcome.skipped("DUPLICATE"), None
+
+    exec_lines = api.enqueue(
+        [
+            StepConfig(
+                id="skill",
+                template=prompt,
+                engine=engine,
+                model=model or "",
+                permission=permission,
+            )
+        ],
+        base_context={"workflow_name": "scheduler"},
+        idempotency_key=idempotency_key,
+        audit_context=_scheduler_audit_context(
+            correlation_id, parent_correlation_id, request_id
+        ),
+        **_task_timeout_submit_kwargs(task_timeout_sec),
+    )
+
+    skill_line = next(
+        line for line in exec_lines
+        if not line.startswith("#") and line.strip()
+    )
+    m = _UUID_RE.search(skill_line)
+    if not m:
+        return Outcome.failed("OTHER", f"UUID not found in exec_line: {skill_line!r}"), None
+    step_uuid = m.group(0)
+
+    try:
+        tr = wait_result(exec_done_dir, jobs_dir, step_uuid, timeout=timeout)
+    except TimeoutError:
+        return (
+            Outcome.failed(
+                "TIMEOUT",
+                _timeout_message(timeout, exec_done_dir, step_uuid),
+            ),
+            None,
+        )
+
+    if tr.outcome == "success":
+        return Outcome.ok(tr.body), tr.reply
+
+    code = _task_outcome_to_code(tr.outcome, tr.reply)
+    return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply
+
+
+def run_job(
+    prompt: str,
+    engine: str,
+    model: str | None,
+    timeout: float,
+    idempotency_key: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    correlation_id: str | None = None,
+    parent_correlation_id: str | None = None,
+    request_id: str | None = None,
+    permission: str | Permission | None = None,
+    order_builder: OrderBuilder | None = None,
+    task_timeout_sec: float | None = None,
+) -> Outcome:
+    """Enqueue one order and wait; return structured Outcome without reply metadata."""
+    outcome, _reply = run_job_with_reply(
+        prompt,
+        engine,
+        model,
+        timeout,
+        idempotency_key,
+        jobs_dir,
+        exec_done_dir,
+        correlation_id=correlation_id,
+        parent_correlation_id=parent_correlation_id,
+        request_id=request_id,
+        permission=permission,
+        order_builder=order_builder,
+        task_timeout_sec=task_timeout_sec,
+    )
+    return outcome
 
 
 def fanout_children_count(msg: str) -> int | None:

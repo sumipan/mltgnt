@@ -81,6 +81,7 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "PersonaProtocol",
     ],
     "mltgnt.scheduler": [
+        "Outcome",
         "PersonaScheduler",
         "ScheduleJob",
         "atomic_write_text",

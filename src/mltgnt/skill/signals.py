@@ -5,11 +5,15 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-from mltgnt.skill.declarations import DeclaredLine, split_declarations
+from mltgnt.skill.declarations import (
+    DeclaredLine,
+    declaration_line_re,
+    split_declarations,
+)
 from mltgnt.skill.models import SkillMeta
 
 _NAME_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
-_PIPELINE_STATUS_RE = re.compile(r"^PIPELINE_STATUS:\s*(.+)$")
+_PIPELINE_STATUS_LINE_RE = declaration_line_re(["PIPELINE_STATUS"])
 
 _RESERVED_STATUS_WORDS = frozenset({"ALREADY_APPLIED", "INVALID_STATE", "REJECTED"})
 
@@ -57,9 +61,9 @@ def _parse_trailing_line(
 
     Returns (kind, status_word, reason_to_append).
     """
-    pm = _PIPELINE_STATUS_RE.match(stripped)
+    pm = _PIPELINE_STATUS_LINE_RE.match(stripped)
     if pm is not None:
-        remainder = pm.group(1).strip()
+        remainder = (pm.group(2) or "").strip()
         for decl in markers:
             if not decl.strip().endswith(":"):
                 continue

@@ -354,13 +354,20 @@ def _validate_skills(
         return f"observe_skill {observe} must be a run skill"
     if sp_meta.run:
         return f"speak_skill {speak} must not be a run skill"
+    for label, sm in (("observe_skill", obs_meta), ("speak_skill", sp_meta)):
+        for decl in sm.declarations:
+            if not decl.run:
+                return (
+                    f"{label} {sm.name} declares run-less "
+                    f"declaration {decl.name!r}"
+                )
     return (observe, speak)
 
 
 def run_patrol_action(
     job: ScheduleJob,
     *,
-    run_skill: SkillRunner,
+    skill_runner: SkillRunner,
     post: PostFn,
     record_memory: MemoryFn | None,
     state_dir: Path,
@@ -442,7 +449,7 @@ def run_patrol_action(
             "skill": observe_skill,
         },
     )
-    ok, obs_raw = run_skill(observe_job)
+    ok, obs_raw = skill_runner(observe_job)
     if not ok:
         if not obs_raw or not obs_raw.strip():
             obs_detail = "exit_nonzero"
@@ -538,7 +545,7 @@ def run_patrol_action(
         from mltgnt.skill.declarations import split_declarations
 
         sj = replace(speak_job, upstream_output=upstream)
-        ok_speak, raw_reply = run_skill(sj)
+        ok_speak, raw_reply = skill_runner(sj)
         if not ok_speak:
             return Violation("empty"), None
         body, decl_lines = split_declarations(raw_reply, {speak_skill: sp_meta})

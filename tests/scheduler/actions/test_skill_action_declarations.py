@@ -423,3 +423,19 @@ class TestScheduledSkillDeclarations:
       assert captured["idempotency_key"] == "patrol:patrol:approval:post-1"
       assert captured["context"]["job_id"] == job.id
       assert captured["context"]["job_id"] == "skill_job"
+
+
+def test_run_skill_action_keeps_runless_declaration_line_in_message(
+    tmp_path: Path,
+) -> None:
+    """Issue #9705 AC22."""
+    decl = Declaration(name="LATER", run=(), payload="text")
+    meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
+    ok, msg, calls = _run_with_declarations(
+        tmp_path,
+        meta,
+        enqueue_returns=[(True, "body\nLATER: note")],
+    )
+    assert ok is True
+    assert "LATER: note" in msg
+    assert len(calls) == 1

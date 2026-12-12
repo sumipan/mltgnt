@@ -4,7 +4,16 @@
 
 ### Added
 
+- skill: `Outcome` — structured skill run results with outcome codes and optional status/declarations
+- bridges: `run_job` — enqueue and wait for a single DAG step, returning `Outcome`
+- scheduler: `run_skill` — skill action boundary returning `Outcome` (script, LLM, pipeline, declarations)
+- scheduler: `PersonaScheduler.declaration_receivers` — host hooks for run-less declaration delivery at startup
+- skill: run-less declaration lines on `Outcome.declarations` for scheduled LLM skills
 - cli: add `mltgnt skill lint` and `mltgnt skill explain`; warn on invalid status marker names (V15) and the reserved `PIPELINE_STATUS` declaration name (V16) (#9757)
+
+### Changed
+
+- scheduler: scheduled failure posts now include the tail of the job output
 
 ### Fixed
 
