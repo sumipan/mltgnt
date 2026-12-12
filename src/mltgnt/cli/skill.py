@@ -1,0 +1,128 @@
+"""mltgnt.cli.skill — skill lint and explain subcommands (Issue #9757)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+from mltgnt.bridges.ghdag_bridge import strip_reply_block
+from mltgnt.bridges.files_adapter import md_read
+from mltgnt.exceptions import ConfigError
+from mltgnt.skill.lint import lint_skill_meta
+from mltgnt.skill.loader import build_meta, iter_skill_files
+from mltgnt.skill.signals import split_signals
+
+_LINT_HELP = (
+    "Validate SKILL.md files under a skills tree. "
+    "Warnings only (including V15–V16); load failures and V1–V14 (except V13) "
+    "fail the command. V13 (scripts/ without README) is omitted here and remains "
+    "a load-time warning only."
+)
+
+
+def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    skill_parser = subparsers.add_parser("skill", help="Skill metadata commands")
+    skill_sub = skill_parser.add_subparsers(dest="skill_cmd", required=True)
+
+    lint_parser = skill_sub.add_parser(
+        "lint",
+        help="Lint SKILL.md frontmatter under a directory",
+        description=_LINT_HELP,
+    )
+    lint_parser.add_argument(
+        "skills_dir",
+        help="Root directory to search for SKILL.md files",
+    )
+    lint_parser.set_defaults(handler=_lint)
+
+    explain_parser = skill_sub.add_parser(
+        "explain",
+        help="Show how skill output would be parsed from a result file",
+    )
+    explain_parser.add_argument(
+        "skill_dir",
+        help="Skill directory containing SKILL.md",
+    )
+    explain_parser.add_argument(
+        "--result",
+        required=True,
+        help="Path to a result file (markdown) to parse",
+    )
+    explain_parser.set_defaults(handler=_explain)
+
+
+def execute(args: argparse.Namespace) -> int:
+    return int(args.handler(args))
+
+
+def _lint(args: argparse.Namespace) -> int:
+    base = Path(args.skills_dir)
+    skill_files = iter_skill_files(base)
+    if not skill_files:
+        raise ConfigError(f"no SKILL.md files under {base}")
+
+    issues = 0
+    for skill_file in skill_files:
+        rel = skill_file.relative_to(base)
+        try:
+            md = md_read(str(rel), repo_root=base)
+        except Exception as exc:
+            print(f"{skill_file}: cannot load: {exc}")
+            issues += 1
+            continue
+        try:
+            build_meta(md.frontmatter, skill_file)
+        except Exception as exc:
+            print(f"{skill_file}: cannot load: {exc}")
+            issues += 1
+            continue
+
+        for message in lint_skill_meta(md.frontmatter, skill_file):
+            if message.startswith("V13:"):
+                continue
+            print(f"{skill_file}: {message}")
+            issues += 1
+
+    return 1 if issues else 0
+
+
+def _explain(args: argparse.Namespace) -> int:
+    skill_dir = Path(args.skill_dir)
+    skill_md = skill_dir / "SKILL.md"
+    if not skill_md.is_file():
+        raise ConfigError(f"SKILL.md not found: {skill_md}")
+
+    result_path = Path(args.result)
+    if not result_path.is_file():
+        raise ConfigError(f"result file not found: {result_path}")
+
+    try:
+        md = md_read(skill_md.name, repo_root=skill_dir)
+        meta = build_meta(md.frontmatter, skill_md)
+    except Exception as exc:
+        raise ConfigError(f"cannot load skill: {exc}") from exc
+
+    try:
+        raw = result_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise ConfigError(f"cannot read result file: {exc}") from exc
+
+    split = split_signals(strip_reply_block(raw), meta)
+    payload = {
+        "body": split.body,
+        "status": split.status,
+        "declarations": [
+            {
+                "name": line.declaration.name,
+                "payload": line.payload,
+                "mark": line.mark,
+            }
+            for line in split.declarations
+        ],
+        "violations": list(split.violations),
+    }
+    json.dump(payload, sys.stdout, ensure_ascii=False)
+    sys.stdout.write("\n")
+    return 0
