@@ -132,6 +132,7 @@ class PersonaScheduler(BaseRunner):
         self._state_keep_days = state_keep_days
         self._jobs_override = jobs
         self._reload_counter = 0
+        self._on_exit_warned: set[str] = set()
         self._jobs: list[ScheduleJob] = []
         self._jobs_lock = threading.Lock()
         self._calendar_date: Optional[date] = None
@@ -311,6 +312,16 @@ class PersonaScheduler(BaseRunner):
                 _log.error("declaration receivers missing: %s", "; ".join(missing))
                 return
             self._jobs = jobs
+            for job in jobs:
+                if job.on_exit is None or job.id in self._on_exit_warned:
+                    continue
+                _log.warning(
+                    "job %s: on_exit is deprecated and will be removed in the "
+                    "next breaking release. Remove the key; when there is nothing "
+                    'to do, print "PIPELINE_STATUS: SKIPPED" and exit 0.',
+                    job.id,
+                )
+                self._on_exit_warned.add(job.id)
 
     def notify_channel(self, job: ScheduleJob) -> str:
         if job.notify == "slack_custom" and job.slack_channel:

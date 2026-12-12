@@ -749,3 +749,178 @@ def test_spawn_job_tuple_action_still_posts_and_marks_done(tmp_path: Path) -> No
     sch._spawn_job(job, date(2026, 12, 16), on_finish=finished.set)
     assert finished.wait()
     assert slack.posts == ["x"]
+
+
+def _script_skill_meta(
+    tmp_path: Path,
+    name: str,
+    status_markers: list[str],
+):
+    from mltgnt.skill.models import ProducesSpec, SkillMeta
+
+    skill_dir = tmp_path / "skills" / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        f"---\nname: {name}\ndescription: t\nskill_io: v1\n---\n\nbody",
+        encoding="utf-8",
+    )
+    return SkillMeta(
+        name=name,
+        description="t",
+        argument_hint="",
+        model=None,
+        path=skill_file,
+        skill_io="v1",
+        produces=ProducesSpec(status_markers=list(status_markers)),
+        run=("true",),
+    )
+
+
+def test_scheduled_script_skill_pipeline_skipped_skips_post_memory_and_dep(
+    tmp_path: Path,
+) -> None:
+    """Issue #9708 AC4."""
+    from unittest.mock import patch
+
+    from mltgnt.skill.outcome import Outcome
+
+    skill_name = "script-skip"
+    meta = _script_skill_meta(tmp_path, skill_name, ["DONE"])
+    (tmp_path / "jobs" / "done").mkdir(parents=True, exist_ok=True)
+    upstream = ScheduleJob.from_dict(
+        {
+            "id": "upstream_skip",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "skill",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+            "memory": True,
+            "persona": "persona-a",
+            "action_args": {"skill": skill_name},
+        }
+    )
+    downstream = ScheduleJob.from_dict(
+        {
+            "id": "downstream_skip",
+            "mode": "scheduled",
+            "every_day_at": "11:00",
+            "action": "noop",
+            "notify": "silent",
+            "depends_on": ["upstream_skip"],
+        }
+    )
+    memory_calls: list[tuple] = []
+
+    def append_memory_fn(*args, **kwargs):
+        memory_calls.append(args)
+        return True
+
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[upstream, downstream],
+        repo_root=tmp_path,
+        append_memory_fn=append_memory_fn,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.reload_jobs()
+    run_job = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
+    finished = threading.Event()
+    d = date(2026, 12, 14)
+    with patch(
+        run_job,
+        side_effect=lambda *a, **k: (
+            Outcome.ok("no new items\nPIPELINE_STATUS: SKIPPED"),
+            None,
+        ),
+    ):
+        sch._spawn_job(upstream, d, on_finish=finished.set)
+        assert finished.wait()
+
+    assert slack.posts == []
+    assert memory_calls == []
+    assert sch.paths.skipped_path(upstream.id, d).is_file()
+    assert not sch.paths.done_path(upstream.id, d).is_file()
+
+    now = datetime(2026, 12, 14, 11, 0, tzinfo=ZoneInfo("Asia/Tokyo"))
+    with patch.object(sch, "execute_action") as mock_exec:
+        sch.tick(now)
+
+    mock_exec.assert_not_called()
+    assert sch.paths.skipped_path(downstream.id, d).is_file()
+
+
+def test_chain_every_run_not_fired_when_upstream_emits_pipeline_skipped(
+    tmp_path: Path,
+) -> None:
+    """Issue #9708 AC5."""
+    from unittest.mock import patch
+
+    from mltgnt.skill.outcome import Outcome
+
+    skill_name = "interval-skip"
+    meta = _script_skill_meta(tmp_path, skill_name, ["DONE"])
+    (tmp_path / "jobs" / "done").mkdir(parents=True, exist_ok=True)
+    upstream = ScheduleJob.from_dict(
+        {
+            "id": "check",
+            "mode": "interval",
+            "interval_minutes": 10,
+            "action": "skill",
+            "notify": "silent",
+            "action_args": {"skill": skill_name},
+        }
+    )
+    dependent = ScheduleJob.from_dict(
+        {
+            "id": "act",
+            "mode": "chained",
+            "chain_every_run": True,
+            "depends_on": ["check"],
+            "action": "capture",
+            "notify": "silent",
+        }
+    )
+    capture_runs: list[int] = []
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[upstream, dependent],
+        repo_root=tmp_path,
+    )
+    sch._skill_registry = {skill_name: meta}
+    sch.register_action(
+        "capture",
+        lambda _job: (capture_runs.append(1), (True, ""))[1],
+    )
+    sch.reload_jobs()
+    run_job = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
+    upstream_finished = threading.Event()
+    original_spawn = sch._spawn_job
+
+    def spawn_with_wait(job, d, on_finish=None, upstream_output=None):
+        def done():
+            if on_finish:
+                on_finish()
+            if job.id == "check":
+                upstream_finished.set()
+
+        original_spawn(
+            job,
+            d,
+            on_finish=done,
+            upstream_output=upstream_output,
+        )
+
+    sch._spawn_job = spawn_with_wait  # type: ignore[method-assign]
+    with patch(
+        run_job,
+        side_effect=lambda *a, **k: (Outcome.ok("PIPELINE_STATUS: SKIPPED"), None),
+    ):
+        sch.tick(datetime(2026, 4, 17, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+
+    assert upstream_finished.wait()
+    assert capture_runs == []

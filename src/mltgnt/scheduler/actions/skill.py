@@ -309,6 +309,8 @@ def _extract_status_marker(
 
 def _matches_expected(marker: str, expected_markers: list[str]) -> bool:
     """Whether the extracted marker matches any of expected_markers."""
+    if marker == "SKIPPED":
+        return True
     if marker == "REJECTED" or marker.startswith("REJECTED:"):
         return True
     for decl in expected_markers:
@@ -471,6 +473,15 @@ def _write_fanout_audit(
         print(f"skill_fanout_audit: write failed: {e}", file=sys.stderr)
 
 
+def _outcome_from_status_lines(text: str, meta: SkillMeta) -> Outcome:
+    from mltgnt.skill.signals import split_status_lines, status_markers_of
+
+    split = split_status_lines(text, status_markers_of(meta))
+    if split.status == "SKIPPED":
+        return Outcome.skipped("SKIPPED")
+    return Outcome.ok(split.body, status=split.status)
+
+
 def _log_status_line_warning(
     *,
     meta: SkillMeta,
@@ -485,7 +496,7 @@ def _log_status_line_warning(
     if not markers:
         return
     split = split_status_lines(msg, markers)
-    if not split.violation:
+    if split.status == "SKIPPED" or not split.violation:
         return
     print(f"scheduler skill status: {split.violation}", file=sys.stderr)
     diagnostics = [
@@ -1386,10 +1397,7 @@ def run_skill(
             skill_name=skill_name,
             job_id=job.id,
         )
-        from mltgnt.skill.signals import split_status_lines, status_markers_of
-
-        split = split_status_lines(job_outcome.body, status_markers_of(meta))
-        return Outcome.ok(split.body, status=split.status)
+        return _outcome_from_status_lines(job_outcome.body, meta)
 
     persona_ctx, perr = _resolve_skill_persona_context(job, aa, persona_dir)
     if persona_ctx is None:
@@ -1445,8 +1453,7 @@ def run_skill(
                 skill_name=skill_name,
                 job_id=job.id,
             )
-        split = split_status_lines(msg_pipe, status_markers_of(meta))
-        return Outcome.ok(split.body, status=split.status)
+        return _outcome_from_status_lines(msg_pipe, meta)
 
     from mltgnt.bridges.ghdag_bridge import fanout_children_count, run_job_with_reply
 
@@ -1596,6 +1603,8 @@ def run_skill(
     body = signal_split.body
     status = signal_split.status
 
+    if status == "SKIPPED":
+        return Outcome.skipped("SKIPPED")
     if status == "INVALID_STATE":
         return Outcome.failed("INVALID_STATE", body)
     if status == "ALREADY_APPLIED":

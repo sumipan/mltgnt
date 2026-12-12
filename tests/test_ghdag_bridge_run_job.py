@@ -170,3 +170,28 @@ def test_run_job_timeout_requests_cancel(tmp_path: Path) -> None:
     assert outcome.code == "TIMEOUT"
     cancel_marker = jobs_dir / "cancel" / step_uuid
     assert cancel_marker.is_file()
+
+
+def test_run_job_success_with_pipeline_skipped_returns_skipped_outcome(
+    tmp_path: Path,
+) -> None:
+    """Issue #9708 AC1."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(
+        jobs_dir,
+        body="no new items\nPIPELINE_STATUS: SKIPPED",
+    )
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_fake_api_enqueue(exec_line),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+    assert outcome == Outcome.skipped("SKIPPED")
