@@ -1452,7 +1452,7 @@ def run_skill(
     enforce = bool(aa.get("enforce_status_markers", True))
     expected_markers = run_output.expected_markers
     base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
-    job_outcome, _job_reply = run_job_with_reply(
+    job_outcome, job_reply = run_job_with_reply(
         prompt=prompt,
         engine=persona_ctx.engine,
         model=prep.resolved_model,
@@ -1484,6 +1484,16 @@ def run_skill(
             first_attempt_diagnostics=None,
             repaired_marker_audit=None,
         )
+        if aa.get("enable_fanout", False) and "FANOUT_CHILD_FAILED" in (
+            job_outcome.detail or ""
+        ):
+            _write_fanout_audit(
+                repo_root / "jobs" / "audit.jsonl",
+                skill_name=skill_name,
+                job_id=job.id,
+                children=None,
+                ok=False,
+            )
         return job_outcome
 
     _, first_diag = _resolve_exit_code(ok, msg, expected_markers, enforce=False)
@@ -1548,7 +1558,11 @@ def run_skill(
 
     if aa.get("enable_fanout", False):
         audit_path = repo_root / "jobs" / "audit.jsonl"
-        children = fanout_children_count(msg)
+        # wait_result strips the reply block from the body; count from the reply.
+        reply_children = getattr(job_reply, "children", None) or ()
+        children = (
+            len(reply_children) if reply_children else fanout_children_count(msg)
+        )
         if children is not None:
             _write_fanout_audit(
                 audit_path,
