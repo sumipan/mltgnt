@@ -1,7 +1,10 @@
-"""Tests for split_status_lines (Issue #9681)."""
+"""Tests for split_status_lines (Issue #9681) and split_signals (Issue #9757)."""
 from __future__ import annotations
 
-from mltgnt.skill.signals import split_status_lines
+from pathlib import Path
+
+from mltgnt.skill.models import Declaration, ProducesSpec, SkillMeta
+from mltgnt.skill.signals import split_signals, split_status_lines
 
 
 def test_middle_bare_marker_is_not_stripped_from_body() -> None:
@@ -56,3 +59,26 @@ def test_body_without_status_lines_is_returned_unchanged() -> None:
     split = split_status_lines(text, ["ACCEPTED"])
     assert split.body == text
     assert split.violation == "P3: status line missing"
+
+
+def test_split_signals_strips_status_and_declaration_lines(tmp_path: Path) -> None:
+    """Issue #9757 AC4."""
+    skill_md = tmp_path / "demo" / "SKILL.md"
+    skill_md.parent.mkdir(parents=True)
+    meta = SkillMeta(
+        name="demo",
+        description="d",
+        argument_hint="",
+        model=None,
+        path=skill_md,
+        produces=ProducesSpec(status_markers=["ACCEPTED"]),
+        declarations=[
+            Declaration(name="NOTE", run=("echo", "note"), payload="text"),
+        ],
+    )
+    split = split_signals("body\nACCEPTED\nNOTE: x", meta)
+    assert split.body == "body"
+    assert split.status == "ACCEPTED"
+    assert len(split.declarations) == 1
+    assert split.declarations[0].payload == "x"
+    assert split.violations == ()

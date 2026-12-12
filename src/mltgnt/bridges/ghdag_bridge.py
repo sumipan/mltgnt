@@ -81,6 +81,17 @@ def read_rejected(result_path: str) -> bool:
     return False
 
 
+def strip_reply_block(text: str) -> str:
+    """Return skill body text without a trailing ghdag reply block, trimmed."""
+    from ghdag.dag import ReplyBlockError, split_reply_block
+
+    try:
+        body, _block = split_reply_block(text)
+    except ReplyBlockError:
+        body = text
+    return body.strip()
+
+
 def read_pipeline_status(result_path: str) -> str | None:
     """Read a result file and return pipeline status for mltgnt DAG propagation.
 

@@ -64,6 +64,20 @@ def _clear_unresolved_diagnosis(diagnostics_dir: Path, skill_name: str) -> None:
         diag.unlink()
 
 
+def iter_skill_files(base: Path, entry_file: str = "SKILL.md") -> list[Path]:
+    """List SKILL.md paths under base, skipping directories whose names start with _."""
+    base = Path(base)
+    if not base.exists():
+        return []
+    found: list[Path] = []
+    for skill_file in sorted(base.rglob(entry_file)):
+        rel_parts = skill_file.relative_to(base).parts[:-1]
+        if any(part.startswith("_") for part in rel_parts):
+            continue
+        found.append(skill_file)
+    return found
+
+
 def build_meta(fm: dict, path: Path) -> SkillMeta:
     """Build SkillMeta from a frontmatter dict (public API)."""
     name: str = fm.get("name") or path.parent.name
@@ -179,10 +193,7 @@ def discover(
             _log.warning("Path does not exist: %s", base)
             continue
 
-        for skill_file in sorted(base.rglob(entry_file)):
-            # Skip directories starting with _ (internal / fallback)
-            if any(p.startswith("_") for p in skill_file.relative_to(base).parts[:-1]):
-                continue
+        for skill_file in iter_skill_files(base, entry_file):
             try:
                 md = md_read(str(skill_file.relative_to(base)), repo_root=base)
                 meta = build_meta(md.frontmatter, skill_file)
