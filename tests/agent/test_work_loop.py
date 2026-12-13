@@ -242,8 +242,6 @@ def test_repeat_guard_blocks_third_identical_call() -> None:
     assert guard("t", args) == "ok"
 
 
-
-
 def test_tracking_caller_appends_plan() -> None:
     from mltgnt.agent.plan import Plan, PlanItem
 

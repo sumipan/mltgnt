@@ -231,9 +231,13 @@ def test_order_pipeline_status_hint_appended(tmp_path: Path) -> None:
     instruction = status_line_instruction(["ACCEPTED", "REJECTED"], [])
     assert captured[0].endswith(instruction)
     assert PIPELINE_STATUS_PLAIN_TOKEN_HINT in captured[0]
-    status_line = format_status_line("ACCEPTED")
     from mltgnt.skill.signals import split_status_lines
 
+    template = next(
+        line for line in instruction.splitlines() if line.endswith(": <value>")
+    )
+    status_line = template.replace("<value>", "ACCEPTED")
+    assert status_line == format_status_line("ACCEPTED")
     assert (
         split_status_lines(f"ignored\n{status_line}", ["ACCEPTED"]).status == "ACCEPTED"
     )
