@@ -21,8 +21,10 @@ from mltgnt.memory.reflect_job import (
     save_reflect_state,
     select_batch,
 )
+from mltgnt.memory import reflection as reflection_rules
 from mltgnt.memory.reflection import (
     ReflectionParseError,
+    ApplyReport,
     apply_reflection,
     check_reflection,
     parse_reflection,
@@ -125,7 +127,14 @@ def _build_reflect_prompt(
         '- "add": array of {"kind", "content", "subject"} objects to append\n'
         '- "supersede": array of memory ids to mark superseded\n\n'
         "Use memory kinds and subjects that the store accepts. "
-        "Write reflection and add content in the same language as the episodes.\n"
+        "Write reflection and add content in the same language as the episodes.\n\n"
+        f"You may append at most {reflection_rules.MAX_ADDS} items in \"add\". "
+        "If you exceed that limit, you will be asked once to choose again.\n"
+        "Semantic memory is for what will still matter in a month: caveats, lessons, "
+        "commitments, preferences, and stable facts. Do not copy that day's events or "
+        "in-progress work updates; episodes already record those.\n"
+        "Do not put the reflection summary in \"add\" with kind \"reflection\"; "
+        "use the \"reflection\" field only.\n"
     )
 
 
@@ -145,6 +154,7 @@ def append_reflect_audit(
     episodes: int,
     chars: int,
     remaining: int,
+    truncated: int,
     reason: str,
     timestamp: datetime,
 ) -> None:
@@ -157,6 +167,7 @@ def append_reflect_audit(
         "episodes": episodes,
         "chars": chars,
         "remaining": remaining,
+        "truncated": truncated,
         "reason": reason,
         "ts": format_timestamp(timestamp),
     }
@@ -231,6 +242,7 @@ def run_reflect_action(
     skipped = 0
     failed_lines: list[str] = []
     remaining_lines: list[str] = []
+    truncated_lines: list[str] = []
     job_ok = True
 
     for stem in targets:
@@ -252,6 +264,7 @@ def run_reflect_action(
                 episodes=0,
                 chars=0,
                 remaining=0,
+                truncated=0,
                 reason="",
                 timestamp=resolved_now,
             )
@@ -292,26 +305,29 @@ def run_reflect_action(
                 permission=permission,
             )
 
-        def _try_apply(body: str) -> tuple[bool, list[str]]:
+        def _try_apply(body: str, *, enforce_limit: bool) -> tuple[ApplyReport | None, list[str]]:
             try:
                 reflection = parse_reflection(body)
             except ReflectionParseError as exc:
-                return False, [str(exc).splitlines()[0]]
-            violations = check_reflection(reflection, active_ids=active_ids)
+                return None, [str(exc).splitlines()[0]]
+            violations = check_reflection(
+                reflection, active_ids=active_ids, enforce_limit=enforce_limit,
+            )
             if violations:
-                return False, violations
+                return None, violations
             ts = to_storage_datetime(resolved_now)
             run_id = f"{ts.strftime('%Y%m%dT%H%M')}-{stem}"
             try:
-                apply_reflection(store, reflection, run_id=run_id, ts=ts)
+                report = apply_reflection(store, reflection, run_id=run_id, ts=ts)
             except Exception as exc:
                 line = str(exc).splitlines()[0] if str(exc) else "apply failed"
-                return False, [line]
-            return True, []
+                return None, [line]
+            return report, []
 
         llm_outcome = _call_llm(prompt, retry=False)
         reason = ""
         outcome = "failed"
+        audit_truncated = 0
 
         if llm_outcome.outcome != "ok":
             reason = llm_outcome.code or "enqueue failed"
@@ -319,11 +335,14 @@ def run_reflect_action(
             failed_lines.append(f"{stem}: {reason}")
         else:
             raw = llm_outcome.body
-            success, problems = _try_apply(raw)
-            if success:
+            report, problems = _try_apply(raw, enforce_limit=True)
+            if report is not None:
                 persona_state = advance_state(persona_state, taken)
                 applied += 1
                 outcome = "applied"
+                audit_truncated = report.truncated
+                if report.truncated > 0:
+                    truncated_lines.append(f"{stem}: {report.truncated}")
             else:
                 llm_outcome2 = _call_llm(
                     _build_retry_prompt(prompt, problems), retry=True,
@@ -334,11 +353,14 @@ def run_reflect_action(
                     failed_lines.append(f"{stem}: {reason}")
                 else:
                     raw2 = llm_outcome2.body
-                    success2, problems2 = _try_apply(raw2)
-                    if success2:
+                    report2, problems2 = _try_apply(raw2, enforce_limit=False)
+                    if report2 is not None:
                         persona_state = advance_state(persona_state, taken)
                         applied += 1
                         outcome = "applied"
+                        audit_truncated = report2.truncated
+                        if report2.truncated > 0:
+                            truncated_lines.append(f"{stem}: {report2.truncated}")
                     else:
                         reason = problems2[0]
                         persona_state = record_failure(persona_state)
@@ -361,6 +383,7 @@ def run_reflect_action(
             episodes=len(taken),
             chars=chars,
             remaining=remaining_count,
+            truncated=audit_truncated,
             reason=reason,
             timestamp=resolved_now,
         )
@@ -373,6 +396,8 @@ def run_reflect_action(
         parts.append("failed: " + "; ".join(failed_lines))
     if remaining_lines:
         parts.append("remaining: " + "; ".join(remaining_lines))
+    if truncated_lines:
+        parts.append("truncated: " + "; ".join(truncated_lines))
     summary = ", ".join(parts)
     if not job_ok:
         detail = "; ".join(failed_lines) if failed_lines else summary
