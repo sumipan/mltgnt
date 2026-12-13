@@ -618,7 +618,7 @@ class TestLlmSkillWithoutPersona:
     @pytest.mark.parametrize(
         ("engine", "model", "env_engine", "expected_engine", "expected_model"),
         [
-            ("gemini", "m1", None, "gemini", "m1"),
+            ("cursor", "m1", None, "cursor", "m1"),
             (None, None, "codex", "codex", None),
         ],
         ids=["explicit", "defaults"],
