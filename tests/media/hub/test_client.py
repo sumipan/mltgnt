@@ -406,3 +406,16 @@ def test_patch_403_logs_debug_not_warning(tmp_path: Path, caplog: pytest.LogCapt
         assert transport.revise("r1", "m1", kind="status", status=Status.DONE) is False
     assert transport.last_error.startswith("http:403:")
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_bare_native_id_is_rejected_without_sending(tmp_path: Path) -> None:
+    """Issue #9899 AC5 (hub)."""
+    transport = FakeTransport()
+    client = HubClient(_config(tmp_path), persona=None, transport=transport)
+    bare = "1796695836.207919"
+    assert client.update(bare, "x") is False
+    assert client.set_status(bare, Status.WORKING) is False
+    assert client.react(bare, "bulb") is False
+    assert client.last_error == "unknown_message"
+    assert transport.sent == []
+    assert transport.revise_calls == []
