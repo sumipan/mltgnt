@@ -255,7 +255,7 @@ Symbols below are derived from package `__all__` lists under `src/mltgnt/`.
 
 ### `mltgnt.agent`
 
-`AgentRunner(*, llm_call, tool_executor, terminal_tools, max_iterations=3, max_iterations_fn=None, evaluator=None, retry_config=None, logger=None, audit_writer=None, classifier=None, history_mode="last_result", history_max_chars=24000, plan=None, max_reflexions=None, step_hook=None)`.
+`AgentRunner(*, llm_call, tool_executor, terminal_tools, max_iterations=3, max_iterations_fn=None, evaluator=None, retry_config=None, logger=None, audit_writer=None, history_mode="last_result", history_max_chars=24000, plan=None, max_reflexions=None, step_hook=None)`.
 `runner.run(prompt)` returns an `AgentResult` once the LLM picks a terminal tool. It returns `None` if the LLM call or response parsing fails.
 
 | Option | Effect |
@@ -465,6 +465,8 @@ Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for
 | `parse_declaration_item`, `parse_declarations_frontmatter` | Parse `Declaration` entries from skill frontmatter |
 | `resolve_run_argv`, `is_path_like_arg` | Resolve handler argv relative to the skill directory |
 
+A declaration with `approval: true` (it needs `run`) is not executed until it is approved: `run_declaration` returns `needs_approval` unless `approved=True`. The `patrol` action asks for the approval in its post; see [Scheduler jobs](#scheduler-jobs).
+
 ### `mltgnt.routing`
 
 | Names | Purpose |
@@ -537,7 +539,7 @@ Dependency-free DTOs and Protocols that every layer shares.
 
 ### `mltgnt.media`
 
-`mltgnt.media` re-exports 29 names (see `mltgnt.media.__all__`; does not import `media.slack` / `media.webchat` at package import time). Slack and WebChat adapters are still imported from their subpackages below.
+`mltgnt.media` re-exports the names in `mltgnt.media.__all__` (does not import `media.slack` / `media.webchat` at package import time). Slack and WebChat adapters are still imported from their subpackages below. `is_approval(text, language=None) -> bool` comes from `mltgnt.config.language`: it is true when `text` contains an approval word and no cancel word of the language pack.
 
 `mltgnt.media._core` (independent of any medium):
 
@@ -551,7 +553,6 @@ Dependency-free DTOs and Protocols that every layer shares.
 | `component` | `MediaBridgeComponent` | `(start, *, mode, backoff_sec, on_exit=None)`. Runs `start` in a process or a thread and restarts it with backoff |
 | `watchers` | `ExecDoneHandler`, `ProgressWatcher`, `DeliveryReconciler`, `catchup_pending_on_startup`, `iter_pending_with_done`, `CATCHUP_STATES` | Job completion, catch-up at startup, delivery reconciliation, progress polling |
 | `progress` | `ProgressState`, `finalize_progress`, `status_for_done_marker`, `status_label`, `summarize_tool_use_block`, `summarize_work_loop_step` | Progress message text |
-| `plan_gate` | `PlanGate`, `PlanState`, `is_approval`, `expire_pending`, `AWAITING_STATE`, `PENDING_KEY` | Plan approval state machine |
 | `cancel` | `is_cancel_request` | Cancel-word detection (`mltgnt.media.__all__` re-exports `is_cancel_request`) |
 | `enqueue_guard` | `enqueue_or_report` | Posts `LanguagePack.enqueue_failed_text` when a submission fails |
 | `pending` | `PendingStore` | One JSON record per pending request |
@@ -713,7 +714,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop + decision-layer skeleton (#3318). | L2 → L3–L5 |
 | `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. | L2 → L3–L5 |
 | `mltgnt.agent._runner` | mltgnt.agent._runner — generic agent loop. | L2 → L3–L5 |
-| `mltgnt.agent.action_classifier` | mltgnt.agent.action_classifier — auto-classify tool side-effect levels. | L2 → L3–L5 |
 | `mltgnt.agent.deterministic_gate` | Deterministic gate (no side effects, medium-agnostic) (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.dispatch_decision` | Dispatch decision skeleton (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.dispatch_preflight` | Preflight skeleton before dispatch (#3318). | L2 → L3–L5 |
@@ -762,7 +762,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.media._core.hooks` | Host hook points around one media turn. | L1 → L2–L5 |
 | `mltgnt.media._core.jsonl_store` | Append-only JSONL message store (one file per day). Shared by webchat and hub. | L1 → L2–L5 |
 | `mltgnt.media._core.pending` | Pending-request metadata store (one JSON file per request id). | L1 → L2–L5 |
-| `mltgnt.media._core.plan_gate` | Plan approval state machine: `awaiting` -> `approved`, `rejected`, or `expired`. | L1 → L2–L5 |
 | `mltgnt.media._core.progress` | Summarize a job's events JSONL into a progress message and rewrite it in place. | L1 → L2–L5 |
 | `mltgnt.media._core.sanitizer` | Pure helpers that strip internal markers from an agent result before posting. | L1 → L2–L5 |
 | `mltgnt.media._core.thread_reactions` | Reaction layer of the conversation wait queue: admit result -> message status. | L1 → L2–L5 |
@@ -918,7 +917,6 @@ All of them are frozen dataclasses.
 | `events_dir` | required | Job events JSONL that the progress watcher reads |
 | `language` | `get_language_pack()` when the config is built | `LanguagePack` for words, labels, and messages |
 | `progress_min_interval_sec` | `5.0` | Minimum time between progress updates |
-| `approval_ttl_sec` | `600.0` | Deadline for plan approval |
 
 | Subclass | Extra fields (default) |
 |----------|------------------------|
@@ -964,7 +962,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 | Persona headings | `persona_section_aliases` (default `{}`) | Maps localized legacy headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
 | Compaction | `phase1_meta_prefixes` (default `()`), `phase1_meta_markers` (default `()`) | Extra line prefixes and substrings that memory compaction drops from Phase 1 LLM output, on top of the English ones |
 | Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.media._core.cancel` |
-| Media | `approval_words`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | `mltgnt.media._core` |
+| Media | `approval_words`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | `mltgnt.media._core`; `approval_words` is read by `mltgnt.config.language.is_approval` |
 | Memory tools | `remember_trigger_words`, `forget_trigger_words`, `memory_core_heading`, `memory_thread_tail_heading`, `memory_recent_heading` | `mltgnt.memory.context`, `mltgnt.memory.triggers` |
 
 The first ten fields (request gates, persona text up to `persona_cut_re`, and `exclude_stems`) are required. All other fields have English defaults or empty defaults.
@@ -1042,7 +1040,9 @@ Observation JSON printed by `observe_skill` (`mltgnt.patrol.rules.Observation`):
 
 Speak reply (`mltgnt.patrol.contract.parse_reply`): the first line is `PATROL_TARGETS: ["inbox-3"]` (a JSON list of eligible ids, no duplicates), and the rest is the post text (non-empty, at most `text_max_chars`). `PATROL_TARGETS: []` with no text means stay silent.
 
-When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now) -> set[str]`. It marks that post's targets as acknowledged until the end of `active_hours` that day and returns their ids (empty when no post of that job in `space` matches; with `thread=None` the latest post in `space` is used). State lives under `<state_dir>/patrol/<job_id>/`.
+When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`. It marks that post's targets as acknowledged until the end of `active_hours` that day and returns their ids (empty when no post of that job in `space` matches; with `thread=None` the latest post in `space` is used). State lives under `<state_dir>/patrol/<job_id>/`.
+
+When the speak reply contains a declaration with `approval: true`, the post ends with a short approval id and the declaration is stored as pending. Pass the user's reply as `text` to `ack_reply`: an approval word approves it and a cancel word rejects it. The next patrol run executes an approved declaration and posts the result in the same thread. A pending one expires at the end of `active_hours` that day.
 
 ```yaml
 - id: health-check
