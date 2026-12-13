@@ -11,7 +11,6 @@ from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
 from mltgnt.agent._parse import _parse_error_paragraph, _parse_tool_call
-from mltgnt.agent.action_classifier import ActionClassifier
 from mltgnt.agent.plan import Plan
 
 _logger = logging.getLogger(__name__)
@@ -118,7 +117,6 @@ class AgentRunner:
         retry_config: RetryConfig | None = None,
         logger: logging.Logger | None = None,
         audit_writer: Callable[[str, dict, str], None] | None = None,
-        classifier: ActionClassifier | None = None,
         history_mode: HistoryMode = "last_result",
         history_max_chars: int = 24_000,
         plan: Plan | None = None,
@@ -134,7 +132,6 @@ class AgentRunner:
         self._retry_config = retry_config
         self._logger = logger or _logger
         self._audit_writer = audit_writer
-        self._classifier = classifier
         self._history_mode = history_mode
         self._history_max_chars = history_max_chars
         self._plan = plan
@@ -223,10 +220,6 @@ class AgentRunner:
 
     def _make_trace_entry(self, data: dict, result: str) -> dict:
         entry: dict = {"tool": data["tool"], "args": data["args"], "result": result}
-        if self._classifier is not None:
-            entry["classification"] = self._classifier.classify(
-                data["tool"], data["args"]
-            ).value
         if data.get("thought") is not None:
             entry["thought"] = data["thought"]
         return entry
