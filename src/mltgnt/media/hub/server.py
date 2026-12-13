@@ -281,6 +281,48 @@ def _count_today_messages(store: JsonlMessageStore) -> int:
     return sum(1 for row in store._rows(store.today()) if row.get("kind") == "message")
 
 
+_MEMORY_CURSOR_DAY = date.min
+
+
+def _memory_cursor(offset: int) -> str:
+    return f"{_MEMORY_CURSOR_DAY.isoformat()}:{offset}"
+
+
+def _memory_list_page(
+    store: MemoryMessageStore,
+    after: str | None,
+    *,
+    limit: int,
+) -> dict[str, Any]:
+    if after is None:
+        today = store.today()
+        rows, _end = store.read_from(today, 0)
+        chunk = rows[:limit]
+        messages = [row for _seq, row in chunk]
+        cursor = _memory_cursor(chunk[-1][0]) if chunk else None
+        return {"messages": messages, "cursor": cursor}
+    _day, offset = parse_cursor(after) or (date.min, -1)
+    if offset < 0:
+        raise ValueError("invalid cursor offset")
+    page = store.read_after(offset)
+    rows = page.rows[:limit]
+    messages = [row for _seq, row in rows]
+    out: dict[str, Any] = {"messages": messages}
+    if page.reset:
+        out["reset"] = True
+        if messages:
+            out["cursor"] = _memory_cursor(rows[-1][0])
+        else:
+            out["cursor"] = _memory_cursor(page.offset)
+    elif messages:
+        out["cursor"] = _memory_cursor(rows[-1][0])
+    else:
+        out["cursor"] = None
+    if page.missed > 0:
+        out["missed"] = page.missed
+    return out
+
+
 def _iter_from_cursor(
     stores: Mapping[str, JsonlMessageStore],
     room: str,
@@ -329,6 +371,33 @@ async def _tail(
         if next_day is not None:
             day, offset = next_day, 0
             continue
+        if deadline is not None and monotonic() >= deadline:
+            return
+        if await request.is_disconnected():
+            return
+        await asyncio.sleep(poll_interval_sec)
+
+
+async def _tail_memory(
+    request: Any,
+    store: MemoryMessageStore,
+    start_offset: int,
+    poll_interval_sec: float,
+    timeout_sec: float | None,
+    *,
+    monotonic: Callable[[], float] = time.monotonic,
+) -> AsyncIterator[str]:
+    offset = start_offset
+    deadline = None if timeout_sec is None else monotonic() + timeout_sec
+    yield "retry: 1000\n\n"
+    while True:
+        page = store.read_after(offset)
+        for seq, row in page.rows:
+            yield _sse(row, _memory_cursor(seq))
+        if page.rows:
+            offset = page.rows[-1][0]
+        elif page.reset:
+            offset = page.offset
         if deadline is not None and monotonic() >= deadline:
             return
         if await request.is_disconnected():
@@ -507,6 +576,15 @@ def create_app(
         if limit < 1 or limit > 1000:
             raise HTTPException(status_code=422, detail="limit must be between 1 and 1000")
         store = stores[room]
+        if room in config.memory_rooms:
+            if not isinstance(store, MemoryMessageStore):
+                raise HTTPException(status_code=503, detail="store unavailable")
+            if after is not None and parse_cursor(after) is None:
+                raise HTTPException(status_code=422, detail="invalid cursor")
+            try:
+                return _memory_list_page(store, after, limit=limit)
+            except ValueError as exc:
+                raise HTTPException(status_code=422, detail="invalid cursor") from exc
         if after is None:
             today = store.today()
             start = (today, 0)
@@ -514,7 +592,12 @@ def create_app(
             parsed = parse_cursor(after)
             if parsed is None:
                 raise HTTPException(status_code=422, detail="invalid cursor")
-            start = parsed
+            start_day, start_offset = parsed
+            if start_day == _MEMORY_CURSOR_DAY:
+                days = store.days()
+                start = (days[0], 0) if days else (store.today(), 0)
+            else:
+                start = (start_day, start_offset)
         messages, cursor = _iter_from_cursor(stores, room, start, limit=limit)
         return {"messages": messages, "cursor": cursor}
 
@@ -540,6 +623,22 @@ def create_app(
         _auth_host(request)
         room = _room_or_404(room)
         store = stores[room]
+        if room in config.memory_rooms:
+            if not isinstance(store, MemoryMessageStore):
+                raise HTTPException(status_code=503, detail="store unavailable")
+            header = request.headers.get("last-event-id")
+            if header:
+                resume = parse_cursor(header)
+                if resume is None:
+                    raise HTTPException(status_code=422, detail="invalid cursor")
+                start_offset = resume[1]
+            else:
+                _rows, start_offset = store.read_from(store.today(), 0)
+            return StreamingResponse(
+                _tail_memory(request, store, start_offset, poll_interval_sec, stream_timeout_sec),
+                media_type="text/event-stream",
+                headers={"Cache-Control": "no-cache"},
+            )
         header = request.headers.get("last-event-id")
         if header:
             resume = parse_cursor(header)

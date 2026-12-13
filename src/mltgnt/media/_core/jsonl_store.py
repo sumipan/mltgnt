@@ -5,12 +5,13 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import secrets
 import threading
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, NamedTuple
 
 __all__: list[str] = []
 
@@ -375,6 +376,13 @@ class JsonlMessageStore:
         return rows
 
 
+class MemoryPage(NamedTuple):
+    rows: list[tuple[int, dict[str, Any]]]
+    offset: int
+    reset: bool
+    missed: int
+
+
 class MemoryMessageStore(JsonlMessageStore):
     """In-memory append-only store; at most ``_MEMORY_MAX_ROWS`` rows per process."""
 
@@ -383,28 +391,39 @@ class MemoryMessageStore(JsonlMessageStore):
         self._lock = threading.Lock()
         self._buffer_lock = threading.Lock()
         self._rows_buf: deque[tuple[date, int, dict[str, Any]]] = deque(maxlen=_MEMORY_MAX_ROWS)
-        self._day_seq: dict[date, int] = {}
+        self._base = secrets.randbits(32) << 32
+        self._last = self._base
 
     def _write_row(self, day: date, row: dict[str, Any]) -> None:
         with self._buffer_lock:
-            seq = self._day_seq.get(day, 0) + 1
-            self._day_seq[day] = seq
+            self._last += 1
+            seq = self._last
             self._rows_buf.append((day, seq, row))
+
+    def read_after(self, offset: int) -> MemoryPage:
+        with self._buffer_lock:
+            base = self._base
+            last = self._last
+            snapshot = list(self._rows_buf)
+        reset = not (base <= offset <= last)
+        if reset:
+            rows = [(seq, row) for _day, seq, row in snapshot]
+            return MemoryPage(rows=rows, offset=base, reset=True, missed=0)
+        evicted_last = last - len(snapshot)
+        missed = max(0, evicted_last - offset)
+        rows = [(seq, row) for _day, seq, row in snapshot if seq > offset]
+        return MemoryPage(rows=rows, offset=offset, reset=False, missed=missed)
 
     def read_from(self, day: date, offset: int = 0) -> tuple[list[tuple[int, dict[str, Any]]], int]:
         with self._buffer_lock:
             snapshot = list(self._rows_buf)
-            max_seq = self._day_seq.get(day, 0)
-        if offset > max_seq:
-            offset = 0
+            last = self._last
         out: list[tuple[int, dict[str, Any]]] = []
-        last_offset = offset
         for row_day, seq, row in snapshot:
             if row_day != day or seq <= offset:
                 continue
             out.append((seq, row))
-            last_offset = seq
-        return out, last_offset
+        return out, last
 
     def days(self) -> list[date]:
         with self._buffer_lock:

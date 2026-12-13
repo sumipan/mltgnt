@@ -667,6 +667,189 @@ def test_memory_room_post_does_not_log_text(tmp_path: Path, caplog: pytest.LogCa
     assert secret not in combined
 
 
+def test_memory_room_persist_shaped_cursor_resets_and_continues(tmp_path: Path) -> None:
+    """Issue #9946 AC3."""
+    clock = FakeClock(datetime(2026, 12, 14, 12, 0, tzinfo=UTC))
+    client = _client(
+        tmp_path,
+        clock=clock,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    for idx in range(5):
+        client.post(
+            "/rooms/live/messages",
+            json=_post_body(id=f"m{idx}", room="live"),
+            headers=_auth(),
+        )
+    first = client.get(
+        "/rooms/live/messages",
+        params={"after": "2026-12-14:3"},
+        headers=_auth(),
+    )
+    assert first.status_code == 200
+    body = first.json()
+    assert len(body["messages"]) == 5
+    assert body.get("reset") is True
+    cursor = body["cursor"]
+    assert isinstance(cursor, str)
+    second = client.get("/rooms/live/messages", params={"after": cursor}, headers=_auth())
+    assert second.json().get("reset") is None
+
+
+def test_persist_room_poll_payload_shape_unchanged(tmp_path: Path) -> None:
+    """Issue #9946 AC4."""
+    clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
+    client = _client(tmp_path, clock=clock)
+    client.post("/rooms/lobby/messages", json=_post_body(id="d1"), headers=_auth())
+    clock.now = datetime(2026, 1, 6, 12, 0, tzinfo=UTC)
+    client.post("/rooms/lobby/messages", json=_post_body(id="d2"), headers=_auth())
+    first = client.get(
+        "/rooms/lobby/messages",
+        params={"after": "2026-01-05:0", "limit": 10},
+        headers=_auth(),
+    ).json()
+    assert set(first.keys()) == {"messages", "cursor"}
+    assert isinstance(first["cursor"], str)
+    again = client.get(
+        "/rooms/lobby/messages",
+        params={"after": "2026-01-05:0", "limit": 10},
+        headers=_auth(),
+    ).json()
+    assert {row["message_id"] for row in again["messages"]} == {"d1", "d2"}
+
+
+def test_memory_room_empty_after_restart_returns_reset_cursor(tmp_path: Path) -> None:
+    """Issue #9946 AC6."""
+    clock = FakeClock(datetime(2026, 1, 5, 12, 0, tzinfo=UTC))
+    client = _client(
+        tmp_path,
+        clock=clock,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    seeded = client.post(
+        "/rooms/live/messages",
+        json=_post_body(id="seed", room="live"),
+        headers=_auth(),
+    )
+    assert seeded.status_code == 201
+    cursor = client.get("/rooms/live/messages", headers=_auth()).json()["cursor"]
+    app2 = create_app(
+        HubServerConfig(
+            store_dir=tmp_path / "store",
+            rooms=("live",),
+            memory_rooms=frozenset({"live"}),
+            unguarded_rooms=frozenset({"live"}),
+            token_env={"host-a": "TOKEN_A", "host-b": "TOKEN_B"},
+            guard=GuardConfig(hop_limit=3, max_agent_run=4, min_interval_sec=5.0, room_daily_limit=200),
+        ),
+        environ={"TOKEN_A": "secret-a", "TOKEN_B": "secret-b"},
+        clock=clock,
+    )
+    from fastapi.testclient import TestClient
+
+    restarted = TestClient(app2)
+    empty = restarted.get("/rooms/live/messages", params={"after": cursor}, headers=_auth()).json()
+    assert empty["messages"] == []
+    assert empty.get("reset") is True
+    assert isinstance(empty["cursor"], str)
+    follow = restarted.get(
+        "/rooms/live/messages",
+        params={"after": empty["cursor"]},
+        headers=_auth(),
+    ).json()
+    assert follow.get("reset") is None
+    restarted.post(
+        "/rooms/live/messages",
+        json=_post_body(id="after", room="live"),
+        headers=_auth(),
+    )
+    after_post = restarted.get(
+        "/rooms/live/messages",
+        params={"after": empty["cursor"]},
+        headers=_auth(),
+    ).json()
+    assert len(after_post["messages"]) == 1
+    assert after_post["messages"][0]["message_id"] == "after"
+
+
+def test_memory_room_reads_across_days_without_reset(tmp_path: Path) -> None:
+    """Issue #9946 AC7."""
+    clock = FakeClock(datetime(2026, 1, 5, 23, 0, tzinfo=UTC))
+    client = _client(
+        tmp_path,
+        clock=clock,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    for idx in range(3):
+        client.post(
+            "/rooms/live/messages",
+            json=_post_body(id=f"d1-{idx}", room="live"),
+            headers=_auth(),
+        )
+    partial = client.get("/rooms/live/messages", params={"limit": 1}, headers=_auth()).json()
+    cursor = partial["cursor"]
+    clock.now = datetime(2026, 1, 6, 1, 0, tzinfo=UTC)
+    for idx in range(2):
+        client.post(
+            "/rooms/live/messages",
+            json=_post_body(id=f"d2-{idx}", room="live"),
+            headers=_auth(),
+        )
+    cont = client.get("/rooms/live/messages", params={"after": cursor, "limit": 10}, headers=_auth()).json()
+    assert cont.get("reset") is None
+    assert cont.get("missed") is None
+    assert [row["message_id"] for row in cont["messages"]] == ["d1-1", "d1-2", "d2-0", "d2-1"]
+
+
+def test_memory_stream_honors_last_event_id_and_live_only_default(tmp_path: Path) -> None:
+    """Issue #9946 AC8."""
+    clock = FakeClock(datetime(2026, 1, 5, 23, 0, tzinfo=UTC))
+    client = _client(
+        tmp_path,
+        clock=clock,
+        rooms=("live",),
+        memory_rooms=frozenset({"live"}),
+        unguarded_rooms=frozenset({"live"}),
+    )
+    client.post("/rooms/live/messages", json=_post_body(id="old", room="live"), headers=_auth())
+    clock.now = datetime(2026, 1, 6, 1, 0, tzinfo=UTC)
+    client.post("/rooms/live/messages", json=_post_body(id="new", room="live"), headers=_auth())
+    replay = client.get(
+        "/rooms/live/stream",
+        headers={**_auth(), "Last-Event-ID": "2026-12-14:3"},
+    )
+    assert replay.status_code == 200
+    assert "old" in replay.text and "new" in replay.text
+    live_only = client.get("/rooms/live/stream", headers=_auth())
+    assert live_only.status_code == 200
+    assert "old" not in live_only.text
+    assert "new" not in live_only.text
+
+
+def test_persist_room_accepts_memory_shaped_cursor(tmp_path: Path) -> None:
+    """Issue #9946 AC9."""
+    client = _client(tmp_path)
+    for idx in range(3):
+        client.post(
+            "/rooms/lobby/messages",
+            json=_post_body(id=f"m{idx}"),
+            headers=_auth(),
+        )
+    resp = client.get(
+        "/rooms/lobby/messages",
+        params={"after": "0001-01-01:999999999999"},
+        headers=_auth(),
+    )
+    assert resp.status_code == 200
+    assert len(resp.json()["messages"]) == 3
+
+
 def test_messages_follow_next_day(tmp_path: Path) -> None:
     clock = FakeClock(datetime(2026, 1, 5, 23, 59, tzinfo=UTC))
     client = _client(tmp_path, clock=clock)
