@@ -18,7 +18,7 @@ from mltgnt.memory._format import (
     to_storage_datetime,
 )
 
-__all__ = ["archive_episodes"]
+__all__: list[str] = []
 
 
 def archive_episodes(persona_dir: Path, *, now: datetime, keep_days: int = 90) -> int:

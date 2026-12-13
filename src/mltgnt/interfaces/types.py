@@ -47,23 +47,3 @@ class PersonaFMBase(Protocol):
     """L1 Protocol for persona frontmatter. Only name is required."""
 
     name: str
-
-
-@runtime_checkable
-class ChatInputBase(Protocol):
-    """L1 Protocol for chat pipeline input."""
-
-    source: str
-    session_key: str
-    messages: list[Message]
-    persona_name: str
-
-
-@runtime_checkable
-class ChatOutputBase(Protocol):
-    """L1 Protocol for chat pipeline output."""
-
-    content: str
-    persona_name: str
-    timestamp: datetime
-    session_key: str

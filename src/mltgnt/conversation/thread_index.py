@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
@@ -16,14 +16,10 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 __all__ = [
-    "append_entry",
-    "lookup_result_path",
     "register_bot_post",
-    "set_post_content_writer",
 ]
 
 _active_config: ConversationConfig | None = None
-_post_content_writer: Callable[[str, str], str] | None = None
 
 
 def configure(config: ConversationConfig) -> None:
@@ -80,44 +76,13 @@ def append_entry(
         )
 
 
-def _lookup_in_file(index_path: Path, posted_ts: str) -> str | None:
-    try:
-        for line in index_path.read_text(encoding="utf-8").splitlines():
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                entry = json.loads(line)
-                if entry.get("posted_ts") == posted_ts:
-                    result_path = entry.get("result_path")
-                    return result_path if isinstance(result_path, str) else None
-            except json.JSONDecodeError:
-                continue
-    except OSError:
-        return None
-    return None
-
-
-def set_post_content_writer(fn: Callable[[str, str], str] | None) -> None:
-    """Inject a reply body writer. Pass None to restore the default."""
-    global _post_content_writer
-    _post_content_writer = fn
-
-
-def _default_write_post_content(uid: str, content: str) -> str:
+def write_post_content(uid: str, content: str) -> str:
+    """Persist reply body and return a relative-path-like reference string."""
     posts = _posts_dir()
     posts.mkdir(parents=True, exist_ok=True)
     target = posts / f"{uid}.md"
     target.write_text(content, encoding="utf-8")
     return str(target)
-
-
-def write_post_content(uid: str, content: str) -> str:
-    """Persist reply body and return a relative-path-like reference string."""
-    writer = _post_content_writer
-    if writer is not None:
-        return writer(uid, content)
-    return _default_write_post_content(uid, content)
 
 
 def register_bot_post(
@@ -132,20 +97,3 @@ def register_bot_post(
     if result_path is None and content is not None:
         result_path = write_post_content(uid, content)
     append_entry(conversation_id, posted_ts, uid, result_path or "", order_path)
-
-
-def lookup_result_path(
-    conversation_id: str,
-    posted_ts: str,
-    *,
-    legacy_dirs: tuple[Path, ...] = (),
-) -> str | None:
-    filename = f"{storage_key(conversation_id)}.jsonl"
-    for base in (_thread_index_dir(), *legacy_dirs):
-        index_path = base / filename
-        if not index_path.exists():
-            continue
-        result = _lookup_in_file(index_path, posted_ts)
-        if result is not None:
-            return result
-    return None

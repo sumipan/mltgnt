@@ -2,6 +2,8 @@ from typing import Protocol, runtime_checkable
 
 from ._runner import DaemonRunner
 
+__all__ = ["DaemonComponent"]
+
 
 @runtime_checkable
 class DaemonComponent(Protocol):
@@ -17,6 +19,3 @@ class DaemonComponent(Protocol):
     def stop(self) -> None:
         """Stop the component, including resource cleanup."""
         ...
-
-
-__all__ = ["DaemonComponent", "DaemonRunner"]

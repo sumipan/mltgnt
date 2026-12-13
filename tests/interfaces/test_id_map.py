@@ -23,4 +23,3 @@ def test_resolve_rejects_invalid(bad: str) -> None:
 
 def test_storage_key() -> None:
     assert id_map.storage_key("C1", "1.2") == "C1-1.2"
-    assert id_map.storage_key_from_conversation_id("C1:1.2") == "C1-1.2"

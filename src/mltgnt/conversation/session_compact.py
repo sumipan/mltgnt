@@ -8,7 +8,6 @@ import fcntl
 import json
 import logging
 import os
-import time
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -28,13 +27,8 @@ if TYPE_CHECKING:
 
 __all__ = [
     "CompactionResult",
-    "audit_path",
-    "build_prompt",
     "compact",
     "configure_llm_factory",
-    "estimate_tokens",
-    "format_turns_for_prompt",
-    "load_turns_safe",
     "needs_compaction",
 ]
 
@@ -309,26 +303,3 @@ def compact(
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
 
     return result
-
-
-def load_turns_safe(
-    conversation_id: str,
-    *,
-    timeout: float = 5.0,
-) -> list[dict]:
-    key = storage_key(conversation_id)
-    lock_path = session_path(conversation_id).parent / f".{key}.lock"
-    if not lock_path.exists():
-        return load_turns(conversation_id)
-
-    start = time.monotonic()
-    with open(lock_path) as lock_fd:
-        while True:
-            try:
-                fcntl.flock(lock_fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
-                return load_turns(conversation_id)
-            except BlockingIOError:
-                if time.monotonic() - start >= timeout:
-                    return []
-                time.sleep(0.5)

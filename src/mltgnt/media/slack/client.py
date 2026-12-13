@@ -21,7 +21,7 @@ POST_EXTRA_KEYS: frozenset[str] = frozenset(
 )
 UPDATE_EXTRA_KEYS: frozenset[str] = frozenset({"blocks"})
 
-__all__ = ["POST_EXTRA_KEYS", "UPDATE_EXTRA_KEYS", "SlackClient", "split_text"]
+__all__ = ["SlackClient"]
 
 _log = logging.getLogger(__name__)
 
