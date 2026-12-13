@@ -44,14 +44,18 @@ def _migrate(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
     )
     for name in report.unreadable:
-        print(name, file=sys.stderr)
+        print(f"unreadable: {name}", file=sys.stderr)
     for old, new in report.collisions:
-        print(f"{old} -> {new} (exists)", file=sys.stderr)
-    if report.unreadable or report.collisions:
-        return 1
+        print(f"collision: {old} -> {new} (exists)", file=sys.stderr)
     print(f"unchanged: {report.unchanged}")
     print(f"rename: {len(report.renames)}")
+    print(f"unreadable: {len(report.unreadable)}")
+    print(f"collision: {len(report.collisions)}")
+    if report.unreadable or report.collisions:
+        return 1
     for old, new, conversation_id in report.renames:
         suffix = f" ({conversation_id})" if conversation_id else ""
         print(f"  {old} -> {new}{suffix}")
+    for backup in report.backups:
+        print(f"backup: {backup}")
     return 0

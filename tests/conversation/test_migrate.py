@@ -64,10 +64,14 @@ def test_migrate_renames_hub_entries_and_writes_markers(store_dirs: dict[str, Pa
     assert slack_queue.is_dir()
     for directory in store_dirs.values():
         assert read_store_version(directory) == 2
-    backups = list(store_dirs["sessions"].parent.glob("*.bak-v1-*"))
-    assert len(backups) >= 1
-    restored_names = {p.name for p in backups[0].iterdir()}
-    assert _legacy_hub_name() in restored_names or f"{_legacy_hub_name()}.jsonl" in restored_names
+    parent = store_dirs["sessions"].parent
+    sessions_backups = list(parent.glob("sessions.bak-v1-*"))
+    queue_backups = list(parent.glob("queue.bak-v1-*"))
+    assert len(sessions_backups) == 1
+    assert len(queue_backups) == 1
+    assert not list(parent.glob("thread-index.bak-v1-*"))
+    assert (sessions_backups[0] / f"{_legacy_hub_name()}.jsonl").is_file()
+    assert (queue_backups[0] / _legacy_hub_name()).is_dir()
 
 
 def test_migrate_is_idempotent_after_markers_removed(store_dirs: dict[str, Path]) -> None:
