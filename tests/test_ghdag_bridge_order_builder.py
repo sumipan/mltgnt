@@ -1,7 +1,7 @@
 """tests/test_ghdag_bridge_order_builder.py — injection tests for the order_builder argument.
 
 Acceptance criteria:
-  - Passing order_builder to enqueue_dag / enqueue_and_wait injects it into TaskQueue
+  - Passing order_builder to run_dag / run_job injects it into TaskQueue
   - When order_builder is omitted, InlineOrderBuilder() is used as a backward-compatible fallback
 """
 from __future__ import annotations
@@ -10,10 +10,8 @@ import uuid
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
-from mltgnt.bridges.ghdag_bridge import DagStep, enqueue_and_wait, enqueue_dag
-
-_WAIT = "ghdag.pipeline.wait_for_result"
-_MD_READ = "mltgnt.bridges.ghdag_bridge.md_read"
+from mltgnt.bridges.ghdag_bridge import DagStep, run_dag, run_job
+from tests.ghdag_bridge_helpers import _WAIT, _task_result
 
 
 def _make_jobs_dir(tmp: Path) -> Path:
@@ -31,7 +29,7 @@ def _make_jobs_dir_dag(tmp: Path) -> tuple[Path, Path]:
     return jobs, done
 
 
-class TestEnqueueAndWaitOrderBuilder:
+class TestRunJobOrderBuilder:
     def test_custom_order_builder_is_passed_to_pipeline_api(self, tmp_path):
         """Passing order_builder injects it into TaskQueue."""
         from ghdag.pipeline import TaskQueue
@@ -48,10 +46,9 @@ class TestEnqueueAndWaitOrderBuilder:
 
         with (
             patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=("success", "")),
-            patch(_MD_READ, return_value=MagicMock(content="result")),
+            patch(_WAIT, return_value=_task_result("result")),
         ):
-            enqueue_and_wait(
+            run_job(
                 prompt="prompt",
                 engine="cursor",
                 model="auto",
@@ -79,10 +76,9 @@ class TestEnqueueAndWaitOrderBuilder:
 
         with (
             patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=("success", "")),
-            patch(_MD_READ, return_value=MagicMock(content="")),
+            patch(_WAIT, return_value=_task_result("")),
         ):
-            enqueue_and_wait(
+            run_job(
                 prompt="prompt",
                 engine="cursor",
                 model="auto",
@@ -96,7 +92,7 @@ class TestEnqueueAndWaitOrderBuilder:
         assert isinstance(captured[0], InlineOrderBuilder)
 
 
-class TestEnqueueDagOrderBuilder:
+class TestRunDagOrderBuilder:
     def test_custom_order_builder_is_passed_to_pipeline_api(self, tmp_path):
         """Passing order_builder injects it into TaskQueue."""
         from ghdag.pipeline import TaskQueue
@@ -113,10 +109,9 @@ class TestEnqueueDagOrderBuilder:
 
         with (
             patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=("success", "")),
-            patch(_MD_READ, return_value=MagicMock(content="result")),
+            patch(_WAIT, return_value=_task_result("result")),
         ):
-            enqueue_dag(
+            run_dag(
                 steps=[DagStep(id="s1", prompt="P1", engine="cursor")],
                 timeout=5.0,
                 idempotency_key=f"dag:{uuid.uuid4()}",
@@ -142,10 +137,9 @@ class TestEnqueueDagOrderBuilder:
 
         with (
             patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=("success", "")),
-            patch(_MD_READ, return_value=MagicMock(content="")),
+            patch(_WAIT, return_value=_task_result("")),
         ):
-            enqueue_dag(
+            run_dag(
                 steps=[DagStep(id="s1", prompt="P1", engine="cursor")],
                 timeout=5.0,
                 idempotency_key=f"dag:{uuid.uuid4()}",

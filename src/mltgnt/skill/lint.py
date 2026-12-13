@@ -1,5 +1,5 @@
 """
-mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V14).
+mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V16).
 
 Design: Issue #1383 U3, Issue #1832 (V10–V12), Issue #1828 V13, Issue #2066 (V14),
 Issue #9183 (scripts/ detection ignores __pycache__ and dotfiles only)
@@ -29,9 +29,9 @@ def _has_scripts(scripts_dir: Path) -> bool:
 
 
 def lint_skill_meta(fm: dict, path: Path) -> list[str]:
-    """Validate a frontmatter dict with V1–V14; return error message list.
+    """Validate a frontmatter dict with V1–V16; return error message list.
 
-    Empty list = pass. Warnings (e.g. V13) end with ``(warning)``.
+    Empty list = pass. Warnings (only V13) end with ``(warning)``.
     """
     errors: list[str] = []
 
@@ -136,7 +136,7 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
         if markers is not None and not isinstance(markers, list):
             errors.append(
                 f"V15: produces.status_markers must be a list, "
-                f"got {type(markers).__name__} (warning)"
+                f"got {type(markers).__name__}"
             )
         elif markers:
             invalid: list[str] = []
@@ -149,7 +149,6 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
                 errors.append(
                     "V15: produces.status_markers has invalid entries: "
                     + ", ".join(invalid)
-                    + " (warning)"
                 )
 
     # V16: reserved declaration name (Issue #9757)
@@ -160,7 +159,7 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
         and any(item.get("name") == "PIPELINE_STATUS" for item in decls_raw)
     ):
         errors.append(
-            "V16: declarations must not use reserved name PIPELINE_STATUS (warning)"
+            "V16: declarations must not use reserved name PIPELINE_STATUS"
         )
 
     return errors

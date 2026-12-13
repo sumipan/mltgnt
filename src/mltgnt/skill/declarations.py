@@ -311,9 +311,9 @@ def run_declaration(
         encoding="utf-8",
     )
 
-    from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
+    from mltgnt.bridges.ghdag_bridge import run_job
 
-    ok, out = enqueue_and_wait(
+    job_outcome = run_job(
         command,
         "shell",
         "bash",
@@ -322,10 +322,13 @@ def run_declaration(
         jobs_dir,
         exec_done_dir,
     )
-    if not ok:
-        return DeclarationResult(status="failed", detail=out)
+    if job_outcome.outcome != "ok":
+        detail = job_outcome.code or ""
+        if job_outcome.outcome == "failed" and job_outcome.detail:
+            detail = f"{job_outcome.code}: {job_outcome.detail}"
+        return DeclarationResult(status="failed", detail=detail)
 
-    stripped = (out or "").strip()
+    stripped = (job_outcome.body or "").strip()
     if not stripped:
         return DeclarationResult(status="failed", detail="empty stdout")
 

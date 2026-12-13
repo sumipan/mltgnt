@@ -10,6 +10,7 @@ import pytest
 from mltgnt.interfaces.media import Status
 from mltgnt.scheduler import PersonaScheduler
 from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 _NO_EXTRA = object()
 
@@ -79,7 +80,7 @@ def _run(slack: object, tmp_path: Path) -> MemoryLog:
         repo_root=tmp_path,
         notify_channel_resolver=lambda job: "S1",
         append_memory_fn=memory,
-        actions={"fake": lambda job: (True, "done text")},
+        actions={"fake": lambda job: Outcome.ok("done text")},
     )
     sch.reload_jobs()
     sch._spawn_job(_job(), date(2026, 1, 5))

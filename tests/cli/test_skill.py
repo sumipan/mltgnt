@@ -81,19 +81,19 @@ def test_skill_lint_help_documents_error_output_and_v15_v16(capsys) -> None:
     assert exc.value.code == 0
     help_text = " ".join(capsys.readouterr().out.split())
     assert "exits 1" in help_text
-    assert "V15 and V16" in help_text
+    assert "V15 and V16 are errors" in help_text
     assert "Warnings only" not in help_text
 
 
-def test_skill_discover_logs_v15_and_v16_load_time_warnings(
+def test_skill_discover_excludes_v15_and_v16_skills_and_logs_errors(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """Issue #9797 AC4."""
-    skill_dir = tmp_path / "dual-warn"
+    """Issue #9797 AC4: V15 and V16 stop the load and the log lines carry no warning suffix."""
+    skill_dir = tmp_path / "dual-error"
     skill_dir.mkdir()
     (skill_dir / "SKILL.md").write_text(
         "---\n"
-        "name: dual-warn\n"
+        "name: dual-error\n"
         "description: desc\n"
         "produces:\n"
         "  status_markers:\n"
@@ -106,12 +106,13 @@ def test_skill_discover_logs_v15_and_v16_load_time_warnings(
     )
     with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
         skills = discover([tmp_path])
-    assert "dual-warn" in skills
+    assert "dual-error" not in skills
     logged = [r.message for r in caplog.records]
-    v15_lines = [m for m in logged if "V15:" in m and m.endswith("(warning)")]
-    v16_lines = [m for m in logged if "V16:" in m and m.endswith("(warning)")]
+    v15_lines = [m for m in logged if "V15:" in m and "lint failed" in m]
+    v16_lines = [m for m in logged if "V16:" in m and "lint failed" in m]
     assert len(v15_lines) == 1
     assert len(v16_lines) == 1
+    assert not any(m.endswith("(warning)") for m in v15_lines + v16_lines)
 
 
 def test_skill_lint_missing_description_exits_one(tmp_path: Path, capsys) -> None:

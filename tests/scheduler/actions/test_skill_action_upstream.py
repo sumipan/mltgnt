@@ -6,8 +6,9 @@ from unittest.mock import patch
 
 import pytest
 
-from mltgnt.scheduler.actions.skill import run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 from .skill_helpers import _ENQUEUE, _make_persona, _skill_job
 
@@ -49,18 +50,18 @@ def _capture_skill_prompt(
 
     def capture_enqueue(**kwargs):
         captured["prompt"] = kwargs["prompt"]
-        return True, "ok"
+        return Outcome.ok("ok"), None
 
     (tmp_path / "jobs").mkdir(exist_ok=True)
     with patch(_ENQUEUE, side_effect=capture_enqueue):
-        ok, _ = run_skill_action(
+        outcome = run_skill(
             job,
             persona_dir=persona_dir,
             skill_registry={"test-skill": meta},
             default_tz="Asia/Tokyo",
             repo_root=tmp_path,
         )
-    assert ok is True
+    assert outcome.outcome == "ok"
     return captured["prompt"]
 
 

@@ -97,7 +97,7 @@ def _enqueue_side_effect(return_value=(True, "")):
 
 
 def test_skill_action_success(tmp_path: Path) -> None:
-    """skill action: enqueue_and_wait Home (True, stdout) → (True, stdout) """
+    """skill action: run_job_with_reply Home (True, stdout) → (True, stdout) """
     sch, meta = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
     job = _skill_job()
@@ -129,7 +129,7 @@ def test_skill_action_persona_in_prompt(tmp_path: Path) -> None:
 
 
 def test_skill_action_engine_explicit(tmp_path: Path) -> None:
-    """action_args.engine When specified enqueue_and_wait correct engine is passed."""
+    """action_args.engine When specified run_job_with_reply correct engine is passed."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "engine": "gemini"})
@@ -143,7 +143,7 @@ def test_skill_action_engine_explicit(tmp_path: Path) -> None:
 
 
 def test_skill_action_model_explicit(tmp_path: Path) -> None:
-    """action_args.model When specified enqueue_and_wait correct model is passed."""
+    """action_args.model When specified run_job_with_reply correct model is passed."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "model": "claude-opus-4-6"})
@@ -199,7 +199,7 @@ def test_skill_action_no_argv(tmp_path: Path) -> None:
 
 
 def test_skill_action_engine_error(tmp_path: Path) -> None:
-    """enqueue_and_wait Home (False, ...) → execute_action Home (False, ...) """
+    """run_job_with_reply Home (False, ...) → execute_action Home (False, ...) """
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
@@ -212,7 +212,7 @@ def test_skill_action_engine_error(tmp_path: Path) -> None:
 
 
 def test_skill_action_timeout(tmp_path: Path) -> None:
-    """enqueue_and_wait Home timeout return execute_action Home (False, "timeout ...") """
+    """run_job_with_reply Home timeout return execute_action Home (False, "timeout ...") """
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
@@ -251,7 +251,7 @@ def test_skill_action_empty_result(tmp_path: Path) -> None:
 
 
 def test_skill_action_idempotency_key_format(tmp_path: Path) -> None:
-    """enqueue_and_wait Passed to idempotency_key Home 'scheduler:{job.id}:...' format."""
+    """run_job_with_reply Passed to idempotency_key Home 'scheduler:{job.id}:...' format."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a")
     job = _skill_job()
@@ -271,7 +271,7 @@ _UUID_V4_RE = (
 
 
 def test_skill_action_request_id_uuid_v4(tmp_path: Path) -> None:
-    """run_skill_action generate request_id Home UUID v4 format."""
+    """run_skill generates request_id Home UUID v4 format."""
     import re
 
     sch, _ = _make_skill_scheduler(tmp_path)
@@ -451,11 +451,11 @@ def test_skill_action_model_action_args_when_skill_meta_none(tmp_path: Path) -> 
 
     _enqueue_kw = _capt[-1]
     assert _enqueue_kw["model"] == "opus"
-_RUN_JOB_DAG = "mltgnt.bridges.ghdag_bridge.enqueue_dag"
+_RUN_JOB_DAG = "mltgnt.bridges.ghdag_bridge.run_dag"
 
 
 def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
-    """AC-4: enable_fanout=true But ghdag_fanout No block → enqueue_and_wait You can check the result as it is."""
+    """AC-4: enable_fanout=true But ghdag_fanout No block → run_job_with_reply You can check the result as it is."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
     job = _skill_job(action_args={
@@ -524,34 +524,23 @@ def test_execute_action_declaration_context_reaches_declaration_input(
 
     def fake_enqueue(*args, **kwargs):
         calls.append({"args": args, "kwargs": kwargs})
-        return Outcome.ok("NOTE\n"), None
+        if len(calls) == 1:
+            return Outcome.ok("NOTE\n"), None
+        return Outcome.ok('{"text": ""}'), None
 
-    decl_calls: list[str] = []
-
-    def fake_decl_enqueue(command, *args, **kwargs):
-        decl_calls.append(command)
-        return True, '{"text": ""}'
-
-    with (
-        patch(_RUN_JOB, side_effect=fake_enqueue),
-        patch(
-            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
-            side_effect=fake_decl_enqueue,
-        ),
-    ):
+    with patch(_RUN_JOB, side_effect=fake_enqueue):
         ok, _msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
-    assert len(calls) == 1
-    assert decl_calls
-    cmd = decl_calls[0]
+    assert len(calls) == 2
+    cmd = calls[1]["args"][0]
     input_path = Path(shlex.split(cmd)[-1])
     data = json.loads(input_path.read_text(encoding="utf-8"))
     assert data["context"]["note_path"] == "notes/today.md"
 
 
-def test_fanout_disabled_does_not_call_enqueue_dag(tmp_path: Path) -> None:
-    """AC-4: enable_fanout=false In the job enqueue_dag not called."""
+def test_fanout_disabled_does_not_call_run_dag(tmp_path: Path) -> None:
+    """AC-4: enable_fanout=false In the job run_dag is not called."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
     job = _skill_job(action_args={
@@ -567,134 +556,6 @@ def test_fanout_disabled_does_not_call_enqueue_dag(tmp_path: Path) -> None:
 
     assert ok is True
     mock_dag.assert_not_called()
-
-
-def _audit_skill_results(audit_path: Path) -> list[dict]:
-    if not audit_path.is_file():
-        return []
-    out: list[dict] = []
-    for line in audit_path.read_text(encoding="utf-8").splitlines():
-        rec = json.loads(line)
-        if rec.get("event_type") == "skill_result":
-            out.append(rec)
-    return out
-
-
-def _make_script_skill_meta(
-    tmp_path: Path, name: str, status_markers: list[str]
-) -> SkillMeta:
-    import sys
-
-    from mltgnt.skill.models import ProducesSpec
-
-    skill_dir = tmp_path / "skills" / name
-    skill_dir.mkdir(parents=True, exist_ok=True)
-    script = skill_dir / "run.py"
-    script.write_text("print('ok')\n", encoding="utf-8")
-    skill_file = skill_dir / "SKILL.md"
-    skill_file.write_text(
-        "---\n"
-        f"name: {name}\n"
-        "description: script\n"
-        "skill_io: v1\n"
-        "produces:\n"
-        "  status_markers:\n"
-        f"    - {status_markers[0]}\n"
-        "run:\n"
-        f"  - {sys.executable}\n"
-        "  - run.py\n"
-        "---\n\n",
-        encoding="utf-8",
-    )
-    return SkillMeta(
-        name=name,
-        description="script",
-        argument_hint="",
-        model=None,
-        path=skill_file,
-        skill_io="v1",
-        produces=ProducesSpec(status_markers=list(status_markers)),
-        run=(sys.executable, "run.py"),
-    )
-
-
-def test_script_skill_warns_when_status_line_missing(tmp_path: Path) -> None:
-    """Issue #9681 AC6."""
-    sch, _ = _make_skill_scheduler(tmp_path, "script-skill")
-    meta = _make_script_skill_meta(tmp_path, "script-skill", ["ACCEPTED"])
-    sch._skill_registry = {"script-skill": meta}
-    job = _skill_job(action_args={"skill": "script-skill"})
-    audit_path = tmp_path / "jobs" / "audit.jsonl"
-    with patch(_RUN_JOB, return_value=(Outcome.ok("report body"), None)):
-        ok, msg = _tuple_result(sch.execute_action(job))
-    assert ok is True
-    assert msg == "report body"
-    recs = _audit_skill_results(audit_path)
-    assert len(recs) == 1
-    assert "status_warning: P3: status line missing" in recs[0]["diagnostics"]
-
-
-def test_script_skill_warns_on_unknown_pipeline_status(tmp_path: Path) -> None:
-    """Issue #9681 AC14."""
-    sch, _ = _make_skill_scheduler(tmp_path, "script-skill")
-    meta = _make_script_skill_meta(tmp_path, "script-skill", ["ACCEPTED"])
-    sch._skill_registry = {"script-skill": meta}
-    job = _skill_job(action_args={"skill": "script-skill"})
-    audit_path = tmp_path / "jobs" / "audit.jsonl"
-    with patch(_RUN_JOB, return_value=(Outcome.ok("report body\nPIPELINE_STATUS: FOO"), None)):
-        ok, msg = _tuple_result(sch.execute_action(job))
-    assert ok is True
-    recs = _audit_skill_results(audit_path)
-    assert any(
-        "status_warning: P4: unknown status FOO" in d for d in recs[-1]["diagnostics"]
-    )
-
-
-def test_enable_pipeline_warns_when_final_step_lacks_status_line(
-    tmp_path: Path,
-) -> None:
-    """Issue #9681 AC15."""
-    from unittest.mock import AsyncMock
-
-    from mltgnt.skill.models import SkillMatchResult
-
-    sch, meta = _make_skill_scheduler(tmp_path)
-    from tests.scheduler.actions.skill_helpers import _make_skill_meta
-
-    meta = _make_skill_meta("test-skill", tmp_path, status_markers=["ACCEPTED"])
-    sch._skill_registry = {"test-skill": meta}
-    _make_persona(tmp_path, "persona-a")
-    job = _skill_job(
-        action_args={
-            "skill": "test-skill",
-            "persona": "persona-a",
-            "enable_pipeline": True,
-            "argv": ["x"],
-        }
-    )
-    match_results = [
-        SkillMatchResult(
-            decisive=meta,
-            candidates=[meta],
-            rationale="slash:test-skill",
-            arguments="x",
-        )
-    ]
-    audit_path = tmp_path / "jobs" / "audit.jsonl"
-    with (
-        patch(
-            "mltgnt.skill.matcher.match_pipeline",
-            new_callable=AsyncMock,
-            return_value=match_results,
-        ),
-        patch(_RUN_JOB_DAG, return_value=[(True, "report body")]),
-    ):
-        ok, msg = _tuple_result(sch.execute_action(job))
-    assert ok is True
-    recs = _audit_skill_results(audit_path)
-    assert any(
-        "status_warning: P3: status line missing" in d for d in recs[-1]["diagnostics"]
-    )
 
 
 def test_llm_skill_accepts_pipeline_status_rejected_without_repair(
@@ -726,11 +587,11 @@ def test_llm_skill_accepts_pipeline_status_rejected_without_repair(
     assert len(calls) == 1
 
 
-def test_run_skill_action_keeps_status_line_in_return_message(
+def test_run_skill_moves_status_line_into_outcome(
     tmp_path: Path,
 ) -> None:
-    """Issue #9681 AC8."""
-    from mltgnt.scheduler.actions.skill import run_skill_action
+    """Issue #9719: the trailing status line becomes Outcome.status, not body."""
+    from mltgnt.scheduler.actions.skill import run_skill
     from tests.scheduler.actions.skill_helpers import (
         _ENQUEUE,
         _make_persona,
@@ -741,13 +602,15 @@ def test_run_skill_action_keeps_status_line_in_return_message(
     meta = _make_skill_meta("test-skill", tmp_path, status_markers=["ACCEPTED"])
     persona_dir = _make_persona(tmp_path, "persona-a")
     job = _skill_job()
-    with patch(_ENQUEUE, return_value=(True, "report body\nACCEPTED")):
-        ok, msg = run_skill_action(
+    with patch(
+        _ENQUEUE,
+        return_value=(Outcome.ok("report body\nPIPELINE_STATUS: ACCEPTED"), None),
+    ):
+        outcome = run_skill(
             job,
             persona_dir=persona_dir,
             skill_registry={"test-skill": meta},
             default_tz="Asia/Tokyo",
             repo_root=tmp_path,
         )
-    assert ok is True
-    assert msg == "report body\nACCEPTED"
+    assert outcome == Outcome.ok("report body", status="ACCEPTED")

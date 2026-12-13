@@ -3,14 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from ghdag.pipeline import TaskResult
+
+_WAIT = "ghdag.pipeline.wait_result"
+
+
 def _make_jobs_dir(tmp_path: Path) -> Path:
     jobs = tmp_path / "jobs"
     jobs.mkdir()
     (jobs / "exec.jsonl").write_text("", encoding="utf-8")
     return jobs
 
-
-_WAIT = "ghdag.pipeline.wait_for_result"
 
 def _make_jobs_dir_dag(tmp_path: Path) -> tuple[Path, Path]:
     jobs = tmp_path / "jobs"
@@ -20,4 +23,21 @@ def _make_jobs_dir_dag(tmp_path: Path) -> tuple[Path, Path]:
     done.mkdir()
     return jobs, done
 
-_MD_READ = "mltgnt.bridges.ghdag_bridge.md_read"
+
+def _task_result(
+    body: str = "",
+    *,
+    outcome: str = "success",
+    done: str = "",
+    output_tail: str = "",
+    stderr_path: str | None = None,
+) -> TaskResult:
+    """Build the ``TaskResult`` that a patched ``wait_result`` returns."""
+    return TaskResult(
+        outcome=outcome,
+        done=done,
+        body=body,
+        reply=None,
+        output_tail=output_tail,
+        stderr_path=stderr_path,
+    )

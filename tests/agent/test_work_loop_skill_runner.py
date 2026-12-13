@@ -14,6 +14,7 @@ from mltgnt.agent.work_loop import (
 )
 from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.skill.models import SkillMeta, SkillRunResult
+from mltgnt.skill.outcome import Outcome
 
 
 def test_run_skill_contract() -> None:
@@ -31,9 +32,9 @@ def test_make_skill_tool_allowed_and_errors() -> None:
         arguments: str,
         *,
         parent_correlation_id: str | None,
-    ) -> tuple[bool, str]:
+    ) -> Outcome:
         calls.append((skill_name, arguments, parent_correlation_id))
-        return True, "body"
+        return Outcome.ok("body")
 
     inner_calls: list[tuple[str, dict]] = []
 
@@ -66,8 +67,8 @@ def test_make_skill_tool_allowed_and_errors() -> None:
         arguments: str,
         *,
         parent_correlation_id: str | None,
-    ) -> tuple[bool, str]:
-        return False, "boom"
+    ) -> Outcome:
+        return Outcome.failed("FAILED_EXIT", "boom")
 
     wrapped2 = make_skill_tool(
         inner,
@@ -75,7 +76,41 @@ def test_make_skill_tool_allowed_and_errors() -> None:
         allowed=frozenset({"alpha"}),
         parent_correlation_id=None,
     )
-    assert wrapped2("run_skill", {"skill": "alpha"}) == "[ERROR] skill alpha failed: boom"
+    # AC11
+    assert (
+        wrapped2("run_skill", {"skill": "alpha"})
+        == "[ERROR] skill alpha failed: FAILED_EXIT: boom"
+    )
+
+
+def test_make_skill_tool_skipped_and_failed_without_detail() -> None:
+    def skipped_runner(
+        skill_name: str,
+        arguments: str,
+        *,
+        parent_correlation_id: str | None,
+    ) -> Outcome:
+        return Outcome.skipped("SKIPPED")
+
+    def bare_fail_runner(
+        skill_name: str,
+        arguments: str,
+        *,
+        parent_correlation_id: str | None,
+    ) -> Outcome:
+        return Outcome.failed("TIMEOUT")
+
+    def inner(tool: str, args: dict) -> str:
+        return "inner"
+
+    skipped = make_skill_tool(
+        inner, skipped_runner, allowed=frozenset({"alpha"}), parent_correlation_id=None
+    )
+    assert skipped("run_skill", {"skill": "alpha"}) == "skill alpha skipped: SKIPPED"
+    bare = make_skill_tool(
+        inner, bare_fail_runner, allowed=frozenset({"alpha"}), parent_correlation_id=None
+    )
+    assert bare("run_skill", {"skill": "alpha"}) == "[ERROR] skill alpha failed: TIMEOUT"
 
 
 def test_run_work_loop_with_run_skill_integration() -> None:
@@ -95,8 +130,8 @@ def test_run_work_loop_with_run_skill_integration() -> None:
         arguments: str,
         *,
         parent_correlation_id: str | None,
-    ) -> tuple[bool, str]:
-        return True, "unused"
+    ) -> Outcome:
+        return Outcome.ok("unused")
 
     outcome = run_work_loop(
         "order",
@@ -125,9 +160,9 @@ def test_ghdag_skill_runner_enqueue(tmp_path: Path) -> None:
 
     captured: dict[str, Any] = {}
 
-    def fake_enqueue(**kwargs: Any) -> tuple[bool, str]:
+    def fake_enqueue(**kwargs: Any) -> Outcome:
         captured.update(kwargs)
-        return True, "result-body"
+        return Outcome.ok("result-body")
 
     run_result = SkillRunResult(
         chat_input=ChatInput(
@@ -160,8 +195,8 @@ def test_ghdag_skill_runner_enqueue(tmp_path: Path) -> None:
             permission_by_skill={"demo": "allow"},
             enqueue=fake_enqueue,
         )
-        ok, body = runner("demo", "argv", parent_correlation_id="parent-corr")
-    assert ok is True and body == "result-body"
+        outcome = runner("demo", "argv", parent_correlation_id="parent-corr")
+    assert outcome == Outcome.ok("result-body")
     assert captured["prompt"] == "system prompt text"
     assert captured["parent_correlation_id"] == "parent-corr"
     assert captured["persona_name"] == "persona-a"
@@ -196,5 +231,44 @@ def test_ghdag_skill_runner_enqueue(tmp_path: Path) -> None:
         timeout=30.0,
         enqueue=fake_enqueue,
     )
-    ok2, msg = runner2("missing", "", parent_correlation_id=None)
-    assert ok2 is False and msg == "skill not found: missing"
+    missing = runner2("missing", "", parent_correlation_id=None)
+    assert missing.outcome == "failed"
+    assert missing.detail == "skill not found: missing"
+
+
+def test_default_enqueue_drops_persona_keywords_and_calls_run_job(
+    tmp_path: Path,
+) -> None:
+    """The default enqueue keeps the keyword contract but calls run_job without them."""
+    skill_dir = tmp_path / "skills" / "demo"
+    skill_dir.mkdir(parents=True)
+    skill_file = skill_dir / "SKILL.md"
+    skill_file.write_text(
+        "---\nname: demo\ndescription: d\n---\n\nbody",
+        encoding="utf-8",
+    )
+    meta = SkillMeta(name="demo", description="d", argument_hint="", model=None, path=skill_file)
+    persona = MagicMock()
+    persona.name = "persona-a"
+    persona.format_prompt.return_value = "system prompt text"
+    runner = GhdagSkillRunner(
+        {"demo": meta},
+        persona,
+        engine="cursor",
+        model=None,
+        jobs_dir=tmp_path / "jobs",
+        exec_done_dir=tmp_path / "jobs" / "done",
+        timeout=30.0,
+        persona_dir=tmp_path / "agents",
+    )
+    with patch(
+        "mltgnt.agent.work_loop.run_job", return_value=Outcome.ok("from-run-job")
+    ) as mock_run_job:
+        outcome = runner("demo", "argv", parent_correlation_id="parent-corr")
+    assert outcome == Outcome.ok("from-run-job")
+    kwargs = mock_run_job.call_args.kwargs
+    assert "run_result" not in kwargs
+    assert "persona_name" not in kwargs
+    assert "persona_dir" not in kwargs
+    assert kwargs["parent_correlation_id"] == "parent-corr"
+    assert kwargs["engine"] == "cursor"

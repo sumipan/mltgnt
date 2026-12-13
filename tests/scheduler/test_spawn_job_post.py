@@ -8,6 +8,7 @@ from unittest.mock import MagicMock
 
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 
 def _make_skill_meta(name: str, tmp_path: Path) -> SkillMeta:
@@ -173,7 +174,7 @@ def test_spawn_job_failure_posts_schedule_prefix(tmp_path: Path) -> None:
         slack=slack,
         state_dir=tmp_path / "state",
         jobs=[job],
-        actions={"fail_action": lambda _j: (False, "action failed")},
+        actions={"fail_action": lambda _j: Outcome.failed("FAILED", "action failed")},
         default_slack_post_kwargs=lambda: {"icon_emoji": ":robot:"},
     )
     sch.reload_jobs()

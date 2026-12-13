@@ -20,11 +20,12 @@ from mltgnt.agent._runner import (
 )
 from mltgnt.agent.plan import Plan, build_plan_prompt, parse_plan
 from mltgnt.agent.reflexion import DefaultReflexionEvaluator
-from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
+from mltgnt.bridges.ghdag_bridge import run_job
 from mltgnt.interfaces.persona import PersonaProtocol
 from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.skill.loader import load as load_skill
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.outcome import Outcome
 from mltgnt.skill import runner as skill_runner_mod
 
 _logger = logging.getLogger(__name__)
@@ -65,7 +66,7 @@ class SkillRunner(Protocol):
         arguments: str,
         *,
         parent_correlation_id: str | None,
-    ) -> tuple[bool, str]: ...
+    ) -> Outcome: ...
 
 
 def is_plan_prompt(prompt: str) -> bool:
@@ -173,16 +174,31 @@ def make_skill_tool(
             arguments = ""
         if not isinstance(arguments, str):
             arguments = str(arguments)
-        ok, body = runner(skill, arguments, parent_correlation_id=parent_correlation_id)
-        if ok:
-            return body
-        return f"[ERROR] skill {skill} failed: {body}"
+        outcome = runner(skill, arguments, parent_correlation_id=parent_correlation_id)
+        if outcome.outcome == "ok":
+            return outcome.body
+        if outcome.outcome == "skipped":
+            return f"skill {skill} skipped: {outcome.code}"
+        if outcome.detail:
+            return f"[ERROR] skill {skill} failed: {outcome.code}: {outcome.detail}"
+        return f"[ERROR] skill {skill} failed: {outcome.code}"
 
     return execute
 
 
+def _run_job_default(
+    *,
+    run_result: Any = None,
+    persona_name: str | None = None,
+    persona_dir: Path | None = None,
+    **kwargs: Any,
+) -> Outcome:
+    """Default ``enqueue``: drop the persona/run-result keywords and call ``run_job``."""
+    return run_job(**kwargs)
+
+
 class GhdagSkillRunner:
-    """Run a skill via ``enqueue_and_wait`` (same flow as scheduler skill action)."""
+    """Run a skill via ``run_job`` (same flow as scheduler skill action)."""
 
     def __init__(
         self,
@@ -196,7 +212,7 @@ class GhdagSkillRunner:
         timeout: float,
         permission_by_skill: Mapping[str, str | None] | None = None,
         persona_dir: Path | None = None,
-        enqueue: Callable[..., tuple[bool, str]] = enqueue_and_wait,
+        enqueue: Callable[..., Outcome] = _run_job_default,
     ) -> None:
         self._skills = skills
         self._persona = persona
@@ -215,10 +231,10 @@ class GhdagSkillRunner:
         arguments: str,
         *,
         parent_correlation_id: str | None,
-    ) -> tuple[bool, str]:
+    ) -> Outcome:
         meta = self._skills.get(skill_name)
         if meta is None:
-            return False, f"skill not found: {skill_name}"
+            return Outcome.failed("USAGE_ERROR", f"skill not found: {skill_name}")
         skill_file = load_skill(meta)
         idempotency_key = f"work-loop:{skill_name}:{uuid4().hex}"
         session_key = parent_correlation_id or idempotency_key

@@ -15,6 +15,7 @@ from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
 from mltgnt.scheduler import PersonaScheduler
 from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 
 def test_record_to_memory_uses_memory_owned_strings(tmp_path: Path) -> None:
@@ -151,10 +152,10 @@ def test_spawn_job_writes_running_file_while_running(tmp_path: Path) -> None:
     release = threading.Event()
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
 
-    def hold_action(_j: ScheduleJob) -> tuple[bool, str]:
+    def hold_action(_j: ScheduleJob) -> Outcome:
         entered.set()
         release.wait()
-        return True, ""
+        return Outcome.ok()
 
     sch.register_action("hold", hold_action)
     sch.reload_jobs()
@@ -204,7 +205,7 @@ def test_spawn_job_removes_running_file_on_exception(tmp_path: Path) -> None:
     )
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
 
-    def boom_action(_j: ScheduleJob) -> tuple[bool, str]:
+    def boom_action(_j: ScheduleJob) -> Outcome:
         raise RuntimeError("boom")
 
     sch.register_action("boom", boom_action)
@@ -285,7 +286,7 @@ def test_spawn_job_runs_when_running_dir_is_not_writable(tmp_path: Path) -> None
     calls: list[str] = []
     sch = PersonaScheduler(slack=None, state_dir=state_dir, jobs=[job])
     sch.register_action(
-        "count_once", lambda j: (calls.append(j.id) or True, "")
+        "count_once", lambda j: (calls.append(j.id), Outcome.ok())[1]
     )
     sch.reload_jobs()
     finished = threading.Event()
@@ -363,7 +364,9 @@ def test_spawn_job_strips_trailing_accepted_from_skill_post(
         repo_root=tmp_path,
     )
     sch._skill_registry = {skill_name: meta}
-    sch.execute_action = lambda _j: (True, "report body\nACCEPTED")  # type: ignore[method-assign]
+    sch.execute_action = lambda _j: Outcome.ok(  # type: ignore[method-assign]
+        "report body", status="ACCEPTED"
+    )
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 8, 1), on_finish=finished.set)
     assert finished.wait()
@@ -385,7 +388,7 @@ def test_spawn_job_does_not_post_when_only_status_line_remains(
         repo_root=tmp_path,
     )
     sch._skill_registry = {skill_name: meta}
-    sch.execute_action = lambda _j: (True, "ACCEPTED")  # type: ignore[method-assign]
+    sch.execute_action = lambda _j: Outcome.ok("", status="ACCEPTED")  # type: ignore[method-assign]
     finished = threading.Event()
     d = date(2026, 8, 2)
     sch._spawn_job(job, d, on_finish=finished.set)
@@ -399,7 +402,7 @@ def test_spawn_job_moves_rejected_prefix_reason_into_posted_body(
 ) -> None:
     """Issue #9681 AC3."""
     skill_name = "reject-skill"
-    meta = _skill_meta_with_markers(tmp_path, skill_name, ["REJECTED:"])
+    meta = _skill_meta_with_markers(tmp_path, skill_name, ["REJECTED"])
     job = _scheduled_skill_job(skill_name)
     slack = _FakeSlack()
     sch = PersonaScheduler(
@@ -409,7 +412,9 @@ def test_spawn_job_moves_rejected_prefix_reason_into_posted_body(
         repo_root=tmp_path,
     )
     sch._skill_registry = {skill_name: meta}
-    sch.execute_action = lambda _j: (True, "REJECTED:missing argument")  # type: ignore[method-assign]
+    sch.execute_action = lambda _j: Outcome.ok(  # type: ignore[method-assign]
+        "missing argument", status="REJECTED"
+    )
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 8, 3), on_finish=finished.set)
     assert finished.wait()
@@ -431,7 +436,6 @@ def test_spawn_job_chain_and_memory_use_stripped_skill_body(
             "notify": "slack_custom",
             "slack_channel": "C1",
             "action_args": {"skill": skill_name},
-            "on_exit": {"nonzero": "skip"},
             "persona": "persona-a",
             "memory": True,
         }
@@ -462,7 +466,9 @@ def test_spawn_job_chain_and_memory_use_stripped_skill_body(
         append_memory_fn=append_memory_fn,
     )
     sch._skill_registry = {skill_name: meta}
-    sch.execute_action = lambda _j: (True, "report body\nACCEPTED")  # type: ignore[method-assign]
+    sch.execute_action = lambda _j: Outcome.ok(  # type: ignore[method-assign]
+        "report body", status="ACCEPTED"
+    )
     orig_fire = sch._fire_chain_every_run
 
     def track_chain(up: ScheduleJob, d: date, output: str) -> None:
@@ -499,7 +505,7 @@ def test_spawn_job_leaves_registered_action_status_line_in_post(
         repo_root=tmp_path,
     )
     sch.register_action(
-        "host_custom", lambda _j: (True, "report body\nACCEPTED")
+        "host_custom", lambda _j: Outcome.ok("report body\nACCEPTED")
     )
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 8, 5), on_finish=finished.set)
@@ -517,7 +523,7 @@ def test_spawn_job_keeps_declaration_marker_line_when_names_overlap(
     meta = _skill_meta_with_markers(
         tmp_path,
         skill_name,
-        ["NOTE_SAVE:"],
+        ["NOTE_SAVE"],
         declarations=[Declaration(name="NOTE_SAVE", run=("true",))],
     )
     job = _scheduled_skill_job(skill_name)
@@ -529,7 +535,9 @@ def test_spawn_job_keeps_declaration_marker_line_when_names_overlap(
         repo_root=tmp_path,
     )
     sch._skill_registry = {skill_name: meta}
-    sch.execute_action = lambda _j: (True, "NOTE_SAVE: unreadable payload")  # type: ignore[method-assign]
+    sch.execute_action = lambda _j: Outcome.ok(  # type: ignore[method-assign]
+        "NOTE_SAVE: unreadable payload"
+    )
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 8, 6), on_finish=finished.set)
     assert finished.wait()
@@ -728,8 +736,8 @@ def test_spawn_job_failed_outcome_posts_code_and_output_tail(
     assert detail[-400:][-20:] in slack.posts[0]
 
 
-def test_spawn_job_tuple_action_still_posts_and_marks_done(tmp_path: Path) -> None:
-    """Issue #9705 AC20."""
+def test_spawn_job_tuple_action_is_contract_violation(tmp_path: Path) -> None:
+    """AC2: a tuple from an action is P5 CONTRACT_VIOLATION, never posted as a body."""
     job = ScheduleJob.from_dict(
         {
             "id": "custom",
@@ -747,11 +755,71 @@ def test_spawn_job_tuple_action_still_posts_and_marks_done(tmp_path: Path) -> No
         jobs=[job],
         repo_root=tmp_path,
     )
-    sch.register_action("custom", lambda _j: (True, "x"))
+    sch.register_action("custom", lambda _j: (True, "x"))  # type: ignore[arg-type, return-value]
     finished = threading.Event()
-    sch._spawn_job(job, date(2026, 12, 16), on_finish=finished.set)
+    d = date(2026, 12, 16)
+    sch._spawn_job(job, d, on_finish=finished.set)
     assert finished.wait()
-    assert slack.posts == ["x"]
+    assert len(slack.posts) == 1
+    assert "Job failed" in slack.posts[0]
+    assert "CONTRACT_VIOLATION" in slack.posts[0]
+    assert "P5: action returned tuple" in slack.posts[0]
+    assert slack.posts[0] != "x"
+    assert sch.paths.failed_path(job.id, d).is_file()
+    assert not sch.paths.done_path(job.id, d).is_file()
+
+
+def _memory_job() -> ScheduleJob:
+    return ScheduleJob.from_dict(
+        {
+            "id": "mem_job",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "custom",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+            "persona": "persona-a",
+            "memory": True,
+        }
+    )
+
+
+def _run_memory_job(tmp_path: Path, result: Outcome) -> tuple[list[str], list[tuple]]:
+    job = _memory_job()
+    slack = _FakeSlack()
+    memory_calls: list[tuple] = []
+
+    def append_memory_fn(*args, **kwargs):
+        memory_calls.append(args)
+        return True
+
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+        append_memory_fn=append_memory_fn,
+    )
+    sch.register_action("custom", lambda _j: result)
+    finished = threading.Event()
+    sch._spawn_job(job, date(2026, 12, 17), on_finish=finished.set)
+    assert finished.wait()
+    return slack.posts, memory_calls
+
+
+def test_spawn_job_empty_body_does_not_post_or_record_memory(tmp_path: Path) -> None:
+    """AC14: an empty success body writes nothing to chat and nothing to memory."""
+    posts, memory_calls = _run_memory_job(tmp_path, Outcome.ok(""))
+    assert posts == []
+    assert memory_calls == []
+
+
+def test_spawn_job_non_empty_body_is_recorded_to_memory(tmp_path: Path) -> None:
+    """AC14: a body is still recorded (user line plus assistant line)."""
+    posts, memory_calls = _run_memory_job(tmp_path, Outcome.ok("all good"))
+    assert posts == ["all good"]
+    assert [c[1] for c in memory_calls] == ["user", "assistant"]
+    assert memory_calls[1][2] == "all good"
 
 
 def _script_skill_meta(
@@ -897,7 +965,7 @@ def test_chain_every_run_not_fired_when_upstream_emits_pipeline_skipped(
     sch._skill_registry = {skill_name: meta}
     sch.register_action(
         "capture",
-        lambda _job: (capture_runs.append(1), (True, ""))[1],
+        lambda _job: (capture_runs.append(1), Outcome.ok())[1],
     )
     sch.reload_jobs()
     run_job = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"

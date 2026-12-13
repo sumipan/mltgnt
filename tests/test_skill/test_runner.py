@@ -256,63 +256,7 @@ class TestRunExtraContext:
         assert "## Context" not in without.chat_input.messages[0]["content"]
 
 
-class TestWriteResultFrontmatter:
-    def test_v1_writes_frontmatter(self, tmp_path: Path) -> None:
-        """AC-3: skill_io=v1 skill writes frontmatter into the result file"""
-        from mltgnt.skill.runner import write_result_frontmatter
-
-        result_path = tmp_path / "result.md"
-        result_path.write_text("body content\n", encoding="utf-8")
-        produces = ProducesSpec(
-            content_type="text/markdown",
-            status_markers=["ACCEPTED"],
-        )
-        run_result = SkillRunResult(
-            chat_input=_make_chat_input(),
-            expected_markers=["ACCEPTED"],
-            skill_io="v1",
-            produces=produces,
-        )
-        write_result_frontmatter(result_path, run_result)
-        text = result_path.read_text(encoding="utf-8")
-        assert text.startswith("---\n")
-        assert "skill_io: v1" in text
-        assert "content_type: text/markdown" in text
-        assert "ACCEPTED" in text
-        assert "body content" in text
-
-    def test_legacy_noop(self, tmp_path: Path) -> None:
-        """AC-3: skill_io=legacy skill is a noop"""
-        from mltgnt.skill.runner import write_result_frontmatter
-
-        result_path = tmp_path / "result.md"
-        original = "legacy body\n"
-        result_path.write_text(original, encoding="utf-8")
-        run_result = SkillRunResult(
-            chat_input=_make_chat_input(),
-            expected_markers=[],
-            skill_io="legacy",
-            produces=ProducesSpec(content_type="text/markdown"),
-        )
-        write_result_frontmatter(result_path, run_result)
-        assert result_path.read_text(encoding="utf-8") == original
-
-    def test_produces_none_noop(self, tmp_path: Path) -> None:
-        """AC-3: produces=None is a noop"""
-        from mltgnt.skill.runner import write_result_frontmatter
-
-        result_path = tmp_path / "result.md"
-        original = "no produces\n"
-        result_path.write_text(original, encoding="utf-8")
-        run_result = SkillRunResult(
-            chat_input=_make_chat_input(),
-            expected_markers=[],
-            skill_io="v1",
-            produces=None,
-        )
-        write_result_frontmatter(result_path, run_result)
-        assert result_path.read_text(encoding="utf-8") == original
-
+class TestRunProduces:
     def test_run_sets_produces(self) -> None:
         """AC-3: run() return value includes produces"""
         produces = ProducesSpec(content_type="text/plain", status_markers=["DONE"])

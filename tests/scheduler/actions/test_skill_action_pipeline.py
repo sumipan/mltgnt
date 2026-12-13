@@ -1,4 +1,4 @@
-"""Pipeline and task_timeout_sec tests for run_skill_action."""
+"""Pipeline and task_timeout_sec tests for run_skill."""
 from __future__ import annotations
 
 from pathlib import Path
@@ -6,12 +6,13 @@ from unittest.mock import patch
 
 import pytest
 
-from mltgnt.scheduler.actions.skill import run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill
+from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler.models import ScheduleJob
 
 from .skill_helpers import (
     _ENQUEUE,
-    _ENQUEUE_DAG,
+    _RUN_DAG,
     _make_persona,
     _make_skill_meta,
     _skill_job,
@@ -52,16 +53,16 @@ class TestEnablePipeline:
                 new_callable=AsyncMock,
                 return_value=match_results,
             ) as mock_match,
-            patch(_ENQUEUE_DAG, return_value=[(True, "pipe-done")]),
+            patch(_RUN_DAG, return_value=[Outcome.ok("pipe-done")]),
         ):
-            ok, _ = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
                 default_tz="Asia/Tokyo",
                 repo_root=tmp_path,
             )
-        assert ok is True
+        assert outcome.outcome == "ok"
         mock_match.assert_called_once()
         return mock_match.call_args.kwargs
 
@@ -93,10 +94,10 @@ class TestTaskTimeoutSecPassthrough:
 
         def capture_enqueue(**kwargs):
             captured_kwargs.update(kwargs)
-            return True, "ok"
+            return Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=capture_enqueue):
-            run_skill_action(
+            run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},

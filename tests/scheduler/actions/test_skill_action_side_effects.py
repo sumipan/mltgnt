@@ -1,4 +1,4 @@
-"""Side-effect snapshot and audit tests for run_skill_action."""
+"""Side-effect snapshot and audit tests for run_skill."""
 from __future__ import annotations
 
 import json
@@ -8,13 +8,13 @@ from unittest.mock import patch
 from mltgnt.scheduler.actions.skill import (
     _compute_write_diff,
     _snapshot_writes,
-    run_skill_action,
+    run_skill,
 )
 from mltgnt.skill.models import SideEffectsSpec
+from mltgnt.skill.outcome import Outcome
 
 from .skill_helpers import (
     _ENQUEUE,
-    _ENQUEUE_DAG,
     _make_persona,
     _make_skill_meta,
     _skill_job,
@@ -65,9 +65,9 @@ class TestSideEffectAuditIntegration:
         tmp_path: Path,
         *,
         side_effects: SideEffectsSpec | None,
-        enqueue_return: tuple[bool, str] = (True, "ok"),
+        job_outcome: Outcome | None = None,
         write_file: bool = False,
-    ) -> tuple[bool, str]:
+    ) -> Outcome:
         persona_dir = _make_persona(tmp_path)
         meta = _make_skill_meta("test-skill", tmp_path, side_effects=side_effects)
         job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
@@ -77,10 +77,10 @@ class TestSideEffectAuditIntegration:
         def fake_enqueue(**kwargs):
             if write_file:
                 (jobs_dir / "audit.jsonl").write_text("existing\n")
-            return enqueue_return
+            return job_outcome or Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=fake_enqueue):
-            return run_skill_action(
+            return run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
@@ -100,10 +100,10 @@ class TestSideEffectAuditIntegration:
 
         def fake_enqueue(**kwargs):
             audit_path.write_text(json.dumps({"event_type": "other"}) + "\n")
-            return (True, "ok")
+            return Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=fake_enqueue):
-            ok, _ = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
@@ -111,7 +111,7 @@ class TestSideEffectAuditIntegration:
                 repo_root=tmp_path,
             )
 
-        assert ok is True
+        assert outcome.outcome == "ok"
         lines = audit_path.read_text().splitlines()
         audit_records = [
             json.loads(line)
@@ -168,10 +168,10 @@ class TestSideEffectAuditIntegration:
 
         def fake_enqueue(**kwargs):
             (jobs_dir / "audit.jsonl").write_text(json.dumps({"event_type": "other"}) + "\n")
-            return (True, "ok")
+            return Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=fake_enqueue):
-            run_skill_action(
+            run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
@@ -200,8 +200,8 @@ class TestSideEffectAuditIntegration:
         job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
         persona_dir = _make_persona(tmp_path)
 
-        with patch(_ENQUEUE, return_value=(True, "ok")):
-            ok, _ = run_skill_action(
+        with patch(_ENQUEUE, return_value=(Outcome.ok("ok"), None)):
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
@@ -209,5 +209,5 @@ class TestSideEffectAuditIntegration:
                 repo_root=tmp_path,
             )
 
-        assert ok is True
+        assert outcome.outcome == "ok"
         audit_path.chmod(0o644)

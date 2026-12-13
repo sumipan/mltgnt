@@ -19,14 +19,14 @@ from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ExitStatus, SkillMeta, SkillRunResult
 from mltgnt.skill.outcome import Outcome
 
-_STATUS_MARKER_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
 _ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
 
 PIPELINE_STATUS_PLAIN_TOKEN_HINT = (
-    "Use PIPELINE_STATUS: <value> when the marker is a plain token. "
-    "When an expected marker ends with ':', put the reason after the "
-    "colon on the same line. Do not rewrite the reply body."
+    "Use PIPELINE_STATUS: <value> on its own trailing line. "
+    "Do not rewrite the reply body."
 )
+
+_OUTPUT_TAIL_CHARS = 2000
 
 
 def _declaration_context(
@@ -86,72 +86,6 @@ def _checked_declaration_context(
     except DeclarationError as e:
         return None, f"job {job.id}: {e}"
     return context, ""
-
-
-def _process_scheduler_declarations(
-    job: ScheduleJob,
-    *,
-    skill_name: str,
-    meta: SkillMeta,
-    msg: str,
-    fired_at: datetime,
-    repo_root: Path,
-    context: dict[str, Any],
-    keep_approval_lines: bool = False,
-) -> tuple[bool, str]:
-    """Run declaration handlers on LLM output; return updated job message."""
-    from mltgnt.skill.declarations import run_declaration, split_declarations
-
-    body, lines = split_declarations(msg, {skill_name: meta})
-    if not lines:
-        return True, msg
-    jobs_dir = repo_root / "jobs"
-    exec_done_dir = jobs_dir / "done"
-    timeout = float(job.timeout_seconds or 120)
-    extras: list[str] = []
-
-    for i, line in enumerate(lines):
-        if not line.declaration.run:
-            extras.append(line.raw)
-            continue
-        idem = f"scheduler:{job.id}:{fired_at.isoformat()}:decl:{i}"
-        result = run_declaration(
-            line,
-            context=context,
-            jobs_dir=jobs_dir,
-            exec_done_dir=exec_done_dir,
-            timeout=timeout,
-            idempotency_key=idem,
-        )
-        if result.status == "failed":
-            return (
-                False,
-                f"job {job.id}: declaration {line.declaration.name} "
-                f"failed: {result.detail}",
-            )
-        if result.status == "needs_approval":
-            if keep_approval_lines:
-                extras.append(line.raw)
-            else:
-                extras.append(
-                    f"{line.declaration.name}: not run (approval required)"
-                )
-                _write_declaration_approval_audit(
-                    repo_root / "jobs" / "audit.jsonl",
-                    skill_name=skill_name,
-                    job_id=job.id,
-                    declaration=line.declaration.name,
-                )
-        elif result.status == "unreadable":
-            extras.append(f"{line.declaration.name}: unreadable payload")
-        elif result.status == "done" and result.text:
-            extras.append(result.text)
-
-    out = body.rstrip()
-    if extras:
-        joined = "\n\n".join(extras)
-        out = f"{out}\n\n{joined}" if out else joined
-    return True, out
 
 
 def _snapshot_writes(patterns: list[str], repo_root: Path) -> dict[str, float]:
@@ -282,89 +216,53 @@ def _write_context_injection_audit(
         print(f"context_injection_audit: write failed: {e}", file=sys.stderr)
 
 
-def _determine_exit_code(ok: bool, msg: str) -> int:
-    if ok:
-        if "PIPELINE_STATUS: ALREADY_APPLIED" in msg:
+def _exit_code_for(outcome: Outcome) -> int:
+    """Audit ``exit_code`` for the ``skill_result`` line, decided from the Outcome."""
+    if outcome.outcome == "ok":
+        if outcome.status == "ALREADY_APPLIED":
             return ExitStatus.ALREADY_APPLIED
         return ExitStatus.SUCCESS
-    if "PIPELINE_STATUS: INVALID_STATE" in msg:
+    if outcome.outcome == "skipped":
+        return ExitStatus.SUCCESS
+    if outcome.code == "INVALID_STATE":
         return ExitStatus.INVALID_STATE
+    if outcome.code == "CONTRACT_VIOLATION":
+        return ExitStatus.CONTRACT_VIOLATION
     return ExitStatus.USAGE_ERROR
 
 
-def _extract_status_marker(
-    msg: str, expected_markers: list[str]
-) -> str | None:
-    """Extract a status marker from the first 3 and last 3 lines of msg.
+def _contract_failure(output: str, violation: str) -> Outcome:
+    """CONTRACT_VIOLATION carrying the output tail and the P3/P4 violation text."""
+    tail = output[-_OUTPUT_TAIL_CHARS:] if len(output) > _OUTPUT_TAIL_CHARS else output
+    return Outcome.failed("CONTRACT_VIOLATION", f"{tail}\n{violation}")
 
-    Pass 1: ``PIPELINE_STATUS: <value>`` (prefer last when multiple).
-    Pass 2: Only if Pass 1 misses, match declared bare marker lines (prefer first).
+
+def _status_check(
+    meta: SkillMeta, msg: str, *, enforce: bool
+) -> tuple[str, str | None]:
+    """Return ``(violation, status)`` for *msg* against the skill's declared markers.
+
+    The violation is empty when enforcement is off, no markers are declared, or the
+    trailing ``PIPELINE_STATUS`` word is acceptable (P3/P4).
     """
-    lines = msg.splitlines()
-    if not lines:
-        return None
-    head = lines[:3]
-    tail = lines[-3:] if len(lines) > 3 else []
-    scan = head + tail
+    from mltgnt.skill.signals import split_signals, status_markers_of, status_violation
 
-    found: str | None = None
-    for line in scan:
-        m = _STATUS_MARKER_RE.match(line)
-        if m:
-            found = m.group(1)
-    if found is not None:
-        return found
-
-    if not expected_markers:
-        return None
-    for line in scan:
-        stripped = line.strip()
-        for decl in expected_markers:
-            if decl.endswith(":"):
-                if stripped.startswith(decl):
-                    return stripped
-            elif stripped == decl:
-                return stripped
-    return None
-
-
-def _matches_expected(marker: str, expected_markers: list[str]) -> bool:
-    """Whether the extracted marker matches any of expected_markers."""
-    if marker == "SKIPPED":
-        return True
-    if marker == "REJECTED" or marker.startswith("REJECTED:"):
-        return True
-    for decl in expected_markers:
-        if decl.endswith(":"):
-            if marker.startswith(decl):
-                return True
-        elif marker == decl:
-            return True
-    return False
-
-
-def _contract_violation_diagnostics(diagnostics: list[str]) -> bool:
-    return any(d.startswith("contract_violation:") for d in diagnostics)
+    split = split_signals(msg, meta)
+    if not enforce:
+        return "", split.status
+    return status_violation(split.status, status_markers_of(meta)), split.status
 
 
 def _build_marker_repair_prompt(
     first_reply: str,
-    diagnostics: list[str],
+    violation: str,
+    status: str | None,
     expected_markers: list[str],
 ) -> str:
-    violation_detail = ""
-    got = "<absent>"
-    for d in diagnostics:
-        if d.startswith("contract_violation:"):
-            violation_detail = d.removeprefix("contract_violation:").strip()
-        elif d.startswith("violated_marker="):
-            got = d.removeprefix("violated_marker=").strip()
-        elif d.startswith("marker=<absent>"):
-            got = "<absent>"
     lines = [
         "The scheduled skill reply below is missing a valid status marker.",
-        f"PIPELINE_STATUS_VIOLATION: {violation_detail}",
-        f"PIPELINE_STATUS_GOT: {got}",
+        f"PIPELINE_STATUS_VIOLATION: {violation}",
+        f"PIPELINE_STATUS_GOT: {status or '<absent>'}",
         f"PIPELINE_STATUS_EXPECTED: {json.dumps(expected_markers, ensure_ascii=False)}",
         "",
         (
@@ -380,94 +278,13 @@ def _build_marker_repair_prompt(
     return "\n".join(lines) + "\n"
 
 
-def _compose_repaired_reply(
-    first_reply: str,
-    repair_reply: str,
-    expected_markers: list[str],
-) -> str | None:
-    marker = _extract_status_marker(repair_reply, expected_markers)
-    if marker is None or not _matches_expected(marker, expected_markers):
-        return None
-    for line in repair_reply.splitlines():
-        stripped = line.strip()
-        if not stripped:
-            continue
-        line_marker = _extract_status_marker(stripped, expected_markers)
-        if line_marker is not None and _matches_expected(line_marker, expected_markers):
-            base = first_reply.rstrip("\n")
-            return f"{base}\n{stripped}" if base else stripped
-    return None
+def _with_status(reply: str, status: str, markers: list[str]) -> str:
+    """Return *reply* with its trailing status lines replaced by *status*."""
+    from mltgnt.skill.signals import split_status_lines
 
-
-def _append_marker_repair_audit(
-    diagnostics: list[str],
-    first_attempt_diagnostics: list[str],
-    repaired_marker: str | None,
-) -> list[str]:
-    out = list(diagnostics)
-    out.append("marker_repair=1")
-    for d in first_attempt_diagnostics:
-        if (
-            d.startswith("contract_violation:")
-            or d.startswith("violated_marker=")
-            or d.startswith("marker=<absent>")
-        ):
-            out.append(f"first_attempt: {d}")
-    if repaired_marker is not None:
-        out.append(f"repaired_marker={repaired_marker}")
-    else:
-        out.append("repaired_marker=<absent>")
-    return out
-
-
-def _resolve_exit_code(
-    ok: bool,
-    msg: str,
-    expected_markers: list[str],
-    *,
-    enforce: bool = False,
-) -> tuple[int, list[str]]:
-    """If expected_markers is set, match markers. Enforce only when enforce=True."""
-    if expected_markers:
-        marker = _extract_status_marker(msg, expected_markers)
-        if marker is None:
-            exit_code = (
-                ExitStatus.CONTRACT_VIOLATION
-                if enforce
-                else _determine_exit_code(ok, msg)
-            )
-            diagnostics = [
-                f"exit_code={exit_code}",
-                "marker=<absent>",
-                "contract_violation: PIPELINE_STATUS marker missing",
-                f"expected_markers={expected_markers}",
-            ]
-            return exit_code, diagnostics
-        if not _matches_expected(marker, expected_markers):
-            exit_code = (
-                ExitStatus.CONTRACT_VIOLATION
-                if enforce
-                else _determine_exit_code(ok, msg)
-            )
-            diagnostics = [
-                f"exit_code={exit_code}",
-                f"violated_marker={marker}",
-                "contract_violation: undeclared PIPELINE_STATUS marker",
-                f"expected_markers={expected_markers}",
-            ]
-            return exit_code, diagnostics
-        exit_code = _determine_exit_code(ok, msg)
-        return exit_code, [
-            f"exit_code={exit_code}",
-            f"marker={marker}",
-        ]
-
-    exit_code = _determine_exit_code(ok, msg)
-    marker = _extract_status_marker(msg, expected_markers)
-    diagnostics = [f"exit_code={exit_code}"]
-    if marker is not None:
-        diagnostics.append(f"marker={marker}")
-    return exit_code, diagnostics
+    base = split_status_lines(reply, markers).body.rstrip("\n")
+    line = f"PIPELINE_STATUS: {status}"
+    return f"{base}\n{line}" if base else line
 
 
 def _write_fanout_audit(
@@ -492,40 +309,6 @@ def _write_fanout_audit(
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
         print(f"skill_fanout_audit: write failed: {e}", file=sys.stderr)
-
-
-def _log_status_line_warning(
-    *,
-    meta: SkillMeta,
-    msg: str,
-    repo_root: Path,
-    skill_name: str,
-    job_id: str,
-) -> None:
-    from mltgnt.skill.declarations import split_declarations
-    from mltgnt.skill.signals import split_status_lines, status_markers_of
-
-    markers = status_markers_of(meta)
-    if not markers:
-        return
-    body_for_status, _ = split_declarations(msg, {meta.name: meta})
-    split = split_status_lines(body_for_status, markers)
-    if split.status == "SKIPPED" or not split.violation:
-        return
-    print(f"scheduler skill status: {split.violation}", file=sys.stderr)
-    diagnostics = [
-        f"status_warning: {split.violation}",
-        f"expected_markers={markers}",
-    ]
-    audit_path = repo_root / "jobs" / "audit.jsonl"
-    audit_path.parent.mkdir(parents=True, exist_ok=True)
-    _write_skill_result_audit(
-        audit_path,
-        skill_name=skill_name,
-        job_id=job_id,
-        exit_code=ExitStatus.SUCCESS,
-        diagnostics=diagnostics,
-    )
 
 
 def _write_skill_result_audit(
@@ -805,20 +588,10 @@ def _write_llm_skill_post_run_audits(
     job_id: str,
     knowledge_count_audit: int,
     memory_bytes_audit: int,
-    ok: bool,
-    msg: str,
-    expected_markers: list[str],
-    enforce: bool,
-    first_attempt_diagnostics: list[str] | None,
-    repaired_marker_audit: str | None,
-) -> tuple[int, list[str]]:
-    exit_code, diagnostics = _resolve_exit_code(
-        ok, msg, expected_markers, enforce=enforce
-    )
-    if first_attempt_diagnostics is not None:
-        diagnostics = _append_marker_repair_audit(
-            diagnostics, first_attempt_diagnostics, repaired_marker_audit
-        )
+    outcome: Outcome,
+    diagnostics: list[str],
+) -> None:
+    exit_code = _exit_code_for(outcome)
     audit_path = repo_root / "jobs" / "audit.jsonl"
     if knowledge_count_audit > 0 or memory_bytes_audit > 0:
         _write_context_injection_audit(
@@ -833,9 +606,8 @@ def _write_llm_skill_post_run_audits(
         skill_name=skill_name,
         job_id=job_id,
         exit_code=exit_code,
-        diagnostics=diagnostics,
+        diagnostics=[f"exit_code={exit_code}", *diagnostics],
     )
-    return exit_code, diagnostics
 
 
 def run_approved_declaration(
@@ -864,246 +636,6 @@ def run_approved_declaration(
     )
 
 
-def run_skill_action(
-    job: ScheduleJob,
-    *,
-    persona_dir: Path,
-    skill_registry: dict[str, Any],
-    default_tz: str,
-    repo_root: Path,
-    declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
-    keep_approval_lines: bool = False,
-) -> tuple[bool, str]:
-    """Run the skill action; return (success, message).
-
-    Chained upstream output (``ScheduleJob.upstream_output``): LLM skills —
-    it fills ``$ARGUMENTS``; when the skill body has no ``$ARGUMENTS``, it goes
-    into an ``## Upstream output`` section appended to the instruction.
-    Script-only skills (``SkillMeta.run``) get a UTF-8 file under ``jobs/upstream/``
-    and the path in ``MLTGNT_UPSTREAM_FILE`` prepended to the shell command (raw
-    bytes, no stripping when writing).
-    """
-    parts, err = _resolve_skill_job_parts(job, skill_registry)
-    if parts is None:
-        return False, err
-    skill_name, meta, aa, task_timeout_sec = (
-        parts.skill_name,
-        parts.meta,
-        parts.aa,
-        parts.task_timeout_sec,
-    )
-
-    if meta.run:
-        from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
-
-        built, err = _build_script_skill_command(job, meta, aa, repo_root)
-        if built is None:
-            return False, err
-        command, request_id = built
-        ok, msg = enqueue_and_wait(
-            command,
-            "shell",
-            "bash",
-            job.timeout_seconds or 120,
-            f"scheduler:{job.id}:{datetime.now(ZoneInfo(default_tz)).isoformat()}",
-            repo_root / "jobs",
-            repo_root / "jobs" / "done",
-            request_id=request_id,
-            task_timeout_sec=task_timeout_sec,
-        )
-        if ok:
-            _log_status_line_warning(
-                meta=meta,
-                msg=msg,
-                repo_root=repo_root,
-                skill_name=skill_name,
-                job_id=job.id,
-            )
-        return ok, msg
-
-    persona_ctx, perr = _resolve_skill_persona_context(job, aa, persona_dir)
-    if persona_ctx is None:
-        return False, perr
-
-    prep, perr = _prepare_llm_skill_run(
-        job,
-        meta=meta,
-        skill_name=skill_name,
-        aa=aa,
-        persona_ctx=persona_ctx,
-        repo_root=repo_root,
-        default_tz=default_tz,
-        declaration_context=declaration_context,
-    )
-    if prep is None:
-        return False, perr
-
-    run_output = prep.run_output
-    decl_context = prep.decl_context
-    fired_at = prep.fired_at
-    permission = aa.get("permission")
-
-    if aa.get("enable_pipeline", False):
-        return _run_pipeline_action(
-            job,
-            argv_str=prep.argv_str,
-            engine=persona_ctx.engine,
-            resolved_model=prep.resolved_model,
-            persona=persona_ctx.persona,
-            skill_registry=skill_registry,
-            repo_root=repo_root,
-            default_tz=default_tz,
-            knowledge_count_cfg=prep.knowledge_count_cfg,
-            memory_max_bytes_cfg=prep.memory_max_bytes_cfg,
-            memory_exclude_source_tags_cfg=prep.memory_exclude_source_tags_cfg,
-            knowledge_count_audit=prep.knowledge_count_audit,
-            memory_bytes_audit=prep.memory_bytes_audit,
-            skill_name=skill_name,
-            permission=permission,
-            task_timeout_sec=task_timeout_sec,
-        )
-
-    from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
-
-    prompt = prep.prompt
-    write_patterns = meta.side_effects.writes if meta.side_effects else []
-    before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
-
-    enforce = bool(aa.get("enforce_status_markers", True))
-    expected_markers = run_output.expected_markers
-    base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
-    request_id = str(uuid.uuid4())
-    ok, msg = enqueue_and_wait(
-        prompt=prompt,
-        engine=persona_ctx.engine,
-        model=prep.resolved_model,
-        timeout=job.timeout_seconds or 120,
-        idempotency_key=base_idem,
-        jobs_dir=repo_root / "jobs",
-        exec_done_dir=repo_root / "jobs" / "done",
-        request_id=request_id,
-        permission=permission,
-        run_result=run_output if aa.get("result_frontmatter", False) else None,
-        task_timeout_sec=task_timeout_sec,
-    )
-
-    first_attempt_diagnostics: list[str] | None = None
-    repaired_marker_audit: str | None = None
-    _, first_diag = _resolve_exit_code(
-        ok, msg, expected_markers, enforce=False
-    )
-    if (
-        enforce
-        and ok
-        and expected_markers
-        and _contract_violation_diagnostics(first_diag)
-    ):
-        first_attempt_diagnostics = first_diag
-        first_reply = msg
-        repair_prompt = _build_marker_repair_prompt(
-            first_reply, first_diag, expected_markers
-        )
-        request_id = str(uuid.uuid4())
-        repair_ok, repair_msg = enqueue_and_wait(
-            prompt=repair_prompt,
-            engine=persona_ctx.engine,
-            model=prep.resolved_model,
-            timeout=job.timeout_seconds or 120,
-            idempotency_key=f"{base_idem}:marker_repair",
-            jobs_dir=repo_root / "jobs",
-            exec_done_dir=repo_root / "jobs" / "done",
-            request_id=request_id,
-            permission="text_only",
-            run_result=None,
-            task_timeout_sec=task_timeout_sec,
-        )
-        if repair_ok:
-            composed = _compose_repaired_reply(
-                first_reply, repair_msg, expected_markers
-            )
-            if composed is not None:
-                repaired_marker_audit = _extract_status_marker(
-                    repair_msg, expected_markers
-                )
-                msg = composed
-            else:
-                repaired_marker_audit = None
-        else:
-            repaired_marker_audit = None
-
-    if write_patterns:
-        after = _snapshot_writes(write_patterns, repo_root)
-        actual = _compute_write_diff(before, after)
-        _write_side_effect_audit(
-            repo_root / "jobs" / "audit.jsonl",
-            skill_name=skill_name,
-            job_id=job.id,
-            declared_writes=write_patterns,
-            actual_writes=actual,
-        )
-
-    if aa.get("enable_fanout", False):
-        audit_path = repo_root / "jobs" / "audit.jsonl"
-        if ok:
-            from mltgnt.bridges.ghdag_bridge import fanout_children_count
-
-            children = fanout_children_count(msg)
-            if children is not None:
-                _write_fanout_audit(
-                    audit_path,
-                    skill_name=skill_name,
-                    job_id=job.id,
-                    children=children,
-                    ok=True,
-                )
-        elif "FANOUT_CHILD_FAILED" in msg:
-            _write_fanout_audit(
-                audit_path,
-                skill_name=skill_name,
-                job_id=job.id,
-                children=None,
-                ok=False,
-            )
-
-    exit_code, diagnostics = _write_llm_skill_post_run_audits(
-        repo_root=repo_root,
-        skill_name=skill_name,
-        job_id=job.id,
-        knowledge_count_audit=prep.knowledge_count_audit,
-        memory_bytes_audit=prep.memory_bytes_audit,
-        ok=ok,
-        msg=msg,
-        expected_markers=expected_markers,
-        enforce=enforce,
-        first_attempt_diagnostics=first_attempt_diagnostics,
-        repaired_marker_audit=repaired_marker_audit,
-    )
-    run_output.exit_code = exit_code
-    run_output.diagnostics = diagnostics
-    run_output.content = msg
-    if run_output.exit_code == ExitStatus.SUCCESS:
-        if meta.declarations:
-            assert decl_context is not None
-            ok_decl, msg = _process_scheduler_declarations(
-                job,
-                skill_name=skill_name,
-                meta=meta,
-                msg=msg,
-                fired_at=fired_at,
-                repo_root=repo_root,
-                context=decl_context,
-                keep_approval_lines=keep_approval_lines,
-            )
-            if not ok_decl:
-                return False, msg
-        return True, msg
-    if run_output.exit_code == ExitStatus.ALREADY_APPLIED:
-        return True, "already_applied"
-    if run_output.exit_code == ExitStatus.INVALID_STATE:
-        return False, "invalid_state"
-    return False, msg
-
-
 def _run_pipeline_action(
     job: ScheduleJob,
     *,
@@ -1122,11 +654,15 @@ def _run_pipeline_action(
     skill_name: str,
     permission: str | None,
     task_timeout_sec: float | None = None,
-) -> tuple[bool, str]:
-    """enable_pipeline: match_pipeline -> compose -> typecheck -> enqueue_dag."""
+) -> Outcome:
+    """enable_pipeline: match_pipeline -> compose -> typecheck -> run_dag.
+
+    On success the Outcome body is the last step's output with its trailing
+    ``PIPELINE_STATUS`` line restored, so the caller checks it like any other output.
+    """
     import asyncio
 
-    from mltgnt.bridges.ghdag_bridge import compose_pipeline, enqueue_dag, typecheck_dag
+    from mltgnt.bridges.ghdag_bridge import compose_pipeline, run_dag, typecheck_dag
     from mltgnt.interfaces.types import ChatInput, Message
     from mltgnt.skill import load
     from mltgnt.skill import runner as skill_runner
@@ -1180,9 +716,9 @@ def _run_pipeline_action(
 
     fired_at = datetime.now(ZoneInfo(default_tz))
     request_id = str(uuid.uuid4())
-    dag_results = enqueue_dag(
+    dag_results = run_dag(
         steps,
-        timeout=job.timeout_seconds or 120,
+        timeout=float(job.timeout_seconds or 120),
         idempotency_key=f"scheduler:{job.id}:{fired_at.isoformat()}:pipeline",
         jobs_dir=repo_root / "jobs",
         exec_done_dir=repo_root / "jobs" / "done",
@@ -1201,33 +737,32 @@ def _run_pipeline_action(
             memory_bytes=memory_bytes_audit,
         )
 
-    for i, (step_ok, step_msg) in enumerate(dag_results):
-        if not step_ok:
-            return False, f"pipeline: step '{steps[i].id}' failed: {step_msg}"
-    final_msg = dag_results[-1][1] if dag_results else ""
-    # Check against the job's own skill: the same declarations the scheduler
-    # strips with in _spawn_job.
-    job_meta = skill_registry.get(skill_name)
-    if job_meta is not None:
-        _log_status_line_warning(
-            meta=job_meta,
-            msg=final_msg,
-            repo_root=repo_root,
-            skill_name=skill_name,
-            job_id=job.id,
+    for step, step_outcome in zip(steps, dag_results):
+        if step_outcome.outcome == "skipped":
+            return Outcome.skipped(step_outcome.code or "SKIPPED")
+        if step_outcome.outcome == "failed":
+            reason = (
+                f"{step_outcome.code}: {step_outcome.detail}"
+                if step_outcome.detail
+                else str(step_outcome.code)
+            )
+            return Outcome.failed(
+                "PIPELINE_FAILED", f"pipeline: step '{step.id}' failed: {reason}"
+            )
+    final = dag_results[-1]
+    if final.status:
+        status_line = f"PIPELINE_STATUS: {final.status}"
+        return Outcome.ok(
+            f"{final.body}\n{status_line}" if final.body else status_line
         )
-    return True, final_msg
+    return Outcome.ok(final.body)
 
 
 def _append_pipeline_status_order_hint(prompt: str, meta: SkillMeta) -> str:
-    from mltgnt.skill.signals import is_name_shape, status_markers_of
+    from mltgnt.skill.signals import status_markers_of
 
     markers = status_markers_of(meta)
     if not markers:
-        return prompt
-    if any(":" in m for m in markers):
-        return prompt
-    if not all(is_name_shape(m) for m in markers):
         return prompt
     if meta.run:
         return prompt
@@ -1390,31 +925,6 @@ def _outcome_from_output(
     return Outcome.ok(body, status=status, declarations=runless_decls)
 
 
-def _contract_violation_detail(
-    msg: str,
-    meta: SkillMeta,
-    expected_markers: list[str],
-    *,
-    enforce: bool,
-) -> str | None:
-    if not enforce or not expected_markers:
-        return None
-    _, diag = _resolve_exit_code(True, msg, expected_markers, enforce=True)
-    if not _contract_violation_diagnostics(diag):
-        return None
-    from mltgnt.skill.signals import split_signals
-
-    probe = split_signals(msg, meta)
-    if probe.status is not None or probe.declarations:
-        return None
-    tail = msg[-2000:] if len(msg) > 2000 else msg
-    violation = next(
-        (d.removeprefix("contract_violation:").strip() for d in diag if d.startswith("contract_violation:")),
-        "PIPELINE_STATUS marker missing",
-    )
-    return f"{tail}\nP3: status line missing" if "missing" in violation.lower() else f"{tail}\n{violation}"
-
-
 def run_skill(
     job: ScheduleJob,
     *,
@@ -1425,7 +935,19 @@ def run_skill(
     declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
     keep_approval_lines: bool = False,
 ) -> Outcome:
-    """Run a scheduled skill job and return a structured Outcome (Issue #9705)."""
+    """Run a scheduled skill job and return a structured Outcome (Issue #9705).
+
+    Chained upstream output (``ScheduleJob.upstream_output``): LLM skills —
+    it fills ``$ARGUMENTS``; when the skill body has no ``$ARGUMENTS``, it goes
+    into an ``## Upstream output`` section appended to the instruction.
+    Script-only skills (``SkillMeta.run``) get a UTF-8 file under ``jobs/upstream/``
+    and the path in ``MLTGNT_UPSTREAM_FILE`` prepended to the shell command (raw
+    bytes, no stripping when writing).
+
+    P3/P4 (status line missing / unknown status) fail every path with
+    ``CONTRACT_VIOLATION`` unless ``action_args.enforce_status_markers`` is false.
+    Only LLM skills get one repair attempt.
+    """
 
     parts, err = _resolve_skill_job_parts(job, skill_registry)
     if parts is None:
@@ -1436,6 +958,7 @@ def run_skill(
         parts.aa,
         parts.task_timeout_sec,
     )
+    enforce = bool(aa.get("enforce_status_markers", True))
 
     if meta.run:
         from mltgnt.bridges.ghdag_bridge import run_job_with_reply
@@ -1463,13 +986,9 @@ def run_skill(
         )
         if job_outcome.outcome != "ok":
             return job_outcome
-        _log_status_line_warning(
-            meta=meta,
-            msg=job_outcome.body,
-            repo_root=repo_root,
-            skill_name=skill_name,
-            job_id=job.id,
-        )
+        violation, _status = _status_check(meta, job_outcome.body, enforce=enforce)
+        if violation:
+            return _contract_failure(job_outcome.body, violation)
         return _outcome_from_output(
             job,
             skill_name=skill_name,
@@ -1504,7 +1023,7 @@ def run_skill(
     permission = aa.get("permission")
 
     if aa.get("enable_pipeline", False):
-        ok_pipe, msg_pipe = _run_pipeline_action(
+        pipe_outcome = _run_pipeline_action(
             job,
             argv_str=prep.argv_str,
             engine=persona_ctx.engine,
@@ -1522,13 +1041,18 @@ def run_skill(
             permission=permission,
             task_timeout_sec=task_timeout_sec,
         )
-        if not ok_pipe:
-            return Outcome.failed("PIPELINE_FAILED", msg_pipe)
+        if pipe_outcome.outcome != "ok":
+            return pipe_outcome
+        # Check against the job's own skill: the same declarations the scheduler
+        # strips with in _spawn_job.
+        violation, _status = _status_check(meta, pipe_outcome.body, enforce=enforce)
+        if violation:
+            return _contract_failure(pipe_outcome.body, violation)
         return _outcome_from_output(
             job,
             skill_name=skill_name,
             meta=meta,
-            msg=msg_pipe,
+            msg=pipe_outcome.body,
             decl_context=decl_context,
             fired_at=fired_at,
             repo_root=repo_root,
@@ -1536,13 +1060,20 @@ def run_skill(
         )
 
     from mltgnt.bridges.ghdag_bridge import fanout_children_count, run_job_with_reply
+    from mltgnt.skill.signals import split_status_lines, status_violation
 
     prompt = _append_pipeline_status_order_hint(prep.prompt, meta)
     write_patterns = meta.side_effects.writes if meta.side_effects else []
     before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
-    enforce = bool(aa.get("enforce_status_markers", True))
     expected_markers = run_output.expected_markers
     base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
+    audit_ctx: dict[str, Any] = {
+        "repo_root": repo_root,
+        "skill_name": skill_name,
+        "job_id": job.id,
+        "knowledge_count_audit": prep.knowledge_count_audit,
+        "memory_bytes_audit": prep.memory_bytes_audit,
+    }
     job_outcome, job_reply = run_job_with_reply(
         prompt=prompt,
         engine=persona_ctx.engine,
@@ -1556,25 +1087,10 @@ def run_skill(
         task_timeout_sec=task_timeout_sec,
     )
 
-    ok = job_outcome.outcome == "ok"
-    msg = job_outcome.body if ok else ""
-    first_attempt_diagnostics: list[str] | None = None
-    repaired_marker_audit: str | None = None
-
-    if not ok:
-        _write_llm_skill_post_run_audits(
-            repo_root=repo_root,
-            skill_name=skill_name,
-            job_id=job.id,
-            knowledge_count_audit=prep.knowledge_count_audit,
-            memory_bytes_audit=prep.memory_bytes_audit,
-            ok=False,
-            msg=job_outcome.detail or job_outcome.body,
-            expected_markers=expected_markers,
-            enforce=enforce,
-            first_attempt_diagnostics=None,
-            repaired_marker_audit=None,
-        )
+    if job_outcome.outcome == "skipped":
+        return job_outcome
+    if job_outcome.outcome != "ok":
+        _write_llm_skill_post_run_audits(**audit_ctx, outcome=job_outcome, diagnostics=[])
         if aa.get("enable_fanout", False) and "FANOUT_CHILD_FAILED" in (
             job_outcome.detail or ""
         ):
@@ -1587,17 +1103,15 @@ def run_skill(
             )
         return job_outcome
 
-    _, first_diag = _resolve_exit_code(ok, msg, expected_markers, enforce=False)
-    violation_detail = _contract_violation_detail(
-        msg, meta, expected_markers, enforce=enforce
-    )
-    if violation_detail is not None:
-        first_attempt_diagnostics = first_diag
-        repair_prompt = _build_marker_repair_prompt(
-            msg, first_diag, expected_markers
-        )
+    msg = job_outcome.body
+    repair_diagnostics: list[str] = []
+    violation, status = _status_check(meta, msg, enforce=enforce)
+    if violation:
+        first_violation = violation
         repair_outcome, _repair_reply = run_job_with_reply(
-            prompt=repair_prompt,
+            prompt=_build_marker_repair_prompt(
+                msg, first_violation, status, expected_markers
+            ),
             engine=persona_ctx.engine,
             model=prep.resolved_model,
             timeout=float(job.timeout_seconds or 120),
@@ -1608,33 +1122,29 @@ def run_skill(
             permission="text_only",
             task_timeout_sec=task_timeout_sec,
         )
+        repaired_status: str | None = None
         if repair_outcome.outcome == "ok":
-            composed = _compose_repaired_reply(
-                msg, repair_outcome.body, expected_markers
-            )
-            if composed is not None:
-                repaired_marker_audit = _extract_status_marker(
-                    repair_outcome.body, expected_markers
-                )
-                msg = composed
-                violation_detail = _contract_violation_detail(
-                    msg, meta, expected_markers, enforce=enforce
-                )
-        if violation_detail is not None:
+            # Only the status word of the repair reply is used; the body and the
+            # declarations stay those of the first reply.
+            repaired_status = split_status_lines(
+                repair_outcome.body, expected_markers
+            ).status
+        if repaired_status is not None:
+            msg = _with_status(msg, repaired_status, expected_markers)
+            violation = status_violation(repaired_status, expected_markers)
+        repair_diagnostics = [
+            "marker_repair=1",
+            f"first_attempt: contract_violation: {first_violation}",
+            f"repaired_marker={repaired_status or '<absent>'}",
+        ]
+        if violation:
+            failure = _contract_failure(msg, violation)
             _write_llm_skill_post_run_audits(
-                repo_root=repo_root,
-                skill_name=skill_name,
-                job_id=job.id,
-                knowledge_count_audit=prep.knowledge_count_audit,
-                memory_bytes_audit=prep.memory_bytes_audit,
-                ok=True,
-                msg=msg,
-                expected_markers=expected_markers,
-                enforce=enforce,
-                first_attempt_diagnostics=first_attempt_diagnostics,
-                repaired_marker_audit=repaired_marker_audit,
+                **audit_ctx,
+                outcome=failure,
+                diagnostics=[f"contract_violation: {violation}", *repair_diagnostics],
             )
-            return Outcome.failed("CONTRACT_VIOLATION", violation_detail)
+            return failure
 
     if write_patterns:
         after = _snapshot_writes(write_patterns, repo_root)
@@ -1663,21 +1173,7 @@ def run_skill(
                 ok=True,
             )
 
-    _write_llm_skill_post_run_audits(
-        repo_root=repo_root,
-        skill_name=skill_name,
-        job_id=job.id,
-        knowledge_count_audit=prep.knowledge_count_audit,
-        memory_bytes_audit=prep.memory_bytes_audit,
-        ok=True,
-        msg=msg,
-        expected_markers=expected_markers,
-        enforce=enforce,
-        first_attempt_diagnostics=first_attempt_diagnostics,
-        repaired_marker_audit=repaired_marker_audit,
-    )
-
-    return _outcome_from_output(
+    final = _outcome_from_output(
         job,
         skill_name=skill_name,
         meta=meta,
@@ -1687,6 +1183,13 @@ def run_skill(
         repo_root=repo_root,
         keep_approval_lines=keep_approval_lines,
     )
+    marker_diagnostics = [f"marker={final.status}"] if final.status else []
+    _write_llm_skill_post_run_audits(
+        **audit_ctx,
+        outcome=final,
+        diagnostics=[*marker_diagnostics, *repair_diagnostics],
+    )
+    return final
 
 
 def _pipeline_argv(job: ScheduleJob) -> str:
