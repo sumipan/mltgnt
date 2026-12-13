@@ -35,7 +35,6 @@ LlmCall = Callable[[str], str]
 
 _log = logging.getLogger(__name__)
 
-MEMORY_DEDUPE_SCAN_BYTES = 32 * 1024
 MEMORY_DEDUPE_SCAN_LINES = 200
 MEMORY_CORRUPT_THRESHOLD_BYTES = 10
 
@@ -69,11 +68,6 @@ def _tail_utf8_bytes(s: str, max_bytes: int) -> str:
         return s
     cut = b[-max_bytes:]
     return cut.decode("utf-8", errors="replace")
-
-
-def tail_utf8_bytes(s: str, max_bytes: int) -> str:
-    """Return the trailing `max_bytes` of string `s` as UTF-8 (public alias)."""
-    return _tail_utf8_bytes(s, max_bytes)
 
 
 @contextmanager

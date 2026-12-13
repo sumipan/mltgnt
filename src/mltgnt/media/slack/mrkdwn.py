@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 
-__all__ = ["markdown_to_mrkdwn", "normalize_markdown_residual"]
+__all__ = ["markdown_to_mrkdwn"]
 
 _BULLET = "\u2022 "
 _CELL_SEP = " / "
@@ -13,7 +13,6 @@ _CELL_SEP = " / "
 _TABLE_SEP_RE = re.compile(r"^\|[\s\-:|\u2500-\u257f]+\|\s*$")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*)$")
 _LIST_RE = re.compile(r"^(\s*)([-*])\s+(\S.*)$")
-_ORDERED_RE = re.compile(r"^(\s*)\d+\.\s+(\S.*)$")
 _WIKILINK_RE = re.compile(r"\[\[([^\]|]+?)(?:\|([^\]]+?))?\]\]")
 
 
@@ -152,31 +151,3 @@ def markdown_to_mrkdwn(text: str, *, wikilink: Callable[[str, str], str] | None 
     for idx, code in enumerate(inline_codes):
         t = t.replace(f"\x00INLINE{idx}\x00", code)
     return t.strip()
-
-
-def normalize_markdown_residual(text: str) -> str:
-    """Fallback: turn Markdown that Slack cannot render into near-plain text."""
-    t = (text or "").strip()
-    if not t:
-        return ""
-    t = _flatten_tables(t)
-
-    prev = None
-    while prev != t:
-        prev = t
-        t = re.sub(r"\*\*([\s\S]*?)\*\*", r"\1", t)
-    t = re.sub(r"(?<!\*)\*(?![\s*])([^*\n]+?)(?<!\*)\*(?!\*)", r"\1", t)
-    t = re.sub(r"(?<![\w])_([^_\n]+)_(?![\w])", r"\1", t)
-
-    fixed: list[str] = []
-    for line in t.splitlines():
-        heading = _HEADING_RE.match(line.strip())
-        if heading and heading.group(2).strip():
-            fixed.append(heading.group(2).strip())
-            continue
-        item = _LIST_RE.match(line) or _ORDERED_RE.match(line)
-        if item:
-            fixed.append(f"{item.group(1)}{_BULLET}{item.groups()[-1]}")
-            continue
-        fixed.append(line)
-    return "\n".join(fixed).strip()

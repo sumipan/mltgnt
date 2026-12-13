@@ -19,7 +19,6 @@ from mltgnt.memory._format import (
 )
 
 __all__ = [
-    "collect_new_episodes",
     "load_reflect_state",
 ]
 

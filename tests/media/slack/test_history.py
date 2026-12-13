@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from mltgnt.media.slack import history
-from tests.media.slack.fakes import FakeSlackApiError, FakeWebClient
 
 
 def _rich(*elements: dict) -> dict:
@@ -63,22 +62,3 @@ def test_attachment_blocks_then_fallback() -> None:
     assert history.extract_text_from_message(fallback_only) == "fb\npre"
     assert history.extract_text_from_message({"attachments": []}) == ""
     assert history.extract_text_from_message("junk") == ""  # type: ignore[arg-type]
-
-
-def test_fetch_thread_messages() -> None:
-    web = FakeWebClient(
-        replies=[
-            {"user": "U1", "text": "root", "ts": "1.0"},
-            {"bot_id": "B1", "text": "reply", "ts": "2.0"},
-            {"user": "U1", "text": "trigger", "ts": "3.0"},
-        ]
-    )
-    got = history.fetch_thread_messages(web, "C1", "1.0", limit=1, exclude_ts="3.0")
-    assert web.calls_of("conversations_replies") == [{"channel": "C1", "ts": "1.0", "limit": 1}]
-    assert got == [{"user": "", "text": "reply", "ts": "2.0", "is_bot": True, "bot_id": "B1"}]
-    assert len(history.fetch_thread_messages(web, "C1", "1.0")) == 3
-
-
-def test_fetch_thread_messages_failure_returns_empty() -> None:
-    web = FakeWebClient(errors={"conversations_replies": FakeSlackApiError("thread_not_found")})
-    assert history.fetch_thread_messages(web, "C1", "1.0") == []

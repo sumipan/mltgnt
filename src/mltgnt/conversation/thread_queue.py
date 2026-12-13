@@ -31,9 +31,7 @@ _INBOX_NAME_RE = r"\d{6}-[0-9a-f]{16}\.json"
 __all__ = [
     "THREAD_QUEUE_DIR",
     "admit",
-    "is_stale",
     "read_state",
-    "thread_queue_config",
 ]
 
 AdmitResult = namedtuple("AdmitResult", ["proceed", "queued", "status"])

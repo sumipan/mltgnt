@@ -7,7 +7,6 @@ import pytest
 
 from mltgnt.bridges.ghdag_bridge import SkillIOTypeError
 from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
-from mltgnt.memory.compaction import LlmCallError
 from mltgnt.memory.reflection import ReflectionParseError
 from mltgnt.persona import PersonaValidationError
 from mltgnt.skill.declarations import DeclarationError
@@ -41,7 +40,6 @@ def test_mltgnt_error_code_and_hint_contract() -> None:
         (SkillLoadError, builtins.Exception),
         (DeclarationError, ValueError),
         (SkillIOTypeError, TypeError),
-        (LlmCallError, RuntimeError),
         (ReflectionParseError, ValueError),
     ],
 )
