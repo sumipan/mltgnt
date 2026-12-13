@@ -18,14 +18,13 @@ from mltgnt.scheduler.fanout import fanout_prompt_suffix
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ExitStatus, SkillMeta, SkillRunResult
 from mltgnt.skill.outcome import Outcome
-
-_ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
-
-from mltgnt.skill.signals import (  # noqa: E402
+from mltgnt.skill.signals import (
     PIPELINE_STATUS_PLAIN_TOKEN_HINT,
     format_status_line,
     status_line_instruction,
 )
+
+_ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
 
 _OUTPUT_TAIL_CHARS = 2000
 
