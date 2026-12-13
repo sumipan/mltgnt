@@ -96,15 +96,30 @@ def test_memory_store_keeps_latest_rows_only(tmp_path: Path) -> None:
     assert mem.latest(f"m{total - 1}") is not None
 
 
-def test_memory_store_read_from_restarts_when_offset_ahead(tmp_path: Path) -> None:
-    """AC-8: an offset beyond the current sequence replays from the beginning."""
+def test_memory_read_after_marks_stale_offset_as_reset(tmp_path: Path) -> None:
+    """Issue #9946: offsets from a prior boot replay retained rows with reset."""
     store, _clock = _store(tmp_path)
     mem = MemoryMessageStore(clock=_clock)
     for i in range(3):
         mem.append(message_id=f"m{i}", author="u", text="x")
-    rows, offset = mem.read_from(DAY, 10)
-    assert len(rows) == 3
-    assert offset == 3
+    page = mem.read_after(1)
+    assert page.reset is True
+    assert len(page.rows) == 3
+    assert page.missed == 0
+
+
+def test_memory_read_after_counts_evicted_rows(tmp_path: Path) -> None:
+    """Issue #9946: read_after reports how many rows fell off the buffer."""
+    store, _clock = _store(tmp_path)
+    mem = MemoryMessageStore(clock=_clock)
+    mem.append(message_id="m0", author="u", text="x")
+    first_seq = mem.read_from(DAY, 0)[0][0][0]
+    for i in range(1, _MEMORY_MAX_ROWS + 51):
+        mem.append(message_id=f"m{i}", author="u", text="x")
+    page = mem.read_after(first_seq)
+    assert page.reset is False
+    assert page.missed == 50
+    assert len(page.rows) == _MEMORY_MAX_ROWS
 
 
 def test_next_day_walks_retained_days_then_today(tmp_path: Path) -> None:
