@@ -32,7 +32,6 @@ class DagStep:
     engine: str
     model: str | None = None
     depends: list[str] = field(default_factory=list)
-    context: dict[str, str] = field(default_factory=dict)
     skill_name: str | None = None
 
 
@@ -265,6 +264,14 @@ def typecheck_dag(
                 raise SkillIOTypeError(msg)
 
 
+class _VerbatimOrderBuilder:
+    """Return the template string unchanged (no ``string.Template`` pass)."""
+
+    def build_order(self, step_id: str, context: dict[str, str]) -> str:
+        del context
+        return step_id
+
+
 def _task_timeout_submit_kwargs(task_timeout_sec: float | None) -> dict:
     """Build api.enqueue kwargs carrying annotations.timeout_sec when set."""
     if task_timeout_sec is None:
@@ -335,20 +342,15 @@ def run_job_with_reply(
     permission: str | Permission | None = None,
     order_builder: OrderBuilder | None = None,
     task_timeout_sec: float | None = None,
-    context: dict[str, str] | None = None,
 ) -> tuple[Outcome, Any | None]:
-    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply.
-
-    ``context`` is layered over the base context (``workflow_name``); ``run_dag``
-    uses it to hand the previous step's result to the next step.
-    """
-    from ghdag.pipeline import InlineOrderBuilder, TaskQueue, wait_result
+    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
+    from ghdag.pipeline import TaskQueue, wait_result
     from ghdag.workflow import StepConfig
 
     api = TaskQueue(
         state_dir=jobs_dir / ".pipeline-state",
         exec_jsonl_path=jobs_dir / "exec.jsonl",
-        order_builder=order_builder or InlineOrderBuilder(),
+        order_builder=order_builder or _VerbatimOrderBuilder(),
         queue_dir=str(jobs_dir),
     )
 
@@ -356,8 +358,6 @@ def run_job_with_reply(
         return Outcome.skipped("DUPLICATE"), None
 
     base_context: dict[str, str] = {"workflow_name": "scheduler"}
-    if context:
-        base_context.update(context)
 
     exec_lines = api.enqueue(
         [
@@ -469,9 +469,9 @@ def run_dag(
     each next step. The first step uses ``idempotency_key`` as is; later steps use
     ``<idempotency_key>:<step id>``.
 
-    A successful step's output goes through ``_apply_status_lines``: the body and
-    the trailing ``PIPELINE_STATUS`` word are handed to dependents as
-    ``<step id>_result`` and ``<step id>_pipeline_status``.
+    A successful step's output goes through ``_apply_status_lines``. Dependents
+    receive the body and status as an ``## Upstream output`` section appended to
+    their order.
 
     Returns:
         One ``Outcome`` per input step, in the same order as ``steps``. A step whose
@@ -487,8 +487,6 @@ def run_dag(
     if os.environ.get("SKILL_IO_TYPECHECK") != "0" and skills is not None:
         typecheck_dag(sorted_steps, skills)
 
-    completed_results: dict[str, str] = {}
-    pipeline_statuses: dict[str, str] = {}
     outcomes_by_id: dict[str, Outcome] = {}
     start = time.monotonic()
 
@@ -506,17 +504,23 @@ def run_dag(
             )
             continue
 
-        # Merge context (priority: auto-injected < user-specified)
-        step_context: dict[str, str] = {}
+        step_prompt = step.prompt
         for dep_id in step.depends:
-            if dep_id in completed_results:
-                step_context[f"{dep_id}_result"] = completed_results[dep_id]
-            if dep_id in pipeline_statuses:
-                step_context[f"{dep_id}_pipeline_status"] = pipeline_statuses[dep_id]
-        step_context.update(step.context)
+            dep_outcome = outcomes_by_id[dep_id]
+            if dep_outcome.outcome != "ok":
+                continue
+            from mltgnt.skill.runner import upstream_section
+            from mltgnt.skill.signals import format_status_line
+
+            payload_parts: list[str] = []
+            if dep_outcome.body:
+                payload_parts.append(dep_outcome.body)
+            if dep_outcome.status is not None:
+                payload_parts.append(format_status_line(dep_outcome.status))
+            step_prompt += upstream_section("\n".join(payload_parts), dep_id)
 
         outcome, _reply = run_job_with_reply(
-            step.prompt,
+            step_prompt,
             step.engine,
             step.model,
             remaining,
@@ -529,7 +533,6 @@ def run_dag(
             permission=permission,
             order_builder=order_builder,
             task_timeout_sec=task_timeout_sec,
-            context=step_context,
         )
 
         if index == 0 and outcome.outcome == "skipped" and outcome.code == "DUPLICATE":
@@ -546,10 +549,6 @@ def run_dag(
 
         if outcome.outcome == "ok":
             outcome = _apply_status_lines(outcome)
-            if outcome.outcome == "ok":
-                completed_results[step.id] = outcome.body
-                if outcome.status is not None:
-                    pipeline_statuses[step.id] = outcome.status
         outcomes_by_id[step.id] = outcome
 
     return [outcomes_by_id[step.id] for step in steps]
