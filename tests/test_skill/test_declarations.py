@@ -256,8 +256,9 @@ class TestRunDeclaration:
             captured["cmd"] = cmd
             captured["engine"] = engine
             captured["model"] = model
-            input_json = jobs_dir / "declarations" / "idem-1.json"
+            input_json = Path(shlex.split(cmd)[-1])
             assert input_json.is_file()
+            assert input_json.parent == jobs_dir / "declarations"
             data = json.loads(input_json.read_text(encoding="utf-8"))
             assert data["name"] == "RUN_ME"
             assert data["context"] == {"poster": "U1"}
@@ -281,7 +282,7 @@ class TestRunDeclaration:
         argv = shlex.split(captured["cmd"])
         assert argv[0] == "python3"
         assert argv[1] == str(script.resolve())
-        assert argv[-1] == str(jobs_dir / "declarations" / "idem-1.json")
+        assert Path(argv[-1]).parent == jobs_dir / "declarations"
 
     def test_run_declaration_input_file_has_payload(self, tmp_path: Path) -> None:
         skill_dir = tmp_path / "skill"
@@ -317,7 +318,7 @@ class TestRunDeclaration:
                     exec_done_dir=tmp_path / "done", timeout=1.0, idempotency_key="k",
                 )
             mock_eq.assert_not_called()
-        assert not (tmp_path / "jobs" / "declarations" / "k.json").exists()
+        assert not (tmp_path / "jobs" / "declarations").exists()
 
     def test_run_declaration_duplicate_key_is_failed_duplicate(
         self, tmp_path: Path
@@ -451,7 +452,93 @@ def test_run_declaration_needs_approval_when_not_approved(tmp_path: Path) -> Non
         )
         mock_eq.assert_not_called()
     assert result.status == "needs_approval"
-    assert not (jobs_dir / "declarations" / "k-approval.json").exists()
+    assert not (jobs_dir / "declarations").exists()
+
+
+@pytest.mark.parametrize(
+    "idempotency_key",
+    [
+        "patrol:j:approval:matrix.ops:$abc/def",
+        "scheduler:j:2026-12-14T09:00:00+09:00:decl:0",
+    ],
+)
+def test_run_declaration_accepts_any_key_characters(
+    tmp_path: Path, idempotency_key: str
+) -> None:
+    """Issue #9948 AC1."""
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    script = skill_dir / "scripts" / "run.py"
+    script.parent.mkdir()
+    script.write_text("print(1)", encoding="utf-8")
+    decl = Declaration(name="RUN_ME", run=("python3", "scripts/run.py"), payload="none")
+    line = DeclaredLine(
+        skill="skill",
+        skill_dir=skill_dir,
+        declaration=decl,
+        payload=None,
+        raw="RUN_ME",
+    )
+    jobs_dir = tmp_path / "jobs"
+    captured_idem: list[str] = []
+
+    def fake_run_job(cmd, engine, model, timeout, idem, jd, ed):
+        captured_idem.append(idem)
+        input_path = Path(shlex.split(cmd)[-1])
+        assert input_path.parent == jobs_dir / "declarations"
+        decl_files = list((jobs_dir / "declarations").iterdir())
+        assert len(decl_files) == 1
+        assert decl_files[0] == input_path
+        return Outcome.ok('{"text": ""}')
+
+    with patch(
+        "mltgnt.bridges.ghdag_bridge.run_job",
+        side_effect=fake_run_job,
+    ):
+        result = run_declaration(
+            line,
+            context={},
+            jobs_dir=jobs_dir,
+            exec_done_dir=tmp_path / "done",
+            timeout=30.0,
+            idempotency_key=idempotency_key,
+        )
+    assert result.status == "done"
+    assert captured_idem == [idempotency_key]
+
+
+def test_run_declaration_input_name_follows_key(tmp_path: Path) -> None:
+    """Issue #9948 AC2."""
+    skill_dir = tmp_path / "skill"
+    skill_dir.mkdir()
+    decl = Declaration(name="X", run=("echo", "hi"), payload="none")
+    line = DeclaredLine(
+        skill="s",
+        skill_dir=skill_dir,
+        declaration=decl,
+        payload=None,
+        raw="X",
+    )
+    paths: list[str] = []
+
+    def fake_run_job(cmd, *_args, **_kwargs):
+        paths.append(shlex.split(cmd)[-1])
+        return Outcome.ok('{"text": ""}')
+
+    with patch(
+        "mltgnt.bridges.ghdag_bridge.run_job",
+        side_effect=fake_run_job,
+    ):
+        jobs = dict(
+            jobs_dir=tmp_path / "jobs",
+            exec_done_dir=tmp_path / "done",
+            timeout=1.0,
+        )
+        run_declaration(line, context={}, idempotency_key="k:$a", **jobs)
+        run_declaration(line, context={}, idempotency_key="k:$a", **jobs)
+        run_declaration(line, context={}, idempotency_key="k:$b", **jobs)
+    assert paths[0] == paths[1]
+    assert paths[2] != paths[0]
 
 
 def test_run_declaration_enqueues_approval_declaration_when_approved(
