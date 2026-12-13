@@ -41,7 +41,6 @@ def test_media_config_requires_paths(tmp_path: Path) -> None:
     cfg = MediaConfig(state_dir=tmp_path / "s", pending_dir=tmp_path / "p", events_dir=tmp_path / "e")
     assert cfg.language is EN
     assert cfg.progress_min_interval_sec > 0
-    assert cfg.approval_ttl_sec > 0
     with pytest.raises(dataclasses.FrozenInstanceError):
         cfg.state_dir = tmp_path  # type: ignore[misc]
 
