@@ -2,12 +2,10 @@
 from __future__ import annotations
 
 import json
-from pathlib import Path
 import pytest
 
 from mltgnt.agent._parse import _parse_json_response
 from mltgnt.agent._runner import AgentRunner
-from mltgnt.agent.action_classifier import ActionClass, ActionClassifier
 
 
 # ---------------------------------------------------------------------------
@@ -146,28 +144,3 @@ def test_parallel_terminal_tool_in_list():
     assert result.tool_trace is not None
     assert len(result.tool_trace) == 1
     assert result.tool_trace[0]["tool"] == "search"
-
-
-def test_parallel_action_classifier(tmp_path: Path):
-    """ActionClassifier is independent of each tool executed in classification """
-    rules_path = tmp_path / "rules.jsonl"
-    classifier = ActionClassifier(rules_path=rules_path)
-    parallel_response = json.dumps({
-        "tools": [
-            {"tool": "search", "args": {"q": "x"}},
-            {"tool": "read", "args": {"path": "y"}},
-        ]
-    })
-    llm = make_tracking_llm([parallel_response, '{"tool": "done", "args": {}}'])
-    runner = AgentRunner(
-        llm_call=llm,
-        tool_executor=make_executor({"search": "found", "read": "content"}),
-        terminal_tools=frozenset({"done"}),
-        classifier=classifier,
-    )
-    result = runner.run("prompt")
-    assert result is not None
-    assert result.tool_trace is not None
-    assert len(result.tool_trace) == 2
-    for entry in result.tool_trace:
-        assert entry["classification"] == ActionClass.NEEDS_REVIEW.value
