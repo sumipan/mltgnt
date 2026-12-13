@@ -12,6 +12,7 @@ from typing import Callable
 
 from mltgnt.agent.dispatch_preflight import PreflightContext
 from mltgnt.conversation.session_store import SessionRecord
+from mltgnt.interfaces import id_map
 from mltgnt.persona.schema import system_default_engine
 
 REASK_MESSAGE = (
@@ -87,7 +88,6 @@ def make_dispatch_decision(
     latest_session_fn: Callable[[str, str], SessionRecord | None],
     invalidate_session_fn: Callable[[str, str], bool],
     resume_supported_fn: Callable[[str | None], bool] | None = None,
-    ledger_key_fn: Callable[[str, str], str] | None = None,
     normalize_primary_engine_model_fn: Callable[
         [str, str], tuple[str, str]
     ] = _normalize_primary_engine_model,
@@ -98,7 +98,9 @@ def make_dispatch_decision(
     """Decide reply vs delegate. All host dependencies must be injected."""
     utc_now = utc_now_fn or (lambda: datetime.now(UTC).isoformat())
     resume_check = resume_supported_fn or (lambda _engine: False)
-    key_fn = ledger_key_fn or (lambda space, thread: f"{space}-{thread}")
+
+    def _ledger_key(space: str, thread: str) -> str:
+        return id_map.storage_key(id_map.to_conversation_id(space, thread))
 
     if should_preempt_delegate_fn(instruction):
         preempt_agent: DirectAgentResult | None = None
@@ -146,7 +148,7 @@ def make_dispatch_decision(
     ):
         resume_session_id = ledger.session_id
         resumed_from_session = _resumed_from_payload(
-            key_fn(space_id, thread_key), ledger
+            _ledger_key(space_id, thread_key), ledger
         )
 
     def _call_agent(use_resume: str | None) -> DirectAgentResult | None:

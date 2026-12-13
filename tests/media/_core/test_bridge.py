@@ -148,7 +148,7 @@ def test_reply_round_trip(tmp_path: Path) -> None:
     assert _roles() == [("user", "ping"), ("assistant", "pong")]
     assert _reactions(web, "100.0") == [WORKING, DONE]
     assert handler.turns[0].conversation_id == CID
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+    assert thread_queue.read_state(CID)["status"] == "idle"
 
 
 def test_handle_event_passes_author_to_turn_input(tmp_path: Path) -> None:
@@ -202,7 +202,7 @@ def test_task_without_ref_fails(tmp_path: Path) -> None:
     bridge, web = _bridge(tmp_path, RecordingHandler(TurnResult(kind="task")))
     assert bridge.handle_event(_event()) == TurnResult(kind="task")
     assert _reactions(web, "100.0")[-1] == FAILED
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+    assert thread_queue.read_state(CID)["status"] == "idle"
 
 
 def test_on_inbound_true_skips_handler(tmp_path: Path) -> None:
@@ -257,7 +257,7 @@ def test_queued_message_runs_after_delivery(tmp_path: Path) -> None:
     bridge.deliver_result(UID, "job done")
     assert len(handler.turns) == 2
     assert [p["text"] for p in web.calls_of("chat_postMessage")] == ["job done", "r2"]
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+    assert thread_queue.read_state(CID)["status"] == "idle"
 
 
 def test_handler_exception_marks_failed_and_releases(tmp_path: Path) -> None:
@@ -265,7 +265,7 @@ def test_handler_exception_marks_failed_and_releases(tmp_path: Path) -> None:
     assert bridge.handle_event(_event()) is None
     assert _reactions(web, "100.0")[-1] == FAILED
     assert web.calls_of("chat_postMessage") == []
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+    assert thread_queue.read_state(CID)["status"] == "idle"
 
 
 def test_reply_post_failure_marks_failed(tmp_path: Path) -> None:
@@ -278,12 +278,6 @@ def test_reply_post_failure_marks_failed(tmp_path: Path) -> None:
     assert _reactions(web, "100.0")[-1] == FAILED
     assert _roles() == [("user", "ping")]
     assert seen == [None]
-
-
-def test_opaque_conversation_id_posts_without_thread(tmp_path: Path) -> None:
-    bridge, web = _bridge(tmp_path, RecordingHandler())
-    bridge.handle_event(_event(cid="room-1"))
-    assert web.calls_of("chat_postMessage") == [{"channel": "C1", "text": "pong"}]
 
 
 def test_reply_applies_persona_reaction(tmp_path: Path) -> None:
@@ -375,7 +369,7 @@ def test_release_runs_queued_message_as_turn(tmp_path: Path) -> None:
     assert len(handler.turns) == 2
     assert "second" in handler.turns[1].text
     assert [p["text"] for p in web.calls_of("chat_postMessage")] == ["r2"]
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+    assert thread_queue.read_state(CID)["status"] == "idle"
 
 
 def test_release_with_empty_queue_sets_idle(tmp_path: Path) -> None:
@@ -383,14 +377,14 @@ def test_release_with_empty_queue_sets_idle(tmp_path: Path) -> None:
     handler_before = RecordingHandler(TurnResult(kind="task", task_ref=UID))
     bridge_before, web = _bridge(tmp_path, handler_before)
     bridge_before.handle_event(_event("first", "100.0"))
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "running"
+    assert thread_queue.read_state(CID)["status"] == "running"
     handler_after = RecordingHandler()
     bridge_after, _web = _bridge(tmp_path, handler_after, web=web)
     bridge_after.release("C1", CID)
     assert len(handler_before.turns) == 1
     assert handler_after.turns == []
     assert web.calls_of("chat_postMessage") == []
-    assert thread_queue.read_state(thread_queue.storage_key(CID))["status"] == "idle"
+    assert thread_queue.read_state(CID)["status"] == "idle"
 
 
 def test_slack_inbound_message_gets_working_status_without_default_channel(

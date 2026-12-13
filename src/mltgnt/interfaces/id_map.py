@@ -10,9 +10,16 @@ __all__ = ["resolve", "storage_key", "to_conversation_id"]
 
 _SEP = ":"
 
+_ENCODE_SPECIAL = frozenset("%/-:\\")
+_CONTROL_MAX = 0x1F
+
 
 def to_conversation_id(space: str, thread: str) -> str:
     """Build an opaque conversation id from a space and a thread id."""
+    if not space or _SEP in space:
+        raise ValueError(f"invalid space: {space!r}")
+    if not thread:
+        raise ValueError(f"invalid thread: {thread!r}")
     return f"{space}{_SEP}{thread}"
 
 
@@ -24,6 +31,55 @@ def resolve(conversation_id: str) -> tuple[str, str]:
     return space, thread
 
 
-def storage_key(space: str, thread: str) -> str:
-    """Directory-safe key for per-thread state (``<space>-<thread>``)."""
-    return f"{space}-{thread}"
+def _encode_part(part: str) -> str:
+    out: list[str] = []
+    for index, char in enumerate(part):
+        code = ord(char)
+        if code <= _CONTROL_MAX or code == 0x7F or char in _ENCODE_SPECIAL:
+            out.append(f"%{code:02X}")
+        elif index == 0 and char == ".":
+            out.append("%2E")
+        else:
+            out.append(char)
+    return "".join(out)
+
+
+def _decode_part(encoded: str) -> str:
+    out: list[str] = []
+    index = 0
+    length = len(encoded)
+    while index < length:
+        if encoded[index] == "%":
+            if index + 2 >= length:
+                raise ValueError(f"invalid escape in {encoded!r}")
+            hex_digits = encoded[index + 1 : index + 3]
+            if len(hex_digits) != 2 or any(c not in "0123456789ABCDEF" for c in hex_digits):
+                raise ValueError(f"invalid escape in {encoded!r}")
+            out.append(chr(int(hex_digits, 16)))
+            index += 3
+        else:
+            out.append(encoded[index])
+            index += 1
+    return "".join(out)
+
+
+def storage_key(conversation_id: str) -> str:
+    """Directory-safe reversible key for per-thread state."""
+    space, thread = resolve(conversation_id)
+    key = f"{_encode_part(space)}-{_encode_part(thread)}"
+    if not key or key.startswith(".") or "/" in key or "\\" in key:
+        raise ValueError(f"cannot build storage key for conversation_id: {conversation_id!r}")
+    return key
+
+
+def conversation_id_from_storage_key(key: str) -> str:
+    """Decode a storage key back to a conversation id."""
+    separator = key.find("-")
+    if separator <= 0 or separator >= len(key) - 1:
+        raise ValueError(f"invalid storage key: {key!r}")
+    space = _decode_part(key[:separator])
+    thread = _decode_part(key[separator + 1 :])
+    conversation_id = to_conversation_id(space, thread)
+    if storage_key(conversation_id) != key:
+        raise ValueError(f"invalid storage key: {key!r}")
+    return conversation_id

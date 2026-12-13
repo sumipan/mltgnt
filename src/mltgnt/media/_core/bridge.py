@@ -28,13 +28,6 @@ __all__ = ["MediaBridge"]
 _log = logging.getLogger(__name__)
 
 
-def _thread_of(conversation_id: str) -> str | None:
-    try:
-        return id_map.resolve(conversation_id)[1]
-    except ValueError:
-        return None
-
-
 class MediaBridge:
     """Run turns for ``handler`` on ``client``; ``deliver_result`` is the completion deliver target."""
 
@@ -149,7 +142,7 @@ class MediaBridge:
             self._set_status(message_ids, Status.FAILED)
             return None
         self._apply_reaction(message_ids, result.reaction)
-        thread = _thread_of(turn.conversation_id)
+        thread = id_map.resolve(turn.conversation_id)[1]
         if result.kind == "task":
             if not result.task_ref:
                 _log.warning("[bridge] task result without task_ref conversation_id=%s", turn.conversation_id)
@@ -193,7 +186,7 @@ class MediaBridge:
         that races with ``thread_queue.finish_turn`` and the in-flight turn.
         """
         while True:
-            entries = thread_queue.finish_turn(thread_queue.storage_key(conversation_id))
+            entries = thread_queue.finish_turn(conversation_id)
             if entries is None:
                 return
             message_ids = [str(e.get("ts")) for e in entries if e.get("ts")]

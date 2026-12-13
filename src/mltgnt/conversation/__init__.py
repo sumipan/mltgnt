@@ -23,6 +23,13 @@ _active_config: ConversationConfig | None = None
 
 def configure(config: ConversationConfig) -> None:
     """Inject conversation-layer storage paths and thresholds."""
+    from .migrate import require_conversation_stores
+
+    require_conversation_stores(
+        config.queue_dir,
+        config.sessions_dir,
+        config.thread_index_dir,
+    )
     global _active_config
     _active_config = config
     thread_queue.configure(config)
