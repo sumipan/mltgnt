@@ -2,7 +2,26 @@
 
 ## Unreleased
 
+### Removed
+
+- BREAKING: legacy job exit protocols (#9719). Migrate as follows:
+
+| Removed | Use instead |
+|---|---|
+| `enqueue_and_wait` | `run_job` |
+| `enqueue_dag` | `run_dag` (returns `list[Outcome]` in input step order) |
+| `run_skill_action` | `run_skill` |
+| `(ok, msg)` results of `ActionFn` and `SkillRunner` | `Outcome` (a tuple is now a `CONTRACT_VIOLATION` with `P5: action returned tuple`) |
+| `OnExitPolicy` / `on_exit` | print `PIPELINE_STATUS: SKIPPED` and exit 0 |
+| `read_pipeline_status` / `read_rejected` / `RunnerHooks.check_rejected` / `RunnerHooks.check_pipeline_status` | the `Outcome` of `run_skill` / `run_job` |
+| `write_result_frontmatter` / `action_args.result_frontmatter` | none (result files are not rewritten) |
+| bare-token and colon-suffix status markers | `PIPELINE_STATUS: <word>` on a trailing line; put the reason in the body |
+
 ### Changed
+
+- scheduler: P3/P4 (status line missing / unknown status) now fail script-only, `enable_pipeline` and LLM skills with `CONTRACT_VIOLATION`; `action_args.enforce_status_markers: false` turns the check off (#9719)
+- skill: lint rules V15 and V16 are errors; skills that violate them are not loaded (#9719)
+- scheduler: a successful job with an empty body no longer writes `Schedule task completed` to memory (#9719)
 
 - scheduler: built-in actions (`noop`, `memory_dream`, `memory_reflect`, `turn`, `patrol`) return `Outcome`; patrol uses `run_skill(keep_approval_lines=True)` and `PersonaTurnHandler` defaults to `run_job` (#9791)
 - scheduler: `run_skill` reads script-only (`run:`) and `enable_pipeline` skill output the same way as LLM skills (#9785):
