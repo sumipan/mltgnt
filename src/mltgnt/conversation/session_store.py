@@ -9,8 +9,6 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
-import os
-import tempfile
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
@@ -24,16 +22,7 @@ __all__ = [
     "append_turn",
     "configure_paths",
     "configure_resume_check",
-    "gc_sessions",
-    "invalidate_ledger",
-    "invalidate_session",
     "latest_session",
-    "load_turns",
-    "lookup_ledger",
-    "record_ledger_entry",
-    "resume_supported",
-    "session_exists",
-    "session_path",
     "sessions_dir",
 ]
 
@@ -123,18 +112,6 @@ def _ledger_path(key: str) -> Path:
     return _ledger_dir() / f"{key}.json"
 
 
-def record_ledger_entry(key: str, engine: str, session_id: str) -> None:
-    """Record to the ledger with a direct key (compat keys)."""
-    _atomic_write_ledger(
-        key,
-        {
-            "engine": engine,
-            "session_id": session_id,
-            "created_at": datetime.now(UTC).isoformat(),
-        },
-    )
-
-
 def latest_session(conversation_id: str) -> SessionRecord | None:
     return lookup_ledger(storage_key(conversation_id))
 
@@ -177,47 +154,6 @@ def lookup_ledger(key: str, *, max_age: timedelta | None = None) -> SessionRecor
         is_compacted=is_compacted,
         summary_tokens=summary_tokens,
     )
-
-
-def invalidate_session(conversation_id: str) -> bool:
-    return invalidate_ledger(storage_key(conversation_id))
-
-
-def invalidate_ledger(key: str) -> bool:
-    path = _ledger_path(key)
-    if not path.exists():
-        return False
-    path.unlink()
-    return True
-
-
-def gc_sessions(*, max_age: timedelta) -> int:
-    store_dir = _ledger_dir()
-    if not store_dir.is_dir():
-        return 0
-    now = datetime.now(UTC)
-    deleted = 0
-    for path in store_dir.glob("*.json"):
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        created_at = _resolve_created_at(data if isinstance(data, dict) else {}, path)
-        if created_at is None or created_at + max_age <= now:
-            path.unlink(missing_ok=True)
-            deleted += 1
-    return deleted
-
-
-def resume_supported(engine: str | None) -> bool:
-    """Return resume eligibility via injected callback. False if unset or empty engine."""
-    name = (engine or "").strip()
-    if not name:
-        return False
-    check = _resume_check
-    if check is None:
-        return False
-    return bool(check(name))
 
 
 def append_turn(
@@ -282,24 +218,6 @@ def load_turns(conversation_id: str) -> list[dict]:
             unreadable,
         )
     return entries
-
-
-def session_exists(conversation_id: str) -> bool:
-    return session_path(conversation_id).exists()
-
-
-def _atomic_write_ledger(key: str, payload: dict) -> None:
-    store_dir = _ledger_dir()
-    store_dir.mkdir(parents=True, exist_ok=True)
-    target = _ledger_path(key)
-    fd, tmp = tempfile.mkstemp(dir=store_dir, suffix=".tmp")
-    try:
-        with open(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps(payload, ensure_ascii=False))
-        Path(tmp).replace(target)
-    except BaseException:
-        Path(tmp).unlink(missing_ok=True)
-        raise
 
 
 def _resolve_created_at(data: dict, path: Path) -> datetime | None:

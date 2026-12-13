@@ -39,17 +39,6 @@ def config(tmp_path: Path) -> ConversationConfig:
     )
 
 
-@pytest.mark.parametrize(
-    "module,name",
-    [
-        (thread_index, "set_post_content_writer"),
-    ],
-)
-def test_injection_points_are_public(module, name: str) -> None:
-    assert callable(getattr(module, name))
-    assert name in module.__all__
-
-
 # --- thread_queue ---------------------------------------------------------
 
 
@@ -174,26 +163,18 @@ def test_sessions_dir(config: ConversationConfig, monkeypatch: pytest.MonkeyPatc
 # --- thread_index ---------------------------------------------------------
 
 
-def test_set_post_content_writer_overrides_and_resets(
+def test_register_bot_post_writes_default_post_and_index(
     config: ConversationConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    import json
+
     monkeypatch.setattr(thread_index, "_active_config", config)
-    calls: list[tuple[str, str]] = []
-
-    def writer(uid: str, content: str) -> str:
-        calls.append((uid, content))
-        return f"custom/{uid}"
-
-    try:
-        thread_index.set_post_content_writer(writer)
-        thread_index.register_bot_post("C1:1.0", "1.1", "uid-1", content="body")
-        assert calls == [("uid-1", "body")]
-        assert thread_index.lookup_result_path("C1:1.0", "1.1") == "custom/uid-1"
-    finally:
-        thread_index.set_post_content_writer(None)
-
     thread_index.register_bot_post("C1:1.0", "1.2", "uid-2", content="body2")
-    assert len(calls) == 1
     default_path = config.thread_index_dir.parent / "posts" / "uid-2.md"
     assert default_path.read_text(encoding="utf-8") == "body2"
-    assert thread_index.lookup_result_path("C1:1.0", "1.2") == str(default_path)
+    index_path = config.thread_index_dir / "C1-1.0.jsonl"
+    lines = index_path.read_text(encoding="utf-8").strip().splitlines()
+    assert len(lines) == 1
+    entry = json.loads(lines[0])
+    assert entry["posted_ts"] == "1.2"
+    assert entry["result_path"] == str(default_path)

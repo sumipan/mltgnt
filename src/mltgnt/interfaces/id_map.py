@@ -6,7 +6,7 @@ as an opaque string.
 
 from __future__ import annotations
 
-__all__ = ["resolve", "storage_key", "storage_key_from_conversation_id", "to_conversation_id"]
+__all__ = ["resolve", "storage_key", "to_conversation_id"]
 
 _SEP = ":"
 
@@ -27,7 +27,3 @@ def resolve(conversation_id: str) -> tuple[str, str]:
 def storage_key(space: str, thread: str) -> str:
     """Directory-safe key for per-thread state (``<space>-<thread>``)."""
     return f"{space}-{thread}"
-
-
-def storage_key_from_conversation_id(conversation_id: str) -> str:
-    return storage_key(*resolve(conversation_id))

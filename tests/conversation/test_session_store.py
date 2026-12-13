@@ -4,7 +4,7 @@ Do not import ghdag; resume support is decided via injected callbacks.
 """
 from __future__ import annotations
 
-from datetime import timedelta
+import json
 from pathlib import Path
 
 import pytest
@@ -45,51 +45,30 @@ def test_append_and_load_turns_by_conversation_id(isolated_store):
     assert len(turns) == 2
     assert turns[0]["role"] == "user"
     assert turns[1]["persona"] == "p1"
-    assert ss.session_exists(cid)
 
 
-def test_record_and_latest_session_local_record(isolated_store):
+def test_latest_session_reads_ledger_file(isolated_store):
     from mltgnt.conversation import session_store as ss
 
     cid = "C123:1.0"
-    ss.record_ledger_entry(ss.storage_key(cid), "claude", "sess-abc")
+    key = ss.storage_key(cid)
+    ledger_path = isolated_store["ledger"] / f"{key}.json"
+    ledger_path.write_text(
+        json.dumps(
+            {
+                "engine": "claude",
+                "session_id": "sess-abc",
+                "created_at": "2030-01-01T00:00:00+00:00",
+            }
+        ),
+        encoding="utf-8",
+    )
     record = ss.latest_session(cid)
     assert record is not None
     assert record.engine == "claude"
     assert record.session_id == "sess-abc"
-    assert ss.invalidate_session(cid) is True
+    ledger_path.unlink()
     assert ss.latest_session(cid) is None
-
-
-def test_resume_supported_uses_injected_callback(isolated_store):
-    from mltgnt.conversation import session_store as ss
-
-    calls: list[str] = []
-
-    def _check(engine: str) -> bool:
-        calls.append(engine)
-        return engine == "cursor"
-
-    ss.configure_resume_check(_check)
-    assert ss.resume_supported("cursor") is True
-    assert ss.resume_supported("claude") is False
-    assert ss.resume_supported("") is False
-    assert calls == ["cursor", "claude"]
-
-
-def test_resume_supported_without_callback_is_false(isolated_store):
-    from mltgnt.conversation import session_store as ss
-
-    assert ss.resume_supported("claude") is False
-
-
-
-def test_gc_sessions(isolated_store):
-    from mltgnt.conversation import session_store as ss
-
-    ss.record_ledger_entry(ss.storage_key("C1:1.0"), "claude", "old")
-    deleted = ss.gc_sessions(max_age=timedelta(seconds=0))
-    assert deleted == 1
 
 
 def test_load_turns_skips_unreadable_lines_with_warning(isolated_store, caplog) -> None:
