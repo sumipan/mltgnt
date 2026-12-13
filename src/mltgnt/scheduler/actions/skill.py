@@ -881,20 +881,14 @@ def _outcome_from_output(
     repo_root: Path,
     keep_approval_lines: bool = False,
 ) -> Outcome:
-    from mltgnt.skill.signals import split_signals
+    from mltgnt.skill.signals import RESERVED_STATUS_WORDS, outcome_for_status, split_signals
 
     signal_split = split_signals(msg, meta)
     body = signal_split.body
     status = signal_split.status
 
-    if status == "SKIPPED":
-        return Outcome.skipped("SKIPPED")
-    if status == "INVALID_STATE":
-        return Outcome.failed("INVALID_STATE", body)
-    if status == "ALREADY_APPLIED":
-        return Outcome.ok(body, status="ALREADY_APPLIED")
-    if status == "REJECTED":
-        return Outcome.ok(body, status="REJECTED")
+    if status in RESERVED_STATUS_WORDS:
+        return outcome_for_status(body, status)
 
     run_lines = tuple(
         line for line in signal_split.declarations if line.declaration.run

@@ -195,3 +195,74 @@ def test_run_job_success_with_pipeline_skipped_returns_skipped_outcome(
             jobs_dir / "done",
         )
     assert outcome == Outcome.skipped("SKIPPED")
+
+
+def test_run_job_success_strips_pipeline_status_accepted(tmp_path: Path) -> None:
+    """Issue #9829 AC1."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(
+        jobs_dir,
+        body="hello\nPIPELINE_STATUS: ACCEPTED",
+    )
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_fake_api_enqueue(exec_line),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+    assert outcome == Outcome.ok("hello", status="ACCEPTED")
+
+
+def test_run_job_success_strips_pipeline_status_rejected_with_reason(
+    tmp_path: Path,
+) -> None:
+    """Issue #9829 AC2."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(
+        jobs_dir,
+        body="blocked\nPIPELINE_STATUS: REJECTED no data",
+    )
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_fake_api_enqueue(exec_line),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+    assert outcome == Outcome.ok("blocked\nno data", status="REJECTED")
+
+
+def test_run_job_success_leaves_non_pipeline_status_lines(tmp_path: Path) -> None:
+    """Issue #9829 AC3."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(
+        jobs_dir,
+        body="done\nTASK_STATUS: DONE",
+    )
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_fake_api_enqueue(exec_line),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+    assert outcome == Outcome.ok("done\nTASK_STATUS: DONE")
