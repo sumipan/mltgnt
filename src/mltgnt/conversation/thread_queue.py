@@ -21,7 +21,7 @@ from typing import TYPE_CHECKING, Callable
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.id_map import conversation_id_from_storage_key
 from mltgnt.interfaces.turn import Attachment
-from mltgnt.config.language import get_language_pack
+from mltgnt.config.language import get_language_pack, is_cancel_request
 
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
@@ -221,10 +221,6 @@ def _count_inbox(thread_key: str) -> int:
     return sum(1 for p in inbox.iterdir() if p.is_file() and p.suffix == ".json")
 
 
-def _is_cancel_instruction(instruction: str) -> bool:
-    return instruction.strip() in get_language_pack().cancel_words
-
-
 def is_stale(state: dict, stale_after_sec: int) -> bool:
     if state.get("status") != "running":
         return False
@@ -361,7 +357,7 @@ def admit(
         if readable:
             next_seq = max(int(entry["seq"]) for _path, entry in readable) + 1
 
-        kind = "cancel" if _is_cancel_instruction(instruction) else "message"
+        kind = "cancel" if is_cancel_request(instruction) else "message"
         _write_inbox_entry(
             thread_key,
             conversation_id=conversation_id,

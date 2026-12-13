@@ -184,10 +184,17 @@ def _normalize(text: str) -> str:
     return " ".join("".join(out).split())
 
 
+def _word_pattern(word: str) -> re.Pattern[str] | None:
+    w = _normalize(word)
+    if not w:
+        return None
+    return re.compile(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])")
+
+
 def _contains_word(normalized: str, words: Iterable[str]) -> bool:
     for word in words:
-        w = _normalize(word)
-        if w and re.search(rf"(?<![a-z0-9]){re.escape(w)}(?![a-z0-9])", normalized):
+        pat = _word_pattern(word)
+        if pat is not None and pat.search(normalized):
             return True
     return False
 
@@ -198,11 +205,31 @@ def mentions_word(text: str, word: str) -> bool:
 
 
 def has_cancel_word(text: str, language: LanguagePack | None = None) -> bool:
-    """True when ``text`` contains a cancel word from the language pack."""
+    """True when ``text`` declines a proposal by containing a cancel word anywhere."""
     if language is None:
         language = get_language_pack()
     normalized = _normalize(text)
     return _contains_word(normalized, language.cancel_words)
+
+
+def is_cancel_request(text: str, language: LanguagePack | None = None) -> bool:
+    """True when ``text`` asks to stop work already in progress.
+
+    Matching is at the start of normalized text, with the same word boundaries as
+    :func:`has_cancel_word`.
+    """
+    if language is None:
+        language = get_language_pack()
+    normalized = _normalize(text)
+    if not normalized:
+        return False
+    for word in language.cancel_words:
+        if not word:
+            continue
+        pat = _word_pattern(word)
+        if pat is not None and pat.match(normalized):
+            return True
+    return False
 
 
 def is_approval(text: str, language: LanguagePack | None = None) -> bool:
