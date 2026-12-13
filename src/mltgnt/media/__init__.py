@@ -1,5 +1,6 @@
 """Media layer (Slack / WebChat implementations live in submodules)."""
 
+from mltgnt.config.language import is_approval
 from mltgnt.interfaces import id_map
 from mltgnt.media._core.bridge import MediaBridge
 from mltgnt.media._core.component import MediaBridgeComponent
@@ -8,14 +9,6 @@ from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.enqueue_guard import enqueue_or_report
 from mltgnt.media._core.hooks import HookRegistry
 from mltgnt.media._core.pending import PendingStore
-from mltgnt.media._core.plan_gate import (
-    AWAITING_STATE,
-    PENDING_KEY,
-    PlanGate,
-    PlanState,
-    expire_pending,
-    is_approval,
-)
 from mltgnt.media._core.progress import (
     ProgressState,
     finalize_progress,
@@ -39,7 +32,6 @@ from mltgnt.media._core.watchers import (
 )
 
 __all__: list[str] = [
-    "AWAITING_STATE",
     "CATCHUP_STATES",
     "DeliveryReconciler",
     "ExecDoneHandler",
@@ -49,15 +41,11 @@ __all__: list[str] = [
     "MediaConfig",
     "MediaEvent",
     "PendingStore",
-    "PENDING_KEY",
-    "PlanGate",
-    "PlanState",
     "ProgressState",
     "ProgressWatcher",
     "catchup_pending_on_startup",
     "dedupe_trailing_repeated_block",
     "enqueue_or_report",
-    "expire_pending",
     "extract_final_assistant_text",
     "finalize_progress",
     "id_map",

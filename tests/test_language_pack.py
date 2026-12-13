@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import dataclasses
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
-from mltgnt.config.language import EN, LanguagePack
+from mltgnt.config.language import EN, LanguagePack, is_approval
 
 _DUMMY_ALIASES = {
     "LEGACY-LIGHT": "Light",
@@ -44,6 +45,15 @@ def _strings(value: object) -> list[str]:
     if isinstance(value, (tuple, frozenset)):
         return [s for item in value for s in _strings(item)]
     return []
+
+
+def test_is_approval_word_boundaries_and_cancel() -> None:
+    assert is_approval("Approve, thanks")
+    assert not is_approval("look at this")
+    assert not is_approval("ok but cancel")
+    pack = replace(EN, approval_words=frozenset({"go ahead"}))
+    assert is_approval("Go  ahead.", pack)
+    assert not is_approval("ok", pack)
 
 
 def test_en_new_keys_are_empty() -> None:

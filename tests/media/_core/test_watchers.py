@@ -9,7 +9,6 @@ from pathlib import Path
 from mltgnt.interfaces.media import Status
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.pending import PendingStore
-from mltgnt.media._core.plan_gate import AWAITING_STATE, PENDING_KEY, PlanGate
 from mltgnt.media._core.watchers import (
     DeliveryReconciler,
     ExecDoneHandler,
@@ -75,7 +74,7 @@ def test_iter_pending_with_done_filters(tmp_path: Path) -> None:
     store = PendingStore.from_config(config)
     store.save(U1, {"state": "running"})
     store.save(U2, {"state": "delivered"})
-    store.save(U3, {"state": AWAITING_STATE})
+    store.save(U3, {"state": "running"})
     store.save("not-a-uuid", {"state": "running"})
     (config.pending_dir / f"pending-{'4' * 8}-4444-4444-4444-{'4' * 12}.json").write_text("{bad", encoding="utf-8")
     done = {U1, U2}
@@ -87,7 +86,7 @@ def test_catchup_delivers_done_jobs_and_survives_errors(tmp_path: Path) -> None:
     config = _config(tmp_path)
     store = PendingStore.from_config(config)
     store.save(U1, {"state": "running"})
-    store.save(U2, {"state": AWAITING_STATE})
+    store.save(U2, {"state": "running"})
     store.save(U3, {"state": "running"})
     delivered: list[str] = []
 
@@ -116,7 +115,7 @@ def test_reconciler_redelivers_and_warns_stale_once(tmp_path: Path) -> None:
     store = PendingStore.from_config(config)
     store.save(U1, {"state": "running"})
     store.save(U2, {"state": "running"})
-    store.save(U3, {"state": AWAITING_STATE})
+    store.save(U3, {"state": "running"})
     clock = FakeClock()
     stale: list[tuple[str, float]] = []
     delivered: list[str] = []
@@ -142,14 +141,14 @@ def test_reconciler_redelivers_and_warns_stale_once(tmp_path: Path) -> None:
     reconciler.poll_once()
     clock.now = 300.0
     reconciler.poll_once()
-    assert stale == [(U1, 130.0)]
+    assert stale == [(U1, 130.0), (U3, 130.0)]
     store.delete(U1)
     reconciler.poll_once()
     store.save(U1, {"state": "running"})
     reconciler.poll_once()
     clock.now = 500.0
     reconciler.poll_once()
-    assert stale == [(U1, 130.0), (U1, 200.0)]
+    assert stale == [(U1, 130.0), (U3, 130.0), (U1, 200.0)]
 
 
 def test_reconciler_thread_start_stop(tmp_path: Path) -> None:
@@ -201,24 +200,3 @@ def test_progress_watcher_skips_done_missing_and_failed_post(tmp_path: Path) -> 
     assert len(client.posts) == 1
     store.delete(U3)
     watcher.poll_once()
-
-
-def test_progress_watcher_expires_awaiting_plan(tmp_path: Path) -> None:
-    config = _config(tmp_path)
-    store = PendingStore.from_config(config)
-    store.save(U1, {"state": AWAITING_STATE, PENDING_KEY: PlanGate(expires_at=50.0).to_dict()})
-    store.save(U2, {"state": AWAITING_STATE, PENDING_KEY: PlanGate(expires_at=500.0).to_dict()})
-    expired: list[tuple[str, dict]] = []
-    wall = FakeClock(100.0)
-    watcher = ProgressWatcher(
-        config,
-        FakeClient(),
-        is_done=lambda uid: False,
-        on_plan_expired=lambda uid, claimed: expired.append((uid, claimed)),
-        wall_clock=wall,
-    )
-    watcher.poll_once()
-    assert [uid for uid, _ in expired] == [U1]
-    assert expired[0][1][PENDING_KEY]["state"] == "expired"
-    assert store.load(U1) is None
-    assert store.load(U2) is not None

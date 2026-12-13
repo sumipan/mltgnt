@@ -19,4 +19,3 @@ class MediaConfig:
     events_dir: Path
     language: LanguagePack = field(default_factory=get_language_pack)
     progress_min_interval_sec: float = 5.0
-    approval_ttl_sec: float = 600.0
