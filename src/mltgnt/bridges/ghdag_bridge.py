@@ -439,17 +439,13 @@ def run_job(
 
 
 def _apply_status_lines(outcome: Outcome) -> Outcome:
-    """Map a trailing ``PIPELINE_STATUS: SKIPPED`` / ``INVALID_STATE`` onto the Outcome."""
+    """Strip trailing ``PIPELINE_STATUS`` lines and map the status word onto the Outcome."""
     if outcome.outcome != "ok":
         return outcome
-    from mltgnt.skill.signals import split_status_lines
+    from mltgnt.skill.signals import outcome_for_status, split_status_lines
 
     split = split_status_lines(outcome.body, [])
-    if split.status == "SKIPPED":
-        return Outcome.skipped("SKIPPED")
-    if split.status == "INVALID_STATE":
-        return Outcome.failed("INVALID_STATE", split.body)
-    return outcome
+    return outcome_for_status(split.body, split.status)
 
 
 def run_dag(
@@ -473,11 +469,9 @@ def run_dag(
     each next step. The first step uses ``idempotency_key`` as is; later steps use
     ``<idempotency_key>:<step id>``.
 
-    A successful step's output goes through ``split_status_lines``: the body and
+    A successful step's output goes through ``_apply_status_lines``: the body and
     the trailing ``PIPELINE_STATUS`` word are handed to dependents as
-    ``<step id>_result`` and ``<step id>_pipeline_status``. ``SKIPPED`` becomes
-    ``Outcome.skipped("SKIPPED")``; ``INVALID_STATE`` becomes
-    ``Outcome.failed("INVALID_STATE", body)``.
+    ``<step id>_result`` and ``<step id>_pipeline_status``.
 
     Returns:
         One ``Outcome`` per input step, in the same order as ``steps``. A step whose
@@ -487,8 +481,6 @@ def run_dag(
     """
     if not steps:
         raise ValueError("steps must not be empty")
-
-    from mltgnt.skill.signals import split_status_lines
 
     sorted_steps = _topological_sort(steps)
 
@@ -553,16 +545,11 @@ def run_dag(
             )
 
         if outcome.outcome == "ok":
-            split = split_status_lines(outcome.body, [])
-            if split.status == "SKIPPED":
-                outcome = Outcome.skipped("SKIPPED")
-            elif split.status == "INVALID_STATE":
-                outcome = Outcome.failed("INVALID_STATE", split.body)
-            else:
-                completed_results[step.id] = split.body
-                if split.status is not None:
-                    pipeline_statuses[step.id] = split.status
-                outcome = Outcome.ok(split.body, status=split.status)
+            outcome = _apply_status_lines(outcome)
+            if outcome.outcome == "ok":
+                completed_results[step.id] = outcome.body
+                if outcome.status is not None:
+                    pipeline_statuses[step.id] = outcome.status
         outcomes_by_id[step.id] = outcome
 
     return [outcomes_by_id[step.id] for step in steps]
