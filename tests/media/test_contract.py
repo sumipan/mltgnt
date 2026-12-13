@@ -14,7 +14,8 @@ from pathlib import Path
 import pytest
 
 from mltgnt.conversation import session_store, thread_queue
-from mltgnt.interfaces.media import MediaClient
+from mltgnt.interfaces import id_map
+from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.media._core.bridge import MediaBridge
 from mltgnt.media._core.pending import PendingStore
@@ -68,9 +69,10 @@ def _slack(tmp_path: Path, handler: ScriptedHandler) -> Medium:
         return slack_event({"type": "message", "channel": "C1", "user": "U1", "ts": f"{next(counter)}.0", "text": text})
 
     def shown(message_id: str) -> str:
-        updates = [c["text"] for c in web.calls_of("chat_update") if c["ts"] == message_id]
+        _, native = id_map.resolve_message_id(message_id)
+        updates = [c["text"] for c in web.calls_of("chat_update") if c["ts"] == native]
         posted = [c["text"] for c in web.calls_of("chat_postMessage")]
-        return updates[-1] if updates else posted[int(message_id.split(".")[0]) - 1]
+        return updates[-1] if updates else posted[int(native.split(".")[0]) - 1]
 
     medium = Medium(
         "slack",
@@ -96,11 +98,13 @@ def _webchat(tmp_path: Path, handler: ScriptedHandler) -> Medium:
     def receive(text: str) -> MediaEvent:
         # what POST /messages does: build the event, then store the incoming message
         event = webchat_event({"text": text, "author": "U1"}, space_id=config.space_id, message_id=f"in{next(counter)}")
-        store.append(message_id=event.message_id, author=event.author, text=event.text)
+        _, native = id_map.resolve_message_id(event.message_id)
+        store.append(message_id=native, author=event.author, text=event.text)
         return event
 
     def shown(message_id: str) -> str:
-        row = store.latest(message_id)
+        _, native = id_map.resolve_message_id(message_id)
+        row = store.latest(native)
         return str(row["text"]) if row else ""
 
     medium = Medium(
@@ -143,7 +147,6 @@ def _matrix(tmp_path: Path, handler: ScriptedHandler) -> Medium:
             "sender": "@u:x",
             "content": {"msgtype": "m.text", "body": text},
         }
-        client.remember(eid, "!a:x")
         return matrix_event(event, room_id="!a:x", config=config, files=lambda _u, _i: None)
 
     def posts() -> list[str]:
@@ -159,9 +162,10 @@ def _matrix(tmp_path: Path, handler: ScriptedHandler) -> Medium:
         return out
 
     def shown(message_id: str) -> str:
+        _, native = id_map.resolve_message_id(message_id)
         for body in reversed(fake.send_bodies()):
             rel = body.get("m.relates_to")
-            if isinstance(rel, dict) and rel.get("rel_type") == "m.replace" and rel.get("event_id") == message_id:
+            if isinstance(rel, dict) and rel.get("rel_type") == "m.replace" and rel.get("event_id") == native:
                 nc = body.get("m.new_content")
                 if isinstance(nc, dict) and isinstance(nc.get("body"), str):
                     return nc["body"]
@@ -229,5 +233,20 @@ def test_result_is_the_same_on_both_media(tmp_path: Path) -> None:
         assert bridge.deliver_result(UID, "job done") is None
         assert medium.posts() == ["job done"], medium.name
         assert PendingStore(medium.pending_dir).load(UID) is None, medium.name
+
+
+@pytest.mark.parametrize(
+    "factory",
+    FACTORIES,
+    ids=["slack", "webchat", "matrix"],
+)
+def test_bare_native_id_is_rejected_for_message_ops(tmp_path: Path, factory) -> None:
+    """Issue #9899 AC5."""
+    handler = ScriptedHandler(TurnResult(kind="reply", text="ok"))
+    medium = factory(tmp_path, handler)
+    bare = "1796695836.207919"
+    assert medium.client.update(bare, "x") is False
+    assert medium.client.set_status(bare, Status.WORKING) is False
+    assert medium.client.react(bare, "bulb") is False
 
 

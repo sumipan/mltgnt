@@ -14,6 +14,22 @@ from mltgnt.skill.signals import format_status_line, split_status_lines
 
 
 @pytest.mark.parametrize(
+    ("space", "native_id"),
+    [
+        ("C0123", "1796695836.207919"),
+        ("hub.ops", "00d2a2b9-f930-47a8"),
+        ("matrix.ops", "$abc:example.org"),
+        ("web", "0f1e"),
+    ],
+    ids=["slack", "hub", "matrix", "webchat"],
+)
+def test_message_id_round_trip(space: str, native_id: str) -> None:
+    """Issue #9899 AC1."""
+    mid = id_map.to_message_id(space, native_id)
+    assert id_map.resolve_message_id(mid) == (space, native_id)
+
+
+@pytest.mark.parametrize(
     "conversation_id",
     [
         "C0123:1796695836.207919",

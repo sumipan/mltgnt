@@ -63,27 +63,21 @@ def _validate_extra_keys(extra: Mapping[str, Any] | None, allowed: frozenset[str
 class SlackClient:
     """Post / update / react on Slack.
 
-    ``message_id`` is either a message ``ts`` (its channel is taken from an earlier
-    ``post`` or ``default_channel``) or a conversation id ``<channel>:<ts>``.
+    ``message_id`` values are ``<channel>:<ts>``. ``default_channel`` is accepted for
+    compatibility but not read.
     """
 
     def __init__(self, web_client: Any, config: SlackMediaConfig, *, default_channel: str = "") -> None:
         self._web = web_client
         self._config = config
         self._default_channel = default_channel
-        self._channels: dict[str, str] = {}
 
     def _locate(self, message_id: str) -> tuple[str, str] | None:
-        if ":" in message_id:
-            try:
-                return id_map.resolve(message_id)
-            except ValueError:
-                return None
-        channel = self._channels.get(message_id) or self._default_channel
-        if not channel:
-            _log.warning("slack client: unknown channel for message %s", message_id)
+        try:
+            return id_map.resolve_message_id(message_id)
+        except ValueError:
+            _log.warning("slack client: invalid message_id %s", message_id)
             return None
-        return channel, message_id
 
     def post(
         self,
@@ -93,7 +87,7 @@ class SlackClient:
         *,
         extra: Mapping[str, Any] | None = None,
     ) -> str | None:
-        """Post ``text`` split by ``chunk_max_chars``; return the first chunk's ts.
+        """Post ``text`` split by ``chunk_max_chars``; return ``<space>:<first ts>``.
 
         Later chunks go to ``thread``, or under the first chunk when ``thread`` is None.
         """
@@ -119,15 +113,14 @@ class SlackClient:
                 resp = self._web.chat_postMessage(**kwargs)
             except Exception as exc:
                 _log.warning("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
-                return first_ts
+                return id_map.to_message_id(space, first_ts) if first_ts else None
             if first_ts is None:
                 ts = resp.get("ts") if resp is not None else None
                 if not isinstance(ts, str) or not ts.strip():
                     _log.warning("slack client: chat_postMessage returned no ts channel=%s", space)
                     return None
                 first_ts = ts
-                self._channels[ts] = space
-        return first_ts
+        return id_map.to_message_id(space, first_ts)
 
     def update(
         self,

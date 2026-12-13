@@ -34,14 +34,14 @@ def test_post_splits_long_text_and_returns_first_ts(tmp_path: Path) -> None:
     ts = _client(tmp_path, web).post("a" * 3001, "C1", "9.0")
     posts = web.calls_of("chat_postMessage")
     assert len(posts) == 2
-    assert ts == "1.000100"
+    assert ts == "C1:1.000100"
     assert [len(p["text"]) for p in posts] == [3000, 1]
     assert all(p["channel"] == "C1" and p["thread_ts"] == "9.0" for p in posts)
 
 
 def test_post_short_text_without_thread(tmp_path: Path) -> None:
     web = FakeWebClient()
-    assert _client(tmp_path, web).post("hi", "C1") == "1.000100"
+    assert _client(tmp_path, web).post("hi", "C1") == "C1:1.000100"
     assert web.calls_of("chat_postMessage") == [{"channel": "C1", "text": "hi"}]
 
 
@@ -74,7 +74,7 @@ def test_post_later_chunk_failure_keeps_first_ts(tmp_path: Path) -> None:
                 raise FakeSlackApiError("rate_limited")
             return super().chat_postMessage(**kwargs)
 
-    assert _client(tmp_path, FailSecond(), chunk_max_chars=2).post("abcd", "C1") == "1.000100"
+    assert _client(tmp_path, FailSecond(), chunk_max_chars=2).post("abcd", "C1") == "C1:1.000100"
 
 
 def test_update(tmp_path: Path) -> None:
@@ -85,7 +85,7 @@ def test_update(tmp_path: Path) -> None:
     assert client.update(ts, "edited") is True
     assert client.update("C2:5.5", "other") is True
     assert web.calls_of("chat_update") == [
-        {"channel": "C1", "ts": ts, "text": "edited"},
+        {"channel": "C1", "ts": "1.000100", "text": "edited"},
         {"channel": "C2", "ts": "5.5", "text": "other"},
     ]
 
@@ -96,13 +96,6 @@ def test_update_unknown_channel_or_failure_returns_false(tmp_path: Path) -> None
     assert client.update("7.7", "x") is False
     assert web.calls == []
     assert client.update("C1:7.7", "x") is False
-
-
-def test_default_channel_is_used_for_bare_ts(tmp_path: Path) -> None:
-    web = FakeWebClient()
-    client = SlackClient(web, _config(tmp_path), default_channel="C9")
-    assert client.update("7.7", "x") is True
-    assert web.calls_of("chat_update") == [{"channel": "C9", "ts": "7.7", "text": "x"}]
 
 
 def test_set_status_swaps_reactions(tmp_path: Path) -> None:
@@ -116,7 +109,7 @@ def test_set_status_swaps_reactions(tmp_path: Path) -> None:
     added = web.calls_of("reactions_add")
     assert config.status_reactions[Status.WORKING] in removed
     assert config.status_reactions[Status.DONE] not in removed
-    assert added == [{"channel": "C1", "timestamp": ts, "name": config.status_reactions[Status.DONE]}]
+    assert added == [{"channel": "C1", "timestamp": "1.000100", "name": config.status_reactions[Status.DONE]}]
 
 
 def test_set_status_on_conversation_id(tmp_path: Path) -> None:
@@ -179,7 +172,7 @@ def test_post_unknown_extra_raises(tmp_path: Path) -> None:
 def test_post_silent_extra_accepted_not_forwarded_to_api(tmp_path: Path) -> None:
     """Issue #8287 AC8."""
     web = FakeWebClient()
-    assert _client(tmp_path, web).post("hi", "C1", extra={"silent": True}) == "1.000100"
+    assert _client(tmp_path, web).post("hi", "C1", extra={"silent": True}) == "C1:1.000100"
     posts = web.calls_of("chat_postMessage")
     assert len(posts) == 1
     assert "silent" not in posts[0]
@@ -187,7 +180,7 @@ def test_post_silent_extra_accepted_not_forwarded_to_api(tmp_path: Path) -> None
 
 def test_post_without_extra_unchanged(tmp_path: Path) -> None:
     web = FakeWebClient()
-    assert _client(tmp_path, web).post("hi", "C1") == "1.000100"
+    assert _client(tmp_path, web).post("hi", "C1") == "C1:1.000100"
     assert web.calls_of("chat_postMessage") == [{"channel": "C1", "text": "hi"}]
 
 
@@ -207,7 +200,7 @@ def test_update_without_extra_unchanged(tmp_path: Path) -> None:
     ts = client.post("hi", "C1")
     assert ts is not None
     assert client.update(ts, "edited") is True
-    assert web.calls_of("chat_update") == [{"channel": "C1", "ts": ts, "text": "edited"}]
+    assert web.calls_of("chat_update") == [{"channel": "C1", "ts": "1.000100", "text": "edited"}]
 
 
 def test_update_unknown_extra_raises(tmp_path: Path) -> None:

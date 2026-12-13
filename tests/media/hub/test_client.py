@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from collections.abc import Mapping
 from io import BytesIO
@@ -121,7 +122,8 @@ def test_post_envelope_and_guard_context(tmp_path: Path) -> None:
         extra={"to": {"host": "host-b", "persona": "persona-y"}, "hop": 1},
     )
     assert message_id is not None
-    uuid.UUID(message_id)
+    assert message_id.startswith("hub.r1:")
+    uuid.UUID(message_id.split(":", 1)[1])
     assert transport.guard_calls == [("r1", None)]
     assert len(transport.sent) == 1
     msg = transport.sent[0]
@@ -140,7 +142,7 @@ def test_post_reuses_pending_id_on_send_retry(tmp_path: Path) -> None:
     message_id = client.post("hi", "hub.r1")
     assert message_id is not None
     assert len(transport.sent) == 1
-    assert transport.sent[0].id == message_id
+    assert message_id == f"hub.r1:{transport.sent[0].id}"
 
 
 def test_outbound_filter_blocks_send(tmp_path: Path) -> None:
@@ -179,8 +181,9 @@ def test_update_and_set_status_known_id(tmp_path: Path) -> None:
     assert message_id is not None
     assert client.update(message_id, "v2") is True
     assert client.set_status(message_id, Status.DONE) is True
-    assert transport.revise_calls[0][:3] == ("r1", message_id, "update")
-    assert transport.revise_calls[1][:3] == ("r1", message_id, "status")
+    _, native_id = message_id.split(":", 1)
+    assert transport.revise_calls[0][:3] == ("r1", native_id, "update")
+    assert transport.revise_calls[1][:3] == ("r1", native_id, "status")
 
 
 def test_unknown_id_revise_is_false(tmp_path: Path) -> None:
@@ -373,3 +376,33 @@ def test_revise_last_error_and_success_reset(tmp_path: Path, method: str) -> Non
     else:
         assert client.set_status(message_id, Status.DONE) is True
     assert client.last_error is None
+
+
+def test_set_status_on_post_id_from_fresh_client(tmp_path: Path) -> None:
+    """Issue #9899 AC3."""
+    transport = FakeTransport()
+    poster = HubClient(_config(tmp_path), persona="poster", transport=transport)
+    message_id = poster.post("v1", "hub.r1")
+    assert message_id is not None
+    other = HubClient(_config(tmp_path), persona="other", transport=transport)
+    assert other.set_status(message_id, Status.DONE) is True
+    _, native_id = message_id.split(":", 1)
+    assert transport.revise_calls[-1][:3] == ("r1", native_id, "status")
+
+
+def test_patch_403_logs_debug_not_warning(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Issue #9899 AC10."""
+    payload = json.dumps({"detail": {"reason": "forbidden"}}).encode()
+    http_error = urllib.error.HTTPError(
+        url="http://127.0.0.1:8790/rooms/r1/messages/m1",
+        code=403,
+        msg="Forbidden",
+        hdrs=None,
+        fp=BytesIO(payload),
+    )
+    transport = UrllibTransport(_config(tmp_path), environ={"HUB_TOKEN": "secret"})
+    caplog.set_level(logging.DEBUG)
+    with patch("urllib.request.urlopen", side_effect=http_error):
+        assert transport.revise("r1", "m1", kind="status", status=Status.DONE) is False
+    assert transport.last_error.startswith("http:403:")
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
