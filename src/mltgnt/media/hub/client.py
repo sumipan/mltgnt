@@ -14,10 +14,9 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubTransport
+from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubRevision, HubTransport
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import Status
-from mltgnt.interfaces.turn import Attachment
 from mltgnt.media.hub.config import HubMediaConfig
 from mltgnt.media.hub.guard import check
 
@@ -39,45 +38,6 @@ def _address_from_extra(data: Any) -> HubAddress | None:
     if persona is not None and not isinstance(persona, str):
         raise ValueError("invalid to address")
     return HubAddress(host, persona)
-
-
-def _attachments_to_body(attachments: tuple[Attachment, ...]) -> list[dict[str, Any]]:
-    out: list[dict[str, Any]] = []
-    for att in attachments:
-        item: dict[str, Any] = {"name": att.name}
-        if att.content_type is not None:
-            item["content_type"] = att.content_type
-        if att.uri is not None:
-            item["uri"] = att.uri
-        out.append(item)
-    return out
-
-
-def _message_to_post_body(message: HubMessage) -> dict[str, Any]:
-    body: dict[str, Any] = {
-        "id": message.id,
-        "room": message.room,
-        "sender": {"host": message.sender.host},
-        "text": message.text,
-        "hop": message.hop,
-        "kind": message.kind,
-    }
-    if message.sender.persona is not None:
-        body["sender"]["persona"] = message.sender.persona
-    if message.thread is not None:
-        body["thread"] = message.thread
-    if message.to is not None:
-        to_body: dict[str, Any] = {"host": message.to.host}
-        if message.to.persona is not None:
-            to_body["persona"] = message.to.persona
-        body["to"] = to_body
-    if message.origin_id is not None:
-        body["origin_id"] = message.origin_id
-    if message.attachments:
-        body["attachments"] = _attachments_to_body(message.attachments)
-    if message.display is not None and message.display.to_mapping():
-        body["display"] = message.display.to_mapping()
-    return body
 
 
 class UrllibTransport:
@@ -176,7 +136,7 @@ class UrllibTransport:
         result = self._request(
             "POST",
             f"/rooms/{message.room}/messages",
-            body=_message_to_post_body(message),
+            body=message.to_post_body(),
         )
         if result is None:
             return None
@@ -198,15 +158,10 @@ class UrllibTransport:
         text: str | None = None,
         status: Status | None = None,
     ) -> bool:
-        body: dict[str, Any] = {"kind": kind}
-        if kind == "update":
-            if text is None:
-                return False
-            body["text"] = text
-        else:
-            if status is None:
-                return False
-            body["status"] = Status(status).value
+        try:
+            body = HubRevision(kind=kind, text=text, status=status).to_patch_body()
+        except ValueError:
+            return False
         result = self._request(
             "PATCH",
             f"/rooms/{room}/messages/{message_id}",

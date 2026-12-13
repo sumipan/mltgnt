@@ -198,3 +198,25 @@ def test_display_from_mapping_rejects_unknown_keys() -> None:
         HubDisplay.from_mapping({"name": "a", "color": "red"})
     assert HubDisplay.from_mapping({}) is None
     assert HubDisplay.from_mapping(None) is None
+
+
+def test_canonical_post_body_round_trips_through_post_body() -> None:
+    """Issue #9945 AC6."""
+    body = {
+        "id": "m-1",
+        "room": "lobby",
+        "sender": {"host": "host-a", "persona": "persona-x"},
+        "text": "hello",
+        "hop": 1,
+        "kind": "message",
+        "thread": "t-1",
+        "to": {"host": "host-b", "persona": "persona-y"},
+        "origin_id": "o-1",
+        "attachments": [
+            {"name": "a.png", "content_type": "image/png", "uri": "file:///a.png"},
+            {"name": "b.txt"},
+        ],
+        "display": {"name": "Staff A", "icon_url": "https://example.com/a.png"},
+    }
+    parsed = HubMessage.from_post_body(body, room="lobby")
+    assert parsed.to_post_body() == body

@@ -14,6 +14,7 @@ pytest.importorskip("httpx")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
+from mltgnt.interfaces import id_map  # noqa: E402
 from mltgnt.media._core.types import MediaEvent  # noqa: E402
 from mltgnt.media.webchat.app import _tail, create_app, parse_event_id, safe_asset_path, serve  # noqa: E402
 from mltgnt.media.webchat.config import WebChatChannel, WebChatMediaConfig  # noqa: E402
@@ -588,9 +589,12 @@ def test_post_runs_the_turn_with_the_channel_space(tmp_path: Path) -> None:
     side = client.post("/api/c/side/messages", json={"text": "x"}).json()
     main = client.post("/api/c/main/messages", json={"text": "y"}).json()
     assert len(bridge.events) == 2
-    by_id = {e.message_id: e for e in bridge.events}
-    side_ev = by_id[side["message_id"]]
-    main_ev = by_id[main["message_id"]]
+    by_native_id: dict[str, Any] = {}
+    for e in bridge.events:
+        _space, native = id_map.resolve_message_id(e.message_id)
+        by_native_id[native] = e
+    side_ev = by_native_id[side["message_id"]]
+    main_ev = by_native_id[main["message_id"]]
     assert side_ev.space_id == "webchat.side"
     assert side_ev.conversation_id == f"webchat.side:{side['message_id']}"
     assert main_ev.space_id == "webchat"
