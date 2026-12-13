@@ -203,6 +203,11 @@ class UrllibTransport:
                 messages.append(HubMessage.from_row(row))
             except ValueError as exc:
                 _log.warning("hub transport: invalid poll row: %s", exc)
+        if payload.get("reset") is True:
+            _log.warning("hub transport: cursor reset on poll room=%s", room)
+        missed = payload.get("missed")
+        if isinstance(missed, int) and missed > 0:
+            _log.warning("hub transport: missed %s messages on poll room=%s", missed, room)
         return messages, cursor
 
     def guard_context(
