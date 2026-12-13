@@ -18,7 +18,7 @@ import yaml
 
 from mltgnt import __version__
 from mltgnt.exceptions import ConfigError
-from mltgnt.interfaces.hub import HubMessage, HubRevision, _resend_compare_signature
+from mltgnt.interfaces.hub import HubMessage, HubRevision
 from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS
 from mltgnt.media.hub.guard import GuardConfig, check
 
@@ -28,6 +28,8 @@ _log = logging.getLogger(__name__)
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _EXTRA_HINT = "fastapi is not installed; install the extra: pip install 'mltgnt[hub]'"
 _SSE_KINDS = frozenset(MESSAGE_KINDS)
+
+
 def _validate_identifier(value: str, *, field: str) -> str:
     if not _IDENTIFIER_RE.fullmatch(value):
         raise ValueError(f"invalid {field}: {value!r}")
@@ -260,6 +262,13 @@ def _resolve_tokens(config: HubServerConfig, environ: Mapping[str, str]) -> dict
 def _sse(row: dict[str, Any], event_id: str) -> str:
     kind = row.get("kind") if row.get("kind") in _SSE_KINDS else "message"
     return f"id: {event_id}\nevent: {kind}\ndata: {json.dumps(row, ensure_ascii=False)}\n\n"
+
+
+def _resend_compare_signature(message: HubMessage) -> dict[str, Any]:
+    row = message.to_row()
+    for key in ("ts", "author", "sender"):
+        row.pop(key, None)
+    return row
 
 
 def _thread_display_rows(store: JsonlMessageStore, thread_id: str | None) -> list[dict[str, Any]]:
