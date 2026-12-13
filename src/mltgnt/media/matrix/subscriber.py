@@ -264,9 +264,6 @@ class MatrixSubscriber:
                     for ev in events:
                         if not isinstance(ev, dict):
                             continue
-                        event_id = ev.get("event_id")
-                        if isinstance(event_id, str):
-                            self._client.remember(event_id, room_id)
                         event = to_media_event(
                             ev,
                             room_id=room_id,

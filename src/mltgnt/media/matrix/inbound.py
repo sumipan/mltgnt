@@ -102,7 +102,7 @@ def to_media_event(
     return MediaEvent(
         space_id=space_id,
         conversation_id=conversation_id,
-        message_id=event_id,
+        message_id=id_map.to_message_id(space_id, event_id),
         author=sender,
         text=text,
         attachments=attachments,

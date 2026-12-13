@@ -53,7 +53,7 @@ def to_media_event(
 
     Mentions are stripped for ``app_mention`` events unless ``strip_bot_mentions``
     says otherwise. ``files`` (file_share) become ``attachments``.
-    ``message_id`` is ``<channel>:<ts>`` when both are present, else the event ``ts``.
+    ``message_id`` is ``<channel>:<ts>`` when both are present, else empty.
     ``conversation_id`` is ``<channel>:<thread ts>``.
     """
     channel = str(event.get("channel") or "")
@@ -63,7 +63,7 @@ def to_media_event(
     ts = str(event.get("ts") or "")
     raw_text = text_override if text_override is not None else str(event.get("text") or "")
     text = strip_mentions(raw_text) if strip_bot_mentions else raw_text.strip()
-    message_id = id_map.to_conversation_id(channel, ts) if channel and ts else ts
+    message_id = id_map.to_message_id(channel, ts) if channel and ts else ""
     return MediaEvent(
         space_id=channel,
         conversation_id=id_map.to_conversation_id(channel, thread_ts) if channel and thread_ts else "",

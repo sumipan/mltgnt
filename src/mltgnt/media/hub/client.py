@@ -15,6 +15,7 @@ from datetime import UTC, datetime
 from typing import Any, Literal
 
 from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubTransport
+from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
 from mltgnt.media.hub.config import HubMediaConfig
@@ -148,7 +149,8 @@ class UrllibTransport:
         except urllib.error.HTTPError as exc:
             reason = self._http_error_reason(exc)
             self.last_error = f"http:{exc.code}:{reason}"
-            _log.warning(
+            log = _log.debug if method == "PATCH" and exc.code == 403 else _log.warning
+            log(
                 "hub transport: %s %s failed: HTTP %s reason=%s",
                 method,
                 path,
@@ -285,7 +287,6 @@ class HubClient:
         self._persona = persona
         self._display = display
         self._transport = transport if transport is not None else UrllibTransport(config)
-        self._known: dict[str, tuple[str, str]] = {}
         self._pending_id: str | None = None
         self.last_error: str | None = None
 
@@ -294,6 +295,17 @@ class HubClient:
         if isinstance(err, str) and err:
             return err
         return fallback
+
+    def _locate(self, message_id: str) -> tuple[str, str] | None:
+        try:
+            space, native_id = id_map.resolve_message_id(message_id)
+        except ValueError:
+            _log.warning("hub client: invalid message_id %s", message_id)
+            return None
+        room = self._room_for_space(space)
+        if room is None:
+            return None
+        return room, native_id
 
     def _room_for_space(self, space: str) -> str | None:
         prefix = self._config.space_prefix
@@ -408,18 +420,17 @@ class HubClient:
             self.last_error = self._transport_failure_reason()
             return None
         self._pending_id = None
-        self._known[sent_id] = (room, filtered)
-        return sent_id
+        return id_map.to_message_id(space, sent_id)
 
     def update(self, message_id: str, text: str) -> bool:
         self.last_error = None
-        known = self._known.get(message_id)
-        if known is None:
+        located = self._locate(message_id)
+        if located is None:
             self.last_error = "unknown_message"
             return False
-        room, _prev = known
+        room, native_id = located
         try:
-            ok = self._transport.revise(room, message_id, kind="update", text=text)
+            ok = self._transport.revise(room, native_id, kind="update", text=text)
         except Exception as exc:
             _log.warning("hub client: update failed message_id=%s: %s", message_id, exc)
             self.last_error = "transport"
@@ -431,13 +442,13 @@ class HubClient:
 
     def set_status(self, message_id: str, status: Status) -> bool:
         self.last_error = None
-        known = self._known.get(message_id)
-        if known is None:
+        located = self._locate(message_id)
+        if located is None:
             self.last_error = "unknown_message"
             return False
-        room, _prev = known
+        room, native_id = located
         try:
-            ok = self._transport.revise(room, message_id, kind="status", status=status)
+            ok = self._transport.revise(room, native_id, kind="status", status=status)
         except Exception as exc:
             _log.warning("hub client: set_status failed message_id=%s: %s", message_id, exc)
             self.last_error = "transport"
