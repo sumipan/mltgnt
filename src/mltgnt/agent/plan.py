@@ -141,17 +141,19 @@ def parse_plan(raw: str) -> Plan:
     return Plan(items=items)
 
 
-_PLAN_PROMPT_MARKER = "Decompose the following task into a short ordered list"
+_PLAN_PROMPT_FIRST_LINE = (
+    "Decompose the following task into a short ordered list of concrete work items."
+)
 
 
 def is_plan_prompt(prompt: str) -> bool:
-    return _PLAN_PROMPT_MARKER in prompt
+    return _PLAN_PROMPT_FIRST_LINE in prompt
 
 
 def build_plan_prompt(prompt: str) -> str:
     """Build a request asking the LLM to decompose ``prompt`` into plan items."""
     return (
-        "Decompose the following task into a short ordered list of concrete work items.\n"
+        f"{_PLAN_PROMPT_FIRST_LINE}\n"
         "\n"
         "## Task\n"
         f"{prompt}\n"
