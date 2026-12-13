@@ -13,6 +13,8 @@ from mltgnt.memory.semantic import SemanticEntry, SemanticStore, validate_entry
 
 __all__: list[str] = []
 
+MAX_ADDS = 5
+
 _log = logging.getLogger(__name__)
 
 
@@ -57,16 +59,31 @@ def _extract_object(text: str) -> Any:
         raise ReflectionParseError(f"invalid JSON: {exc}") from exc
 
 
+def _partition_adds(
+    adds: tuple[ReflectionAdd, ...],
+) -> tuple[tuple[ReflectionAdd, ...], tuple[ReflectionAdd, ...]]:
+    candidates: list[ReflectionAdd] = []
+    reflection_copies: list[ReflectionAdd] = []
+    for add in adds:
+        if add.kind == "reflection":
+            reflection_copies.append(add)
+        else:
+            candidates.append(add)
+    return tuple(candidates), tuple(reflection_copies)
+
+
 def check_reflection(
     result: ReflectionResult,
     *,
     active_ids: Collection[str],
+    enforce_limit: bool = True,
 ) -> list[str]:
     """Return human-readable violation messages (empty when valid)."""
     violations: list[str] = []
     active = set(active_ids)
     probe_ts = datetime(1970, 1, 1, tzinfo=UTC)
-    for add in result.add:
+    candidates, _ = _partition_adds(result.add)
+    for add in candidates:
         probe = SemanticEntry(
             id="",
             ts=probe_ts,
@@ -77,6 +94,12 @@ def check_reflection(
         )
         for code in validate_entry(probe):
             violations.append(f"add: {code} (kind={add.kind!r}, subject={add.subject!r})")
+    if enforce_limit and len(candidates) > MAX_ADDS:
+        n = len(candidates)
+        violations.append(
+            f"add: {n} items present; the limit is {MAX_ADDS}. "
+            f"Return only the {MAX_ADDS} most valuable items to keep."
+        )
     for entry_id in result.supersede:
         if entry_id not in active:
             violations.append(f"supersede: unknown or inactive id {entry_id!r}")
@@ -114,9 +137,8 @@ def apply_reflection(
     *,
     run_id: str,
     ts: datetime,
-    max_add: int = 5,
 ) -> ApplyReport:
-    """Apply supersedes, then adds (at most ``max_add``), then the reflection itself."""
+    """Apply supersedes, then adds (at most ``MAX_ADDS``), then the reflection itself."""
     report = ApplyReport()
     source = f"reflection:{run_id}"
     active_ids = {e.id for e in store.active()}
@@ -128,11 +150,13 @@ def apply_reflection(
             _log.warning("apply_reflection: ignoring supersede of missing/inactive id %s", entry_id)
             report.ignored_supersede.append(entry_id)
 
-    adds = result.add
-    if len(adds) > max_add:
-        report.truncated = len(adds) - max_add
-        _log.warning("apply_reflection: truncating %d adds to %d", len(adds), max_add)
-        adds = adds[:max_add]
+    adds, reflection_copies = _partition_adds(result.add)
+    for add in reflection_copies:
+        report.rejected.append((add.content, "reflection_in_add"))
+    if len(adds) > MAX_ADDS:
+        report.truncated = len(adds) - MAX_ADDS
+        _log.warning("apply_reflection: truncating %d adds to %d", len(adds), MAX_ADDS)
+        adds = adds[:MAX_ADDS]
     for add in adds:
         probe = SemanticEntry(id="", ts=ts, kind=add.kind, content=add.content, subject=add.subject, source=source)
         errors = validate_entry(probe)
