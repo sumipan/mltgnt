@@ -121,8 +121,11 @@ def test_registers_memory_reflect_with_chat_memory_dir(tmp_path: Path) -> None:
         memory_config=config,
         repo_root=tmp_path,
     )
-    ok, _msg = sch.execute_action(job)
-    assert ok is True
+    from mltgnt.skill.outcome import Outcome
+
+    result = sch.execute_action(job)
+    assert isinstance(result, Outcome)
+    assert result.outcome == "ok"
 
     bare = PersonaScheduler(slack=None, state_dir=tmp_path / "state2", jobs=[])
     with pytest.raises(ValueError):

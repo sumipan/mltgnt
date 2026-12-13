@@ -8,6 +8,7 @@ import pytest
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.scheduler.actions.turn import run_turn_action
 from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 
 @dataclass
@@ -42,10 +43,10 @@ def test_run_turn_action_builds_turn_input() -> None:
     handler = RecordingTurnHandler()
     job = _turn_job(upstream_output="U")
 
-    ok, msg = run_turn_action(job, turn_handler=handler, channel="C1")
+    result = run_turn_action(job, turn_handler=handler, channel="C1")
 
-    assert ok is True
-    assert msg == "hello"
+    assert result.outcome == "ok"
+    assert result.body == "hello"
     assert len(handler.calls) == 1
     turn = handler.calls[0]
     assert turn.conversation_id == "C1:job-turn"
@@ -82,8 +83,9 @@ def test_run_turn_action_rejects_missing_input(
     handler = RecordingTurnHandler()
     job = _turn_job(**job_kwargs)
 
-    ok, msg = run_turn_action(job, turn_handler=handler, channel=channel)
+    result = run_turn_action(job, turn_handler=handler, channel=channel)
 
-    assert ok is False
-    assert msg.startswith(f"job {job.id}:")
+    assert result.outcome == "failed"
+    assert result.code == "USAGE_ERROR"
+    assert result.detail.startswith(f"job {job.id}:")
     assert handler.calls == []

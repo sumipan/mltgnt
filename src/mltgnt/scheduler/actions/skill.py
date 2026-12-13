@@ -1276,6 +1276,7 @@ def _process_run_declarations_outcome(
     fired_at: datetime,
     repo_root: Path,
     context: dict[str, Any],
+    keep_approval_lines: bool = False,
 ) -> Outcome:
     from mltgnt.skill.declarations import run_declaration
 
@@ -1286,6 +1287,9 @@ def _process_run_declarations_outcome(
     extra_decls: list = []
 
     for i, line in enumerate(run_lines):
+        if keep_approval_lines and line.declaration.approval:
+            extra_decls.append(line)
+            continue
         idem = f"scheduler:{job.id}:{fired_at.isoformat()}:decl:{i}"
         result = run_declaration(
             line,
@@ -1302,13 +1306,16 @@ def _process_run_declarations_outcome(
                 f"failed: {result.detail}",
             )
         if result.status == "needs_approval":
-            extras.append(f"{line.declaration.name}: not run (approval required)")
-            _write_declaration_approval_audit(
-                repo_root / "jobs" / "audit.jsonl",
-                skill_name=skill_name,
-                job_id=job.id,
-                declaration=line.declaration.name,
-            )
+            if keep_approval_lines:
+                extra_decls.append(line)
+            else:
+                extras.append(f"{line.declaration.name}: not run (approval required)")
+                _write_declaration_approval_audit(
+                    repo_root / "jobs" / "audit.jsonl",
+                    skill_name=skill_name,
+                    job_id=job.id,
+                    declaration=line.declaration.name,
+                )
         elif result.status == "unreadable":
             extras.append(f"{line.declaration.name}: unreadable payload")
         elif result.status == "done" and result.text:
@@ -1322,6 +1329,23 @@ def _process_run_declarations_outcome(
         joined = "\n\n".join(extras)
         out = f"{out}\n\n{joined}" if out else joined
     return Outcome.ok(out, declarations=tuple(extra_decls))
+
+
+def _needs_approval_decls_from_text(
+    text: str,
+    meta: SkillMeta,
+) -> tuple[str, tuple]:
+    from mltgnt.skill.declarations import DeclaredLine, split_declarations
+
+    if not text.strip():
+        return text, ()
+    body, found = split_declarations(text, {meta.name: meta})
+    pending: list[DeclaredLine] = [
+        line
+        for line in found
+        if line.declaration.approval and line.mark == "ok"
+    ]
+    return body, tuple(pending)
 
 
 def _contract_violation_detail(
@@ -1357,6 +1381,7 @@ def run_skill(
     default_tz: str,
     repo_root: Path,
     declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
+    keep_approval_lines: bool = False,
 ) -> Outcome:
     """Run a scheduled skill job and return a structured Outcome (Issue #9705)."""
 
@@ -1629,11 +1654,15 @@ def run_skill(
             fired_at=fired_at,
             repo_root=repo_root,
             context=decl_context,
+            keep_approval_lines=keep_approval_lines,
         )
         if decl_outcome.outcome != "ok":
             return decl_outcome
         body = decl_outcome.body
         runless_decls = runless_decls + decl_outcome.declarations
+    elif keep_approval_lines and meta.declarations:
+        body, approval_decls = _needs_approval_decls_from_text(body, meta)
+        runless_decls = runless_decls + approval_decls
 
     return Outcome.ok(body, status=status, declarations=runless_decls)
 

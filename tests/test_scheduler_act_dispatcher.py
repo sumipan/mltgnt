@@ -9,6 +9,7 @@ import pytest
 
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.scheduler.runner import PersonaScheduler
+from mltgnt.skill.outcome import Outcome
 
 
 def _make_job(action: str, **kwargs: Any) -> ScheduleJob:
@@ -52,9 +53,8 @@ def test_execute_action_noop_returns_immediately(tmp_path):
     """noop returns (True, '') immediately without using the actions dict."""
     sched = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[])
     job = _make_job("noop")
-    ok, msg = sched.execute_action(job)
-    assert ok is True
-    assert msg == ""
+    result = sched.execute_action(job)
+    assert result == Outcome.ok()
 
 
 def test_execute_action_unknown_raises(tmp_path):
