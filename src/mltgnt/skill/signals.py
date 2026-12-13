@@ -11,11 +11,12 @@ from mltgnt.skill.declarations import (
     split_declarations,
 )
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 _NAME_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _PIPELINE_STATUS_LINE_RE = declaration_line_re(["PIPELINE_STATUS"])
 
-_RESERVED_STATUS_WORDS = frozenset(
+RESERVED_STATUS_WORDS = frozenset(
     {"ALREADY_APPLIED", "INVALID_STATE", "REJECTED", "SKIPPED"}
 )
 
@@ -62,9 +63,18 @@ def status_violation(status: str | None, markers: Sequence[str]) -> str:
         return ""
     if status is None:
         return "P3: status line missing"
-    if status in _RESERVED_STATUS_WORDS or status in declared:
+    if status in RESERVED_STATUS_WORDS or status in declared:
         return ""
     return f"P4: unknown status {status}"
+
+
+def outcome_for_status(body: str, status: str | None) -> Outcome:
+    """Map the trailing status word and the stripped *body* onto an ``Outcome``."""
+    if status == "SKIPPED":
+        return Outcome.skipped("SKIPPED")
+    if status == "INVALID_STATE":
+        return Outcome.failed("INVALID_STATE", body)
+    return Outcome.ok(body, status=status)
 
 
 def split_status_lines(text: str, status_markers: Sequence[str]) -> StatusSplit:
