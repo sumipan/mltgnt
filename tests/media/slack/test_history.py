@@ -62,5 +62,3 @@ def test_attachment_blocks_then_fallback() -> None:
     assert history.extract_text_from_message(fallback_only) == "fb\npre"
     assert history.extract_text_from_message({"attachments": []}) == ""
     assert history.extract_text_from_message("junk") == ""  # type: ignore[arg-type]
-
-

@@ -17,6 +17,8 @@ from mltgnt.routing.agentic_discover import DiscoverResult
 from mltgnt.skill.loader import discover, load
 from mltgnt.skill.matcher import match
 from mltgnt.skill.models import SkillMatchResult, SkillMeta
+
+
 def _mock_agentic_unresolved():
     patcher = patch("mltgnt.skill.matcher.AgenticSkillDiscoverer")
     mock_cls = patcher.start()
@@ -216,5 +218,3 @@ class TestDiscoverAndMatchIntegration:
         skill_file = load(result.decisive)
         assert skill_file.meta.name == "persona-create"
         assert "body here" in skill_file.body
-
-

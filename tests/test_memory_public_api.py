@@ -169,8 +169,6 @@ _REMOVED_MEMORY_REEXPORTS: tuple[str, ...] = (
     "needs_compaction",
     "recent_episodes_text",
     "thread_tail_text",
-    "MEMORY_DEDUPE_SCAN_BYTES",
-    "tail_utf8_bytes",
     "forced_memory_tool",
     "strip_trigger_words",
     "ApplyReport",
