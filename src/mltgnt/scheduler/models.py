@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import difflib
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING, Any, Callable, Literal, Optional, Union
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 if TYPE_CHECKING:
     from mltgnt.skill.outcome import Outcome
@@ -34,7 +34,6 @@ _JOB_KEYS: frozenset[str] = frozenset({
     "depends_on",
     "on_chain_failure",
     "every_week_on",
-    "on_exit",
     "chain_every_run",
 })
 
@@ -58,9 +57,6 @@ def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
         raise ValueError(_unknown_keys_message("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS))
 
 
-@dataclass
-class OnExitPolicy:
-    nonzero: Literal["fail", "skip"] = "fail"
 _DEFAULT_TIMEZONE = "Asia/Tokyo"
 
 
@@ -101,7 +97,6 @@ class ScheduleJob:
     depends_on: list[str] = field(default_factory=list)
     on_chain_failure: str = "abort_notify"  # abort_notify | silent
     every_week_on: Optional[str] = None  # "monday" | ... | "sunday" (None = daily)
-    on_exit: Optional[OnExitPolicy] = None
     # chained + chain_every_run: fire right after every successful run of a
     # depends_on job (not once per day). The upstream job's output text is
     # handed over via ``upstream_output`` (LLM skill: fills ``$ARGUMENTS``; when
@@ -114,6 +109,13 @@ class ScheduleJob:
     def from_dict(cls, raw: dict[str, Any], *, default_timezone: str = _DEFAULT_TIMEZONE) -> "ScheduleJob":
         if not isinstance(raw, dict):
             raise ValueError(f"job entry must be a dict, got {type(raw).__name__}")
+        if "on_exit" in raw:
+            jid_for_msg = raw.get("id", "<unknown>")
+            raise ValueError(
+                f"job {jid_for_msg}: on_exit was removed. Remove the key; "
+                'when there is nothing to do, print "PIPELINE_STATUS: SKIPPED" '
+                "and exit 0."
+            )
         unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
         if unknown_job:
             prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
@@ -202,21 +204,6 @@ class ScheduleJob:
                 f"job {jid}: every_week_on must be one of {DAY_NAMES}: {every_week_on!r}"
             )
 
-        raw_on_exit = raw.get("on_exit")
-        if raw_on_exit is not None:
-            if not isinstance(raw_on_exit, dict):
-                raise ValueError(f"on_exit must be a dict, got {type(raw_on_exit).__name__}")
-            nonzero = raw_on_exit.get("nonzero")
-            if nonzero is None:
-                raise ValueError("on_exit.nonzero is required")
-            if nonzero not in ("fail", "skip"):
-                raise ValueError(
-                    f"on_exit.nonzero must be 'fail' or 'skip', got '{nonzero}'"
-                )
-            on_exit: Optional[OnExitPolicy] = OnExitPolicy(nonzero=nonzero)
-        else:
-            on_exit = None
-
         return cls(
             id=jid,
             mode=mode,
@@ -239,7 +226,6 @@ class ScheduleJob:
             depends_on=depends_on,
             on_chain_failure=on_chain_failure,
             every_week_on=every_week_on,
-            on_exit=on_exit,
             chain_every_run=chain_every_run,
         )
 
@@ -258,4 +244,4 @@ class ScheduleJob:
         return s_min, e_min, span
 
 
-ActionFn = Callable[["ScheduleJob"], Union["Outcome", tuple[bool, str]]]
+ActionFn = Callable[["ScheduleJob"], "Outcome"]

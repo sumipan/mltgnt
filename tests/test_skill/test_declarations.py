@@ -19,6 +19,7 @@ from mltgnt.skill.declarations import (
     split_declarations,
 )
 from mltgnt.skill.models import Declaration, SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 
 def _meta(
@@ -91,7 +92,7 @@ class TestSplitDeclarations:
         assert "STORE_ADD" not in cleaned
         assert lines[0].mark == "not_allowed"
 
-        with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq:
+        with patch("mltgnt.bridges.ghdag_bridge.run_job") as mock_eq:
             result = run_declaration(
                 lines[0],
                 context={},
@@ -109,7 +110,7 @@ class TestSplitDeclarations:
         body = "STORE_ADD: not-json\n"
         _, lines = split_declarations(body, store_skill)
         assert lines[0].mark == "unreadable"
-        with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq:
+        with patch("mltgnt.bridges.ghdag_bridge.run_job") as mock_eq:
             result = run_declaration(
                 lines[0],
                 context={},
@@ -260,10 +261,10 @@ class TestRunDeclaration:
             data = json.loads(input_json.read_text(encoding="utf-8"))
             assert data["name"] == "RUN_ME"
             assert data["context"] == {"poster": "U1"}
-            return True, '{"text": "ok"}'
+            return Outcome.ok('{"text": "ok"}')
 
         with patch(
-            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+            "mltgnt.bridges.ghdag_bridge.run_job",
             side_effect=fake_enqueue,
         ):
             run_declaration(
@@ -291,8 +292,8 @@ class TestRunDeclaration:
             payload={"n": 1}, raw='ADD: {"n": 1}',
         )
         with patch(
-            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
-            return_value=(True, "{}"),
+            "mltgnt.bridges.ghdag_bridge.run_job",
+            return_value=Outcome.ok("{}"),
         ) as mock_eq:
             result = run_declaration(
                 line, context={"c": 2}, jobs_dir=tmp_path / "jobs",
@@ -309,7 +310,7 @@ class TestRunDeclaration:
         line = DeclaredLine(
             skill="s", skill_dir=tmp_path, declaration=decl, payload=None, raw="X",
         )
-        with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq:
+        with patch("mltgnt.bridges.ghdag_bridge.run_job") as mock_eq:
             with pytest.raises(ValueError):
                 run_declaration(
                     line, context={}, jobs_dir=tmp_path / "jobs",
@@ -318,19 +319,46 @@ class TestRunDeclaration:
             mock_eq.assert_not_called()
         assert not (tmp_path / "jobs" / "declarations" / "k.json").exists()
 
+    def test_run_declaration_duplicate_key_is_failed_duplicate(
+        self, tmp_path: Path
+    ) -> None:
+        """AC12: an already-submitted idempotency key is failed / DUPLICATE."""
+        skill_dir = tmp_path / "s"
+        skill_dir.mkdir()
+        decl = Declaration(name="X", run=("echo", "hi"), payload="none")
+        line = DeclaredLine(
+            skill="s", skill_dir=skill_dir, declaration=decl, payload=None, raw="X",
+        )
+        with patch(
+            "mltgnt.bridges.ghdag_bridge.run_job",
+            return_value=Outcome.skipped("DUPLICATE"),
+        ):
+            result = run_declaration(
+                line,
+                context={},
+                jobs_dir=tmp_path / "jobs",
+                exec_done_dir=tmp_path / "done",
+                timeout=1.0,
+                idempotency_key="k",
+            )
+        assert result.status == "failed"
+        assert result.detail == "DUPLICATE"
+
     @pytest.mark.parametrize(
         "enqueue_ret, expected_status, expected_text, expected_detail",
         [
-            ((True, '{"text": "t", "artifacts": ["a"]}'), "done", "t", ""),
-            ((False, "failed_exit: 1"), "failed", "", "failed_exit: 1"),
-            ((True, "not json"), "failed", "", ""),
-            ((True, '{"text": "t"}'), "done", "t", ""),
+            (Outcome.ok('{"text": "t", "artifacts": ["a"]}'), "done", "t", ""),
+            (Outcome.failed("FAILED_EXIT", "1"), "failed", "", "FAILED_EXIT: 1"),
+            (Outcome.ok("not json"), "failed", "", ""),
+            (Outcome.ok('{"text": "t"}'), "done", "t", ""),
+            (Outcome.ok(""), "failed", "", "empty stdout"),
+            (Outcome.skipped("DUPLICATE"), "failed", "", "DUPLICATE"),
         ],
     )
     def test_run_declaration_result_status(
         self,
         tmp_path: Path,
-        enqueue_ret: tuple,
+        enqueue_ret: Outcome,
         expected_status: str,
         expected_text: str,
         expected_detail: str,
@@ -346,7 +374,7 @@ class TestRunDeclaration:
             raw="X",
         )
         with patch(
-            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
+            "mltgnt.bridges.ghdag_bridge.run_job",
             return_value=enqueue_ret,
         ):
             result = run_declaration(
@@ -361,10 +389,10 @@ class TestRunDeclaration:
         assert result.text == expected_text
         if expected_detail:
             assert result.detail == expected_detail
-        elif expected_status == "failed" and enqueue_ret[0] is True:
+        elif expected_status == "failed" and enqueue_ret.outcome == "ok":
             assert result.detail
         if expected_status == "done":
-            assert result.artifacts == (("a",) if "artifacts" in enqueue_ret[1] else ())
+            assert result.artifacts == (("a",) if "artifacts" in enqueue_ret.body else ())
 
 
 def test_parse_declaration_item_reads_approval_true() -> None:
@@ -411,7 +439,7 @@ def test_run_declaration_needs_approval_when_not_approved(tmp_path: Path) -> Non
         raw="POST_OUT",
     )
     jobs_dir = tmp_path / "jobs"
-    with patch("mltgnt.bridges.ghdag_bridge.enqueue_and_wait") as mock_eq:
+    with patch("mltgnt.bridges.ghdag_bridge.run_job") as mock_eq:
         result = run_declaration(
             line,
             context={},
@@ -445,8 +473,8 @@ def test_run_declaration_enqueues_approval_declaration_when_approved(
         raw="POST_OUT",
     )
     with patch(
-        "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
-        return_value=(True, '{"text": ""}'),
+        "mltgnt.bridges.ghdag_bridge.run_job",
+        return_value=Outcome.ok('{"text": ""}'),
     ) as mock_eq:
         result = run_declaration(
             line,

@@ -75,7 +75,7 @@ def test_scheduled_does_not_refire_same_day(tmp_path: Path) -> None:
     sch = make_scheduler(tmp_path / "state", [j])
     calls: list[str] = []
     finished = threading.Event()
-    sch.register_action("record", lambda job: (calls.append(job.id) or (True, "")))
+    sch.register_action("record", lambda job: (calls.append(job.id) or Outcome.ok()))
     _notify_when_finished(sch, finished)
     sch.tick(dt_jst(2026, 4, 17, 10, 0))
     assert finished.wait()
@@ -211,7 +211,7 @@ def test_config_supplies_state_dir_and_schedule(tmp_path: Path) -> None:
 
 
 def test_noop_action_returns_true(tmp_path: Path) -> None:
-    """job.action='noop' → execute_action Home (True, '') """
+    """job.action='noop' → execute_action returns Outcome.ok()"""
     job = ScheduleJob.from_dict({
         "id": "noop_job",
         "mode": "scheduled",
@@ -248,16 +248,14 @@ def test_register_action_is_called(tmp_path: Path) -> None:
         "notify": "silent",
     })
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[])
-    sch.register_action("custom", lambda j: (True, "ok"))
-    ok, msg = sch.execute_action(job)
-    assert ok is True
-    assert msg == "ok"
+    sch.register_action("custom", lambda j: Outcome.ok("ok"))
+    assert sch.execute_action(job) == Outcome.ok("ok")
 
 
 
 
 def test_registered_action_failure(tmp_path: Path) -> None:
-    """Register action Home (False, 'err') → execute_action Home (False, 'err') """
+    """execute_action returns the registered action's Outcome.failed"""
     job = ScheduleJob.from_dict({
         "id": "fail_job",
         "mode": "scheduled",
@@ -266,10 +264,8 @@ def test_registered_action_failure(tmp_path: Path) -> None:
         "notify": "silent",
     })
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[])
-    sch.register_action("fail_action", lambda j: (False, "err"))
-    ok, msg = sch.execute_action(job)
-    assert ok is False
-    assert msg == "err"
+    sch.register_action("fail_action", lambda j: Outcome.failed("FAILED", "err"))
+    assert sch.execute_action(job) == Outcome.failed("FAILED", "err")
 
 
 def test_registered_action_failure_creates_failed_marker(tmp_path: Path) -> None:
@@ -282,7 +278,7 @@ def test_registered_action_failure_creates_failed_marker(tmp_path: Path) -> None
         "notify": "silent",
     })
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
-    sch.register_action("fail_action", lambda j: (False, "something went wrong"))
+    sch.register_action("fail_action", lambda j: Outcome.failed("FAILED", "something went wrong"))
     sch.reload_jobs()
     d = date(2026, 5, 1)
     finished = threading.Event()
@@ -335,7 +331,7 @@ def test_reload_jobs_keeps_previous_jobs_on_config_error(tmp_path: Path) -> None
     sch.reload_jobs()
     assert len(sch._jobs) == 1
     assert sch._jobs[0].id == "morning"
-def _raise_boom(job: ScheduleJob) -> tuple[bool, str]:
+def _raise_boom(job: ScheduleJob) -> Outcome:
     raise RuntimeError("boom")
 
 
@@ -446,9 +442,9 @@ def test_chain_every_run_collision_logs_and_writes_no_state(
     sch = PersonaScheduler(
         slack=None, state_dir=tmp_path / "state", jobs=[upstream, dependent]
     )
-    sch.register_action("probe", lambda j: (True, "out"))
+    sch.register_action("probe", lambda j: Outcome.ok("out"))
     called: list[str] = []
-    sch.register_action("capture", lambda j: (called.append("x") or (True, "")))
+    sch.register_action("capture", lambda j: (called.append("x") or Outcome.ok()))
     sch.reload_jobs()
     sch._running.add("act_down")  # downstream still running from a previous run
     finished = threading.Event()

@@ -13,17 +13,11 @@ from mltgnt.bridges.ghdag_bridge import (
     DagStep,
     SkillIOTypeError,
     compose_pipeline,
-    enqueue_and_wait,
-    enqueue_dag,
+    run_dag,
     typecheck_dag,
 )
 from mltgnt.skill.models import ConsumesSpec, ProducesSpec, SkillMatchResult, SkillMeta
-from tests.ghdag_bridge_helpers import (
-    _MD_READ,
-    _WAIT,
-    _make_jobs_dir,
-    _make_jobs_dir_dag,
-)
+from tests.ghdag_bridge_helpers import _WAIT, _make_jobs_dir_dag, _task_result
 
 def _skill_meta(
     name: str,
@@ -123,10 +117,10 @@ class TestTypecheckDag:
 
 
 
-class TestEnqueueDagTypecheck:
+class TestRunDagTypecheck:
 
 
-    def test_enqueue_dag_typecheck_on_with_flag(self, tmp_path):
+    def test_run_dag_typecheck_on_with_flag(self, tmp_path):
         jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
         skills = {
             "upstream": _skill_meta(
@@ -152,7 +146,7 @@ class TestEnqueueDagTypecheck:
         ]
         with patch.dict(os.environ, {"SKILL_IO_TYPECHECK": "1"}):
             with pytest.raises(SkillIOTypeError):
-                enqueue_dag(
+                run_dag(
                     steps=steps,
                     timeout=5.0,
                     idempotency_key=f"dag:tc-on:{uuid.uuid4()}",
@@ -162,20 +156,22 @@ class TestEnqueueDagTypecheck:
                 )
         assert (jobs_dir / "exec.jsonl").read_text().strip() == ""
 
-    def test_enqueue_dag_typecheck_skills_none(self, tmp_path):
+    def test_run_dag_typecheck_skills_none(self, tmp_path):
         jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
-        with patch.dict(os.environ, {"SKILL_IO_TYPECHECK": "1"}):
-            try:
-                enqueue_dag(
-                    steps=[DagStep(id="s1", prompt="P", engine="cursor")],
-                    timeout=5.0,
-                    idempotency_key=f"dag:tc-none:{uuid.uuid4()}",
-                    jobs_dir=jobs_dir,
-                    exec_done_dir=done_dir,
-                    skills=None,
-                )
-            except (StopIteration, OSError):
-                pass
+        with (
+            patch.dict(os.environ, {"SKILL_IO_TYPECHECK": "1"}),
+            patch(_WAIT, return_value=_task_result("")),
+        ):
+            results = run_dag(
+                steps=[DagStep(id="s1", prompt="P", engine="cursor")],
+                timeout=5.0,
+                idempotency_key=f"dag:tc-none:{uuid.uuid4()}",
+                jobs_dir=jobs_dir,
+                exec_done_dir=done_dir,
+                skills=None,
+            )
+        assert [r.outcome for r in results] == ["ok"]
+
 def _match_result(
     meta: SkillMeta | None,
     *,

@@ -1,11 +1,10 @@
-"""mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + wait_for_result.
+"""mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + ghdag ``wait_result``.
 
 Called from scheduler action: skill; keeps order/result files and exposes
-a (bool, str) interface.
+a structured ``Outcome`` interface (``run_job`` / ``run_dag``).
 """
 from __future__ import annotations
 
-import json
 import os
 import re
 import sys
@@ -14,23 +13,19 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from ghdag.dag import ReplyBlockError, parse_reply_block
 from ghdag.llm import Permission
-from ghdag.files import md_read
 from ghdag.pipeline import OrderBuilder
 
 from mltgnt.exceptions import MltgntError
-from mltgnt.skill.models import SkillMatchResult, SkillMeta, SkillRunResult
+from mltgnt.skill.models import SkillMatchResult, SkillMeta
 from mltgnt.skill.outcome import Outcome
-from mltgnt.skill.runner import write_result_frontmatter
 
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-_PIPELINE_STATUS_LINE_RE = re.compile(r"^PIPELINE_STATUS:\s*(\S+)\s*$")
 
 
 @dataclass
 class DagStep:
-    """Definition of one step passed to enqueue_dag."""
+    """Definition of one step passed to run_dag."""
 
     id: str
     prompt: str
@@ -47,42 +42,6 @@ class SkillIOTypeError(MltgntError, TypeError):
     code = "SKILL_IO_TYPE_MISMATCH"
 
 
-def _pipeline_status_from_legacy_lines(content: str) -> str | None:
-    """Return the last line-anchored ``PIPELINE_STATUS: <value>`` marker in *content*."""
-    found: str | None = None
-    for line in content.splitlines():
-        m = _PIPELINE_STATUS_LINE_RE.match(line)
-        if m:
-            found = m.group(1)
-    return found
-
-
-def read_rejected(result_path: str) -> bool:
-    """Return True when the result is rejected (reply block or legacy REJECTED: line).
-
-    Reply-block parsing uses ghdag's public parser. When a block is present it takes
-    priority over legacy line markers. Invalid reply blocks do not fall back to legacy
-    lines (matching former ghdag ``default_check_rejected`` behavior).
-    """
-    try:
-        content = Path(result_path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return False
-    try:
-        block = parse_reply_block(content)
-    except ReplyBlockError:
-        return False
-    if block is not None:
-        return block.status == "rejected"
-    for line in content.splitlines()[:10]:
-        stripped = line.strip()
-        if stripped.startswith("REJECTED:"):
-            return True
-        if stripped.startswith("ACCEPTED"):
-            return False
-    return False
-
-
 def strip_reply_block(text: str) -> str:
     """Return skill body text without a trailing ghdag reply block, trimmed."""
     from ghdag.dag import ReplyBlockError, split_reply_block
@@ -92,25 +51,6 @@ def strip_reply_block(text: str) -> str:
     except ReplyBlockError:
         body = text
     return body.strip()
-
-
-def read_pipeline_status(result_path: str) -> str | None:
-    """Read a result file and return pipeline status for mltgnt DAG propagation.
-
-    Prefer ghdag reply-block parsing when present; otherwise fall back to the last
-    ``PIPELINE_STATUS:`` line (legacy skill markers). Missing/unreadable files and
-    bodies with no status marker return ``None``.
-    """
-    from ghdag.dag import check_pipeline_status as ghdag_check_pipeline_status
-
-    status = ghdag_check_pipeline_status(result_path)
-    if status is not None:
-        return status
-    try:
-        content = Path(result_path).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return None
-    return _pipeline_status_from_legacy_lines(content)
 
 
 def compose_pipeline(
@@ -358,293 +298,6 @@ def _timeout_message(timeout: float, exec_done_dir: Path, step_uuid: str) -> str
     return msg
 
 
-def enqueue_dag(
-    steps: list[DagStep],
-    timeout: float,
-    idempotency_key: str,
-    jobs_dir: Path,
-    exec_done_dir: Path,
-    persona_dir: Path | None = None,
-    correlation_id: str | None = None,
-    parent_correlation_id: str | None = None,
-    request_id: str | None = None,
-    skills: dict[str, SkillMeta] | None = None,
-    permission: str | Permission | None = None,
-    order_builder: OrderBuilder | None = None,
-    task_timeout_sec: float | None = None,
-) -> list[tuple[bool, str]]:
-    """Submit multiple steps with dependencies sequentially and wait for all.
-
-    Submit and wait one step at a time; inject prior results into later base_context.
-
-    Args:
-        permission: Built-in permission name (a key of ghdag ``PERMISSIONS``) or a
-            caller-built ghdag ``Permission`` value (per-job ``allowed_tools`` /
-            ``disallowed_tools`` / ``stream`` and so on), applied to every step.
-            None: ghdag ``TaskQueue`` applies the ``text_only`` preset (the
-            exec.jsonl record carries ``safe_default_applied``). Pass a broader
-            preset such as ``dangerous_full_access`` explicitly to widen it.
-            Shell engine jobs get no permission flags either way.
-        task_timeout_sec: ghdag task execution limit in seconds, applied to every
-            step. None uses the host default.
-
-    Returns:
-        (bool, str) list in the same order as input steps.
-        (True, content)       — step succeeded
-        (True, "")            — already submitted (idempotency)
-        (False, "timeout Ns") — timeout
-        (False, "status: msg") — step failed
-        (False, "dependency failed") — upstream step failed
-    """
-    if not steps:
-        raise ValueError("steps must not be empty")
-
-    from ghdag.pipeline import (
-        InlineOrderBuilder,
-        TaskQueue,
-        wait_for_result,
-    )
-    from ghdag.workflow import StepConfig
-
-    api = TaskQueue(
-        state_dir=jobs_dir / ".pipeline-state",
-        exec_jsonl_path=jobs_dir / "exec.jsonl",
-        order_builder=order_builder or InlineOrderBuilder(),
-        queue_dir=str(jobs_dir),
-    )
-
-    if not api.check_idempotency(idempotency_key):
-        return [(True, "")] * len(steps)
-
-    sorted_steps = _topological_sort(steps)
-
-    if os.environ.get("SKILL_IO_TYPECHECK") != "0" and skills is not None:
-        typecheck_dag(sorted_steps, skills)
-
-    submit_kwargs = _task_timeout_submit_kwargs(task_timeout_sec)
-    completed_results: dict[str, str] = {}
-    pipeline_statuses: dict[str, str] = {}
-    failed_steps: set[str] = set()
-    results_by_id: dict[str, tuple[bool, str]] = {}
-    start = time.monotonic()
-    first_submit = True
-
-    for step in sorted_steps:
-        if any(dep_id in failed_steps for dep_id in step.depends):
-            results_by_id[step.id] = (False, "dependency failed")
-            failed_steps.add(step.id)
-            continue
-
-        # Merge context (priority: fixed < auto-injected < user-specified)
-        base_context: dict[str, str] = {"workflow_name": "scheduler"}
-        for dep_id in step.depends:
-            if dep_id in completed_results:
-                base_context[f"{dep_id}_result"] = completed_results[dep_id]
-            if dep_id in pipeline_statuses:
-                base_context[f"{dep_id}_pipeline_status"] = pipeline_statuses[dep_id]
-        base_context.update(step.context)
-
-        step_config = StepConfig(
-            id=step.id,
-            template=step.prompt,
-            engine=step.engine,
-            model=step.model or "",
-            depends=[],  # ordering is enforced by enqueue_dag; not needed here
-            permission=permission,
-        )
-
-        exec_lines = api.enqueue(
-            [step_config],
-            base_context=base_context,
-            idempotency_key=idempotency_key if first_submit else None,
-            audit_context=_scheduler_audit_context(
-                correlation_id, parent_correlation_id, request_id
-            ),
-            **submit_kwargs,
-        )
-        first_submit = False
-
-        data_lines = [ln for ln in exec_lines if not ln.startswith("#") and ln.strip()]
-        if not data_lines:
-            results_by_id[step.id] = (False, "no exec line returned")
-            failed_steps.add(step.id)
-            continue
-
-        exec_line = data_lines[0]
-        m = _UUID_RE.search(exec_line)
-        step_uuid = m.group(0) if m else ""
-
-        remaining = timeout - (time.monotonic() - start)
-        if remaining <= 0:
-            results_by_id[step.id] = (
-                False, _timeout_message(timeout, exec_done_dir, step_uuid)
-            )
-            failed_steps.add(step.id)
-            continue
-
-        try:
-            status, first_line = wait_for_result(exec_done_dir, step_uuid, timeout=remaining)
-        except TimeoutError:
-            results_by_id[step.id] = (
-                False, _timeout_message(timeout, exec_done_dir, step_uuid)
-            )
-            failed_steps.add(step.id)
-            continue
-
-        if status == "success":
-            result_filename = _extract_result_filename(exec_line)
-            try:
-                content = md_read(result_filename, repo_root=jobs_dir).content.strip()
-            except OSError:
-                content = ""
-            pipeline_status = (
-                read_pipeline_status(str(jobs_dir / result_filename))
-                if result_filename
-                else None
-            )
-            # Fail on INVALID_STATE even if ghdag exit succeeded (block downstream submit)
-            if pipeline_status in ("INVALID_STATE", "INVALID_STATE_FAILED"):
-                results_by_id[step.id] = (False, "PIPELINE_STATUS: INVALID_STATE")
-                failed_steps.add(step.id)
-                continue
-            completed_results[step.id] = content
-            if pipeline_status is not None:
-                pipeline_statuses[step.id] = pipeline_status
-            results_by_id[step.id] = (True, content)
-        else:
-            results_by_id[step.id] = (False, f"{status}: {first_line}")
-            failed_steps.add(step.id)
-
-    return [results_by_id[step.id] for step in steps]
-
-
-def enqueue_and_wait(
-    prompt: str,
-    engine: str,
-    model: str | None,
-    timeout: float,
-    idempotency_key: str,
-    jobs_dir: Path,
-    exec_done_dir: Path,
-    persona_name: str | None = None,
-    persona_dir: Path | None = None,
-    correlation_id: str | None = None,
-    parent_correlation_id: str | None = None,
-    request_id: str | None = None,
-    permission: str | Permission | None = None,
-    order_builder: OrderBuilder | None = None,
-    run_result: SkillRunResult | None = None,
-    task_timeout_sec: float | None = None,
-) -> tuple[bool, str]:
-    """Enqueue an order via TaskQueue and wait for the result.
-
-    Args:
-        prompt: Prompt body written to the order file (caller must already apply persona formatting)
-        engine: LLM engine name ("claude", "gemini", etc.)
-        model: Model ID (engine default when None)
-        timeout: Max wait seconds
-        idempotency_key: Idempotency key recorded in exec.jsonl
-        jobs_dir: Location for order/result/exec.jsonl (jobs/)
-        exec_done_dir: Location for done markers (jobs/done/<uuid>)
-        permission: Built-in permission name (a key of ghdag ``PERMISSIONS``) or a
-            caller-built ghdag ``Permission`` value (per-job ``allowed_tools`` /
-            ``disallowed_tools`` / ``stream`` and so on).
-            None: ghdag ``TaskQueue`` applies the ``text_only`` preset (the
-            exec.jsonl record carries ``safe_default_applied``). Pass a broader
-            preset such as ``dangerous_full_access`` explicitly to widen it.
-            Shell engine jobs get no permission flags either way.
-        run_result: Skill runner result; write result frontmatter when skill_io=v1
-        task_timeout_sec: ghdag task execution limit in seconds. None uses the host default.
-
-    Returns:
-        (True, result_content) — success
-        (False, "timeout ({N}s)") — timeout (cancel requested; "; cancel failed: ..." appended on error)
-        (False, "{status}: {first_line}") — failure
-    """
-    from ghdag.pipeline import (
-        InlineOrderBuilder,
-        TaskQueue,
-        wait_for_result,
-    )
-    from ghdag.workflow import StepConfig
-
-    api = TaskQueue(
-        state_dir=jobs_dir / ".pipeline-state",
-        exec_jsonl_path=jobs_dir / "exec.jsonl",
-        order_builder=order_builder or InlineOrderBuilder(),
-        queue_dir=str(jobs_dir),
-    )
-
-    if not api.check_idempotency(idempotency_key):
-        return True, ""
-
-    exec_lines = api.enqueue(
-        [StepConfig(id="skill", template=prompt, engine=engine, model=model or "", permission=permission)],
-        base_context={"workflow_name": "scheduler"},
-        idempotency_key=idempotency_key,
-        audit_context=_scheduler_audit_context(
-            correlation_id, parent_correlation_id, request_id
-        ),
-        **_task_timeout_submit_kwargs(task_timeout_sec),
-    )
-
-    skill_line = next(
-        line for line in exec_lines
-        if not line.startswith("#") and line.strip()
-    )
-    m = _UUID_RE.search(skill_line)
-    if not m:
-        return False, f"UUID not found in exec_line: {skill_line!r}"
-    step_uuid = m.group(0)
-
-    try:
-        status, first_line = wait_for_result(exec_done_dir, step_uuid, timeout=timeout)
-    except TimeoutError:
-        return False, _timeout_message(timeout, exec_done_dir, step_uuid)
-
-    if status == "success":
-        result_filename = _extract_result_filename(skill_line)
-        try:
-            content = md_read(result_filename, repo_root=jobs_dir).content.strip()
-        except OSError:
-            content = ""
-        if run_result is not None and result_filename:
-            write_result_frontmatter(jobs_dir / result_filename, run_result)
-        return True, content
-
-    return False, f"{status}: {first_line}"
-
-
-def _extract_result_filename(exec_line: str) -> str:
-    """Extract the result filename from an exec line (text or JSON string).
-
-    For JSON, take result_path directly.
-    For text, derive the result filename from the order file path.
-    """
-    stripped = exec_line.strip()
-    if stripped.startswith("{"):
-        try:
-            record = json.loads(stripped)
-            result_path = record.get("result_path", "")
-            return Path(result_path).name if result_path else ""
-        except (json.JSONDecodeError, ValueError):
-            pass
-    return _order_to_result_filename(exec_line)
-
-
-def _order_to_result_filename(exec_line: str) -> str:
-    """Derive the result filename from a text-form exec line.
-
-    Example: "jobs/20260505120000-claude-order-uuid.md" → "20260505120000-claude-result-uuid.md"
-    """
-    m = re.search(r"(\S+)-order-(" + _UUID_RE.pattern + r")\.md", exec_line)
-    if not m:
-        return ""
-    prefix = m.group(1).split("/")[-1]
-    uuid = m.group(2)
-    return f"{prefix}-result-{uuid}.md"
-
-
 def _task_outcome_to_code(outcome: str, reply: Any | None) -> str:
     if outcome == "failed_exit":
         return "FAILED_EXIT"
@@ -682,8 +335,13 @@ def run_job_with_reply(
     permission: str | Permission | None = None,
     order_builder: OrderBuilder | None = None,
     task_timeout_sec: float | None = None,
+    context: dict[str, str] | None = None,
 ) -> tuple[Outcome, Any | None]:
-    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
+    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply.
+
+    ``context`` is layered over the base context (``workflow_name``); ``run_dag``
+    uses it to hand the previous step's result to the next step.
+    """
     from ghdag.pipeline import InlineOrderBuilder, TaskQueue, wait_result
     from ghdag.workflow import StepConfig
 
@@ -697,6 +355,10 @@ def run_job_with_reply(
     if not api.check_idempotency(idempotency_key):
         return Outcome.skipped("DUPLICATE"), None
 
+    base_context: dict[str, str] = {"workflow_name": "scheduler"}
+    if context:
+        base_context.update(context)
+
     exec_lines = api.enqueue(
         [
             StepConfig(
@@ -707,7 +369,7 @@ def run_job_with_reply(
                 permission=permission,
             )
         ],
-        base_context={"workflow_name": "scheduler"},
+        base_context=base_context,
         idempotency_key=idempotency_key,
         audit_context=_scheduler_audit_context(
             correlation_id, parent_correlation_id, request_id
@@ -773,13 +435,137 @@ def run_job(
         order_builder=order_builder,
         task_timeout_sec=task_timeout_sec,
     )
-    if outcome.outcome == "ok":
-        from mltgnt.skill.signals import split_status_lines
+    return _apply_status_lines(outcome)
 
-        split = split_status_lines(outcome.body, [])
-        if split.status == "SKIPPED":
-            return Outcome.skipped("SKIPPED")
+
+def _apply_status_lines(outcome: Outcome) -> Outcome:
+    """Map a trailing ``PIPELINE_STATUS: SKIPPED`` / ``INVALID_STATE`` onto the Outcome."""
+    if outcome.outcome != "ok":
+        return outcome
+    from mltgnt.skill.signals import split_status_lines
+
+    split = split_status_lines(outcome.body, [])
+    if split.status == "SKIPPED":
+        return Outcome.skipped("SKIPPED")
+    if split.status == "INVALID_STATE":
+        return Outcome.failed("INVALID_STATE", split.body)
     return outcome
+
+
+def run_dag(
+    steps: list[DagStep],
+    timeout: float,
+    idempotency_key: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    *,
+    correlation_id: str | None = None,
+    parent_correlation_id: str | None = None,
+    request_id: str | None = None,
+    skills: dict[str, SkillMeta] | None = None,
+    permission: str | Permission | None = None,
+    order_builder: OrderBuilder | None = None,
+    task_timeout_sec: float | None = None,
+) -> list[Outcome]:
+    """Run DAG steps in dependency order, one ``run_job_with_reply`` at a time.
+
+    ``timeout`` is one budget for the whole DAG; the remaining time is handed to
+    each next step. The first step uses ``idempotency_key`` as is; later steps use
+    ``<idempotency_key>:<step id>``.
+
+    A successful step's output goes through ``split_status_lines``: the body and
+    the trailing ``PIPELINE_STATUS`` word are handed to dependents as
+    ``<step id>_result`` and ``<step id>_pipeline_status``. ``SKIPPED`` becomes
+    ``Outcome.skipped("SKIPPED")``; ``INVALID_STATE`` becomes
+    ``Outcome.failed("INVALID_STATE", body)``.
+
+    Returns:
+        One ``Outcome`` per input step, in the same order as ``steps``. A step whose
+        dependency is not ``ok`` is not run and gets ``failed("DEPENDENCY_FAILED")``.
+        When the idempotency key was already submitted, every step is
+        ``skipped("DUPLICATE")``.
+    """
+    if not steps:
+        raise ValueError("steps must not be empty")
+
+    from mltgnt.skill.signals import split_status_lines
+
+    sorted_steps = _topological_sort(steps)
+
+    if os.environ.get("SKILL_IO_TYPECHECK") != "0" and skills is not None:
+        typecheck_dag(sorted_steps, skills)
+
+    completed_results: dict[str, str] = {}
+    pipeline_statuses: dict[str, str] = {}
+    outcomes_by_id: dict[str, Outcome] = {}
+    start = time.monotonic()
+
+    for index, step in enumerate(sorted_steps):
+        if any(
+            outcomes_by_id[dep_id].outcome != "ok" for dep_id in step.depends
+        ):
+            outcomes_by_id[step.id] = Outcome.failed("DEPENDENCY_FAILED")
+            continue
+
+        remaining = timeout - (time.monotonic() - start)
+        if remaining <= 0:
+            outcomes_by_id[step.id] = Outcome.failed(
+                "TIMEOUT", f"timeout ({timeout}s)"
+            )
+            continue
+
+        # Merge context (priority: auto-injected < user-specified)
+        step_context: dict[str, str] = {}
+        for dep_id in step.depends:
+            if dep_id in completed_results:
+                step_context[f"{dep_id}_result"] = completed_results[dep_id]
+            if dep_id in pipeline_statuses:
+                step_context[f"{dep_id}_pipeline_status"] = pipeline_statuses[dep_id]
+        step_context.update(step.context)
+
+        outcome, _reply = run_job_with_reply(
+            step.prompt,
+            step.engine,
+            step.model,
+            remaining,
+            idempotency_key if index == 0 else f"{idempotency_key}:{step.id}",
+            jobs_dir,
+            exec_done_dir,
+            correlation_id=correlation_id,
+            parent_correlation_id=parent_correlation_id,
+            request_id=request_id,
+            permission=permission,
+            order_builder=order_builder,
+            task_timeout_sec=task_timeout_sec,
+            context=step_context,
+        )
+
+        if index == 0 and outcome.outcome == "skipped" and outcome.code == "DUPLICATE":
+            return [outcome] * len(steps)
+
+        if outcome.code == "TIMEOUT":
+            # Report the DAG-wide budget, not the remaining time handed to this step.
+            outcome = Outcome.failed(
+                "TIMEOUT",
+                outcome.detail.replace(
+                    f"timeout ({remaining}s)", f"timeout ({timeout}s)", 1
+                ),
+            )
+
+        if outcome.outcome == "ok":
+            split = split_status_lines(outcome.body, [])
+            if split.status == "SKIPPED":
+                outcome = Outcome.skipped("SKIPPED")
+            elif split.status == "INVALID_STATE":
+                outcome = Outcome.failed("INVALID_STATE", split.body)
+            else:
+                completed_results[step.id] = split.body
+                if split.status is not None:
+                    pipeline_statuses[step.id] = split.status
+                outcome = Outcome.ok(split.body, status=split.status)
+        outcomes_by_id[step.id] = outcome
+
+    return [outcomes_by_id[step.id] for step in steps]
 
 
 def fanout_children_count(msg: str) -> int | None:

@@ -18,8 +18,8 @@ _LINT_HELP = (
     "Validate SKILL.md files under a skills tree. "
     "Prints one error: line per issue; exits 1 if any line is printed. "
     "Reports unloadable files and every lint rule except V13. "
-    "V15 and V16 are warnings when skills are loaded but are treated as errors "
-    "here. V13 (scripts/ without README) is not reported and does not affect "
+    "V15 and V16 are errors: skills that violate them are not loaded. "
+    "V13 (scripts/ without README) is not reported and does not affect "
     "the exit code."
 )
 
@@ -84,8 +84,7 @@ def _lint(args: argparse.Namespace) -> int:
         for message in lint_skill_meta(md.frontmatter, skill_file):
             if message.startswith("V13:"):
                 continue
-            text = message.removesuffix(" (warning)")
-            print(f"{skill_file}: error: {text}")
+            print(f"{skill_file}: error: {message}")
             issues += 1
 
     return 1 if issues else 0

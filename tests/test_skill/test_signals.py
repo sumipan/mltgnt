@@ -4,41 +4,58 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.skill.models import Declaration, ProducesSpec, SkillMeta
-from mltgnt.skill.signals import split_signals, split_status_lines
+from mltgnt.skill.signals import split_signals, split_status_lines, status_violation
 
 
-def test_middle_bare_marker_is_not_stripped_from_body() -> None:
-    """Issue #9681 AC4."""
+def test_middle_status_line_is_not_stripped_from_body() -> None:
+    """A PIPELINE_STATUS line that is not trailing stays in the body."""
+    text = "head\nPIPELINE_STATUS: INVALID_STATE\nTODO: x"
+    split = split_status_lines(text, ["ACCEPTED"])
+    assert split.body == text
+    assert split.status is None
+
+
+def test_bare_marker_lines_are_not_read() -> None:
+    """Issue #9681 AC4: a bare marker line is body text, not a status."""
     split = split_status_lines("head\nACCEPTED\nTODO: x", ["ACCEPTED"])
     assert split.body == "head\nACCEPTED\nTODO: x"
+    assert split.status is None
 
 
-def test_non_name_shape_marker_stays_in_body() -> None:
-    """Issue #9681 AC11."""
+def test_ac7_leading_status_and_bare_trailing_token_are_not_read() -> None:
+    """AC7: only trailing PIPELINE_STATUS lines are status lines."""
+    for text in (
+        "PIPELINE_STATUS: ACCEPTED\nreport body",
+        "report body\nACCEPTED",
+    ):
+        split = split_status_lines(text, [])
+        assert split.status is None
+        assert split.body == text
+
+
+def test_colon_suffix_marker_is_not_read() -> None:
+    """The legacy `REJECTED:<reason>` line is no longer a status line."""
+    text = "body\nREJECTED:missing argument"
+    split = split_status_lines(text, ["REJECTED"])
+    assert split.status is None
+    assert split.body == text
+
+
+def test_pipeline_status_reason_moves_to_body() -> None:
+    """Issue #9681 AC12: the reason after the word is appended to the body."""
     split = split_status_lines(
-        "preamble\n\nACCEPTED:NO_ACTION",
-        ["ACCEPTED", "ACCEPTED:NO_ACTION"],
-    )
-    assert split.body == "preamble\n\nACCEPTED:NO_ACTION"
-    assert split.status == "ACCEPTED:NO_ACTION"
-    assert split.violation == ""
-
-
-def test_pipeline_status_rejected_prefix_moves_reason_to_body() -> None:
-    """Issue #9681 AC12."""
-    split = split_status_lines(
-        "PIPELINE_STATUS: REJECTED: missing argument",
-        ["REJECTED: "],
+        "PIPELINE_STATUS: REJECTED missing argument",
+        ["REJECTED"],
     )
     assert split.body == "missing argument"
     assert split.status == "REJECTED"
     assert split.violation == ""
 
 
-def test_trailing_pipeline_status_overrides_bare_marker() -> None:
-    """Issue #9681 AC13."""
+def test_bottom_status_line_wins_over_earlier_status_line() -> None:
+    """Issue #9681 AC13: with several trailing status lines the bottom one decides."""
     split = split_status_lines(
-        "report body\nACCEPTED\n\nPIPELINE_STATUS: REJECTED",
+        "report body\nPIPELINE_STATUS: ACCEPTED\n\nPIPELINE_STATUS: REJECTED",
         ["ACCEPTED"],
     )
     assert split.body == "report body"
@@ -46,12 +63,22 @@ def test_trailing_pipeline_status_overrides_bare_marker() -> None:
     assert split.violation == ""
 
 
-def test_prefix_marker_with_trailing_space_is_stripped() -> None:
-    """Declarations are compared after trimming surrounding whitespace."""
-    split = split_status_lines("body\nREJECTED:missing argument", ["REJECTED: "])
-    assert split.body == "body\nmissing argument"
-    assert split.status == "REJECTED"
-    assert split.violation == ""
+def test_status_violation_p3_p4() -> None:
+    assert status_violation(None, []) == ""
+    assert status_violation("ANY", []) == ""
+    assert status_violation(None, ["ACCEPTED"]) == "P3: status line missing"
+    assert status_violation("FOO", ["ACCEPTED"]) == "P4: unknown status FOO"
+    assert status_violation("ACCEPTED", ["ACCEPTED"]) == ""
+    for word in ("ALREADY_APPLIED", "INVALID_STATE", "REJECTED", "SKIPPED"):
+        assert status_violation(word, ["ACCEPTED"]) == ""
+
+
+def test_split_status_lines_reports_violation() -> None:
+    assert (
+        split_status_lines("body\nPIPELINE_STATUS: FOO", ["ACCEPTED"]).violation
+        == "P4: unknown status FOO"
+    )
+    assert split_status_lines("", ["ACCEPTED"]).violation == "P3: status line missing"
 
 
 def test_body_without_status_lines_is_returned_unchanged() -> None:
@@ -84,7 +111,7 @@ def test_split_signals_strips_status_and_declaration_lines(tmp_path: Path) -> No
             Declaration(name="NOTE", run=("echo", "note"), payload="text"),
         ],
     )
-    split = split_signals("body\nACCEPTED\nNOTE: x", meta)
+    split = split_signals("body\nPIPELINE_STATUS: ACCEPTED\nNOTE: x", meta)
     assert split.body == "body"
     assert split.status == "ACCEPTED"
     assert len(split.declarations) == 1

@@ -1,26 +1,19 @@
 """
-tests/scheduler/test_on_exit.py — unit tests for on_exit policy and skip propagation (Issue #2380)
+tests/scheduler/test_on_exit.py — skip propagation to dependents (Issue #2380)
 
-7 cases:
-  1. on_exit unset + ok=True  → only done_path is written
-  2. on_exit unset + ok=False → only failed_path is written
-  3. on_exit.nonzero=skip + ok=False → only skipped_path; _post/_record_to_memory not called
-  4. on_exit.nonzero=fail + ok=False → only failed_path (same as unset)
-  5. chained dependency skipped → self also skipped_path; execute_action not called
-  6. scheduled dependency skipped → self also skipped_path; execute_action not called
-  7. fuzzy_window dependency skipped → self also skipped_path; execute_action not called
+3 cases:
+  1. chained dependency skipped → self also skipped_path; execute_action not called
+  2. scheduled dependency skipped → self also skipped_path; execute_action not called
+  3. fuzzy_window dependency skipped → self also skipped_path; execute_action not called
 """
 from __future__ import annotations
 
-import threading
 from datetime import date, datetime
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 from zoneinfo import ZoneInfo
 
-import pytest
-
-from mltgnt.scheduler.models import OnExitPolicy, ScheduleJob
+from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.scheduler.runner import PersonaScheduler
 from mltgnt.scheduler.state import SchedulePaths
 
@@ -38,58 +31,7 @@ def make_scheduler(state_dir: Path, jobs: list[ScheduleJob]) -> PersonaScheduler
 
 
 # ---------------------------------------------------------------------------
-# Case 3: on_exit.nonzero=skip + ok=False → only skipped_path is written
-#            _post / _record_to_memory are not called
-# ---------------------------------------------------------------------------
-
-def test_on_exit_skip_ok_false_writes_skipped(tmp_path: Path) -> None:
-    job = ScheduleJob.from_dict({
-        "id": "job_c",
-        "mode": "scheduled",
-        "every_day_at": "10:00",
-        "action": "fail_exec",
-        "notify": "slack_custom",
-        "slack_channel": "C1",
-        "memory": True,
-        "persona": "p",
-        "on_exit": {"nonzero": "skip"},
-    })
-    slack_posts: list[tuple] = []
-
-    class FakeSlack:
-        def post(self, text, channel, thread_ts=None, extra=None):
-            slack_posts.append((text, channel, thread_ts, extra))
-            return "msg-id"
-
-    memory_calls: list[tuple] = []
-
-    def append_memory_fn(*args, **kwargs):
-        memory_calls.append((args, kwargs))
-        return True
-
-    sch = PersonaScheduler(
-        FakeSlack(),
-        state_dir=tmp_path,
-        jobs=[job],
-        notify_channel_resolver=lambda _job: "C1",
-        append_memory_fn=append_memory_fn,
-        actions={"fail_exec": lambda _job: (False, "error")},
-    )
-    sch.reload_jobs()
-    d = date(2026, 7, 21)
-
-    finished = threading.Event()
-    sch._spawn_job(job, d, on_finish=finished.set)
-    assert finished.wait()
-    assert not sch.paths.done_path(job.id, d).is_file()
-    assert not sch.paths.failed_path(job.id, d).is_file()
-    assert sch.paths.skipped_path(job.id, d).is_file()
-    assert slack_posts == []
-    assert memory_calls == []
-
-
-# ---------------------------------------------------------------------------
-# Case 5: chained dependency skipped → self also skipped_path; execute_action not called
+# Case 1: chained dependency skipped → self also skipped_path; execute_action not called
 # ---------------------------------------------------------------------------
 
 def test_chained_dep_skipped_propagates_skip(tmp_path: Path) -> None:
@@ -124,7 +66,7 @@ def test_chained_dep_skipped_propagates_skip(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Case 6: scheduled dependency skipped → self also skipped_path; execute_action not called
+# Case 2: scheduled dependency skipped → self also skipped_path; execute_action not called
 # ---------------------------------------------------------------------------
 
 def test_scheduled_dep_skipped_propagates_skip(tmp_path: Path) -> None:
@@ -159,7 +101,7 @@ def test_scheduled_dep_skipped_propagates_skip(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Case 7: fuzzy_window dependency skipped → self also skipped_path; execute_action not called
+# Case 3: fuzzy_window dependency skipped → self also skipped_path; execute_action not called
 # ---------------------------------------------------------------------------
 
 def test_fuzzy_window_dep_skipped_propagates_skip(tmp_path: Path) -> None:
@@ -196,45 +138,3 @@ def test_fuzzy_window_dep_skipped_propagates_skip(tmp_path: Path) -> None:
     assert sch.paths.skipped_path(child.id, d).is_file()
     assert not sch.paths.done_path(child.id, d).is_file()
     assert not sch.paths.failed_path(child.id, d).is_file()
-
-
-def test_reload_jobs_warns_on_exit_deprecated_once(tmp_path: Path, caplog) -> None:
-    """Issue #9708 AC6."""
-    import logging
-
-    job_with = ScheduleJob.from_dict(
-        {
-            "id": "uses_on_exit",
-            "mode": "scheduled",
-            "every_day_at": "09:00",
-            "action": "noop",
-            "notify": "silent",
-            "on_exit": {"nonzero": "skip"},
-        }
-    )
-    job_without = ScheduleJob.from_dict(
-        {
-            "id": "plain_job",
-            "mode": "scheduled",
-            "every_day_at": "10:00",
-            "action": "noop",
-            "notify": "silent",
-        }
-    )
-    sch = PersonaScheduler(
-        slack=None,
-        state_dir=tmp_path,
-        jobs=[job_with, job_without],
-    )
-    caplog.clear()
-    with caplog.at_level(logging.WARNING):
-        sch.reload_jobs()
-        sch.reload_jobs()
-    on_exit_msgs = [
-        r.message
-        for r in caplog.records
-        if r.levelno == logging.WARNING and "on_exit is deprecated" in r.message
-    ]
-    assert len(on_exit_msgs) == 1
-    assert "uses_on_exit" in on_exit_msgs[0]
-    assert "PIPELINE_STATUS: SKIPPED" in on_exit_msgs[0]

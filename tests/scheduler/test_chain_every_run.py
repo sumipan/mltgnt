@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 TZ = ZoneInfo("Asia/Tokyo")
 
@@ -24,7 +25,6 @@ def _upstream(job_id: str = "check") -> ScheduleJob:
         "interval_minutes": 10,
         "action": "probe",
         "notify": "silent",
-        "on_exit": {"nonzero": "skip"},
     })
 
 
@@ -70,12 +70,12 @@ def test_dependent_fires_with_upstream_output_and_writes_no_marks(tmp_path: Path
     captured: list[str | None] = []
     finished = threading.Event()
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[_upstream(), _dependent()])
-    sch.register_action("probe", lambda job: (True, "free_slots=2"))
+    sch.register_action("probe", lambda job: Outcome.ok("free_slots=2"))
 
-    def capture(job: ScheduleJob) -> tuple[bool, str]:
+    def capture(job: ScheduleJob) -> Outcome:
         captured.append(job.upstream_output)
         finished.set()
-        return True, "done"
+        return Outcome.ok("done")
 
     sch.register_action("capture", capture)
     sch.reload_jobs()
@@ -94,11 +94,11 @@ def test_dependent_fires_again_on_next_upstream_run(tmp_path: Path) -> None:
     upstream_finished = [threading.Event(), threading.Event()]
     dependent_finished = [threading.Event(), threading.Event()]
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[_upstream(), _dependent()])
-    sch.register_action("probe", lambda job: (True, "tick"))
+    sch.register_action("probe", lambda job: Outcome.ok("tick"))
 
-    def capture(job: ScheduleJob) -> tuple[bool, str]:
+    def capture(job: ScheduleJob) -> Outcome:
         captured.append(job.upstream_output)
-        return True, ""
+        return Outcome.ok()
 
     sch.register_action("capture", capture)
     sch.reload_jobs()
@@ -132,7 +132,7 @@ def test_dependent_fires_again_on_next_upstream_run(tmp_path: Path) -> None:
 def test_dependent_is_never_time_triggered(tmp_path: Path) -> None:
     captured: list[str | None] = []
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[_dependent()])
-    sch.register_action("capture", lambda job: (captured.append(job.upstream_output) or (True, "")))
+    sch.register_action("capture", lambda job: (captured.append(job.upstream_output) or Outcome.ok()))
     sch.reload_jobs()
 
     for minute in range(0, 60, 5):
@@ -145,8 +145,8 @@ def test_dependent_not_fired_when_upstream_skips_or_fails(tmp_path: Path) -> Non
     captured: list[str | None] = []
     upstream_finished = threading.Event()
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[_upstream(), _dependent()])
-    sch.register_action("probe", lambda job: (False, "nothing to do"))
-    sch.register_action("capture", lambda job: (captured.append(job.upstream_output) or (True, "")))
+    sch.register_action("probe", lambda job: Outcome.skipped("SKIPPED"))
+    sch.register_action("capture", lambda job: (captured.append(job.upstream_output) or Outcome.ok()))
     sch.reload_jobs()
 
     original_spawn = sch._spawn_job
@@ -165,14 +165,14 @@ def test_dependent_not_fired_when_upstream_skips_or_fails(tmp_path: Path) -> Non
 def test_original_job_object_is_not_mutated(tmp_path: Path) -> None:
     dep = _dependent()
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[_upstream(), dep])
-    sch.register_action("probe", lambda job: (True, "payload"))
+    sch.register_action("probe", lambda job: Outcome.ok("payload"))
     seen: list[str | None] = []
     finished = threading.Event()
 
-    def capture(job: ScheduleJob) -> tuple[bool, str]:
+    def capture(job: ScheduleJob) -> Outcome:
         seen.append(job.upstream_output)
         finished.set()
-        return True, ""
+        return Outcome.ok()
 
     sch.register_action("capture", capture)
     sch.reload_jobs()

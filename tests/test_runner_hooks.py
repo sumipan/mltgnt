@@ -5,10 +5,9 @@ import json
 from pathlib import Path
 
 import pytest
-from ghdag.dag import AuditHooks, Task
+from ghdag.dag import Task
 from ghdag.metrics import TaskMetrics
 
-from mltgnt.bridges.ghdag_bridge import read_pipeline_status, read_rejected
 from mltgnt.bridges.runner_hooks import RunnerHooks, TaskNotice
 
 
@@ -34,22 +33,6 @@ def _metrics(uuid: str, *, status: str = "failure", stderr_path: str | None = No
         finished_at=1.0,
         stderr_path=stderr_path,
     )
-
-
-def test_check_methods_use_mltgnt_readers(tmp_path: Path) -> None:
-    """AC1: subclass of AuditHooks; check_* return the ghdag_bridge reader values."""
-    hooks = RunnerHooks(tmp_path / "audit.jsonl")
-    assert isinstance(hooks, AuditHooks)
-
-    rejected = tmp_path / "rejected.md"
-    rejected.write_text("REJECTED: reason\n\nbody\n", encoding="utf-8")
-    assert hooks.check_rejected(str(rejected)) is True
-    assert hooks.check_rejected(str(rejected)) == read_rejected(str(rejected))
-
-    status = tmp_path / "status.md"
-    status.write_text("body\n\nPIPELINE_STATUS: FOO\n", encoding="utf-8")
-    assert hooks.check_pipeline_status(str(status)) == "FOO"
-    assert hooks.check_pipeline_status(str(status)) == read_pipeline_status(str(status))
 
 
 def test_failure_and_empty_result_notify_once_each(tmp_path: Path) -> None:
