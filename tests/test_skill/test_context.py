@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from mltgnt.config import MemoryConfig
+from mltgnt import memory as memory_mod
 from mltgnt.skill.context import build_extra_context
 from mltgnt.skill.models import SkillMeta
 
@@ -77,10 +79,10 @@ class TestBuildExtraContext:
         result = build_extra_context(meta, tmp_path, "persona-a", knowledge_count=2)
 
         assert result is not None
-        assert "### knowledge (last 2)" in result
-        assert "p2" in result and "p3" in result
-        assert "p1" not in result
-        assert "### Memory (tail)" not in result
+        assert "### knowledge (last 2)" in result.text
+        assert "p2" in result.text and "p3" in result.text
+        assert "p1" not in result.text
+        assert "### Memory (tail)" not in result.text
 
     def test_knowledge_subdir_files(self, tmp_path: Path) -> None:
         sub = tmp_path / "skills" / "demo" / "knowledge"
@@ -94,9 +96,9 @@ class TestBuildExtraContext:
         result = build_extra_context(meta, tmp_path, "persona-a", knowledge_count=2)
 
         assert result is not None
-        assert "mid-a" in result
-        assert "from-b" in result
-        assert "from-a" not in result
+        assert "mid-a" in result.text
+        assert "from-b" in result.text
+        assert "from-a" not in result.text
 
     def test_memory_skips_empty_content(self, tmp_path: Path) -> None:
         meta = _meta(tmp_path)
@@ -106,8 +108,10 @@ class TestBuildExtraContext:
         result = build_extra_context(meta, tmp_path, "persona-a", memory_max_bytes=4096)
 
         assert result is not None
-        assert "user: valid" in result
-        assert not any(line.rstrip().endswith("user:") for line in result.splitlines())
+        assert "user: valid" in result.text
+        assert not any(
+            line.rstrip().endswith("user:") for line in result.text.splitlines()
+        )
 
     def test_memory_reads_directory_layout(self, tmp_path: Path) -> None:
         """Issue #9386: the scheduled skill reads <name>/episodes.jsonl through the memory owner."""
@@ -119,7 +123,7 @@ class TestBuildExtraContext:
         result = build_extra_context(meta, tmp_path, "persona-a", memory_max_bytes=4096)
 
         assert result is not None
-        assert "from directory" in result
+        assert "from directory" in result.text
 
     def test_memory_exclusion_matches_bare_source_exactly(self, tmp_path: Path) -> None:
         """Issue #9386: memory_exclude_source_tags compares the bare source name."""
@@ -142,9 +146,11 @@ class TestBuildExtraContext:
         )
 
         assert result is not None
-        assert not any(line.endswith("user: from scheduled") for line in result.splitlines())
-        assert "from slack" in result
-        assert "from scheduled-x" in result
+        assert not any(
+            line.endswith("user: from scheduled") for line in result.text.splitlines()
+        )
+        assert "from slack" in result.text
+        assert "from scheduled-x" in result.text
 
     def test_memory_max_bytes_keeps_newest_entries(self, tmp_path: Path) -> None:
         meta = _meta(tmp_path)
@@ -154,5 +160,39 @@ class TestBuildExtraContext:
         result = build_extra_context(meta, tmp_path, "persona-a", memory_max_bytes=80)
 
         assert result is not None
-        assert "newest" in result
-        assert "old" not in result
+        assert "newest" in result.text
+        assert "old" not in result.text
+
+    def test_knowledge_and_memory_extra_context_fields(self, tmp_path: Path) -> None:
+        """Issue #9900 AC6."""
+        knowledge = tmp_path / "skills" / "demo" / "knowledge.md"
+        knowledge.parent.mkdir(parents=True, exist_ok=True)
+        knowledge.write_text("p1\n\np2\n\np3", encoding="utf-8")
+        meta = _meta(tmp_path, knowledge_paths=[knowledge])
+        memory_line = _jsonl_line(content="mem body")
+        _write_memory(tmp_path, "persona-a", memory_line + "\n")
+
+        result = build_extra_context(
+            meta,
+            tmp_path,
+            "persona-a",
+            knowledge_count=3,
+            memory_max_bytes=4096,
+        )
+
+        assert result is not None
+        assert result.knowledge_paragraphs == 3
+        entry = memory_mod.read_memory_entries(
+            MemoryConfig(chat_dir=tmp_path / "chat"),
+            "persona-a",
+        )
+        expected_line = (
+            f"- [{memory_mod.format_timestamp(entry[0].ts)}] user: mem body"
+        )
+        assert result.memory_bytes == len(expected_line.encode("utf-8"))
+        assert result.text == (
+            "### knowledge (last 3)\n\n"
+            "p1\n\np2\n\np3\n\n"
+            "### Memory (tail)\n\n"
+            f"{expected_line}"
+        )

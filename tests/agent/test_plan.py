@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from mltgnt.agent.plan import Plan, PlanItem, build_plan_prompt, parse_plan
+from mltgnt.agent.plan import Plan, PlanItem, build_plan_prompt, is_plan_prompt, parse_plan
 
 
 def _raw(items: list) -> str:
@@ -117,3 +117,9 @@ def test_build_plan_prompt_embeds_prompt():
     text = build_plan_prompt("write the report")
     assert "write the report" in text
     assert '"items"' in text
+
+
+def test_is_plan_prompt_matches_build_plan_prompt() -> None:
+    """Issue #9900 AC8."""
+    assert is_plan_prompt(build_plan_prompt("x")) is True
+    assert is_plan_prompt("x") is False
