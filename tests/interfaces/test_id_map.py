@@ -90,9 +90,7 @@ def test_resolve_message_id_with_space_uses_posting_location(
         ("a:b:1", "a:b"),
     ],
 )
-def test_resolve_message_id_rejects_malformed(
-    message_id: str, space: str | None
-) -> None:
+def test_resolve_message_id_rejects_malformed(message_id: str, space: str | None) -> None:
     """Issue #9936."""
     with pytest.raises(ValueError):
         if space is None:
@@ -105,9 +103,7 @@ def test_resolve_message_id_rejects_malformed(
     ("space", "native_id"),
     [("a:b", "x"), ("", "x"), ("s", "")],
 )
-def test_to_message_id_rejects_invalid_space_or_native_id(
-    space: str, native_id: str
-) -> None:
+def test_to_message_id_rejects_invalid_space_or_native_id(space: str, native_id: str) -> None:
     """Issue #9936."""
     with pytest.raises(ValueError):
         id_map.to_message_id(space, native_id)
