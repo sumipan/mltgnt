@@ -1287,7 +1287,7 @@ def _process_run_declarations_outcome(
     extra_decls: list = []
 
     for i, line in enumerate(run_lines):
-        if keep_approval_lines and line.declaration.approval:
+        if keep_approval_lines and line.declaration.approval and line.mark == "ok":
             extra_decls.append(line)
             continue
         idem = f"scheduler:{job.id}:{fired_at.isoformat()}:decl:{i}"
@@ -1329,23 +1329,6 @@ def _process_run_declarations_outcome(
         joined = "\n\n".join(extras)
         out = f"{out}\n\n{joined}" if out else joined
     return Outcome.ok(out, declarations=tuple(extra_decls))
-
-
-def _needs_approval_decls_from_text(
-    text: str,
-    meta: SkillMeta,
-) -> tuple[str, tuple]:
-    from mltgnt.skill.declarations import DeclaredLine, split_declarations
-
-    if not text.strip():
-        return text, ()
-    body, found = split_declarations(text, {meta.name: meta})
-    pending: list[DeclaredLine] = [
-        line
-        for line in found
-        if line.declaration.approval and line.mark == "ok"
-    ]
-    return body, tuple(pending)
 
 
 def _contract_violation_detail(
@@ -1660,9 +1643,6 @@ def run_skill(
             return decl_outcome
         body = decl_outcome.body
         runless_decls = runless_decls + decl_outcome.declarations
-    elif keep_approval_lines and meta.declarations:
-        body, approval_decls = _needs_approval_decls_from_text(body, meta)
-        runless_decls = runless_decls + approval_decls
 
     return Outcome.ok(body, status=status, declarations=runless_decls)
 
