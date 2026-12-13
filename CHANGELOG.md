@@ -19,6 +19,7 @@
 
 - BREAKING: media: the unused plan approval gate. `mltgnt.media` no longer exports `PlanGate`, `PlanState`, `AWAITING_STATE`, `PENDING_KEY` and `expire_pending` (the `mltgnt.media._core.plan_gate` module is gone); `MediaConfig.approval_ttl_sec` and the `ProgressWatcher` arguments `on_plan_expired` / `wall_clock` are removed. There is no replacement: use `approval: true` declarations and patrol for approved work. `mltgnt.media.is_approval` stays and is now `mltgnt.config.language.is_approval` (sumipan/nexus#9428)
 - BREAKING: agent: the unused tool action classifier. The `mltgnt.agent.action_classifier` module (`ActionClass` / `ActionClassifier`) is gone, `AgentRunner` no longer accepts the `classifier` argument (passing it raises `TypeError`), and tool trace entries no longer carry a `classification` key. There is no replacement (sumipan/nexus#9429)
+- BREAKING: memory: the manual reflection collect / validate / apply API. `mltgnt.memory.reflect_job` no longer defines `build_collect_payload`, `validate_llm_payload`, `apply_from_payloads`, `COLLECT_VERSION` and `LLM_VERSION`; its `__all__` is `collect_new_episodes` and `load_reflect_state`. Use the `memory_reflect` schedule action instead (sumipan/nexus#9566)
 
 ### Changed
 

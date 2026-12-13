@@ -4,8 +4,10 @@ Uses a throwaway ghdag LocalGitSink repository under tmp_path; no mocks.
 """
 from __future__ import annotations
 
+import json
 import logging
 import subprocess
+from datetime import UTC, datetime
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -16,8 +18,13 @@ from ghdag.vcs import LocalGitSink
 from mltgnt.config import MemoryConfig
 from mltgnt.memory import append_memory_entry, memory_file_path
 from mltgnt.memory._commit import flush_memory_commits
+from mltgnt.memory._format import MemoryEntry, entry_to_json, parse_timestamp, write_store_marker
 from mltgnt.memory.dream._format import DreamSection, DreamSummary
 from mltgnt.memory.dream.api import write_dream
+from mltgnt.memory.reflect_job import load_reflect_state
+from mltgnt.scheduler.actions.reflect import run_reflect_action
+from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 _ALLOW = ("chat/memory/", "chat/dream/")
 
@@ -211,6 +218,111 @@ def test_append_with_commit_disabled_schedules_nothing(
     before = _count(work)
     assert _append(config, "p1", 0) is True
     assert _lines(config, "p1") == 1
+    assert flush_memory_commits() == 0
+    assert _count(work) == before
+
+
+_REFLECT_NOW = datetime(2026, 1, 15, 12, 0, tzinfo=UTC)
+
+
+def _reflect_job() -> ScheduleJob:
+    return ScheduleJob.from_dict(
+        {
+            "id": "reflect-commit",
+            "mode": "scheduled",
+            "action": "memory_reflect",
+            "notify": "silent",
+            "every_day_at": "10:00",
+            "action_args": {},
+        }
+    )
+
+
+def _git_reflect_memory(work: Path) -> tuple[Path, Path]:
+    memory_dir = work / "chat" / "memory"
+    memory_dir.mkdir(parents=True)
+    write_store_marker(memory_dir)
+    _git(work, "add", "chat/memory/.memory-format.json")
+    _git(work, "commit", "-q", "-m", "seed memory format marker")
+    return memory_dir, memory_dir / ".reflect-state.json"
+
+
+def _write_reflect_episode(memory_dir: Path, stem: str, ts: str, content: str) -> None:
+    persona_dir = memory_dir / stem
+    persona_dir.mkdir(parents=True, exist_ok=True)
+    entry = MemoryEntry(
+        ts=parse_timestamp(ts), role="user", content=content, source="chat",
+    )
+    (persona_dir / "episodes.jsonl").write_text(entry_to_json(entry) + "\n", encoding="utf-8")
+
+
+def _reflect_llm_reply() -> str:
+    return json.dumps(
+        {
+            "reflection": "noted",
+            "add": [{"kind": "fact", "content": "x", "subject": "user"}],
+            "supersede": [],
+        }
+    )
+
+
+def test_reflect_action_commits_semantic_and_state_on_flush(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9566: memory_reflect schedules semantic and reflect-state commits."""
+    work = _setup_sink(tmp_path, monkeypatch)
+    memory_dir, state_file = _git_reflect_memory(work)
+    (work / "jobs").mkdir(exist_ok=True)
+    _write_reflect_episode(memory_dir, "p1", "2026-01-14T11:00:00+09:00", "episode")
+
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
+        return Outcome.ok(_reflect_llm_reply())
+
+    before = _count(work)
+    result = run_reflect_action(
+        _reflect_job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=work,
+        commit_debounce_sec=300,
+        now=_REFLECT_NOW,
+        enqueue=fake_enqueue,
+    )
+    assert result.outcome == "ok"
+    assert _count(work) == before
+    assert flush_memory_commits() >= 2
+    subjects = _subjects(work, _count(work) - before)
+    assert "mltgnt(memory): p1 remember" in subjects
+    assert "mltgnt(memory): reflect-state reflect" in subjects
+    assert load_reflect_state(state_file)
+    assert (memory_dir / "p1" / "semantic.jsonl").is_file()
+
+
+def test_reflect_action_with_commit_disabled_schedules_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #9566: commit_debounce_sec=None writes files without scheduling commits."""
+    work = _setup_sink(tmp_path, monkeypatch)
+    memory_dir, state_file = _git_reflect_memory(work)
+    (work / "jobs").mkdir(exist_ok=True)
+    _write_reflect_episode(memory_dir, "p1", "2026-01-14T11:00:00+09:00", "episode")
+
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
+        return Outcome.ok(_reflect_llm_reply())
+
+    before = _count(work)
+    result = run_reflect_action(
+        _reflect_job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=work,
+        commit_debounce_sec=None,
+        now=_REFLECT_NOW,
+        enqueue=fake_enqueue,
+    )
+    assert result.outcome == "ok"
+    assert state_file.is_file()
+    assert (memory_dir / "p1" / "semantic.jsonl").is_file()
     assert flush_memory_commits() == 0
     assert _count(work) == before
 
