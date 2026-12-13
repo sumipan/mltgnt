@@ -4,12 +4,13 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import patch
 
-from mltgnt.scheduler.actions.skill import run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ProducesSpec, SideEffectsSpec, SkillMeta
+from mltgnt.skill.outcome import Outcome
 
-_ENQUEUE = "mltgnt.bridges.ghdag_bridge.enqueue_and_wait"
-_ENQUEUE_DAG = "mltgnt.bridges.ghdag_bridge.enqueue_dag"
+_ENQUEUE = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
+_RUN_DAG = "mltgnt.bridges.ghdag_bridge.run_dag"
 
 _FANOUT_RESPONSE = (
     "normal response text\n"
@@ -100,10 +101,10 @@ def _skill_job(**overrides) -> ScheduleJob:
 def _run_skill(
     tmp_path: Path,
     *,
-    enqueue_return: tuple[bool, str],
+    job_outcome: Outcome,
     job: ScheduleJob | None = None,
     enable_fanout: bool = False,
-) -> tuple[bool, str]:
+) -> Outcome:
     persona_dir = _make_persona(tmp_path)
     meta = _make_skill_meta("test-skill", tmp_path)
     if job is None:
@@ -112,8 +113,8 @@ def _run_skill(
             action_args["enable_fanout"] = True
         job = _skill_job(action_args=action_args)
 
-    with patch(_ENQUEUE, return_value=enqueue_return):
-        return run_skill_action(
+    with patch(_ENQUEUE, return_value=(job_outcome, None)):
+        return run_skill(
             job,
             persona_dir=persona_dir,
             skill_registry={"test-skill": meta},

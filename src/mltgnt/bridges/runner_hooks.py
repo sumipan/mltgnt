@@ -10,8 +10,6 @@ from typing import Literal
 from ghdag.dag import AuditHooks, Task
 from ghdag.metrics import TaskMetrics
 
-from mltgnt.bridges.ghdag_bridge import read_pipeline_status, read_rejected
-
 __all__ = ["RunnerHooks", "TaskNotice"]
 
 _logger = logging.getLogger(__name__)
@@ -40,12 +38,6 @@ class RunnerHooks(AuditHooks):
     ) -> None:
         super().__init__(audit_path, tz_name=tz_name)
         self._notify = notify
-
-    def check_rejected(self, result_path: str) -> bool:
-        return read_rejected(result_path)
-
-    def check_pipeline_status(self, result_path: str) -> str | None:
-        return read_pipeline_status(result_path)
 
     def on_task_failure(
         self,

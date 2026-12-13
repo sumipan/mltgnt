@@ -1,4 +1,4 @@
-"""ScheduleJob model and on_exit policy tests."""
+"""ScheduleJob model tests."""
 from __future__ import annotations
 
 from datetime import date
@@ -7,7 +7,6 @@ from pathlib import Path
 import pytest
 
 from mltgnt.scheduler import ScheduleJob
-from mltgnt.scheduler.models import OnExitPolicy
 from mltgnt.scheduler.state import SchedulePaths as _SchedulePaths
 
 def test_from_dict_valid_scheduled() -> None:
@@ -61,73 +60,26 @@ def test_overnight_fuzzy_window_raises() -> None:
             "action": "noop",
             "notify": "silent",
         })
-def test_from_dict_on_exit_skip() -> None:
-    """`on_exit: {nonzero: skip}` → `OnExitPolicy(nonzero="skip")`."""
-    job = ScheduleJob.from_dict({
-        "id": "j",
-        "mode": "scheduled",
-        "every_day_at": "10:00",
-        "action": "noop",
-        "notify": "silent",
-        "on_exit": {"nonzero": "skip"},
-    })
-    assert job.on_exit == OnExitPolicy(nonzero="skip")
-
-
-def test_from_dict_on_exit_fail_explicit() -> None:
-    """`on_exit: {nonzero: fail}` → `OnExitPolicy(nonzero="fail")`."""
-    job = ScheduleJob.from_dict({
-        "id": "j",
-        "mode": "scheduled",
-        "every_day_at": "10:00",
-        "action": "noop",
-        "notify": "silent",
-        "on_exit": {"nonzero": "fail"},
-    })
-    assert job.on_exit == OnExitPolicy(nonzero="fail")
-
-
-def test_from_dict_on_exit_none() -> None:
-    """`on_exit` Not specified → `job.on_exit is None`."""
-    job = ScheduleJob.from_dict({
-        "id": "j",
-        "mode": "scheduled",
-        "every_day_at": "10:00",
-        "action": "noop",
-        "notify": "silent",
-    })
-    assert job.on_exit is None
-
-
-def test_from_dict_on_exit_invalid_value() -> None:
-    """`on_exit: {nonzero: retry}` → `ValueError`."""
-    with pytest.raises(ValueError, match="fail.*skip|skip.*fail"):
+def test_from_dict_on_exit_removed() -> None:
+    """AC3: `on_exit` is rejected with the job id and the migration hint."""
+    with pytest.raises(ValueError) as exc_info:
         ScheduleJob.from_dict({
-            "id": "j",
+            "id": "j_on_exit",
             "mode": "scheduled",
             "every_day_at": "10:00",
             "action": "noop",
             "notify": "silent",
-            "on_exit": {"nonzero": "retry"},
+            "on_exit": {"nonzero": "skip"},
         })
+    msg = str(exc_info.value)
+    assert "j_on_exit" in msg
+    assert "on_exit was removed" in msg
+    assert "PIPELINE_STATUS: SKIPPED" in msg
 
 
-def test_from_dict_on_exit_empty_dict() -> None:
-    """`on_exit: {}` (English) → `ValueError`."""
-    with pytest.raises(ValueError, match="nonzero"):
-        ScheduleJob.from_dict({
-            "id": "j",
-            "mode": "scheduled",
-            "every_day_at": "10:00",
-            "action": "noop",
-            "notify": "silent",
-            "on_exit": {},
-        })
-
-
-def test_from_dict_on_exit_not_dict() -> None:
-    """`on_exit: "skip"` () → `ValueError`."""
-    with pytest.raises(ValueError, match="dict"):
+def test_from_dict_on_exit_removed_before_unknown_key_check() -> None:
+    """The on_exit message wins over the generic unknown-keys message."""
+    with pytest.raises(ValueError) as exc_info:
         ScheduleJob.from_dict({
             "id": "j",
             "mode": "scheduled",
@@ -135,7 +87,11 @@ def test_from_dict_on_exit_not_dict() -> None:
             "action": "noop",
             "notify": "silent",
             "on_exit": "skip",
+            "bogus_key": 1,
         })
+    msg = str(exc_info.value)
+    assert "on_exit was removed" in msg
+    assert "unknown keys" not in msg
 
 
 def test_from_dict_notify_silent_true_and_default() -> None:
@@ -188,20 +144,20 @@ def test_from_dict_ac1_unknown_job_key_value_error() -> None:
     assert "bogus_key" in msg
 
 
-def test_from_dict_ac2_on_exits_suggestion() -> None:
-    """Issue #9173 AC2: on_exits typo suggests on_exit in message."""
+def test_from_dict_ac2_typo_suggestion() -> None:
+    """Issue #9173 AC2: a typo suggests the closest known key in the message."""
     with pytest.raises(ValueError) as exc_info:
         ScheduleJob.from_dict({
             "id": "j1",
             "mode": "interval",
             "interval_minutes": 5,
-            "on_exits": {},
+            "on_chain_failures": "silent",
             "action": "noop",
             "notify": "silent",
         })
     msg = str(exc_info.value)
-    assert "on_exits" in msg
-    assert "did you mean 'on_exit'" in msg
+    assert "on_chain_failures" in msg
+    assert "did you mean 'on_chain_failure'" in msg
 
 
 def test_from_dict_ac3_chained_all_job_keys_load() -> None:
@@ -228,7 +184,6 @@ def test_from_dict_ac3_chained_all_job_keys_load() -> None:
         "depends_on": ["upstream"],
         "on_chain_failure": "abort_notify",
         "every_week_on": None,
-        "on_exit": {"nonzero": "fail"},
         "chain_every_run": True,
     })
     assert job.id == "chain1"

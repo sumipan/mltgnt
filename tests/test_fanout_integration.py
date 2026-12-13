@@ -12,7 +12,6 @@ from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.outcome import Outcome
 
 _RUN_JOB = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
-_ENQUEUE_DAG = "mltgnt.bridges.ghdag_bridge.enqueue_dag"
 
 
 def _make_skill_scheduler(tmp_path: Path) -> PersonaScheduler:
@@ -74,14 +73,10 @@ def test_reply_block_children_are_left_to_ghdag(tmp_path: Path) -> None:
         )
         return Outcome.ok("normal response text\n"), reply
 
-    with (
-        patch(_RUN_JOB, side_effect=_fake_enqueue),
-        patch(_ENQUEUE_DAG) as mock_dag,
-    ):
+    with patch(_RUN_JOB, side_effect=_fake_enqueue):
         result = sch.execute_action(job)
 
     assert len(enqueue_calls) == 1
-    mock_dag.assert_not_called()
     assert result == Outcome.ok("normal response text\n")
 
     audit_lines = (tmp_path / "jobs" / "audit.jsonl").read_text().splitlines()
