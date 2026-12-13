@@ -18,6 +18,11 @@ from mltgnt.skill.models import SkillFile, SkillRunResult
 _VAR_PATTERN = re.compile(r"\$(\d+|\w+)")
 
 
+def has_arguments_placeholder(body: str) -> bool:
+    """Return True when *body* contains a ``$ARGUMENTS`` substitution token."""
+    return any(match.group(1) == "ARGUMENTS" for match in _VAR_PATTERN.finditer(body))
+
+
 def _substitute(
     body: str,
     arguments: str,
