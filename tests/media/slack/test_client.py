@@ -105,11 +105,13 @@ def test_set_status_swaps_reactions(tmp_path: Path) -> None:
     ts = client.post("hi", "C1")
     assert ts is not None
     assert client.set_status(ts, Status.DONE) is True
-    removed = [c["name"] for c in web.calls_of("reactions_remove")]
+    removed = web.calls_of("reactions_remove")
     added = web.calls_of("reactions_add")
-    assert config.status_reactions[Status.WORKING] in removed
-    assert config.status_reactions[Status.DONE] not in removed
-    assert added == [{"channel": "C1", "timestamp": "1.000100", "name": config.status_reactions[Status.DONE]}]
+    done = config.status_reactions[Status.DONE]
+    names_to_remove = sorted(set(config.status_reactions.values()) - {done})
+    expected_call = {"channel": "C1", "timestamp": "1.000100"}
+    assert removed == [{**expected_call, "name": name} for name in names_to_remove]
+    assert added == [{**expected_call, "name": done}]
 
 
 def test_set_status_on_conversation_id(tmp_path: Path) -> None:

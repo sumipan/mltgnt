@@ -6,9 +6,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 
 from mltgnt.memory.turn_records import (
-    LEGACY_DIRECT_DEDUPE_PREFIX,
     LEGACY_DIRECT_SOURCE_TAG,
-    LEGACY_OBSERVE_DEDUPE_PREFIX,
     LEGACY_OBSERVE_SOURCE_TAG,
     PATROL_SOURCE_TAG,
     SCHEDULED_SOURCE_TAG,
@@ -23,12 +21,8 @@ from mltgnt.memory.turn_records import (
 
 def test_turn_record_helpers_preserve_legacy_format() -> None:
     """Issue #8540: dedupe keys keep slack-direct / slack-observe prefixes."""
-    base = direct_dedupe_base("space", "thread", "msg-1")
-    assert base == f"{LEGACY_DIRECT_DEDUPE_PREFIX}:space:thread:msg-1"
-    assert (
-        observe_dedupe_key("space", "msg-1", "observer")
-        == f"{LEGACY_OBSERVE_DEDUPE_PREFIX}:space:msg-1:observer"
-    )
+    assert direct_dedupe_base("space", "thread", "msg-1") == "slack-direct:space:thread:msg-1"
+    assert observe_dedupe_key("space", "msg-1", "observer") == "slack-observe:space:msg-1:observer"
 
 
 def test_scheduled_and_patrol_keys_keep_legacy_form() -> None:

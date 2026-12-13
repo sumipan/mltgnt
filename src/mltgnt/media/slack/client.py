@@ -151,7 +151,7 @@ class SlackClient:
             return False
         channel, ts = located
         for other in sorted(set(self._config.status_reactions.values()) - {name}):
-            self.unreact(f"{channel}:{ts}", other)
+            self.unreact(message_id, other)
         try:
             self._web.reactions_add(channel=channel, timestamp=ts, name=name)
         except Exception as exc:
