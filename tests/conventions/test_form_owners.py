@@ -16,6 +16,8 @@ _SRC_GLOB = "src/mltgnt"
 
 _OWNERS: dict[str, str] = {
     "id": "mltgnt.interfaces.id_map",
+    # Compared whole; not parsed like conversation or message ids.
+    "memory_key": "mltgnt.memory.turn_records",
     "status": "mltgnt.skill.signals",
     "rationale": "mltgnt.skill.models",
     "plan": "mltgnt.agent.plan",
@@ -27,6 +29,7 @@ _OWNERS: dict[str, str] = {
 
 _OWNER_FILES: dict[str, str] = {
     "id": "src/mltgnt/interfaces/id_map.py",
+    "memory_key": "src/mltgnt/memory/turn_records.py",
     "status": "src/mltgnt/skill/signals.py",
     "rationale": "src/mltgnt/skill/models.py",
     "plan": "src/mltgnt/agent/plan.py",
@@ -274,7 +277,7 @@ class _FormScan(ast.NodeVisitor):
         if node.lineno in self.doc_lines:
             self.generic_visit(node)
             return
-        if not self._skip("id") and _fstring_space_colon_media(node):
+        if not self._skip("id") and not self._skip("memory_key") and _fstring_space_colon_media(node):
             self._record(node.lineno, "id")
         if not self._skip("hub_sender") and _fstring_hub_sender(node):
             self._record(node.lineno, "hub_sender")
@@ -505,6 +508,23 @@ def test_form_owner_reports_hub_sender_outside_owner(
     _assert_unlisted_in_outside(report, expected_form)
 
 
+def test_form_owner_reports_id_parsing_inside_memory_key_owner(tmp_path: Path) -> None:
+    """Issue #9957 AC5."""
+    body = 'def inside():\n    return message_id.partition(":")\n'
+    root = _tiny_repo(
+        tmp_path,
+        module_body=None,
+        owner_modules=(("memory", "turn_records", body),),
+        ledger_text="# empty\n",
+    )
+    report = _report(root, root / "tests" / "conventions" / "known_form_owner_exceptions.txt")
+    lines = report.splitlines()
+    assert lines[0].startswith("unlisted"), report
+    assert lines[1] == "  src/mltgnt/memory/turn_records.py::inside", report
+    assert re.fullmatch(r"    2: id \(owner: mltgnt\.interfaces\.id_map\)", lines[2]), report
+    assert len(lines) == 3, report
+
+
 def test_form_owner_ledger_reports_stale_line(tmp_path: Path) -> None:
     """Issue #9949 AC4."""
     root = _tiny_repo(
@@ -533,6 +553,7 @@ def test_form_owner_ledger_reports_stale_line(tmp_path: Path) -> None:
             "hub_sender",
             "return format_sender_prefix(HubAddress('host-a', 'persona-x'))",
         ),
+        ("memory_key", 'return f"{space_id}:{message_id}"'),
     ],
 )
 def test_form_owner_allows_form_inside_owner(owner_key: str, snippet: str, tmp_path: Path) -> None:
