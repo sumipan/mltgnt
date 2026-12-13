@@ -67,6 +67,27 @@ def _declaration_context(
     return context, ""
 
 
+def _checked_declaration_context(
+    job: ScheduleJob,
+    skill_name: str,
+    meta: SkillMeta,
+    fired_at: datetime,
+    host_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None,
+) -> tuple[dict[str, Any] | None, str]:
+    if not meta.declarations:
+        return None, ""
+    context, err = _declaration_context(job, fired_at, host_context)
+    if err:
+        return None, err
+    from mltgnt.skill.declarations import DeclarationError, check_declarations
+
+    try:
+        check_declarations({skill_name: meta}, provided=frozenset(context))
+    except DeclarationError as e:
+        return None, f"job {job.id}: {e}"
+    return context, ""
+
+
 def _process_scheduler_declarations(
     job: ScheduleJob,
     *,
@@ -473,15 +494,6 @@ def _write_fanout_audit(
         print(f"skill_fanout_audit: write failed: {e}", file=sys.stderr)
 
 
-def _outcome_from_status_lines(text: str, meta: SkillMeta) -> Outcome:
-    from mltgnt.skill.signals import split_status_lines, status_markers_of
-
-    split = split_status_lines(text, status_markers_of(meta))
-    if split.status == "SKIPPED":
-        return Outcome.skipped("SKIPPED")
-    return Outcome.ok(split.body, status=split.status)
-
-
 def _log_status_line_warning(
     *,
     meta: SkillMeta,
@@ -490,12 +502,14 @@ def _log_status_line_warning(
     skill_name: str,
     job_id: str,
 ) -> None:
+    from mltgnt.skill.declarations import split_declarations
     from mltgnt.skill.signals import split_status_lines, status_markers_of
 
     markers = status_markers_of(meta)
     if not markers:
         return
-    split = split_status_lines(msg, markers)
+    body_for_status, _ = split_declarations(msg, {meta.name: meta})
+    split = split_status_lines(body_for_status, markers)
     if split.status == "SKIPPED" or not split.violation:
         return
     print(f"scheduler skill status: {split.violation}", file=sys.stderr)
@@ -757,22 +771,12 @@ def _prepare_llm_skill_run(
         perm_for_fanout = permission if isinstance(permission, str) else None
         prompt = prompt + fanout_prompt_suffix(perm_for_fanout)
 
-    decl_context: dict[str, Any] | None = None
-    fired_at: datetime
-    if meta.declarations:
-        fired_at = datetime.now(ZoneInfo(default_tz))
-        context, err = _declaration_context(job, fired_at, declaration_context)
-        if err:
-            return None, err
-        decl_context = context
-        from mltgnt.skill.declarations import DeclarationError, check_declarations
-
-        try:
-            check_declarations({skill_name: meta}, provided=frozenset(decl_context))
-        except DeclarationError as e:
-            return None, f"job {job.id}: {e}"
-    else:
-        fired_at = datetime.now(ZoneInfo(default_tz))
+    fired_at = datetime.now(ZoneInfo(default_tz))
+    decl_context, err = _checked_declaration_context(
+        job, skill_name, meta, fired_at, declaration_context
+    )
+    if err:
+        return None, err
 
     return (
         _LlmSkillPrep(
@@ -1331,6 +1335,61 @@ def _process_run_declarations_outcome(
     return Outcome.ok(out, declarations=tuple(extra_decls))
 
 
+def _outcome_from_output(
+    job: ScheduleJob,
+    *,
+    skill_name: str,
+    meta: SkillMeta,
+    msg: str,
+    decl_context: dict[str, Any] | None,
+    fired_at: datetime,
+    repo_root: Path,
+    keep_approval_lines: bool = False,
+) -> Outcome:
+    from mltgnt.skill.signals import split_signals
+
+    signal_split = split_signals(msg, meta)
+    body = signal_split.body
+    status = signal_split.status
+
+    if status == "SKIPPED":
+        return Outcome.skipped("SKIPPED")
+    if status == "INVALID_STATE":
+        return Outcome.failed("INVALID_STATE", body)
+    if status == "ALREADY_APPLIED":
+        return Outcome.ok(body, status="ALREADY_APPLIED")
+    if status == "REJECTED":
+        return Outcome.ok(body, status="REJECTED")
+
+    run_lines = tuple(
+        line for line in signal_split.declarations if line.declaration.run
+    )
+    runless_decls = tuple(
+        line
+        for line in signal_split.declarations
+        if not line.declaration.run and line.mark == "ok"
+    )
+
+    if meta.declarations and decl_context is not None and run_lines:
+        decl_outcome = _process_run_declarations_outcome(
+            job,
+            skill_name=skill_name,
+            meta=meta,
+            body=body,
+            run_lines=run_lines,
+            fired_at=fired_at,
+            repo_root=repo_root,
+            context=decl_context,
+            keep_approval_lines=keep_approval_lines,
+        )
+        if decl_outcome.outcome != "ok":
+            return decl_outcome
+        body = decl_outcome.body
+        runless_decls = runless_decls + decl_outcome.declarations
+
+    return Outcome.ok(body, status=status, declarations=runless_decls)
+
+
 def _contract_violation_detail(
     msg: str,
     meta: SkillMeta,
@@ -1381,6 +1440,12 @@ def run_skill(
     if meta.run:
         from mltgnt.bridges.ghdag_bridge import run_job_with_reply
 
+        fired_at = datetime.now(ZoneInfo(default_tz))
+        decl_context, derr = _checked_declaration_context(
+            job, skill_name, meta, fired_at, declaration_context
+        )
+        if derr:
+            return Outcome.failed("USAGE_ERROR", derr)
         built, err = _build_script_skill_command(job, meta, aa, repo_root)
         if built is None:
             return Outcome.failed("USAGE_ERROR", err)
@@ -1390,7 +1455,7 @@ def run_skill(
             "shell",
             "bash",
             float(job.timeout_seconds or 120),
-            f"scheduler:{job.id}:{datetime.now(ZoneInfo(default_tz)).isoformat()}",
+            f"scheduler:{job.id}:{fired_at.isoformat()}",
             repo_root / "jobs",
             repo_root / "jobs" / "done",
             request_id=request_id,
@@ -1405,7 +1470,16 @@ def run_skill(
             skill_name=skill_name,
             job_id=job.id,
         )
-        return _outcome_from_status_lines(job_outcome.body, meta)
+        return _outcome_from_output(
+            job,
+            skill_name=skill_name,
+            meta=meta,
+            msg=job_outcome.body,
+            decl_context=decl_context,
+            fired_at=fired_at,
+            repo_root=repo_root,
+            keep_approval_lines=keep_approval_lines,
+        )
 
     persona_ctx, perr = _resolve_skill_persona_context(job, aa, persona_dir)
     if persona_ctx is None:
@@ -1450,18 +1524,16 @@ def run_skill(
         )
         if not ok_pipe:
             return Outcome.failed("PIPELINE_FAILED", msg_pipe)
-        from mltgnt.skill.signals import split_status_lines, status_markers_of
-
-        job_meta = skill_registry.get(skill_name)
-        if job_meta is not None:
-            _log_status_line_warning(
-                meta=job_meta,
-                msg=msg_pipe,
-                repo_root=repo_root,
-                skill_name=skill_name,
-                job_id=job.id,
-            )
-        return _outcome_from_status_lines(msg_pipe, meta)
+        return _outcome_from_output(
+            job,
+            skill_name=skill_name,
+            meta=meta,
+            msg=msg_pipe,
+            decl_context=decl_context,
+            fired_at=fired_at,
+            repo_root=repo_root,
+            keep_approval_lines=keep_approval_lines,
+        )
 
     from mltgnt.bridges.ghdag_bridge import fanout_children_count, run_job_with_reply
 
@@ -1605,46 +1677,16 @@ def run_skill(
         repaired_marker_audit=repaired_marker_audit,
     )
 
-    from mltgnt.skill.signals import split_signals
-
-    signal_split = split_signals(msg, meta)
-    body = signal_split.body
-    status = signal_split.status
-
-    if status == "SKIPPED":
-        return Outcome.skipped("SKIPPED")
-    if status == "INVALID_STATE":
-        return Outcome.failed("INVALID_STATE", body)
-    if status == "ALREADY_APPLIED":
-        return Outcome.ok(body, status="ALREADY_APPLIED")
-    if status == "REJECTED":
-        return Outcome.ok(body, status="REJECTED")
-
-    run_lines = tuple(
-        line for line in signal_split.declarations if line.declaration.run
+    return _outcome_from_output(
+        job,
+        skill_name=skill_name,
+        meta=meta,
+        msg=msg,
+        decl_context=decl_context,
+        fired_at=fired_at,
+        repo_root=repo_root,
+        keep_approval_lines=keep_approval_lines,
     )
-    runless_decls = tuple(
-        line for line in signal_split.declarations if not line.declaration.run and line.mark == "ok"
-    )
-
-    if meta.declarations and decl_context is not None and run_lines:
-        decl_outcome = _process_run_declarations_outcome(
-            job,
-            skill_name=skill_name,
-            meta=meta,
-            body=body,
-            run_lines=run_lines,
-            fired_at=fired_at,
-            repo_root=repo_root,
-            context=decl_context,
-            keep_approval_lines=keep_approval_lines,
-        )
-        if decl_outcome.outcome != "ok":
-            return decl_outcome
-        body = decl_outcome.body
-        runless_decls = runless_decls + decl_outcome.declarations
-
-    return Outcome.ok(body, status=status, declarations=runless_decls)
 
 
 def _pipeline_argv(job: ScheduleJob) -> str:
