@@ -5,6 +5,7 @@ Issue #9183: scripts/ presence ignores __pycache__-only and empty scripts/.
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -360,7 +361,7 @@ class TestLintPass:
 
 
 class TestLintV15V16:
-    def test_v15_invalid_status_marker_words_one_warning_line(self) -> None:
+    def test_v15_invalid_status_marker_words_one_error_line(self) -> None:
         """Issue #9757 AC1."""
         errors = lint_skill_meta(
             {
@@ -374,7 +375,7 @@ class TestLintV15V16:
         )
         v15 = [e for e in errors if e.startswith("V15:")]
         assert len(v15) == 1
-        assert v15[0].endswith("(warning)")
+        assert not v15[0].endswith("(warning)")
         assert "REJECTED:" in v15[0]
         assert "ACCEPTED:X" in v15[0]
 
@@ -391,7 +392,7 @@ class TestLintV15V16:
         )
         v16 = [e for e in errors if e.startswith("V16:")]
         assert len(v16) == 1
-        assert v16[0].endswith("(warning)")
+        assert not v16[0].endswith("(warning)")
 
     def test_v15_silent_when_status_markers_absent(self) -> None:
         errors = lint_skill_meta(
@@ -404,7 +405,7 @@ class TestLintV15V16:
         )
         assert not [e for e in errors if e.startswith("V15:")]
 
-    def test_v15_non_list_status_markers_warns(self) -> None:
+    def test_v15_non_list_status_markers_is_error(self) -> None:
         errors = lint_skill_meta(
             {
                 "name": "review",
@@ -415,17 +416,17 @@ class TestLintV15V16:
         )
         v15 = [e for e in errors if e.startswith("V15:")]
         assert len(v15) == 1
-        assert v15[0].endswith("(warning)")
+        assert not v15[0].endswith("(warning)")
 
-    def test_discover_keeps_skill_with_invalid_status_markers(
-        self, tmp_path: Path
+    def test_discover_excludes_skill_with_invalid_status_markers(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:
-        """Issue #9757 AC3."""
-        skill_dir = tmp_path / "warn-only"
+        """AC4: V15 is an error; the skill is not discovered and the log names V15."""
+        skill_dir = tmp_path / "bad-markers"
         skill_dir.mkdir()
         (skill_dir / "SKILL.md").write_text(
             "---\n"
-            "name: warn-only\n"
+            "name: bad-markers\n"
             "description: desc\n"
             "produces:\n"
             "  status_markers:\n"
@@ -433,8 +434,30 @@ class TestLintV15V16:
             "---\n\n",
             encoding="utf-8",
         )
-        skills = discover([tmp_path])
-        assert "warn-only" in skills
+        with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
+            skills = discover([tmp_path])
+        assert "bad-markers" not in skills
+        assert any("V15:" in r.message for r in caplog.records)
+
+    def test_discover_excludes_skill_with_reserved_declaration_name(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        skill_dir = tmp_path / "bad-decl"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: bad-decl\n"
+            "description: desc\n"
+            "declarations:\n"
+            "  - name: PIPELINE_STATUS\n"
+            "    payload: text\n"
+            "---\n\n",
+            encoding="utf-8",
+        )
+        with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
+            skills = discover([tmp_path])
+        assert "bad-decl" not in skills
+        assert any("V16:" in r.message for r in caplog.records)
 
 
 class TestLintV7TypeOnly:

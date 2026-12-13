@@ -206,7 +206,10 @@ def discover(
                 e
                 for e in errors
                 if e.startswith(
-                    ("V3", "V4", "V5", "V6", "V7", "V8", "V9", "V10", "V11", "V12", "V14")
+                    (
+                        "V3", "V4", "V5", "V6", "V7", "V8", "V9",
+                        "V10", "V11", "V12", "V14", "V15", "V16",
+                    )
                 )
             ]
             if unresolved_errors:

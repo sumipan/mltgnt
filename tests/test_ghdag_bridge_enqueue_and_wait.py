@@ -1,33 +1,20 @@
-"""enqueue_and_wait integration tests for ghdag_bridge."""
+"""run_job integration tests for ghdag_bridge (exec.jsonl shape, permission, idempotency)."""
 from __future__ import annotations
 
 import json
-import os
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from ghdag.llm import Permission
 
-from mltgnt.bridges.ghdag_bridge import (
-    DagStep,
-    SkillIOTypeError,
-    compose_pipeline,
-    enqueue_and_wait,
-    enqueue_dag,
-    typecheck_dag,
-)
-from mltgnt.skill.models import ConsumesSpec, ProducesSpec, SkillMatchResult, SkillMeta
-from tests.ghdag_bridge_helpers import (
-    _MD_READ,
-    _WAIT,
-    _make_jobs_dir,
-    _make_jobs_dir_dag,
-)
+from mltgnt.bridges.ghdag_bridge import run_job
+from mltgnt.skill.outcome import Outcome
+from tests.ghdag_bridge_helpers import _WAIT, _make_jobs_dir, _task_result
 
 
-class TestEnqueueAndWaitJsonlIntegration:
+class TestRunJobJsonlIntegration:
     """exec.jsonl Write to valid JSON Integrated testing to ensure that."""
 
     def _run(self, tmp_path: Path, *, engine: str = "cursor", model: str = "auto",
@@ -36,31 +23,24 @@ class TestEnqueueAndWaitJsonlIntegration:
         if wait_return is None:
             done_dir = jobs_dir / "done"
             done_dir.mkdir()
-            # Create done file so wait_for_result returns immediately
-            wait_return = ("success", "")
+            wait_return = _task_result("result content")
 
-        with patch(_WAIT, return_value=wait_return) as _mock_wait:
-            result_file = jobs_dir / f"20260508230000-{engine}-result-fake.md"
-            result_file.write_text("result content", encoding="utf-8")
-
-            # We just need to observe exec.jsonl content; result_path doesn't need to match
-            try:
-                enqueue_and_wait(
-                    prompt="test prompt",
-                    engine=engine,
-                    model=model,
-                    timeout=5.0,
-                    idempotency_key="scheduler:test_job:2026-05-08T00:00:00+09:00",
-                    jobs_dir=jobs_dir,
-                    exec_done_dir=jobs_dir / "done",
-                )
-            except (StopIteration, OSError):
-                pass  # result file not found → OK for this test
+        with patch(_WAIT, return_value=wait_return):
+            # We only observe exec.jsonl content here.
+            run_job(
+                prompt="test prompt",
+                engine=engine,
+                model=model,
+                timeout=5.0,
+                idempotency_key="scheduler:test_job:2026-05-08T00:00:00+09:00",
+                jobs_dir=jobs_dir,
+                exec_done_dir=jobs_dir / "done",
+            )
 
         return jobs_dir / "exec.jsonl"
 
     def test_exec_jsonl_all_lines_valid_json(self, tmp_path):
-        """enqueue_and_wait Home exec.jsonl All lines to write valid JSON."""
+        """run_job Home exec.jsonl All lines to write valid JSON."""
         exec_jsonl = self._run(tmp_path)
         lines = [ln for ln in exec_jsonl.read_text().splitlines() if ln.strip()]
         assert len(lines) >= 1, "exec.jsonl s are not written"
@@ -110,13 +90,13 @@ class TestEnqueueAndWaitJsonlIntegration:
         assert "--dangerously-skip-permissions" not in record["command"]
         assert "--permission-mode default" in record["command"]
 
-    def test_enqueue_and_wait_codex_without_permission_uses_text_only(self, tmp_path):
+    def test_run_job_codex_without_permission_uses_text_only(self, tmp_path):
         """Issue #9187 AC2: omitted permission applies codex text_only preset."""
         jobs_dir = _make_jobs_dir(tmp_path)
         (jobs_dir / "done").mkdir()
-        with patch(_WAIT, return_value=("success", "")):
+        with patch(_WAIT, return_value=_task_result("")):
             try:
-                enqueue_and_wait(
+                run_job(
                     prompt="codex probe",
                     engine="codex",
                     model=None,
@@ -137,13 +117,13 @@ class TestEnqueueAndWaitJsonlIntegration:
         annotations = record.get("annotations") or {}
         assert annotations.get("safe_default_preset") == "text_only"
 
-    def test_enqueue_and_wait_shell_without_permission_adds_no_flags(self, tmp_path):
+    def test_run_job_shell_without_permission_adds_no_flags(self, tmp_path):
         """Issue #9187 AC3: shell jobs omit permission flags when permission is omitted."""
         jobs_dir = _make_jobs_dir(tmp_path)
         (jobs_dir / "done").mkdir()
-        with patch(_WAIT, return_value=("success", "")):
+        with patch(_WAIT, return_value=_task_result("")):
             try:
-                enqueue_and_wait(
+                run_job(
                     prompt="shell probe",
                     engine="shell",
                     model="bash",
@@ -173,8 +153,8 @@ class TestEnqueueAndWaitJsonlIntegration:
 
         for _ in range(2):
             try:
-                with patch(_WAIT, return_value=("success", "")):
-                    enqueue_and_wait(
+                with patch(_WAIT, return_value=_task_result("")):
+                    run_job(
                         prompt="prompt",
                         engine="cursor",
                         model="auto",
@@ -196,18 +176,18 @@ class TestEnqueueAndWaitJsonlIntegration:
 
 
 
-class TestEnqueueAndWaitPermissionPassThrough:
-    """ghdag Permission values pass through enqueue_and_wait to StepConfig."""
+class TestRunJobPermissionPassThrough:
+    """ghdag Permission values pass through run_job to StepConfig."""
 
-    def test_enqueue_and_wait_passes_permission_value_to_the_command(self, tmp_path):
+    def test_run_job_passes_permission_value_to_the_command(self, tmp_path):
         """Ref #7429: Permission.allowed_tools appear in exec.jsonl command (claude)."""
         jobs_dir = _make_jobs_dir(tmp_path)
         (jobs_dir / "done").mkdir()
         perm = Permission(allowed_tools=("Read", "Bash(ls:*)"))
 
-        with patch(_WAIT, return_value=("success", "")):
+        with patch(_WAIT, return_value=_task_result("")):
             try:
-                enqueue_and_wait(
+                run_job(
                     prompt="permission probe",
                     engine="claude",
                     model="claude-sonnet-4-6",
@@ -229,3 +209,69 @@ class TestEnqueueAndWaitPermissionPassThrough:
         assert "Bash(ls:*)" in command
 
 
+
+
+class TestRunJobOutcomes:
+    def test_success_returns_ok_body(self, tmp_path):
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        with patch(_WAIT, return_value=_task_result("hello")):
+            outcome = run_job(
+                "p", "cursor", "auto", 5.0, f"k:{uuid.uuid4()}", jobs_dir, jobs_dir / "done"
+            )
+        assert outcome == Outcome.ok("hello")
+
+    def test_duplicate_key_is_skipped(self, tmp_path):
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        key = f"k:{uuid.uuid4()}"
+        with patch(_WAIT, return_value=_task_result("hello")):
+            run_job("p", "cursor", "auto", 5.0, key, jobs_dir, jobs_dir / "done")
+            second = run_job("p", "cursor", "auto", 5.0, key, jobs_dir, jobs_dir / "done")
+        assert second == Outcome.skipped("DUPLICATE")
+
+    def test_trailing_skipped_status_line_is_skipped(self, tmp_path):
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        with patch(_WAIT, return_value=_task_result("nothing\nPIPELINE_STATUS: SKIPPED")):
+            outcome = run_job(
+                "p", "cursor", "auto", 5.0, f"k:{uuid.uuid4()}", jobs_dir, jobs_dir / "done"
+            )
+        assert outcome == Outcome.skipped("SKIPPED")
+
+    def test_trailing_invalid_state_status_line_is_failed(self, tmp_path):
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        with patch(
+            _WAIT, return_value=_task_result("blocked\nPIPELINE_STATUS: INVALID_STATE")
+        ):
+            outcome = run_job(
+                "p", "cursor", "auto", 5.0, f"k:{uuid.uuid4()}", jobs_dir, jobs_dir / "done"
+            )
+        assert outcome == Outcome.failed("INVALID_STATE", "blocked")
+
+    def test_middle_status_text_is_left_in_body(self, tmp_path):
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        body = "PIPELINE_STATUS: INVALID_STATE\nstill fine"
+        with patch(_WAIT, return_value=_task_result(body)):
+            outcome = run_job(
+                "p", "cursor", "auto", 5.0, f"k:{uuid.uuid4()}", jobs_dir, jobs_dir / "done"
+            )
+        assert outcome == Outcome.ok(body)
+
+    def test_failed_exit_carries_code(self, tmp_path):
+        jobs_dir = _make_jobs_dir(tmp_path)
+        (jobs_dir / "done").mkdir()
+        with patch(
+            _WAIT,
+            return_value=_task_result(
+                "", outcome="failed_exit", done="1", output_tail="tail text"
+            ),
+        ):
+            outcome = run_job(
+                "p", "cursor", "auto", 5.0, f"k:{uuid.uuid4()}", jobs_dir, jobs_dir / "done"
+            )
+        assert outcome.outcome == "failed"
+        assert outcome.code == "FAILED_EXIT"
+        assert "tail text" in outcome.detail

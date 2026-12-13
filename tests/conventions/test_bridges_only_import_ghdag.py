@@ -8,13 +8,9 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-import pytest
-
 SRC_ROOT = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
 
 HOST_TOKENS = ("/Users/", "Github/nexus", '"jobs/', "ghdag_watcher")
-
-KNOWN_HOST_LEAK_FILES = ["bridges/ghdag_bridge.py"]
 
 
 def _is_ghdag(module: str | None) -> bool:
@@ -54,10 +50,6 @@ def find_host_leaks(src_root: Path, tokens: tuple[str, ...] | list[str]) -> list
     return violations
 
 
-def _file_of(violation: str) -> str:
-    return violation.split(":", 1)[0]
-
-
 def test_no_ghdag_imports_outside_bridges() -> None:
     assert find_ghdag_imports_outside_bridges(SRC_ROOT) == []
 
@@ -66,15 +58,8 @@ def test_agent_has_no_host_role_words() -> None:
     assert find_host_leaks(SRC_ROOT / "agent", ("secretary",)) == []
 
 
-def test_no_unexpected_host_leaks() -> None:
-    leaks = find_host_leaks(SRC_ROOT, HOST_TOKENS)
-    assert [v for v in leaks if _file_of(v) not in KNOWN_HOST_LEAK_FILES] == []
-
-
-@pytest.mark.parametrize("rel_file", KNOWN_HOST_LEAK_FILES)
-@pytest.mark.xfail(strict=True, reason="#3573 known violation: host-specific 'jobs/' in ghdag_bridge docstring")
-def test_known_host_leak_removed(rel_file: str) -> None:
-    assert [v for v in find_host_leaks(SRC_ROOT, HOST_TOKENS) if _file_of(v) == rel_file] == []
+def test_no_host_leaks() -> None:
+    assert find_host_leaks(SRC_ROOT, HOST_TOKENS) == []
 
 
 def test_ghdag_import_outside_bridges_is_reported(tmp_path: Path) -> None:

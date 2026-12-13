@@ -1,4 +1,4 @@
-"""Unit tests for run_skill_action / _determine_exit_code (Issue #2076)."""
+"""Unit tests for run_skill (Issue #2076, ported to Outcome in #9719)."""
 from __future__ import annotations
 
 import json
@@ -7,13 +7,8 @@ from unittest.mock import patch
 
 import pytest
 
-from mltgnt.scheduler.actions.skill import (
-    _determine_exit_code,
-    _extract_status_marker,
-    _matches_expected,
-    _resolve_exit_code,
-)
 from mltgnt.skill.models import ExitStatus
+from mltgnt.skill.outcome import Outcome
 
 from .skill_helpers import _run_skill
 
@@ -26,149 +21,12 @@ class TestExitStatus:
         assert ExitStatus.USAGE_ERROR == 64
 
 
-class TestDetermineExitCode:
-    def test_success(self) -> None:
-        assert _determine_exit_code(True, "response text") == ExitStatus.SUCCESS
-
-    def test_already_applied(self) -> None:
-        msg = "done\nPIPELINE_STATUS: ALREADY_APPLIED"
-        assert _determine_exit_code(True, msg) == ExitStatus.ALREADY_APPLIED
-
-    def test_invalid_state(self) -> None:
-        msg = "error\nPIPELINE_STATUS: INVALID_STATE"
-        assert _determine_exit_code(False, msg) == ExitStatus.INVALID_STATE
-
-    def test_usage_error(self) -> None:
-        assert _determine_exit_code(False, "generic error") == ExitStatus.USAGE_ERROR
-
-
-_HOST_MARKERS = ["ACCEPTED", "ACCEPTED:NO_ACTION", "REJECTED:missing_args"]
-_FIXTURE_DIR = Path(__file__).resolve().parents[2] / "fixtures" / "marker_response"
-
-
-class TestResolveExitCode:
-    """Issue #3040 / #3172: expected_markers matching and diagnostics."""
-
-    def test_marker_matches_expected(self) -> None:
-        code, diagnostics = _resolve_exit_code(
-            True, "PIPELINE_STATUS: DONE\ndetail text", ["DONE"]
-        )
-        assert code == ExitStatus.SUCCESS
-        assert isinstance(diagnostics, list)
-
-    def test_marker_undeclared(self) -> None:
-        # #3172: with enforce=False (default), exit follows _determine_exit_code
-        code, diagnostics = _resolve_exit_code(
-            True, "PIPELINE_STATUS: BRUSHUP_DONE\n...", ["DONE"]
-        )
-        assert code == ExitStatus.SUCCESS
-        assert "contract_violation: undeclared PIPELINE_STATUS marker" in diagnostics
-        assert "violated_marker=BRUSHUP_DONE" in diagnostics
-
-    def test_marker_missing_from_output(self) -> None:
-        # #3172: with enforce=False (default), missing marker does not become CONTRACT_VIOLATION
-        code, diagnostics = _resolve_exit_code(True, "processed", ["DONE"])
-        assert code == ExitStatus.SUCCESS
-        assert "contract_violation: PIPELINE_STATUS marker missing" in diagnostics
-        assert "marker=<absent>" in diagnostics
-
-    def test_empty_expected_fallback(self) -> None:
-        code, diagnostics = _resolve_exit_code(
-            True, "PIPELINE_STATUS: ALREADY_APPLIED", []
-        )
-        assert code == ExitStatus.ALREADY_APPLIED
-        assert isinstance(diagnostics, list)
-
-    def test_bare_marker_accepted_no_action(self) -> None:
-        code, diagnostics = _resolve_exit_code(
-            True, "ACCEPTED:NO_ACTION\n", _HOST_MARKERS
-        )
-        assert code == ExitStatus.SUCCESS
-        assert "marker=ACCEPTED:NO_ACTION" in diagnostics
-
-    def test_bare_marker_accepted_with_note(self) -> None:
-        code, diagnostics = _resolve_exit_code(
-            True, "body\n\nACCEPTED\nnote: x", _HOST_MARKERS
-        )
-        assert code == ExitStatus.SUCCESS
-        assert "marker=ACCEPTED" in diagnostics
-
-    def test_bare_marker_rejected_usage_error(self) -> None:
-        code, diagnostics = _resolve_exit_code(
-            False, "REJECTED:missing_args", _HOST_MARKERS
-        )
-        assert code == ExitStatus.USAGE_ERROR
-        assert "marker=REJECTED:missing_args" in diagnostics
-
-    def test_prefix_match_rejected(self) -> None:
-        assert _matches_expected("REJECTED:FILE_NOT_FOUND", ["REJECTED:"]) is True
-        assert (
-            _extract_status_marker("REJECTED:FILE_NOT_FOUND", ["REJECTED:"])
-            == "REJECTED:FILE_NOT_FOUND"
-        )
-
-    def test_missing_marker_observe_vs_enforce(self) -> None:
-        msg = "processed"
-        expected = ["DONE"]
-        code_obs, diag_obs = _resolve_exit_code(True, msg, expected, enforce=False)
-        assert code_obs == ExitStatus.SUCCESS
-        assert "contract_violation: PIPELINE_STATUS marker missing" in diag_obs
-        assert f"expected_markers={expected}" in diag_obs
-
-        code_enf, diag_enf = _resolve_exit_code(True, msg, expected, enforce=True)
-        assert code_enf == ExitStatus.CONTRACT_VIOLATION
-        assert "contract_violation: PIPELINE_STATUS marker missing" in diag_enf
-
-    def test_undeclared_observe_vs_enforce(self) -> None:
-        msg = "PIPELINE_STATUS: UNKNOWN_MARKER"
-        expected = ["DONE"]
-        code_obs, diag_obs = _resolve_exit_code(True, msg, expected, enforce=False)
-        assert code_obs == ExitStatus.SUCCESS
-        assert "violated_marker=UNKNOWN_MARKER" in diag_obs
-
-        code_enf, diag_enf = _resolve_exit_code(True, msg, expected, enforce=True)
-        assert code_enf == ExitStatus.CONTRACT_VIOLATION
-        assert "violated_marker=UNKNOWN_MARKER" in diag_enf
-
-    def test_empty_expected_ignores_enforce_and_bare(self) -> None:
-        code, diagnostics = _resolve_exit_code(
-            True, "ACCEPTED\n", [], enforce=True
-        )
-        assert code == ExitStatus.SUCCESS
-        assert all(not d.startswith("marker=") for d in diagnostics)
-
-    def test_fixture_bare_markers(self) -> None:
-        for name, expected_marker in (
-            ("claude_bare_marker.txt", "ACCEPTED"),
-            ("cursor_bare_marker.txt", "ACCEPTED"),
-            ("codex_bare_marker.txt", "ACCEPTED:NO_ACTION"),
-        ):
-            msg = (_FIXTURE_DIR / name).read_text(encoding="utf-8")
-            code, diagnostics = _resolve_exit_code(True, msg, _HOST_MARKERS)
-            assert code == ExitStatus.SUCCESS, name
-            assert f"marker={expected_marker}" in diagnostics, name
-
-    def test_fixture_no_markers_observe(self) -> None:
-        for name in (
-            "claude_no_marker.txt",
-            "cursor_no_marker.txt",
-            "codex_no_marker.txt",
-        ):
-            msg = (_FIXTURE_DIR / name).read_text(encoding="utf-8")
-            code, diagnostics = _resolve_exit_code(True, msg, _HOST_MARKERS)
-            assert code == ExitStatus.SUCCESS, name
-            assert "marker=<absent>" in diagnostics, name
-            assert (
-                "contract_violation: PIPELINE_STATUS marker missing" in diagnostics
-            ), name
-
-
 class TestFanoutPrompt:
     def test_fanout_prompt_uses_reply_block(self, tmp_path: Path) -> None:
         """Issue #7554 AC2: fan-out suffix uses ghdag reply block, not ghdag_fanout."""
         from unittest.mock import patch
 
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
 
         from .skill_helpers import _ENQUEUE, _make_persona, _make_skill_meta
@@ -194,10 +52,10 @@ class TestFanoutPrompt:
 
         def _fake(**kwargs):
             captured.append(kwargs)
-            return True, "ok"
+            return Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=_fake):
-            run_skill_action(
+            run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
@@ -213,42 +71,40 @@ class TestFanoutPrompt:
         assert "ghdag_fanout" not in prompt
 
 
-class TestRunSkillActionExitCodeBranch:
+class TestRunSkillOutcomeBranch:
     def test_success_returns_original_msg(self, tmp_path: Path) -> None:
-        ok, msg = _run_skill(tmp_path, enqueue_return=(True, "response text"))
-        assert ok is True
-        assert msg == "response text"
+        outcome = _run_skill(tmp_path, job_outcome=Outcome.ok("response text"))
+        assert outcome == Outcome.ok("response text")
 
-    def test_already_applied_returns_idempotent_success(self, tmp_path: Path) -> None:
-        ok, msg = _run_skill(
+    def test_already_applied_keeps_body_and_status(self, tmp_path: Path) -> None:
+        outcome = _run_skill(
             tmp_path,
-            enqueue_return=(True, "PIPELINE_STATUS: ALREADY_APPLIED"),
+            job_outcome=Outcome.ok("PIPELINE_STATUS: ALREADY_APPLIED"),
         )
-        assert ok is True
-        assert msg == "already_applied"
+        assert outcome == Outcome.ok("", status="ALREADY_APPLIED")
 
-    def test_invalid_state_returns_retry_false(self, tmp_path: Path) -> None:
-        ok, msg = _run_skill(
+    def test_invalid_state_is_failed(self, tmp_path: Path) -> None:
+        outcome = _run_skill(
             tmp_path,
-            enqueue_return=(False, "PIPELINE_STATUS: INVALID_STATE"),
+            job_outcome=Outcome.ok("blocked\nPIPELINE_STATUS: INVALID_STATE"),
         )
-        assert ok is False
-        assert msg == "invalid_state"
+        assert outcome == Outcome.failed("INVALID_STATE", "blocked")
 
-    def test_usage_error_returns_original_msg(self, tmp_path: Path) -> None:
-        ok, msg = _run_skill(tmp_path, enqueue_return=(False, "engine error detail"))
-        assert ok is False
-        assert msg == "engine error detail"
+    def test_job_failure_is_returned_unchanged(self, tmp_path: Path) -> None:
+        failed = Outcome.failed("ENGINE_ERROR", "engine error detail")
+        assert _run_skill(tmp_path, job_outcome=failed) == failed
 
 
 class TestScheduledSkillRun:
     """Issue #8626: persona-free scheduled shell jobs via SkillMeta.run."""
 
     @staticmethod
-    def _run_meta(job, tmp_path: Path, meta, *, enqueue_return=(True, "ok")):
+    def _run_meta(job, tmp_path: Path, meta, *, job_outcome=None):
+        if job_outcome is None:
+            job_outcome = Outcome.ok("ok")
         from unittest.mock import patch
 
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
 
         from .skill_helpers import _make_persona
 
@@ -257,21 +113,21 @@ class TestScheduledSkillRun:
 
         def fake_enqueue(*args, **kwargs):
             captured.append({"args": args, "kwargs": kwargs})
-            return enqueue_return
+            return job_outcome, None
 
         with patch(
-            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait", side_effect=fake_enqueue
+            "mltgnt.bridges.ghdag_bridge.run_job_with_reply", side_effect=fake_enqueue
         ), patch("mltgnt.persona.load_persona") as load_persona, patch(
             "mltgnt.skill.runner.run"
         ) as runner_run:
-            ok, msg = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={meta.name: meta},
                 default_tz="Asia/Tokyo",
                 repo_root=tmp_path,
             )
-        return ok, msg, captured, load_persona, runner_run
+        return outcome, captured, load_persona, runner_run
 
     def test_scheduled_run_enqueues_one_shell_command_without_llm(
         self, tmp_path: Path
@@ -313,11 +169,10 @@ class TestScheduledSkillRun:
                 },
             }
         )
-        ok, msg, captured, load_persona, runner_run = self._run_meta(
+        outcome, captured, load_persona, runner_run = self._run_meta(
             job, tmp_path, meta
         )
-        assert ok is True
-        assert msg == "ok"
+        assert outcome == Outcome.ok("ok")
         assert len(captured) == 1
         call = captured[0]
         assert call["args"][1] == "shell"
@@ -337,11 +192,11 @@ class TestScheduledSkillRun:
     def test_persona_is_optional_only_for_scheduled_run(self, tmp_path: Path) -> None:
         """Issue #8626 AC-4: missing persona OK with SkillMeta.run shell jobs.
 
-        ``enqueue_and_wait`` to ghdag is the external execution effect under test.
+        ``run_job_with_reply`` to ghdag is the external execution effect under test.
         """
         from unittest.mock import patch
 
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
         from mltgnt.skill.models import SkillMeta
 
@@ -371,17 +226,17 @@ class TestScheduledSkillRun:
         )
 
         with patch(
-            "mltgnt.bridges.ghdag_bridge.enqueue_and_wait",
-            return_value=(True, "out"),
+            "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+            return_value=(Outcome.ok("out"), None),
         ) as mock_eq:
-            ok, _ = run_skill_action(
+            outcome = run_skill(
                 job_no_persona,
                 persona_dir=persona_dir,
                 skill_registry={"s": run_meta},
                 default_tz="Asia/Tokyo",
                 repo_root=tmp_path,
             )
-        assert ok is True
+        assert outcome == Outcome.ok("out")
         mock_eq.assert_called_once()
 
     def test_scheduled_run_propagates_shell_result(self, tmp_path: Path) -> None:
@@ -409,17 +264,14 @@ class TestScheduledSkillRun:
                 "action_args": {"skill": "s"},
             }
         )
-        ok, msg, _, _, _ = self._run_meta(
-            job, tmp_path, meta, enqueue_return=(True, "report.html\n")
+        outcome, _, _, _ = self._run_meta(
+            job, tmp_path, meta, job_outcome=Outcome.ok("report.html\n")
         )
-        assert ok is True
-        assert msg == "report.html\n"
+        assert outcome == Outcome.ok("report.html\n")
 
-        ok, msg, _, _, _ = self._run_meta(
-            job, tmp_path, meta, enqueue_return=(False, "failed_exit: 7")
-        )
-        assert ok is False
-        assert msg == "failed_exit: 7"
+        failed = Outcome.failed("FAILED_EXIT", "7")
+        outcome, _, _, _ = self._run_meta(job, tmp_path, meta, job_outcome=failed)
+        assert outcome == failed
 
     def test_scheduled_run_rejects_dollar_before_enqueue(self, tmp_path: Path) -> None:
         """Issue #8626 AC-6: $ in run or argv rejects before enqueue."""
@@ -446,9 +298,10 @@ class TestScheduledSkillRun:
                 "action_args": {"skill": "s"},
             }
         )
-        ok, msg, captured, _, _ = self._run_meta(job, tmp_path, meta_dollar_run)
-        assert ok is False
-        assert "$" in msg
+        outcome, captured, _, _ = self._run_meta(job, tmp_path, meta_dollar_run)
+        assert outcome.outcome == "failed"
+        assert outcome.code == "USAGE_ERROR"
+        assert "$" in outcome.detail
         assert not captured
 
         meta = SkillMeta(
@@ -469,9 +322,9 @@ class TestScheduledSkillRun:
                 "action_args": {"skill": "s", "argv": ["$HOME"]},
             }
         )
-        ok, msg, captured, _, _ = self._run_meta(job_argv, tmp_path, meta)
-        assert ok is False
-        assert "$" in msg
+        outcome, captured, _, _ = self._run_meta(job_argv, tmp_path, meta)
+        assert outcome.outcome == "failed"
+        assert "$" in outcome.detail
         assert not captured
 
     def test_run_skill_passes_upstream_output_via_file(self, tmp_path: Path) -> None:
@@ -502,9 +355,8 @@ class TestScheduledSkillRun:
             }
         )
         job.upstream_output = "hello upstream"
-        ok, msg, captured, _, _ = self._run_meta(job, tmp_path, meta)
-        assert ok is True
-        assert msg == "ok"
+        outcome, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        assert outcome == Outcome.ok("ok")
         cmd = captured[0]["args"][0]
         assert cmd.startswith("MLTGNT_UPSTREAM_FILE=")
         match = re.match(r"MLTGNT_UPSTREAM_FILE=(\S+)\s", cmd)
@@ -545,7 +397,7 @@ class TestScheduledSkillRun:
             }
         )
         job.upstream_output = upstream
-        _, _, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        _, captured, _, _ = self._run_meta(job, tmp_path, meta)
         cmd = captured[0]["args"][0]
         assert "$HOME" not in cmd
         assert "line2" not in cmd
@@ -586,7 +438,7 @@ class TestScheduledSkillRun:
             }
         )
         job.upstream_output = "x"
-        _, _, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        _, captured, _, _ = self._run_meta(job, tmp_path, meta)
         cmd = captured[0]["args"][0]
         match = re.match(r"MLTGNT_UPSTREAM_FILE=(\S+)\s", cmd)
         assert match is not None
@@ -629,7 +481,7 @@ class TestScheduledSkillRun:
         )
         if upstream_output is not None:
             job.upstream_output = upstream_output
-        _, _, captured, _, _ = self._run_meta(job, tmp_path, meta)
+        _, captured, _, _ = self._run_meta(job, tmp_path, meta)
         cmd = captured[0]["args"][0]
         expected = build_run_command(meta.run, meta.path.parent, ())
         assert cmd == expected
@@ -664,9 +516,10 @@ class TestScheduledSkillRun:
                     "action_args": {"skill": "s", "argv": argv},
                 }
             )
-            ok, msg, captured, _, _ = self._run_meta(job, tmp_path, meta)
-            assert ok is False
-            assert msg == "job j: action_args.argv must be a list of strings"
+            outcome, captured, _, _ = self._run_meta(job, tmp_path, meta)
+            assert outcome == Outcome.failed(
+                "USAGE_ERROR", "job j: action_args.argv must be a list of strings"
+            )
             assert not captured
 
 
@@ -679,7 +532,7 @@ class TestLlmSkillWithoutPersona:
         """AC-1: enqueue prompt has skill body, not persona framing text."""
         from unittest.mock import patch
 
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
 
         from .skill_helpers import _ENQUEUE, _make_persona, _make_skill_meta
@@ -700,10 +553,10 @@ class TestLlmSkillWithoutPersona:
 
         def _fake(**kwargs):
             captured.append(kwargs)
-            return True, "llm output"
+            return Outcome.ok("llm output"), None
 
         with patch(_ENQUEUE, side_effect=_fake):
-            ok, msg = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"extract-skill": meta},
@@ -711,8 +564,7 @@ class TestLlmSkillWithoutPersona:
                 repo_root=tmp_path,
             )
 
-        assert ok is True
-        assert msg == "llm output"
+        assert outcome == Outcome.ok("llm output")
         assert len(captured) == 1
         prompt = captured[0]["prompt"]
         assert "skill body" in prompt
@@ -742,7 +594,7 @@ class TestLlmSkillWithoutPersona:
     def _run_no_persona(tmp_path: Path, job):
         from unittest.mock import patch
 
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
 
         from .skill_helpers import _ENQUEUE, _make_skill_meta
 
@@ -751,10 +603,10 @@ class TestLlmSkillWithoutPersona:
 
         def _fake(**kwargs):
             captured.append(kwargs)
-            return True, "ok"
+            return Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=_fake):
-            run_skill_action(
+            run_skill(
                 job,
                 persona_dir=tmp_path / "unused-personas",
                 skill_registry={"extract-skill": meta},
@@ -794,10 +646,10 @@ class TestLlmSkillWithoutPersona:
     def _reject_job(tmp_path: Path, action_args: dict):
         from unittest.mock import patch
 
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
 
-        from .skill_helpers import _ENQUEUE, _ENQUEUE_DAG, _make_skill_meta
+        from .skill_helpers import _ENQUEUE, _RUN_DAG, _make_skill_meta
 
         meta = _make_skill_meta("extract-skill", tmp_path)
         job = ScheduleJob.from_dict(
@@ -812,9 +664,9 @@ class TestLlmSkillWithoutPersona:
         )
         with (
             patch(_ENQUEUE) as mock_wait,
-            patch(_ENQUEUE_DAG) as mock_dag,
+            patch(_RUN_DAG) as mock_dag,
         ):
-            ok, msg = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=tmp_path / "unused",
                 skill_registry={"extract-skill": meta},
@@ -823,7 +675,7 @@ class TestLlmSkillWithoutPersona:
             )
         mock_wait.assert_not_called()
         mock_dag.assert_not_called()
-        return ok, msg
+        return outcome
 
     @pytest.mark.parametrize(
         ("action_args", "key"),
@@ -837,9 +689,10 @@ class TestLlmSkillWithoutPersona:
         self, tmp_path: Path, action_args: dict, key: str
     ) -> None:
         """AC-3: persona-only settings without persona are rejected before enqueue."""
-        ok, msg = self._reject_job(tmp_path, action_args)
-        assert ok is False
-        assert msg == f"job extract: action_args.{key} requires action_args.persona"
+        outcome = self._reject_job(tmp_path, action_args)
+        assert outcome == Outcome.failed(
+            "USAGE_ERROR", f"job extract: action_args.{key} requires action_args.persona"
+        )
 
 
 class TestMarkerRepair:
@@ -859,10 +712,10 @@ class TestMarkerRepair:
         tmp_path: Path,
         *,
         meta,
-        enqueue_returns: list[tuple[bool, str]],
+        enqueue_returns: list[tuple[Outcome, None]],
         action_args: dict | None = None,
     ):
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
 
         from .skill_helpers import _ENQUEUE
@@ -888,30 +741,29 @@ class TestMarkerRepair:
 
         (tmp_path / "jobs").mkdir(parents=True, exist_ok=True)
         with patch(_ENQUEUE, side_effect=_fake_enqueue):
-            ok, msg = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=tmp_path / "unused-personas",
                 skill_registry={meta.name: meta},
                 default_tz="Asia/Tokyo",
                 repo_root=tmp_path,
             )
-        return ok, msg, calls
+        return outcome, calls
 
     def test_missing_marker_repair_succeeds(self, tmp_path: Path) -> None:
         """Issue #9600: missing marker is repaired with a single marker line."""
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, msg, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "PIPELINE_STATUS: DONE"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("PIPELINE_STATUS: DONE"), None),
             ],
         )
-        assert ok is True
-        assert msg == "work done\nPIPELINE_STATUS: DONE"
+        assert outcome == Outcome.ok("work done", status="DONE")
         assert len(calls) == 2
         assert calls[1]["idempotency_key"].endswith(":marker_repair")
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
@@ -923,12 +775,12 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        _, _, calls = self._run_marker_job(
+        _, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "PIPELINE_STATUS: DONE"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("PIPELINE_STATUS: DONE"), None),
             ],
         )
         repair_prompt = calls[1]["prompt"]
@@ -941,12 +793,12 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        _, _, calls = self._run_marker_job(
+        _, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "PIPELINE_STATUS: DONE"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("PIPELINE_STATUS: DONE"), None),
             ],
             action_args={"permission": "dangerous_full_access"},
         )
@@ -965,29 +817,28 @@ class TestMarkerRepair:
             side_effects=SideEffectsSpec(network=["slack"]),
             status_markers=["DONE"],
         )
-        ok, msg, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "PIPELINE_STATUS: DONE"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("PIPELINE_STATUS: DONE"), None),
             ],
         )
-        assert ok is True
+        assert outcome == Outcome.ok("work done", status="DONE")
         assert len(calls) == 2
-        assert msg.endswith("PIPELINE_STATUS: DONE")
 
     def test_fanout_job_gets_repair(self, tmp_path: Path) -> None:
         """Issue #9600: fan-out jobs get marker repair without fan-out suffix."""
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        _, _, calls = self._run_marker_job(
+        _, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "PIPELINE_STATUS: DONE"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("PIPELINE_STATUS: DONE"), None),
             ],
             action_args={"enable_fanout": True},
         )
@@ -1000,12 +851,12 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        _, _, calls = self._run_marker_job(
+        _, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "PIPELINE_STATUS: FOO"),
-                (True, "PIPELINE_STATUS: DONE"),
+                (Outcome.ok("PIPELINE_STATUS: FOO"), None),
+                (Outcome.ok("PIPELINE_STATUS: DONE"), None),
             ],
         )
         assert len(calls) == 2
@@ -1020,12 +871,17 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, _, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
-            enqueue_returns=[(True, "work done"), (True, "still no marker")],
+            enqueue_returns=[
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("still no marker"), None),
+            ],
         )
-        assert ok is False
+        assert outcome.outcome == "failed"
+        assert outcome.code == "CONTRACT_VIOLATION"
+        assert outcome.detail.endswith("P3: status line missing")
         assert len(calls) == 2
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
         assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
@@ -1038,12 +894,16 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, _, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
-            enqueue_returns=[(True, "work done"), (False, "timeout")],
+            enqueue_returns=[
+                (Outcome.ok("work done"), None),
+                (Outcome.failed("TIMEOUT", "timeout"), None),
+            ],
         )
-        assert ok is False
+        assert outcome.outcome == "failed"
+        assert outcome.code == "CONTRACT_VIOLATION"
         assert len(calls) == 2
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
         assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
@@ -1080,52 +940,50 @@ class TestMarkerRepair:
                 status_markers=["DONE", "REJECTED:"],
             ),
         )
-        ok, msg, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "REJECTED:no data"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("PIPELINE_STATUS: REJECTED no data"), None),
             ],
         )
-        assert ok is True
+        assert outcome.outcome == "ok"
+        assert outcome.status == "REJECTED"
         assert len(calls) == 2
-        assert msg.splitlines()[-1] == "REJECTED:no data"
 
     def test_repair_extra_lines_dropped(self, tmp_path: Path) -> None:
         """Issue #9600: only the marker line is merged into the first reply."""
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, msg, _ = self._run_marker_job(
+        outcome, _ = self._run_marker_job(
             tmp_path,
             meta=meta,
             enqueue_returns=[
-                (True, "work done"),
-                (True, "Sure.\nPIPELINE_STATUS: DONE"),
+                (Outcome.ok("work done"), None),
+                (Outcome.ok("Sure.\nPIPELINE_STATUS: DONE"), None),
             ],
         )
-        assert ok is True
-        assert msg == "work done\nPIPELINE_STATUS: DONE"
-        assert "Sure." not in msg
+        assert outcome == Outcome.ok("work done", status="DONE")
+        assert "Sure." not in outcome.body
 
     def test_first_reply_with_marker_skips_repair(self, tmp_path: Path) -> None:
         """Issue #9600: valid marker on first reply skips repair."""
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, msg, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
-            enqueue_returns=[(True, "PIPELINE_STATUS: DONE")],
+            enqueue_returns=[(Outcome.ok("PIPELINE_STATUS: DONE"), None)],
         )
-        assert ok is True
-        assert msg == "PIPELINE_STATUS: DONE"
+        assert outcome == Outcome.ok("", status="DONE")
         assert len(calls) == 1
 
     def test_declarations_processed_once_after_repair(self, tmp_path: Path) -> None:
         """Issue #9600: declarations run once on the repaired result message."""
-        from mltgnt.scheduler.actions.skill import run_skill_action
+        from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
         from mltgnt.skill.models import Declaration, SkillMeta
 
@@ -1154,8 +1012,8 @@ class TestMarkerRepair:
         )
         calls: list[dict] = []
         enqueue_returns = [
-            (True, "CTX\nwork done"),
-            (True, "PIPELINE_STATUS: DONE"),
+            (Outcome.ok("CTX\nwork done"), None),
+            (Outcome.ok("PIPELINE_STATUS: DONE"), None),
         ]
 
         def _fake_enqueue(*_args, **kwargs):
@@ -1166,18 +1024,18 @@ class TestMarkerRepair:
         with (
             patch(_ENQUEUE, side_effect=_fake_enqueue),
             patch(
-                "mltgnt.scheduler.actions.skill._process_scheduler_declarations",
-                return_value=(True, "posted"),
+                "mltgnt.scheduler.actions.skill._process_run_declarations_outcome",
+                return_value=Outcome.ok("posted"),
             ) as decl_mock,
         ):
-            ok, _ = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=tmp_path / "unused-personas",
                 skill_registry={meta.name: meta},
                 default_tz="Asia/Tokyo",
                 repo_root=tmp_path,
             )
-        assert ok is True
+        assert outcome.outcome == "ok"
         assert len(calls) == 2
         decl_mock.assert_called_once()
 
@@ -1188,12 +1046,16 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, _, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
-            enqueue_returns=[(True, "no marker"), (True, "no marker")],
+            enqueue_returns=[
+                (Outcome.ok("no marker"), None),
+                (Outcome.ok("no marker"), None),
+            ],
         )
-        assert ok is False
+        assert outcome.outcome == "failed"
+        assert outcome.code == "CONTRACT_VIOLATION"
         assert len(calls) == 2
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
         assert rec["exit_code"] == ExitStatus.CONTRACT_VIOLATION
@@ -1203,30 +1065,26 @@ class TestMarkerRepair:
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("marker-skill", tmp_path, status_markers=["DONE"])
-        ok, msg, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
-            enqueue_returns=[(True, "no marker")],
+            enqueue_returns=[(Outcome.ok("no marker"), None)],
             action_args={"enforce_status_markers": False},
         )
-        assert ok is True
-        assert msg == "no marker"
+        assert outcome == Outcome.ok("no marker")
         assert len(calls) == 1
         rec = self._skill_result_record(tmp_path / "jobs" / "audit.jsonl")
-        assert (
-            "contract_violation: PIPELINE_STATUS marker missing" in rec["diagnostics"]
-        )
+        assert rec["exit_code"] == ExitStatus.SUCCESS
 
     def test_skill_without_markers_does_not_retry(self, tmp_path: Path) -> None:
         """Issue #9188: skills without status_markers are unchanged."""
         from .skill_helpers import _make_skill_meta
 
         meta = _make_skill_meta("plain-skill", tmp_path)
-        ok, msg, calls = self._run_marker_job(
+        outcome, calls = self._run_marker_job(
             tmp_path,
             meta=meta,
-            enqueue_returns=[(True, "no marker")],
+            enqueue_returns=[(Outcome.ok("no marker"), None)],
         )
-        assert ok is True
-        assert msg == "no marker"
+        assert outcome == Outcome.ok("no marker")
         assert len(calls) == 1

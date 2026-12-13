@@ -7,9 +7,10 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from mltgnt.scheduler.actions.skill import run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import Declaration, SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 from .skill_helpers import _ENQUEUE, _make_persona, _skill_job
 
@@ -43,7 +44,7 @@ def _run_with_declarations(
     tmp_path: Path,
     meta: SkillMeta,
     *,
-    enqueue_returns: list[tuple[bool, str]],
+    enqueue_returns: list[tuple[Outcome, None]],
     job: ScheduleJob | None = None,
     declaration_context=None,
 ):
@@ -75,7 +76,7 @@ def _run_with_declarations(
                 expected_markers=[],
                 skill_io="legacy",
             )
-            ok, msg = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={meta.name: meta},
@@ -83,7 +84,12 @@ def _run_with_declarations(
                 repo_root=tmp_path,
                 declaration_context=declaration_context,
             )
-    return ok, msg, calls
+    return outcome, calls
+
+
+def _text(outcome: Outcome) -> str:
+    """Body for ok outcomes, failure detail otherwise."""
+    return outcome.body if outcome.outcome == "ok" else outcome.detail
 
 
 def _declaration_input_context(calls: list[dict]) -> dict:
@@ -105,14 +111,14 @@ class TestScheduledSkillDeclarations:
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
       llm_out = "body\nSTORE: hello"
       handler_out = '{"text": "processed"}'
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, llm_out), (True, handler_out)],
+          enqueue_returns=[(Outcome.ok(llm_out), None), (Outcome.ok(handler_out), None)],
       )
-      assert ok is True
-      assert "STORE:" not in msg
-      assert "processed" in msg
+      assert outcome.outcome == "ok"
+      assert "STORE:" not in _text(outcome)
+      assert "processed" in _text(outcome)
       assert len(calls) == 2
       assert calls[1]["args"][1] == "shell"
 
@@ -120,12 +126,12 @@ class TestScheduledSkillDeclarations:
       """Issue #8627 AC-2: declaration input JSON carries job_id and fired_at."""
       decl = Declaration(name="CTX", run=("true",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, _, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n"), (True, '{"text": ""}')],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None), (Outcome.ok('{"text": ""}'), None)],
       )
-      assert ok is True
+      assert outcome.outcome == "ok"
       cmd = calls[1]["args"][0]
       input_path = Path(shlex.split(cmd)[-1])
       data = json.loads(input_path.read_text(encoding="utf-8"))
@@ -136,14 +142,14 @@ class TestScheduledSkillDeclarations:
       """Issue #8627 AC-3: failed declaration shell job fails the schedule job."""
       decl = Declaration(name="FAIL", run=("false",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "FAIL\n"), (False, "boom")],
+          enqueue_returns=[(Outcome.ok("FAIL\n"), None), (Outcome.failed("FAILED_EXIT", "boom"), None)],
       )
-      assert ok is False
-      assert "FAIL" in msg
-      assert "boom" in msg
+      assert outcome.outcome == "failed"
+      assert "FAIL" in _text(outcome)
+      assert "boom" in _text(outcome)
       assert len(calls) == 2
 
   def test_unreadable_declaration_keeps_success(self, tmp_path: Path) -> None:
@@ -154,13 +160,13 @@ class TestScheduledSkillDeclarations:
           payload="json",
       )
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "JSON_DECL: not-json\n")],
+          enqueue_returns=[(Outcome.ok("JSON_DECL: not-json\n"), None)],
       )
-      assert ok is True
-      assert "unreadable payload" in msg
+      assert outcome.outcome == "ok"
+      assert "unreadable payload" in _text(outcome)
       assert len(calls) == 1
 
   def test_unknown_needs_fails_before_llm(self, tmp_path: Path) -> None:
@@ -172,13 +178,13 @@ class TestScheduledSkillDeclarations:
           needs=("persona",),
       )
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "ok")],
+          enqueue_returns=[(Outcome.ok("ok"), None)],
       )
-      assert ok is False
-      assert "needs unknown context key" in msg
+      assert outcome.outcome == "failed"
+      assert "needs unknown context key" in _text(outcome)
       assert not calls
 
   def test_declaration_context_overrides_default_keys(self, tmp_path: Path) -> None:
@@ -189,13 +195,13 @@ class TestScheduledSkillDeclarations:
       def host_ctx(_job: ScheduleJob, _at: datetime) -> dict:
           return {"job_id": "host-id", "extra": "v"}
 
-      ok, _, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n"), (True, '{"text": ""}')],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None), (Outcome.ok('{"text": ""}'), None)],
           declaration_context=host_ctx,
       )
-      assert ok is True
+      assert outcome.outcome == "ok"
       ctx = _declaration_input_context(calls)
       assert ctx["job_id"] == "host-id"
       assert ctx["extra"] == "v"
@@ -206,12 +212,12 @@ class TestScheduledSkillDeclarations:
       """AC-3: persona_name comes from action_args.persona when no host context."""
       decl = Declaration(name="CTX", run=("true",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, _, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n"), (True, '{"text": ""}')],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None), (Outcome.ok('{"text": ""}'), None)],
       )
-      assert ok is True
+      assert outcome.outcome == "ok"
       ctx = _declaration_input_context(calls)
       assert set(ctx.keys()) == {"job_id", "fired_at", "persona_name"}
       assert ctx["persona_name"] == "persona-a"
@@ -223,13 +229,13 @@ class TestScheduledSkillDeclarations:
       decl = Declaration(name="CTX", run=("true",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
       job = _skill_job(action_args={"skill": meta.name}, persona="persona-b")
-      ok, _, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n"), (True, '{"text": ""}')],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None), (Outcome.ok('{"text": ""}'), None)],
           job=job,
       )
-      assert ok is True
+      assert outcome.outcome == "ok"
       ctx = _declaration_input_context(calls)
       assert ctx["persona_name"] == "persona-b"
 
@@ -240,13 +246,13 @@ class TestScheduledSkillDeclarations:
       decl = Declaration(name="CTX", run=("true",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
       job = _skill_job(action_args={"skill": meta.name})
-      ok, _, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n"), (True, '{"text": ""}')],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None), (Outcome.ok('{"text": ""}'), None)],
           job=job,
       )
-      assert ok is True
+      assert outcome.outcome == "ok"
       ctx = _declaration_input_context(calls)
       assert set(ctx.keys()) == {"job_id", "fired_at"}
 
@@ -260,15 +266,15 @@ class TestScheduledSkillDeclarations:
 
       decl = Declaration(name="CTX", run=("true",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n")],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None)],
           declaration_context=boom,
       )
-      assert ok is False
-      assert "declaration_context failed: boom" in msg
-      assert "second" not in msg
+      assert outcome.outcome == "failed"
+      assert "declaration_context failed: boom" in _text(outcome)
+      assert "second" not in _text(outcome)
       assert not calls
 
   def test_declaration_context_non_dict_fails_job_before_llm(
@@ -281,14 +287,14 @@ class TestScheduledSkillDeclarations:
 
       decl = Declaration(name="CTX", run=("true",), payload="none")
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "CTX\n")],
+          enqueue_returns=[(Outcome.ok("CTX\n"), None)],
           declaration_context=bad,
       )
-      assert ok is False
-      assert "declaration_context must return dict, got list" in msg
+      assert outcome.outcome == "failed"
+      assert "declaration_context must return dict, got list" in _text(outcome)
       assert not calls
 
   def test_scheduler_does_not_run_approval_declaration(
@@ -302,13 +308,13 @@ class TestScheduledSkillDeclarations:
           approval=True,
       )
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-      ok, msg, calls = _run_with_declarations(
+      outcome, calls = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "POST_OUT\n")],
+          enqueue_returns=[(Outcome.ok("POST_OUT\n"), None)],
       )
-      assert ok is True
-      assert "POST_OUT: not run (approval required)" in msg
+      assert outcome.outcome == "ok"
+      assert "POST_OUT: not run (approval required)" in _text(outcome)
       assert len(calls) == 1
 
   def test_scheduler_writes_needs_approval_audit(self, tmp_path: Path) -> None:
@@ -321,12 +327,12 @@ class TestScheduledSkillDeclarations:
       )
       meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
       (tmp_path / "jobs").mkdir(parents=True)
-      ok, _, _ = _run_with_declarations(
+      outcome, _ = _run_with_declarations(
           tmp_path,
           meta,
-          enqueue_returns=[(True, "POST_OUT\n")],
+          enqueue_returns=[(Outcome.ok("POST_OUT\n"), None)],
       )
-      assert ok is True
+      assert outcome.outcome == "ok"
       audit_path = tmp_path / "jobs" / "audit.jsonl"
       assert audit_path.is_file()
       lines = audit_path.read_text(encoding="utf-8").strip().splitlines()
@@ -344,7 +350,8 @@ class TestScheduledSkillDeclarations:
       self, tmp_path: Path
   ) -> None:
       """Issue #9313."""
-      from mltgnt.scheduler.actions.skill import _process_scheduler_declarations
+      from mltgnt.scheduler.actions.skill import _process_run_declarations_outcome
+      from mltgnt.skill.declarations import DeclaredLine
       from mltgnt.skill.models import Declaration
 
       decl_approval = Declaration(
@@ -363,24 +370,32 @@ class TestScheduledSkillDeclarations:
       ) as run_decl:
           from mltgnt.skill.declarations import DeclarationResult
 
-          run_decl.side_effect = [
-              DeclarationResult(status="needs_approval"),
-              DeclarationResult(status="done", text="plain ran"),
-          ]
-          ok, out = _process_scheduler_declarations(
+          run_decl.side_effect = [DeclarationResult(status="done", text="plain ran")]
+          run_lines = tuple(
+              DeclaredLine(
+                  skill=meta.name,
+                  skill_dir=meta.path.parent,
+                  declaration=d,
+                  payload="x",
+                  raw=f"{d.name}: x",
+              )
+              for d in (decl_approval, decl_plain)
+          )
+          outcome = _process_run_declarations_outcome(
               job,
               skill_name=meta.name,
               meta=meta,
-              msg="POST_OUT\nPLAIN: x",
+              body="body",
+              run_lines=run_lines,
               fired_at=fired_at,
               repo_root=tmp_path,
               context=context,
               keep_approval_lines=True,
           )
-      assert ok is True
-      assert "POST_OUT" in out
-      assert "not run (approval required)" not in out
-      assert "plain ran" in out
+      assert outcome.outcome == "ok"
+      assert "not run (approval required)" not in outcome.body
+      assert "plain ran" in outcome.body
+      assert [d.declaration.name for d in outcome.declarations] == ["POST_OUT"]
       audit_path = tmp_path / "jobs" / "audit.jsonl"
       assert not audit_path.exists()
 
@@ -425,17 +440,18 @@ class TestScheduledSkillDeclarations:
       assert captured["context"]["job_id"] == "skill_job"
 
 
-def test_run_skill_action_keeps_runless_declaration_line_in_message(
+def test_run_skill_returns_runless_declaration_as_declaration(
     tmp_path: Path,
 ) -> None:
     """Issue #9705 AC22."""
     decl = Declaration(name="LATER", run=(), payload="text")
     meta = _meta_with_declarations(tmp_path, "job-skill", [decl])
-    ok, msg, calls = _run_with_declarations(
+    outcome, calls = _run_with_declarations(
         tmp_path,
         meta,
-        enqueue_returns=[(True, "body\nLATER: note")],
+        enqueue_returns=[(Outcome.ok("body\nLATER: note"), None)],
     )
-    assert ok is True
-    assert "LATER: note" in msg
+    assert outcome.outcome == "ok"
+    assert outcome.body.strip() == "body"
+    assert [d.declaration.name for d in outcome.declarations] == ["LATER"]
     assert len(calls) == 1

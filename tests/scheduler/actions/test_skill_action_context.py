@@ -1,16 +1,17 @@
-"""Context injection tests for run_skill_action."""
+"""Context injection tests for run_skill."""
 from __future__ import annotations
 
 import json
 from pathlib import Path
 from unittest.mock import patch
 
-from mltgnt.scheduler.actions.skill import run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 from .skill_helpers import (
     _ENQUEUE,
-    _ENQUEUE_DAG,
+    _RUN_DAG,
     _make_persona,
     _make_skill_meta,
     _skill_job,
@@ -85,17 +86,17 @@ class TestContextInjection:
 
         def capture_enqueue(**kwargs):
             captured["prompt"] = kwargs["prompt"]
-            return True, "ok"
+            return Outcome.ok("ok"), None
 
         with patch(_ENQUEUE, side_effect=capture_enqueue):
-            ok, _ = run_skill_action(
+            outcome = run_skill(
                 job,
                 persona_dir=persona_dir,
                 skill_registry={"test-skill": meta},
                 default_tz="Asia/Tokyo",
                 repo_root=tmp_path,
             )
-        assert ok is True
+        assert outcome.outcome == "ok"
         records = _context_injection_records(tmp_path / "jobs" / "audit.jsonl")
         return captured["prompt"], records
 

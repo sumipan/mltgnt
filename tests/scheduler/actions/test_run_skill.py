@@ -206,9 +206,8 @@ def test_runless_declaration_from_handler_text(tmp_path: Path) -> None:
 
 
 def test_order_pipeline_status_hint_appended(tmp_path: Path) -> None:
-    """Issue #9705 AC14."""
+    """Issue #9705 AC14 / AC9: one ``## Pipeline status`` section listing both words."""
     meta_plain = _meta(tmp_path, markers=["ACCEPTED", "REJECTED"])
-    meta_prefix = _meta(tmp_path, name="demo2", markers=["ACCEPTED", "REJECTED:"])
     captured: list[str] = []
 
     def _capture(**kwargs):
@@ -226,17 +225,37 @@ def test_order_pipeline_status_hint_appended(tmp_path: Path) -> None:
     from mltgnt.scheduler.actions.skill import PIPELINE_STATUS_PLAIN_TOKEN_HINT
 
     assert PIPELINE_STATUS_PLAIN_TOKEN_HINT in captured[0]
+    assert captured[0].count("## Pipeline status") == 1
+    assert "- ACCEPTED" in captured[0]
+    assert "- REJECTED" in captured[0]
 
-    captured.clear()
-    with patch(_RUN, side_effect=_capture):
-        run_skill(
-            _job(action_args={"skill": "demo2", "persona": "p"}),
-            persona_dir=_persona(tmp_path),
-            skill_registry={"demo2": meta_prefix},
-            default_tz="Asia/Tokyo",
-            repo_root=tmp_path,
-        )
-    assert "## Pipeline status" not in captured[0]
+
+def test_order_hint_not_excluded_by_marker_shape(tmp_path: Path) -> None:
+    """The hint no longer skips skills whose markers are not name-shaped."""
+    from mltgnt.scheduler.actions.skill import _append_pipeline_status_order_hint
+
+    meta = _meta(tmp_path, markers=["ACCEPTED", "REJECTED:"])
+    out = _append_pipeline_status_order_hint("prompt", meta)
+    assert out.count("## Pipeline status") == 1
+    assert "- REJECTED:" in out
+
+
+def test_order_hint_absent_without_markers_and_for_script_skills(tmp_path: Path) -> None:
+    import dataclasses
+
+    from mltgnt.scheduler.actions.skill import _append_pipeline_status_order_hint
+
+    no_markers = dataclasses.replace(_meta(tmp_path), produces=None)
+    assert _append_pipeline_status_order_hint("prompt", no_markers) == "prompt"
+    script = dataclasses.replace(_meta(tmp_path), run=("true",))
+    assert _append_pipeline_status_order_hint("prompt", script) == "prompt"
+
+
+def test_hint_text_has_no_colon_marker_guidance() -> None:
+    from mltgnt.scheduler.actions.skill import PIPELINE_STATUS_PLAIN_TOKEN_HINT
+
+    assert "ends with ':'" not in PIPELINE_STATUS_PLAIN_TOKEN_HINT
+    assert "colon" not in PIPELINE_STATUS_PLAIN_TOKEN_HINT
 
 
 def test_script_skill_strips_status_line(tmp_path: Path) -> None:
@@ -472,7 +491,7 @@ def test_pipeline_output_returns_status_and_declarations(tmp_path: Path) -> None
 
     with patch(
         "mltgnt.scheduler.actions.skill._run_pipeline_action",
-        return_value=(True, pipe_msg),
+        return_value=Outcome.ok(pipe_msg),
     ):
         outcome = run_skill(
             _job(action_args={"skill": "demo", "persona": "p", "enable_pipeline": True}),
@@ -509,3 +528,284 @@ def test_script_skill_pipeline_skipped_without_status_warning_audit(
     audit_path = tmp_path / "jobs" / "audit.jsonl"
     if audit_path.is_file():
         assert "status_warning" not in audit_path.read_text(encoding="utf-8")
+
+
+def _script_meta(tmp_path: Path, **kwargs) -> SkillMeta:
+    import dataclasses
+
+    return dataclasses.replace(_meta(tmp_path, **kwargs), run=("true",))
+
+
+def _run(tmp_path: Path, meta: SkillMeta, **action_args):
+    return run_skill(
+        _job(action_args={"skill": "demo", "persona": "p", **action_args}),
+        persona_dir=_persona(tmp_path),
+        skill_registry={"demo": meta},
+        default_tz="Asia/Tokyo",
+        repo_root=tmp_path,
+    )
+
+
+def test_script_skill_without_status_line_is_contract_violation(
+    tmp_path: Path,
+) -> None:
+    """AC5: P3 fails script-only skills without any repair attempt."""
+    meta = _script_meta(tmp_path, markers=["ACCEPTED"])
+    calls: list[dict] = []
+
+    def _side(*a, **k):
+        calls.append(k)
+        return Outcome.ok("report without status"), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = _run(tmp_path, meta)
+    assert outcome.outcome == "failed"
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P3: status line missing" in outcome.detail
+    assert outcome.detail.startswith("report without status")
+    assert len(calls) == 1
+
+
+def test_script_skill_unknown_status_is_contract_violation(tmp_path: Path) -> None:
+    meta = _script_meta(tmp_path, markers=["ACCEPTED"])
+    with patch(
+        _RUN,
+        side_effect=lambda *a, **k: (Outcome.ok("x\nPIPELINE_STATUS: FOO"), None),
+    ):
+        outcome = _run(tmp_path, meta)
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P4: unknown status FOO" in outcome.detail
+
+
+def test_contract_violation_detail_keeps_output_tail_only(tmp_path: Path) -> None:
+    meta = _script_meta(tmp_path, markers=["ACCEPTED"])
+    out = "A" * 3000 + "TAIL"
+    with patch(_RUN, side_effect=lambda *a, **k: (Outcome.ok(out), None)):
+        outcome = _run(tmp_path, meta)
+    first_line, violation = outcome.detail.rsplit("\n", 1)
+    assert len(first_line) == 2000
+    assert first_line.endswith("TAIL")
+    assert violation == "P3: status line missing"
+
+
+def test_enforce_status_markers_false_disables_p3_p4_on_script_path(
+    tmp_path: Path,
+) -> None:
+    meta = _script_meta(tmp_path, markers=["ACCEPTED"])
+    with patch(_RUN, side_effect=lambda *a, **k: (Outcome.ok("report"), None)):
+        outcome = _run(tmp_path, meta, enforce_status_markers=False)
+    assert outcome == Outcome.ok("report")
+
+
+def test_enforce_status_markers_false_disables_p3_p4_on_llm_path(
+    tmp_path: Path,
+) -> None:
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    calls: list[int] = []
+
+    def _side(**kwargs):
+        calls.append(1)
+        return Outcome.ok("body\nPIPELINE_STATUS: FOO"), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = _run(tmp_path, meta, enforce_status_markers=False)
+    assert calls == [1]
+    assert outcome == Outcome.ok("body", status="FOO")
+
+
+def test_llm_unknown_status_twice_is_p4_violation_after_two_runs(
+    tmp_path: Path,
+) -> None:
+    """AC6: the job runs twice; the repaired reply is still unknown."""
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    calls: list[dict] = []
+
+    def _side(**kwargs):
+        calls.append(kwargs)
+        return Outcome.ok("body\nPIPELINE_STATUS: FOO"), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = _run(tmp_path, meta)
+    assert len(calls) == 2
+    assert calls[1]["idempotency_key"].endswith(":marker_repair")
+    assert calls[1]["permission"] == "text_only"
+    assert outcome.outcome == "failed"
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P4: unknown status FOO" in outcome.detail
+
+
+def test_llm_declarations_without_status_line_still_violate_p3(
+    tmp_path: Path,
+) -> None:
+    """A declaration line no longer excuses a missing status line."""
+    meta = _meta(
+        tmp_path,
+        markers=["ACCEPTED"],
+        declarations=[Declaration(name="NOTE", run=(), payload="text")],
+    )
+    with patch(_RUN, side_effect=_ok("body\nNOTE: x")):
+        outcome = _run(tmp_path, meta)
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P3: status line missing" in outcome.detail
+
+
+def test_llm_repair_supplies_status_word_only(tmp_path: Path) -> None:
+    """The repair reply only gives the status word; the body is the first reply's."""
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    prompts: list[str] = []
+
+    def _side(**kwargs):
+        prompts.append(kwargs["prompt"])
+        if len(prompts) == 1:
+            return Outcome.ok("first body\nPIPELINE_STATUS: FOO"), None
+        return Outcome.ok("ignored text\nPIPELINE_STATUS: ACCEPTED"), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = _run(tmp_path, meta)
+    assert outcome == Outcome.ok("first body", status="ACCEPTED")
+    assert "PIPELINE_STATUS_VIOLATION: P4: unknown status FOO" in prompts[1]
+    assert "PIPELINE_STATUS_GOT: FOO" in prompts[1]
+    assert "<<<REPLY" in prompts[1]
+
+
+def test_llm_repair_failure_keeps_first_violation(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    calls: list[int] = []
+
+    def _side(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return Outcome.ok("body"), None
+        return Outcome.failed("TIMEOUT", "timeout (1s)"), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = _run(tmp_path, meta)
+    assert len(calls) == 2
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P3: status line missing" in outcome.detail
+
+
+def test_status_text_in_the_middle_stays_in_body(tmp_path: Path) -> None:
+    """AC8: only the trailing status line counts; middle text stays in the body."""
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    msg = "intro\nPIPELINE_STATUS: INVALID_STATE\nmore\nPIPELINE_STATUS: ACCEPTED"
+    with patch(_RUN, side_effect=_ok(msg)):
+        outcome = _run(tmp_path, meta)
+    assert outcome.outcome == "ok"
+    assert outcome.status == "ACCEPTED"
+    assert outcome.body == "intro\nPIPELINE_STATUS: INVALID_STATE\nmore"
+
+
+def test_script_path_status_text_in_the_middle_stays_in_body(tmp_path: Path) -> None:
+    meta = _script_meta(tmp_path, markers=["ACCEPTED"])
+    msg = "intro\nPIPELINE_STATUS: INVALID_STATE\nmore\nPIPELINE_STATUS: ACCEPTED"
+    with patch(_RUN, side_effect=lambda *a, **k: (Outcome.ok(msg), None)):
+        outcome = _run(tmp_path, meta)
+    assert outcome.outcome == "ok"
+    assert outcome.status == "ACCEPTED"
+    assert "PIPELINE_STATUS: INVALID_STATE" in outcome.body
+
+
+def test_bare_token_status_is_not_read(tmp_path: Path) -> None:
+    """A bare `ACCEPTED` last line is not a status line any more (AC7 via run_skill)."""
+    meta = _script_meta(tmp_path, markers=["ACCEPTED"])
+    with patch(_RUN, side_effect=lambda *a, **k: (Outcome.ok("report\nACCEPTED"), None)):
+        outcome = _run(tmp_path, meta)
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P3: status line missing" in outcome.detail
+
+
+def test_job_failure_is_returned_unchanged(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    failed = Outcome.failed("FAILED_EXIT", "exit 1")
+    with patch(_RUN, side_effect=lambda **k: (failed, None)):
+        outcome = _run(tmp_path, meta)
+    assert outcome == failed
+
+
+def test_job_duplicate_is_returned_as_skipped(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    with patch(_RUN, side_effect=lambda **k: (Outcome.skipped("DUPLICATE"), None)):
+        outcome = _run(tmp_path, meta)
+    assert outcome == Outcome.skipped("DUPLICATE")
+
+
+def _audit_records(tmp_path: Path) -> list[dict]:
+    audit = tmp_path / "jobs" / "audit.jsonl"
+    if not audit.is_file():
+        return []
+    return [json.loads(ln) for ln in audit.read_text().splitlines() if ln.strip()]
+
+
+@pytest.mark.parametrize(
+    ("reply", "expected_exit"),
+    [
+        ("body\nPIPELINE_STATUS: ACCEPTED", 0),
+        ("body\nPIPELINE_STATUS: ALREADY_APPLIED", 1),
+        ("body\nPIPELINE_STATUS: INVALID_STATE", 2),
+        ("body\nPIPELINE_STATUS: SKIPPED", 0),
+        ("body\nPIPELINE_STATUS: REJECTED", 0),
+    ],
+)
+def test_audit_exit_code_is_decided_from_outcome(
+    tmp_path: Path, reply: str, expected_exit: int
+) -> None:
+    (tmp_path / "jobs").mkdir()
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    with patch(_RUN, side_effect=_ok(reply)):
+        _run(tmp_path, meta)
+    records = [r for r in _audit_records(tmp_path) if r["event_type"] == "skill_result"]
+    assert len(records) == 1
+    assert records[0]["exit_code"] == expected_exit
+
+
+def test_audit_exit_code_for_contract_violation_and_job_failure(
+    tmp_path: Path,
+) -> None:
+    (tmp_path / "jobs").mkdir()
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    with patch(_RUN, side_effect=_ok("no status")):
+        _run(tmp_path, meta)
+    with patch(_RUN, side_effect=lambda **k: (Outcome.failed("TIMEOUT", "t"), None)):
+        _run(tmp_path, meta)
+    codes = [
+        r["exit_code"]
+        for r in _audit_records(tmp_path)
+        if r["event_type"] == "skill_result"
+    ]
+    assert codes == [3, 64]
+    first = [r for r in _audit_records(tmp_path) if r["event_type"] == "skill_result"][0]
+    assert any(d == "marker_repair=1" for d in first["diagnostics"])
+    assert any("contract_violation: P3: status line missing" in d for d in first["diagnostics"])
+
+
+def test_pipeline_path_contract_violation_has_no_repair(tmp_path: Path) -> None:
+    """enable_pipeline: P3 against the job's own skill; no repair run."""
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    with patch(
+        "mltgnt.scheduler.actions.skill._run_pipeline_action",
+        return_value=Outcome.ok("final output"),
+    ), patch(_RUN) as mock_run:
+        outcome = _run(tmp_path, meta, enable_pipeline=True)
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P3: status line missing" in outcome.detail
+    mock_run.assert_not_called()
+
+
+def test_pipeline_path_failure_and_skip_pass_through(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    for result in (Outcome.failed("PIPELINE_FAILED", "step failed"), Outcome.skipped("SKIPPED")):
+        with patch(
+            "mltgnt.scheduler.actions.skill._run_pipeline_action", return_value=result
+        ):
+            assert _run(tmp_path, meta, enable_pipeline=True) == result
+
+
+def test_pipeline_path_enforce_false(tmp_path: Path) -> None:
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    with patch(
+        "mltgnt.scheduler.actions.skill._run_pipeline_action",
+        return_value=Outcome.ok("final output"),
+    ):
+        outcome = _run(tmp_path, meta, enable_pipeline=True, enforce_status_markers=False)
+    assert outcome == Outcome.ok("final output")
