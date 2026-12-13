@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
-from mltgnt.interfaces.hub import HubMessage
+from mltgnt.interfaces.hub import HubMessage, parse_author
 
 __all__ = ["GuardConfig"]
 
@@ -31,10 +31,11 @@ def _is_human_row(row: Mapping[str, Any]) -> bool:
     if isinstance(sender, dict) and "persona" in sender:
         return sender.get("persona") is None
     author = row.get("author")
-    if isinstance(author, str) and author.endswith("/user"):
-        return True
-    if isinstance(author, str) and "/" in author:
-        return author.split("/", 1)[1] == "user"
+    if isinstance(author, str):
+        try:
+            return parse_author(author).persona is None
+        except ValueError:
+            return False
     return False
 
 

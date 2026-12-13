@@ -41,6 +41,17 @@ def test_hop_allowed_at_limit() -> None:
     assert verdict.ok is True
 
 
+def test_human_row_resets_agent_run() -> None:
+    """Issue #9954 AC6."""
+    rows = [
+        {"kind": "message", "sender": {"host": "host-a", "persona": f"p{i}"}, "author": f"host-a/p{i}"}
+        for i in range(1, 5)
+    ]
+    rows.append({"kind": "message", "sender": {"host": "host-a"}, "author": "host-a/user"})
+    verdict = check(_msg(sender=HubAddress("host-a", "p5"), thread="t1"), rows, 0, NOW, config=CFG)
+    assert verdict.ok is True
+
+
 def test_agent_run_exceeded_after_four_persona_rows() -> None:
     rows = [
         {"kind": "message", "sender": {"host": "host-a", "persona": "p1"}, "author": "host-a/p1"},
