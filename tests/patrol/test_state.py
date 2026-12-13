@@ -10,6 +10,7 @@ import pytest
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot, QuietConfig
+from mltgnt.patrol import ack_reply_result
 from mltgnt.patrol.state import (
     PatrolStateError,
     ack_reply,
@@ -176,8 +177,9 @@ def _pending_approval(
     )
 
 
-def test_ack_reply_text_approves_rejects_or_keeps_pending(tmp_path: Path) -> None:
-    """Issue #9313."""
+def _room_a_pending_proposal_on_msg_1(
+    tmp_path: Path,
+) -> tuple[Path, datetime]:
     state_dir = tmp_path / "state"
     job_id = "patrol_job"
     cfg = QuietConfig.defaults()
@@ -201,63 +203,68 @@ def test_ack_reply_text_approves_rejects_or_keeps_pending(tmp_path: Path) -> Non
         _pending_approval(expires_at=expires, created_at=t1),
         t1,
     )
+    return state_dir, t1
 
-    approved = ack_reply(state_dir, job_id, "room-a", "msg-1", t1, text="ok")
-    assert approved == {"t:1"}
-    st = load_approvals(state_dir, job_id, t1)
-    assert st[0].status == "approved"
-    assert json.loads(
-        (state_dir / "patrol" / job_id / "acks.json").read_text(encoding="utf-8")
-    )["acks"]
 
-    record_approval(
-        state_dir,
-        job_id,
-        _pending_approval(expires_at=expires, created_at=t1, post_id="msg-2"),
-        t1,
+def test_ack_reply_result_approves_when_text_names_open_proposal(
+    tmp_path: Path,
+) -> None:
+    """Issue #9864."""
+    state_dir, t1 = _room_a_pending_proposal_on_msg_1(tmp_path)
+
+    result = ack_reply_result(
+        state_dir, "patrol_job", "room-a", "msg-1", t1, text="ok ID-msg-1"
     )
-    record_post(
-        state_dir,
-        job_id,
+
+    assert result.approval_id == "ID-msg-1"
+    assert load_approvals(state_dir, "patrol_job", t1)[0].status == "approved"
+
+
+def test_ack_reply_result_rejects_when_cancel_names_open_proposal(
+    tmp_path: Path,
+) -> None:
+    """Issue #9864."""
+    state_dir, t1 = _room_a_pending_proposal_on_msg_1(tmp_path)
+
+    result = ack_reply_result(
+        state_dir, "patrol_job", "room-a", "msg-1", t1, text="cancel ID-msg-1"
+    )
+
+    assert result.approval_id == "ID-msg-1"
+    assert load_approvals(state_dir, "patrol_job", t1)[0].status == "rejected"
+
+
+def test_ack_reply_result_thanks_acks_without_changing_approval(
+    tmp_path: Path,
+) -> None:
+    """Issue #9864."""
+    state_dir, t1 = _room_a_pending_proposal_on_msg_1(tmp_path)
+
+    result = ack_reply_result(
+        state_dir, "patrol_job", "room-a", "msg-1", t1, text="thanks"
+    )
+
+    assert result.approval_id is None
+    assert result.target_ids == frozenset({"t:1"})
+    assert load_approvals(state_dir, "patrol_job", t1)[0].status == "pending"
+
+
+def test_ack_reply_target_ids_match_ack_reply_result(tmp_path: Path) -> None:
+    """Issue #9864."""
+    state_dir, t1 = _room_a_pending_proposal_on_msg_1(tmp_path)
+    kwargs = dict(
+        state_dir=state_dir,
+        job_id="patrol_job",
         space="room-a",
-        post_id="msg-2",
-        thread_id="msg-2",
-        posted_at=t1,
-        targets=(PostTargetSnapshot("t:2", "s2"),),
-        urgent_only=False,
-        config=cfg,
+        thread="msg-1",
         now=t1,
+        text="thanks",
     )
-    rejected = ack_reply(state_dir, job_id, "room-a", "msg-2", t1, text="cancel")
-    assert rejected == {"t:2"}
-    st2 = load_approvals(state_dir, job_id, t1)
-    by_post = {a.post_id: a for a in st2}
-    assert by_post["msg-2"].status == "rejected"
 
-    record_approval(
-        state_dir,
-        job_id,
-        _pending_approval(expires_at=expires, created_at=t1, post_id="msg-3"),
-        t1,
-    )
-    record_post(
-        state_dir,
-        job_id,
-        space="room-a",
-        post_id="msg-3",
-        thread_id="msg-3",
-        posted_at=t1,
-        targets=(PostTargetSnapshot("t:3", "s3"),),
-        urgent_only=False,
-        config=cfg,
-        now=t1,
-    )
-    pending = ack_reply(state_dir, job_id, "room-a", "msg-3", t1, text="thanks")
-    assert pending == {"t:3"}
-    st3 = load_approvals(state_dir, job_id, t1)
-    assert {a.post_id: a.status for a in st3 if a.post_id == "msg-3"} == {
-        "msg-3": "pending"
-    }
+    result = ack_reply_result(**kwargs)
+    legacy = ack_reply(**kwargs)
+
+    assert legacy == set(result.target_ids) == {"t:1"}
 
 
 def test_expired_proposal_ignores_later_approval(tmp_path: Path) -> None:
@@ -289,7 +296,8 @@ def test_expired_proposal_ignores_later_approval(tmp_path: Path) -> None:
     expired = expire_approvals(state_dir, job_id, late)
     assert len(expired) == 1
     assert expired[0].status == "expired"
-    ack_reply(state_dir, job_id, "room-a", "msg-1", late, text="ok")
+    result = ack_reply_result(state_dir, job_id, "room-a", "msg-1", late, text="ok")
+    assert result.approval_id is None
     st = load_approvals(state_dir, job_id, late)
     assert st[0].status == "expired"
 
