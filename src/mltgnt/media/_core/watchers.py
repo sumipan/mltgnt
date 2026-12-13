@@ -19,7 +19,6 @@ from typing import Any
 from mltgnt.interfaces.media import MediaClient
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.pending import PendingStore
-from mltgnt.media._core.plan_gate import AWAITING_STATE, expire_pending
 from mltgnt.media._core.progress import ProgressState
 
 __all__: list[str] = []
@@ -27,7 +26,7 @@ __all__: list[str] = []
 _log = logging.getLogger(__name__)
 
 _UUID_RE = re.compile(r"[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}")
-CATCHUP_STATES = frozenset({"running", AWAITING_STATE})
+CATCHUP_STATES = frozenset({"running"})
 
 Deliver = Callable[[str], None]
 IsDone = Callable[[str], bool]
@@ -157,7 +156,7 @@ class DeliveryReconciler(_PollingThread):
                 self._deliver(uid)
             except Exception:
                 _log.exception("[DeliveryReconciler] deliver failed uid=%s", uid)
-            if pending.get("state") != "running" or self._store.load(uid) is None:
+            if self._store.load(uid) is None:
                 self._forget(uid)
                 continue
             since = self._stale_since.setdefault(uid, now)
@@ -190,11 +189,7 @@ class ExecDoneHandler:
 
 
 class ProgressWatcher(_PollingThread):
-    """Tail ``<events_dir>/<uid>.jsonl`` for running jobs and rewrite their progress message.
-
-    Records in ``AWAITING_STATE`` are checked for plan expiry instead;
-    ``on_plan_expired(uid, claimed)`` receives the consumed record.
-    """
+    """Tail ``<events_dir>/<uid>.jsonl`` for running jobs and rewrite their progress message."""
 
     _thread_name = "ProgressWatcher"
 
@@ -204,32 +199,25 @@ class ProgressWatcher(_PollingThread):
         client: MediaClient,
         *,
         is_done: IsDone,
-        on_plan_expired: Callable[[str, dict[str, Any]], None] | None = None,
         interval_sec: float = 1.0,
         max_lines: int = 1,
         prefix: str = "pending-",
         clock: Callable[[], float] = time.monotonic,
-        wall_clock: Callable[[], float] = time.time,
     ) -> None:
         super().__init__(interval_sec)
         self._config = config
         self._client = client
         self._is_done = is_done
-        self._on_plan_expired = on_plan_expired
         self._max_lines = max_lines
         self._store = PendingStore.from_config(config, prefix=prefix)
         self._prefix = prefix
         self._clock = clock
-        self._wall_clock = wall_clock
         self._trackers: dict[str, ProgressState] = {}
 
     def poll_once(self) -> None:
         seen: set[str] = set()
         for uid, pending in _iter_pending(self._store, self._config, self._prefix):
             seen.add(uid)
-            if pending.get("state") == AWAITING_STATE:
-                self._check_plan_expiry(uid, pending)
-                continue
             if self._is_done(uid):
                 self._trackers.pop(uid, None)
                 continue
@@ -245,11 +233,6 @@ class ProgressWatcher(_PollingThread):
         for uid in list(self._trackers):
             if uid not in seen:
                 self._trackers.pop(uid, None)
-
-    def _check_plan_expiry(self, uid: str, pending: dict[str, Any]) -> None:
-        claimed = expire_pending(self._store, uid, pending, now=self._wall_clock())
-        if claimed is not None and self._on_plan_expired is not None:
-            self._on_plan_expired(uid, claimed)
 
     def _publish(self, uid: str, pending: dict[str, Any], tracker: ProgressState) -> None:
         message_id = pending.get("progress_message_id")
