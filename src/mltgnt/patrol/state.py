@@ -485,7 +485,13 @@ def _pick_replied_approval(
     return None
 
 
-def ack_reply(
+@dataclass(frozen=True)
+class AckReplyResult:
+    target_ids: frozenset[str]
+    approval_id: str | None
+
+
+def ack_reply_result(
     state_dir: Path,
     job_id: str,
     space: str,
@@ -493,8 +499,10 @@ def ack_reply(
     now: datetime,
     *,
     text: str | None = None,
-) -> set[str]:
+) -> AckReplyResult:
+    """Record same-day ack for targets linked to a patrol post; report approval use."""
     job_dir = _job_state_dir(state_dir, job_id)
+    approval_id: str | None = None
     with _exclusive_lock(job_dir):
         state = load_state(state_dir, job_id, now)
         in_space = [p for p in state.posts.posts if p.space == space]
@@ -541,6 +549,7 @@ def ack_reply(
             else:
                 new_status = None
             if chosen is not None and new_status is not None:
+                approval_id = chosen.approval_id
                 _write_approvals(
                     job_dir,
                     tuple(
@@ -548,4 +557,23 @@ def ack_reply(
                         for appr in approvals
                     ),
                 )
-        return target_ids
+    return AckReplyResult(
+        target_ids=frozenset(target_ids),
+        approval_id=approval_id,
+    )
+
+
+def ack_reply(
+    state_dir: Path,
+    job_id: str,
+    space: str,
+    thread: str | None,
+    now: datetime,
+    *,
+    text: str | None = None,
+) -> set[str]:
+    """Record same-day ack for targets linked to a patrol post."""
+    result = ack_reply_result(
+        state_dir, job_id, space, thread, now, text=text
+    )
+    return set(result.target_ids)
