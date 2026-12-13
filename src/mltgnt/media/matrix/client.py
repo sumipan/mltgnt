@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Protocol, runtime_checkable
 
+from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.media.matrix.config import MatrixMediaConfig
 from mltgnt.media.matrix.markdown import to_html
@@ -147,14 +148,19 @@ class MatrixClient:
         self._config = config
         self._transport = transport if transport is not None else UrllibMatrixTransport(config)
         self._sleep = sleep if sleep is not None else time.sleep
-        self._event_rooms: dict[str, str] = {}
         self._thread_last_event: dict[str, str] = {}
 
-    def remember(self, event_id: str, room_id: str) -> None:
-        self._event_rooms[event_id] = room_id
-
-    def _room_for_message(self, message_id: str) -> str | None:
-        return self._event_rooms.get(message_id)
+    def _locate(self, message_id: str) -> tuple[str, str] | None:
+        try:
+            space, native_id = id_map.resolve_message_id(message_id)
+        except ValueError:
+            _log.warning("matrix client: invalid message_id %s", message_id)
+            return None
+        room_id = self._config.room_for_space(space)
+        if room_id is None:
+            _log.warning("matrix client: unknown space for message_id %s", message_id)
+            return None
+        return room_id, native_id
 
     def _send_message(
         self,
@@ -173,7 +179,6 @@ class MatrixClient:
         if not isinstance(event_id, str) or not event_id:
             _log.warning("matrix client: send missing event_id room=%s", room_id)
             return None
-        self._event_rooms[event_id] = room_id
         thread_id = None
         relates = payload.get("m.relates_to")
         if isinstance(relates, Mapping) and relates.get("rel_type") == "m.thread":
@@ -239,26 +244,31 @@ class MatrixClient:
         payload = self._message_body(text)
         if thread is not None:
             payload["m.relates_to"] = self._thread_relates(thread)
-        return self._send_message(room_id, payload)
+        event_id = self._send_message(room_id, payload)
+        if event_id is None:
+            return None
+        return id_map.to_message_id(space, event_id)
 
     def update(self, message_id: str, text: str) -> bool:
-        room_id = self._room_for_message(message_id)
-        if room_id is None:
+        located = self._locate(message_id)
+        if located is None:
             return False
+        room_id, native_id = located
         new_content = self._message_body(text)
         payload = {
             "msgtype": "m.text",
             "body": "* " + text,
             "m.new_content": new_content,
-            "m.relates_to": {"rel_type": "m.replace", "event_id": message_id},
+            "m.relates_to": {"rel_type": "m.replace", "event_id": native_id},
         }
         event_id = self._send_message(room_id, payload)
         return event_id is not None
 
     def set_status(self, message_id: str, status: Status) -> bool:
-        room_id = self._room_for_message(message_id)
-        if room_id is None:
+        located = self._locate(message_id)
+        if located is None:
             return False
+        room_id, _native_id = located
         user = _quote_path_segment(self._config.user_id)
         room = _quote_path_segment(room_id)
         path = f"/_matrix/client/v3/rooms/{room}/typing/{user}"
@@ -272,13 +282,14 @@ class MatrixClient:
         emoji = _EMOJI.get(name)
         if emoji is None:
             return False
-        room_id = self._room_for_message(message_id)
-        if room_id is None:
+        located = self._locate(message_id)
+        if located is None:
             return False
+        room_id, native_id = located
         payload = {
             "m.relates_to": {
                 "rel_type": "m.annotation",
-                "event_id": message_id,
+                "event_id": native_id,
                 "key": emoji,
             },
         }

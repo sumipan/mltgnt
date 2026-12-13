@@ -9,7 +9,7 @@ from mltgnt.media.webchat.inbound import DEFAULT_AUTHOR, to_media_event
 
 def test_new_message_starts_its_own_thread() -> None:
     event = to_media_event({"text": " hello "}, space_id="webchat", message_id="m1")
-    assert (event.space_id, event.conversation_id, event.message_id) == ("webchat", "webchat:m1", "m1")
+    assert (event.space_id, event.conversation_id, event.message_id) == ("webchat", "webchat:m1", "webchat:m1")
     assert (event.author, event.text) == (DEFAULT_AUTHOR, "hello")
     assert event.attachments == ()
 

@@ -25,7 +25,7 @@ def to_media_event(message: HubMessage, *, space_prefix: str) -> MediaEvent:
     return MediaEvent(
         space_id=space_id,
         conversation_id=id_map.to_conversation_id(space_id, thread_key),
-        message_id=message.id,
+        message_id=id_map.to_message_id(space_id, message.id),
         author=author,
         text=f"[{author}] {message.text}",
         attachments=message.attachments,

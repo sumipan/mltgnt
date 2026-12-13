@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 from collections.abc import Callable
 from dataclasses import replace
@@ -10,6 +11,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from mltgnt.config.language import get_language_pack
+from mltgnt.interfaces import id_map
 from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.turn_records import PATROL_SOURCE_TAG, patrol_dedupe_key
 from mltgnt.patrol.contract import Reply, Violation, parse_reply
@@ -40,6 +42,8 @@ from mltgnt.skill.outcome import Outcome
 SkillRunner = Callable[[ScheduleJob], Outcome]
 PostFn = Callable[[ScheduleJob, str, str | None], str | None]
 MemoryFn = Callable[..., bool]
+
+_log = logging.getLogger(__name__)
 
 
 def _chargeable_count(posts: PatrolPosts) -> int:
@@ -638,7 +642,18 @@ def run_patrol_action(
     post_id = post(job, post_text, thread)
     if post_id is None:
         return Outcome.failed("POST_FAILED", f"job {job.id}: patrol post failed")
-    thread_id = thread if thread is not None else post_id
+    if thread is not None:
+        thread_id = thread
+    else:
+        try:
+            _, thread_id = id_map.resolve_message_id(post_id)
+        except ValueError:
+            _log.warning(
+                "patrol: post returned message id without space separator job=%s post_id=%s",
+                job.id,
+                post_id,
+            )
+            thread_id = post_id
 
     snapshots = tuple(
         PostTargetSnapshot(id=c.id, signature=c.signature) for c in selected

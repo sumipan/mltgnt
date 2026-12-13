@@ -7,10 +7,15 @@ from pathlib import Path
 
 import pytest
 
+from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.media.webchat.client import WebChatClient
 from mltgnt.media.webchat.config import WebChatChannel, WebChatMediaConfig
 from mltgnt.media.webchat.store import WebChatStore
+
+
+def _native(message_id: str) -> str:
+    return id_map.resolve_message_id(message_id)[1]
 
 
 def _config(tmp_path: Path) -> WebChatMediaConfig:
@@ -32,9 +37,11 @@ def test_satisfies_media_client(tmp_path: Path) -> None:
 def test_post_returns_hex_id_and_stores_the_message(tmp_path: Path) -> None:
     client = WebChatClient(_config(tmp_path))
     message_id = client.post("hello", "webchat", "t1")
-    assert message_id is not None and len(message_id) == 32
-    int(message_id, 16)
-    row = client.store.latest(message_id)
+    assert message_id is not None
+    native = _native(message_id)
+    assert len(native) == 32
+    int(native, 16)
+    row = client.store.latest(native)
     assert row is not None
     assert (row["author"], row["text"], row["thread_ts"], row["kind"]) == ("assistant", "hello", "t1", "message")
 
@@ -43,7 +50,7 @@ def test_post_without_thread_has_no_thread_ts(tmp_path: Path) -> None:
     client = WebChatClient(_config(tmp_path), author="bot")
     message_id = client.post("hello", "webchat")
     assert message_id is not None
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None and row["thread_ts"] is None and row["author"] == "bot"
 
 
@@ -92,7 +99,7 @@ def test_react_appends_reaction_row(tmp_path: Path) -> None:
     message_id = client.post("hello", "webchat")
     assert message_id is not None
     assert client.react(message_id, "bulb") is True
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None and row["reactions"] == ["bulb"]
 
 
@@ -107,8 +114,8 @@ def test_post_silent_extra_written_only_when_true(tmp_path: Path) -> None:
     silent_id = client.post("quiet", "webchat", extra={"silent": True})
     plain_id = client.post("loud", "webchat")
     assert silent_id is not None and plain_id is not None
-    silent_row = client.store.latest(silent_id)
-    plain_row = client.store.latest(plain_id)
+    silent_row = client.store.latest(_native(silent_id))
+    plain_row = client.store.latest(_native(plain_id))
     assert silent_row is not None and silent_row.get("silent") is True
     assert plain_row is not None and "silent" not in plain_row
 
@@ -117,7 +124,7 @@ def test_post_ignores_extra(tmp_path: Path) -> None:
     client = WebChatClient(_config(tmp_path))
     message_id = client.post("hello", "webchat", extra={"username": "bot", "blocks": []})
     assert message_id is not None
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None and row["text"] == "hello"
 
 
@@ -133,7 +140,7 @@ def test_post_extra_author_and_display_are_written_to_the_row(tmp_path: Path) ->
         },
     )
     assert message_id is not None
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None
     assert row["author"] == "remote/persona-a"
     assert row["display"] == {"name": "Persona A", "icon_url": "https://example.test/a.png"}
@@ -154,7 +161,7 @@ def test_post_extra_invalid_display_is_dropped_with_warning(
     client = WebChatClient(_config(tmp_path))
     message_id = client.post("hi", "webchat", extra=extra)
     assert message_id is not None
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None
     assert "display" not in row
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
@@ -164,7 +171,7 @@ def test_post_extra_display_drops_unknown_keys(tmp_path: Path) -> None:
     client = WebChatClient(_config(tmp_path))
     message_id = client.post("hi", "webchat", extra={"display": {"name": "Persona A", "color": "red"}})
     assert message_id is not None
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None
     assert row["display"] == {"name": "Persona A"}
 
@@ -177,7 +184,7 @@ def test_post_extra_non_str_author_falls_back_with_warning(
     client = WebChatClient(_config(tmp_path))
     message_id = client.post("hi", "webchat", extra={"author": 123})
     assert message_id is not None
-    row = client.store.latest(message_id)
+    row = client.store.latest(_native(message_id))
     assert row is not None
     assert row["author"] == "assistant"
     assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
@@ -255,15 +262,15 @@ def test_post_author_precedence_extra_channel_client(tmp_path: Path) -> None:
     client = WebChatClient(config, author="assistant")
     mid_side = client.post("b", "webchat.side")
     assert mid_side is not None
-    row = client.store_for("webchat.side").latest(mid_side)
+    row = client.store_for("webchat.side").latest(_native(mid_side))
     assert row is not None and row["author"] == "persona-a"
     mid = client.post("b", "webchat.side", extra={"author": "persona-b"})
     assert mid is not None
-    row = client.store_for("webchat.side").latest(mid)
+    row = client.store_for("webchat.side").latest(_native(mid))
     assert row is not None and row["author"] == "persona-b"
     mid_default = client.post("a", "webchat")
     assert mid_default is not None
-    row = client.store_for("webchat").latest(mid_default)
+    row = client.store_for("webchat").latest(_native(mid_default))
     assert row is not None and row["author"] == "assistant"
 
 
@@ -277,7 +284,23 @@ def test_update_status_react_find_the_message_channel(tmp_path: Path) -> None:
     assert client.update(message_id, "v2") is True
     assert client.set_status(message_id, Status.DONE) is True
     assert client.react(message_id, "eyes") is True
-    row = client.store_for("webchat.side").latest(message_id)
+    row = client.store_for("webchat.side").latest(_native(message_id))
     assert row is not None
     assert (row["text"], row["status"], row["reactions"]) == ("v2", "done", ["eyes"])
     assert len(client.store_for("webchat").read_all()) == default_count
+
+
+def test_update_targets_store_for_message_space(tmp_path: Path) -> None:
+    """Issue #9899 AC4."""
+    shared = "0f1e2d3c4b5a69788796a5b4c3d2e1f0"
+    config = _multi_channel_config(tmp_path)
+    client = WebChatClient(config)
+    default_store = client.store_for("webchat")
+    side_store = client.store_for("webchat.side")
+    assert default_store is not None and side_store is not None
+    default_store.append(message_id=shared, author="assistant", text="a")
+    side_store.append(message_id=shared, author="assistant", text="b")
+    composite = id_map.to_message_id("webchat.side", shared)
+    assert client.update(composite, "only side") is True
+    assert side_store.latest(shared)["text"] == "only side"
+    assert default_store.latest(shared)["text"] == "a"
