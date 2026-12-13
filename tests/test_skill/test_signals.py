@@ -4,7 +4,37 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.skill.models import Declaration, ProducesSpec, SkillMeta
-from mltgnt.skill.signals import split_signals, split_status_lines, status_violation
+from mltgnt.skill.signals import (
+    split_signals,
+    split_status_lines,
+    status_repair_prompt,
+    status_violation,
+)
+
+
+def test_status_repair_prompt_text() -> None:
+    """Issue #9958 AC2."""
+    result = status_repair_prompt(
+        "body\n\n",
+        "P3: status line missing",
+        None,
+        ["ACCEPTED", "REJECTED"],
+    )
+    assert result == (
+        "The scheduled skill reply below is missing a valid status marker.\n"
+        "PIPELINE_STATUS_VIOLATION: P3: status line missing\n"
+        "PIPELINE_STATUS_GOT: <absent>\n"
+        'PIPELINE_STATUS_EXPECTED: ["ACCEPTED", "REJECTED"]\n'
+        "\n"
+        "Choose exactly one marker from the expected list that fits the reply "
+        "content. Return only that single line — nothing else.\n"
+        "Use PIPELINE_STATUS: <value> on its own trailing line. "
+        "Do not rewrite the reply body.\n"
+        "\n"
+        "<<<REPLY\n"
+        "body\n"
+        "REPLY>>>\n"
+    )
 
 
 def test_middle_status_line_is_not_stripped_from_body() -> None:
