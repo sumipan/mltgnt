@@ -132,14 +132,14 @@ def test_skill_action_engine_explicit(tmp_path: Path) -> None:
     """action_args.engine When specified run_job_with_reply correct engine is passed."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
-    job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "engine": "gemini"})
+    job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a", "engine": "codex"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
     with patch(_RUN_JOB, side_effect=_fake):
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
-    assert _enqueue_kw["engine"] == "gemini"
+    assert _enqueue_kw["engine"] == "codex"
 
 
 def test_skill_action_model_explicit(tmp_path: Path) -> None:
@@ -159,7 +159,7 @@ def test_skill_action_model_explicit(tmp_path: Path) -> None:
 def test_skill_action_engine_fallback_to_persona(tmp_path: Path) -> None:
     """engine Persona when not specified engine Use the field."""
     sch, _ = _make_skill_scheduler(tmp_path)
-    _make_persona(tmp_path, "persona-a", engine="gemini", model="gemini-2.5-flash")
+    _make_persona(tmp_path, "persona-a", engine="codex", model="codex-synth-1")
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
@@ -167,13 +167,13 @@ def test_skill_action_engine_fallback_to_persona(tmp_path: Path) -> None:
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
-    assert _enqueue_kw["engine"] == "gemini"
+    assert _enqueue_kw["engine"] == "codex"
 
 
 def test_skill_action_model_fallback_to_persona(tmp_path: Path) -> None:
     """model Persona when not specified model Use the field."""
     sch, _ = _make_skill_scheduler(tmp_path)
-    _make_persona(tmp_path, "persona-a", engine="gemini", model="gemini-2.5-pro")
+    _make_persona(tmp_path, "persona-a", engine="codex", model="codex-synth-2")
     job = _skill_job(action_args={"skill": "test-skill", "persona": "persona-a"})
 
     _capt, _fake = _enqueue_side_effect((True, ""))
@@ -181,7 +181,7 @@ def test_skill_action_model_fallback_to_persona(tmp_path: Path) -> None:
         sch.execute_action(job)
 
     _enqueue_kw = _capt[-1]
-    assert _enqueue_kw["model"] == "gemini-2.5-pro"
+    assert _enqueue_kw["model"] == "codex-synth-2"
 
 
 def test_skill_action_no_argv(tmp_path: Path) -> None:
