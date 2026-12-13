@@ -145,6 +145,38 @@ class TestContextInjection:
         assert records[0]["knowledge_count"] == 0
         assert records[0]["memory_bytes"] > 0
 
+    def test_knowledge_paragraphs_include_memory_heading_text(self, tmp_path: Path) -> None:
+        """Issue #9900 AC7: paragraphs are not split on the memory section header."""
+        persona_dir = _make_persona(tmp_path)
+        meta = _make_skill_meta("test-skill", tmp_path)
+        _write_knowledge(meta, "k1\n\n### Memory (tail)\n\nk3")
+        (tmp_path / "jobs").mkdir(exist_ok=True)
+        job = _skill_job(
+            action_args={
+                "skill": "test-skill",
+                "persona": "persona-a",
+                "knowledge_count": 3,
+                "memory_max_bytes": 0,
+            }
+        )
+
+        def capture_enqueue(**kwargs):
+            return Outcome.ok("ok"), None
+
+        with patch(_ENQUEUE, side_effect=capture_enqueue):
+            outcome = run_skill(
+                job,
+                persona_dir=persona_dir,
+                skill_registry={"test-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        assert outcome.outcome == "ok"
+        records = _context_injection_records(tmp_path / "jobs" / "audit.jsonl")
+        assert len(records) == 1
+        assert records[0]["knowledge_count"] == 3
+        assert records[0]["memory_bytes"] == 0
+
     def test_memory_exclude_source_tags_via_action_args(self, tmp_path: Path) -> None:
         prompt, records = self._capture_prompt(
             tmp_path,

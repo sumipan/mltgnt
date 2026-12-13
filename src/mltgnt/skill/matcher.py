@@ -12,7 +12,7 @@ from mltgnt._llm_reply import reply_lines
 from mltgnt.bridges.llm_adapter import call_llm as llm_call
 from mltgnt.routing.agentic_discover import AgenticSkillDiscoverer, DiscoverResult
 
-from mltgnt.skill.models import SkillMatchResult, SkillMeta
+from mltgnt.skill.models import MatchKind, SkillMatchResult, SkillMeta, make_rationale
 
 _log = logging.getLogger(__name__)
 
@@ -58,7 +58,7 @@ def _match_by_literal(
         return SkillMatchResult(
             decisive=meta,
             candidates=[],
-            rationale=f"literal:{meta.name}",
+            rationale=make_rationale(MatchKind.LITERAL, meta.name),
             arguments=user_input,
         )
     return None
@@ -116,8 +116,8 @@ def _trigger_rationale(
             continue
         for trigger in candidate.triggers:
             if trigger in user_input:
-                return f"trigger:{trigger}"
-    return "trigger:unknown"
+                return make_rationale(MatchKind.TRIGGER, trigger)
+    return make_rationale(MatchKind.TRIGGER, "unknown")
 
 
 async def _match_by_llm(
@@ -140,7 +140,7 @@ async def _match_by_llm(
     """
     filtered = _filter_by_persona(skills, persona_skills)
     if not filtered:
-        return (None, "none")
+        return (None, make_rationale(MatchKind.NONE))
 
     skill_list = "\n".join(
         f"- {meta.name}: {meta.description}" for meta in filtered.values()
@@ -156,11 +156,11 @@ async def _match_by_llm(
         )
         if not result.ok:
             _log.warning("LLM intent classification error: %s", result.stderr)
-            return (None, "none")
+            return (None, make_rationale(MatchKind.NONE))
         body = str(result.body or "")
     except Exception as e:
         _log.warning("LLM intent classification error: %s", e)
-        return (None, "none")
+        return (None, make_rationale(MatchKind.NONE))
 
     lines = reply_lines(body)
     if not lines:
@@ -168,19 +168,19 @@ async def _match_by_llm(
             "LLM intent classification: unreadable reply (prefix): %.200s",
             body,
         )
-        return (None, "llm:unreadable")
+        return (None, make_rationale(MatchKind.LLM, "unreadable"))
 
     answer = lines[-1].lower()
     if answer == "none":
-        return (None, "none")
+        return (None, make_rationale(MatchKind.NONE))
     if answer in filtered:
-        return (filtered[answer], f"llm:{answer}")
+        return (filtered[answer], make_rationale(MatchKind.LLM, answer))
 
     _log.warning(
         "LLM intent classification: unreadable reply (prefix): %.200s",
         body,
     )
-    return (None, "llm:unreadable")
+    return (None, make_rationale(MatchKind.LLM, "unreadable"))
 
 
 def split_pipe_segments(user_input: str) -> list[str]:
@@ -241,7 +241,7 @@ async def match(
             return SkillMatchResult(
                 decisive=None,
                 candidates=[],
-                rationale="none",
+                rationale=make_rationale(MatchKind.NONE),
                 arguments=arguments,
             )
         meta = skills[name]
@@ -249,13 +249,13 @@ async def match(
             return SkillMatchResult(
                 decisive=None,
                 candidates=[],
-                rationale="none",
+                rationale=make_rationale(MatchKind.NONE),
                 arguments=arguments,
             )
         return SkillMatchResult(
             decisive=meta,
             candidates=[],
-            rationale=f"slash:{name}",
+            rationale=make_rationale(MatchKind.SLASH, name),
             arguments=arguments,
         )
 
@@ -279,7 +279,7 @@ async def match(
         return SkillMatchResult(
             decisive=None,
             candidates=[],
-            rationale="none",
+            rationale=make_rationale(MatchKind.NONE),
             arguments=user_input,
         )
 
@@ -307,7 +307,7 @@ async def match(
         return SkillMatchResult(
             decisive=discover_result.skill,
             candidates=[],
-            rationale=f"agentic:{discover_result.skill.name}",
+            rationale=make_rationale(MatchKind.AGENTIC, discover_result.skill.name),
             arguments=user_input,
         )
     if discover_result.kind == "ambiguous" and discover_result.candidates:
@@ -315,31 +315,16 @@ async def match(
         return SkillMatchResult(
             decisive=top_skill,
             candidates=[],
-            rationale=f"agentic-ambiguous:{top_skill.name}",
+            rationale=make_rationale(MatchKind.AGENTIC_AMBIGUOUS, top_skill.name),
             arguments=user_input,
         )
 
     llm_meta, llm_rationale = await _match_by_llm(
         user_input, skills, persona_skills, model=model, engine=engine
     )
-    if llm_meta is not None:
-        return SkillMatchResult(
-            decisive=llm_meta,
-            candidates=[],
-            rationale=llm_rationale,
-            arguments=user_input,
-        )
-    if llm_rationale == "llm:unreadable":
-        return SkillMatchResult(
-            decisive=None,
-            candidates=[],
-            rationale=llm_rationale,
-            arguments=user_input,
-        )
-
     return SkillMatchResult(
-        decisive=None,
+        decisive=llm_meta,
         candidates=[],
-        rationale="none",
+        rationale=llm_rationale,
         arguments=user_input,
     )
