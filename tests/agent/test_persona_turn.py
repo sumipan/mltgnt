@@ -995,8 +995,8 @@ def test_default_enqueue_reports_failure_code_without_detail(
 
     _persona_dir(tmp_path)
     with patch(
-        "mltgnt.bridges.ghdag_bridge.run_job",
-        return_value=Outcome.failed("ENGINE_ERROR", "secret tail"),
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        return_value=(Outcome.failed("ENGINE_ERROR", "secret tail"), None),
     ):
         handler = PersonaTurnHandler(
             _turn_config(tmp_path),
@@ -1017,8 +1017,8 @@ def test_default_enqueue_returns_success_body(tmp_path: Path) -> None:
 
     _persona_dir(tmp_path)
     with patch(
-        "mltgnt.bridges.ghdag_bridge.run_job",
-        return_value=Outcome.ok("hello"),
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        return_value=(Outcome.ok("hello"), None),
     ):
         handler = PersonaTurnHandler(
             _turn_config(tmp_path),
