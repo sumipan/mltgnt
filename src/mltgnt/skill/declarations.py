@@ -6,6 +6,7 @@ non-zero only for broken execution. Skills with scripts/ require side_effects (l
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import shlex
@@ -290,7 +291,8 @@ def run_declaration(
         )
 
     input_dir = jobs_dir / "declarations"
-    input_path = input_dir / f"{idempotency_key}.json"
+    input_stem = hashlib.sha256(idempotency_key.encode("utf-8")).hexdigest()
+    input_path = input_dir / f"{input_stem}.json"
     command = build_run_command(
         line.declaration.run,
         line.skill_dir,
