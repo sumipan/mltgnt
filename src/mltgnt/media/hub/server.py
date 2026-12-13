@@ -18,7 +18,7 @@ import yaml
 
 from mltgnt import __version__
 from mltgnt.exceptions import ConfigError
-from mltgnt.interfaces.hub import HubMessage, HubRevision
+from mltgnt.interfaces.hub import HubMessage, HubRevision, parse_author
 from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS
 from mltgnt.media.hub.guard import GuardConfig, check
 
@@ -548,7 +548,13 @@ def create_app(
         if current is None:
             raise HTTPException(status_code=404, detail="unknown message id")
         author = current.get("author")
-        if not isinstance(author, str) or not author.startswith(f"{auth_host}/"):
+        if not isinstance(author, str):
+            raise HTTPException(status_code=403, detail="forbidden")
+        try:
+            author_host = parse_author(author).host
+        except ValueError:
+            raise HTTPException(status_code=403, detail="forbidden") from None
+        if author_host != auth_host:
             raise HTTPException(status_code=403, detail="forbidden")
         if revision.kind == "update":
             changes = {"text": revision.text}

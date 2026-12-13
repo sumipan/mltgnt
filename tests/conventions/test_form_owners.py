@@ -22,6 +22,7 @@ _OWNERS: dict[str, str] = {
     "substitution": "mltgnt.skill.runner",
     "upstream": "mltgnt.skill.runner",
     "context": "mltgnt.skill.context",
+    "hub_sender": "mltgnt.interfaces.hub",
 }
 
 _OWNER_FILES: dict[str, str] = {
@@ -32,6 +33,7 @@ _OWNER_FILES: dict[str, str] = {
     "substitution": "src/mltgnt/skill/runner.py",
     "upstream": "src/mltgnt/skill/runner.py",
     "context": "src/mltgnt/skill/context.py",
+    "hub_sender": "src/mltgnt/interfaces/hub.py",
 }
 
 _ID_METHODS = frozenset({"split", "rsplit", "partition", "rpartition", "startswith", "endswith", "find", "index"})
@@ -64,6 +66,80 @@ def _is_media_id_name(name: str) -> bool:
     if any(part in name for part in ("event_id", "message_id", "post_id")):
         return True
     return any(part in ("ts", "thread", "native") for part in name.split("_"))
+
+
+def _is_host_name(name: str) -> bool:
+    return name == "host" or any(part == "host" for part in name.split("_"))
+
+
+def _is_persona_name(name: str) -> bool:
+    return name == "persona" or any(part == "persona" for part in name.split("_"))
+
+
+def _is_author_sender_name(name: str) -> bool:
+    return "author" in name or "sender" in name
+
+
+def _string_has_slash(expr: ast.expr) -> bool:
+    if isinstance(expr, ast.Constant) and isinstance(expr.value, str):
+        return "/" in expr.value
+    return False
+
+
+def _fstring_hub_sender(joined: ast.JoinedStr) -> bool:
+    values = joined.values
+    for index in range(len(values) - 4):
+        chunk = values[index : index + 5]
+        if not (
+            isinstance(chunk[0], ast.Constant)
+            and chunk[0].value == "["
+            and isinstance(chunk[1], ast.FormattedValue)
+            and _string_has_slash(chunk[2])
+            and isinstance(chunk[3], ast.FormattedValue)
+            and isinstance(chunk[4], ast.Constant)
+            and isinstance(chunk[4].value, str)
+            and "]" in chunk[4].value
+        ):
+            continue
+        left_name = _value_name(chunk[1].value)
+        right_name = _value_name(chunk[3].value)
+        if left_name and right_name and (_is_host_name(left_name) or _is_persona_name(right_name)):
+            return True
+    for index in range(len(values) - 2):
+        left, middle, right = values[index : index + 3]
+        if not isinstance(left, ast.Constant) or not isinstance(left.value, str):
+            continue
+        if not left.value.startswith("["):
+            continue
+        if not isinstance(middle, ast.FormattedValue):
+            continue
+        name = _value_name(middle.value)
+        if not name or not _is_author_sender_name(name):
+            continue
+        if isinstance(right, ast.Constant) and isinstance(right.value, str) and "]" in right.value:
+            return True
+    for index in range(len(values) - 1):
+        left, middle = values[index], values[index + 1]
+        if not isinstance(left, ast.FormattedValue) or not isinstance(middle, ast.Constant):
+            continue
+        if not isinstance(middle.value, str):
+            continue
+        left_name = _value_name(left.value)
+        if not left_name or not _is_host_name(left_name):
+            continue
+        if middle.value == "/user":
+            return True
+        if middle.value == "/" and index + 2 < len(values) and isinstance(values[index + 2], ast.FormattedValue):
+            right_name = _value_name(values[index + 2].value)
+            if right_name and _is_persona_name(right_name):
+                return True
+    return False
+
+
+def _hub_sender_regex_constant(value: str) -> bool:
+    if "/" not in value:
+        return False
+    return value.startswith("\\[") or value.startswith("^\\[")
 
 
 def _docstring_line_numbers(tree: ast.AST) -> set[int]:
@@ -191,6 +267,8 @@ class _FormScan(ast.NodeVisitor):
             self._record(node.lineno, "context")
         if not self._skip("rationale") and any(value.startswith(prefix) for prefix in _RATIONALE_KIND_PREFIXES):
             self._record(node.lineno, "rationale")
+        if not self._skip("hub_sender") and _hub_sender_regex_constant(value):
+            self._record(node.lineno, "hub_sender")
 
     def visit_JoinedStr(self, node: ast.JoinedStr) -> None:
         if node.lineno in self.doc_lines:
@@ -198,6 +276,8 @@ class _FormScan(ast.NodeVisitor):
             return
         if not self._skip("id") and _fstring_space_colon_media(node):
             self._record(node.lineno, "id")
+        if not self._skip("hub_sender") and _fstring_hub_sender(node):
+            self._record(node.lineno, "hub_sender")
         if not self._skip("rationale"):
             for part in node.values:
                 if (
@@ -233,6 +313,13 @@ class _FormScan(ast.NodeVisitor):
                     self._record(node.lineno, "id")
                 if name and "rationale" in name and not self._skip("rationale"):
                     self._record(node.lineno, "rationale")
+                if (
+                    name
+                    and _is_author_sender_name(name)
+                    and not self._skip("hub_sender")
+                    and any(_string_has_slash(arg) for arg in node.args)
+                ):
+                    self._record(node.lineno, "hub_sender")
             if func.attr in _SUBSTITUTE_METHODS and not self._skip("substitution"):
                 self._record(node.lineno, "substitution")
             if (
@@ -388,6 +475,36 @@ def _assert_unlisted_in_outside(report: str, expected_form: str) -> None:
     assert len(lines) == 3, report
 
 
+@pytest.mark.parametrize(
+    ("snippet", "expected_form"),
+    [
+        ('return f"[{host}/{persona}] "', "hub_sender"),
+        ('return f"[{author}] {text}"', "hub_sender"),
+        ('return f"[{sender.host}/{sender.persona}] "', "hub_sender"),
+        ('return f"{host}/user"', "hub_sender"),
+        ('return f"{host}/{persona}"', "hub_sender"),
+        ('_PREFIX_RE = re.compile(r"^\\[[^\\]]+/")', "hub_sender"),
+        ('return author.split("/", 1)[0]', "hub_sender"),
+        ('return author.endswith("/user")', "hub_sender"),
+    ],
+)
+def test_form_owner_reports_hub_sender_outside_owner(
+    snippet: str, expected_form: str, tmp_path: Path
+) -> None:
+    """Issue #9954 AC7."""
+    body_lines = ["def outside():"]
+    for line in snippet.split("\n"):
+        body_lines.append(f"    {line}")
+    root = _tiny_repo(
+        tmp_path,
+        module_body="\n".join(body_lines) + "\n",
+        owner_modules=(),
+        ledger_text="# empty\n",
+    )
+    report = _report(root, root / "tests" / "conventions" / "known_form_owner_exceptions.txt")
+    _assert_unlisted_in_outside(report, expected_form)
+
+
 def test_form_owner_ledger_reports_stale_line(tmp_path: Path) -> None:
     """Issue #9949 AC4."""
     root = _tiny_repo(
@@ -412,6 +529,10 @@ def test_form_owner_ledger_reports_stale_line(tmp_path: Path) -> None:
         ("substitution", r'return re.sub(r"\$ARGUMENTS", repl, body)'),
         ("upstream", 'return "\\n\\n## Upstream output\\n\\n"'),
         ("context", 'return "### knowledge (last 1)\\n\\nhi"'),
+        (
+            "hub_sender",
+            "return format_sender_prefix(HubAddress('host-a', 'persona-x'))",
+        ),
     ],
 )
 def test_form_owner_allows_form_inside_owner(owner_key: str, snippet: str, tmp_path: Path) -> None:

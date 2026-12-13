@@ -119,7 +119,7 @@ def test_hub_address_rejects_invalid_host(host: str) -> None:
 
 @pytest.mark.parametrize(
     "persona",
-    ["", "a/b", "a:b"],
+    ["", "a/b", "a:b", "a]b", "a[b", "user"],
 )
 def test_hub_address_rejects_invalid_persona(persona: str) -> None:
     with pytest.raises(ValueError):

@@ -59,6 +59,15 @@ EXPECTED_ALL: dict[str, list[str]] = {
     "mltgnt.interfaces": [
         "PersonaProtocol",
     ],
+    "mltgnt.interfaces.hub": [
+        "HubAddress",
+        "HubDisplay",
+        "HubMessage",
+        "HubTransport",
+        "format_author",
+        "parse_author",
+        "split_sender_prefix",
+    ],
     "mltgnt.scheduler": [
         "Outcome",
         "PersonaScheduler",
