@@ -28,7 +28,7 @@ Scope boundaries for the library (not an LLM client, DAG engine, host, or chat b
 
 | mltgnt is not | Use instead |
 |---------------|-------------|
-| An LLM SDK | mltgnt ships no model client. `call_llm`, `enqueue_and_wait`, and `enqueue_dag` in `mltgnt.bridges` hand the work to ghdag. |
+| An LLM SDK | mltgnt ships no model client. `call_llm` and `run_job` in `mltgnt.bridges.ghdag_bridge` hand the work to ghdag. |
 | A DAG engine | Queueing, dependency resolution, cancellation, and job state belong to ghdag. mltgnt builds the steps and waits for the results. |
 | A host runtime | The host supplies paths, secrets, and the process layout. `mltgnt run` only starts the components that a host factory returns. |
 | A Slack bot | Slack, WebChat, hub, and Matrix live in this library. Optional extras (`mltgnt[slack]`, etc.) only gate third-party packages; media is part of the core, not an external add-on. Core packages never import `mltgnt.media`. |
@@ -179,13 +179,16 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 
 ## CLI Reference
 
-Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`.
+Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`.
 
 | Command | Purpose |
 |---------|---------|
 | `mltgnt run` | Start host-provided daemon components under a PID lock |
 | `mltgnt memory dream show` | Print a persona's dream summary |
 | `mltgnt memory dream forget` | Delete one category from a persona's dream summary |
+| `mltgnt memory migrate` | Migrate a memory store to the current storage format |
+| `mltgnt skill lint` | Validate `SKILL.md` files under a skills tree |
+| `mltgnt skill explain` | Parse a result file against a skill's declarations |
 | `mltgnt hub serve` | Run the multi-host hub relay server from a YAML config |
 
 ### `mltgnt run`
@@ -226,6 +229,36 @@ Deletes one category from the dream summary and rewrites `dream.json`.
 | `--chat-dir PATH` | yes | Parent directory of the persona directories |
 
 Exits with `0` on success. Exits with `1` if the summary or the category does not exist.
+
+### `mltgnt memory migrate`
+
+Migrates episodic and semantic JSONL under `--chat-dir` to the current storage format.
+
+| Argument / option | Required | Description |
+|-------------------|----------|-------------|
+| `--chat-dir PATH` | yes | Memory store directory (parent of persona memory) |
+| `--timezone NAME` | yes | IANA timezone for timestamps stored without one (for example `Asia/Tokyo`) |
+| `--dry-run` | no | Report counts without writing |
+| `--skip-unreadable` | no | Move unreadable lines to `<file>.unreadable.jsonl` instead of stopping |
+
+Exits with `0` on success. Invalid timezone raises `ConfigError` (exit code `2`).
+
+### `mltgnt skill lint`
+
+Walks `SKILLS_DIR` for `SKILL.md` files, validates frontmatter, and prints one `error:` line per issue. Exit code `1` when any error line is printed, `0` when none. Rule V13 is not reported. V15 (`produces.status_markers` shape) and V16 (reserved name `PIPELINE_STATUS` in declarations) make a skill unloadable. When no `SKILL.md` is found, raises `ConfigError` (exit code `2`).
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `SKILLS_DIR` | yes | Root directory to search for `SKILL.md` files |
+
+### `mltgnt skill explain`
+
+Reads `SKILL_DIR/SKILL.md` and parses `--result PATH` the way a scheduled skill run would, then prints JSON with `body`, `status`, `declarations` (`name`, `payload`, `mark`), and `violations`. Exit code stays `0` even when violations are present. Missing or unreadable `SKILL.md` or result file raises `ConfigError` (exit code `2`).
+
+| Argument / option | Required | Description |
+|-------------------|----------|-------------|
+| `SKILL_DIR` | yes | Skill directory containing `SKILL.md` |
+| `--result PATH` | yes | Path to a result markdown file |
 
 ### `mltgnt hub serve`
 
@@ -298,8 +331,8 @@ print(outcome.status, outcome.reason, outcome.message, outcome.artifacts)
 | `WorkLoopOutcome` | dataclass | `status`, `reason`, `message`, `artifacts`, `plan`, `trace` |
 | `WorkLoopDeadline` | exception | The host's `llm_call` raises it when the time budget runs out. The loop then returns `BLOCKED` |
 | `FINISH_TOOL` | constant | `"finish"`. Its args `message` and `artifacts` become `WorkLoopOutcome.message` and `WorkLoopOutcome.artifacts` |
-| `SkillRunner` | Protocol | `(skill_name, arguments, *, parent_correlation_id) -> tuple[bool, str]` |
-| `GhdagSkillRunner` | class | `(skills, persona, *, engine, model, jobs_dir, exec_done_dir, timeout, permission_by_skill=None, persona_dir=None, enqueue=enqueue_and_wait)`. A `SkillRunner` that renders the skill with `mltgnt.skill.run` and submits it with `enqueue_and_wait` |
+| `SkillRunner` | Protocol | `(skill_name, arguments, *, parent_correlation_id) -> Outcome` |
+| `GhdagSkillRunner` | class | `(skills, persona, *, engine, model, jobs_dir, exec_done_dir, timeout, permission_by_skill=None, persona_dir=None, enqueue=...)`. A `SkillRunner` that renders the skill with `mltgnt.skill.run` and submits it through an `Outcome`-returning callable; the default calls `run_job` |
 | `make_skill_tool` | function | `(tools, runner, *, allowed, parent_correlation_id) -> ToolExecutor`. Adds a `run_skill` tool (args `{"skill": ..., "arguments": ...}`) that accepts only skills in `allowed` |
 | `run_skill_contract` | function | `(skills) -> str`. Prompt text that describes the `run_skill` tool. Returns `""` for an empty list |
 | `RepeatGuard` | class | `(inner)`. A `ToolExecutor` wrapper that refuses the third identical `(tool, args)` call in a row with an `[ERROR]` result |
@@ -330,7 +363,7 @@ Import from `mltgnt.agent.persona_turn` (not re-exported from `mltgnt.agent.__al
 
 | Names | Purpose |
 |-------|---------|
-| `PersonaTurnConfig`, `PersonaTurnHandler`, `RewriteRequest` | One-turn persona flow: load persona, assemble memory and history, run the LLM via `enqueue_and_wait`, optionally record episodes, return `TurnResult` |
+| `PersonaTurnConfig`, `PersonaTurnHandler`, `RewriteRequest` | One-turn persona flow: load persona, assemble memory and history, run the LLM via `run_job` (through the `enqueue` hook), optionally record episodes, return `TurnResult` |
 
 `PersonaTurnConfig` fields: `persona_dir`, `jobs_dir`, `exec_done_dir`, optional `memory` (`MemoryConfig`), `timeout_sec` (default `300`), `history_turns` (`20`), `core_max_bytes` (`4096`), `thread_tail_entries` (`0`), `recent_scope` (`"thread"` \| `"peer"` \| `"persona"`), `recent_hours` (`48`), `recent_entries` (`12`), `recent_per_thread_entries` (`4`), optional `permission`, `max_rewrites` (`0`), optional `core_heading`, `thread_tail_heading`, `recent_heading`.
 
@@ -344,7 +377,7 @@ Import from `mltgnt.agent.persona_turn` (not re-exported from `mltgnt.agent.__al
 
 | Names | Purpose |
 |-------|---------|
-| `enqueue_dag`, `enqueue_and_wait`, `DagStep` | Import from `mltgnt.bridges.ghdag_bridge`. Build ghdag steps, submit them, and wait for the results |
+| `run_job`, `run_job_with_reply` | Import from `mltgnt.bridges.ghdag_bridge`. Enqueue one ghdag order, wait, and return a structured `Outcome` (and optional ghdag reply metadata) |
 | `call_llm` | Import from `mltgnt.bridges.llm_adapter`. `(prompt, *, engine="", model="", timeout=120)`. One text call through ghdag |
 | `RunnerHooks`, `TaskNotice` | Import from `mltgnt.bridges.runner_hooks`. `RunnerHooks` subclasses ghdag `AuditHooks` and optionally delivers `TaskNotice` records on task failure |
 | `md_read`, `md_write` | Import from `mltgnt.bridges.files_adapter`. Wrappers around `ghdag.files` |
@@ -352,10 +385,10 @@ Import from `mltgnt.agent.persona_turn` (not re-exported from `mltgnt.agent.__al
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
-| `enqueue_and_wait` | function | `(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, persona_name=None, persona_dir=None, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, run_result=None, task_timeout_sec=None) -> tuple[bool, str]` | `mltgnt.bridges.ghdag_bridge` |
-| `enqueue_dag` | function | `(steps, timeout, idempotency_key, jobs_dir, exec_done_dir, persona_dir=None, correlation_id=None, parent_correlation_id=None, request_id=None, skills=None, permission=None, order_builder=None, task_timeout_sec=None) -> list[tuple[bool, str]]` | `mltgnt.bridges.ghdag_bridge` |
+| `run_job` | function | `(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome` | `mltgnt.bridges.ghdag_bridge` |
+| `run_job_with_reply` | function | Same arguments as `run_job` plus optional `context: dict[str, str] | None` for multi-step handoff; returns `(Outcome, reply)` | `mltgnt.bridges.ghdag_bridge` |
 
-`enqueue_and_wait` and `enqueue_dag` return `(True, result)` on success and `(False, "<status>: <first line>")` on failure. When `timeout` expires, the result is `(False, "timeout (<N>s)")`. mltgnt also asks ghdag to cancel the task by creating the empty file `<jobs>/cancel/<uuid>` (`<jobs>` is the parent of `exec_done_dir`). If that file cannot be written, `; cancel failed: <error>` is appended to the message. `task_timeout_sec` is passed to ghdag as the per-task execution limit. `None` keeps the host default.
+`run_job` strips trailing `PIPELINE_STATUS` lines from a successful body and maps the status word onto `Outcome` (see [`mltgnt.skill.signals`](#mltgntskillsignals)). `run_job_with_reply` keeps status lines in the body. On duplicate `idempotency_key`, both return `Outcome.skipped("DUPLICATE")`. Other `Outcome.skipped` codes include `SKIPPED` from reserved status lines. `Outcome.failed` codes from ghdag tasks include `TIMEOUT`, `FAILED_EXIT`, `EMPTY_RESULT`, `ENGINE_ERROR`, `REJECTED` (ghdag rejected the task), `INVALID_STATE`, and `OTHER`. When `timeout` expires, `run_job` / `run_job_with_reply` return `failed("TIMEOUT", detail)` where `detail` is `timeout (<N>s)` and may append `; cancel failed: <error>` after mltgnt asks ghdag to cancel via `<jobs>/cancel/<uuid>` (`<jobs>` is the parent of `exec_done_dir`). `task_timeout_sec` is passed to ghdag as the per-task execution limit; `None` keeps the host default.
 
 ### `mltgnt.persona`
 
@@ -454,6 +487,48 @@ When `engine` is `None` or empty, `match` stops after slash, literal, and trigge
 
 SKILL.md frontmatter `requires` lists the host capabilities a skill needs, as a list of non-empty strings (for example `requires: [slack_post, web_fetch]`). Duplicates are dropped in order. A missing or `null` value becomes `[]`. Any other shape (a string, a mapping, an empty string item) raises `ValueError` while parsing the frontmatter, and `discover` logs a warning and skips that skill. The parsed list is `SkillMeta.requires`. `mltgnt.skill.missing_requires(skills, *, provided)` returns, for each skill with unmet needs, the names not in `provided`; skills whose needs are all met are omitted. Hosts call it after `discover` to refuse or hide skills they cannot serve.
 
+Scheduled and delegated skill execution goes through `run_skill` in `mltgnt.scheduler.actions.skill` (not re-exported from `mltgnt.skill`); it returns `Outcome`.
+
+### `mltgnt.skill.outcome`
+
+Import from `mltgnt.skill.outcome` (also re-exported from `mltgnt.scheduler`).
+
+`Outcome` is a frozen dataclass with fields `outcome`, `body`, `status`, `code`, `detail`, and `declarations`. Build instances with `Outcome.ok(body, status=..., declarations=...)`, `Outcome.skipped(code)`, and `Outcome.failed(code, detail)`. Invalid field combinations raise `ValueError`. `code` values match `[A-Z][A-Z0-9_]*`.
+
+| `outcome` | Fields set | Meaning |
+|-----------|------------|---------|
+| `ok` | `body`, `status`, `declarations` (no `code`) | Finished. `status` is the trailing status word when present, else `None` |
+| `skipped` | `code` only (no `body`) | Nothing to do |
+| `failed` | `code`, `detail` (no `body`) | Failed |
+
+`Outcome` is returned by `run_job`, scheduled `run_skill`, `PersonaScheduler` custom `actions`, and `SkillRunner`.
+
+### `mltgnt.skill.signals`
+
+Import from `mltgnt.skill.signals`.
+
+| Name | Signature | Returns |
+|------|-----------|---------|
+| `split_signals` | `(text, meta) -> SignalSplit` | `body`, `status`, `declarations`, `violations` |
+| `split_status_lines` | `(text, status_markers) -> StatusSplit` | `body`, `status`, `violation` |
+
+Status lines are trailing `PIPELINE_STATUS: <WORD>` rows (blank lines before them are skipped). When several appear, the last word wins; prose after the word is moved onto the body tail. Lines in the middle of the body stay in the body.
+
+Declaration lines are `<NAME>: <payload>` for names declared in `SKILL.md` `declarations`; they are stripped wherever they appear in the text. For `payload: none` the colon may be omitted.
+
+When `produces.status_markers` lists words, P3 applies if no status line is present and P4 if the word is not declared (reserved words count). With no markers declared, these checks are skipped.
+
+Reserved status words work without a declaration:
+
+| Line | `Outcome` |
+|------|-----------|
+| `PIPELINE_STATUS: SKIPPED` | `skipped("SKIPPED")` (body discarded) |
+| `PIPELINE_STATUS: INVALID_STATE` | `failed("INVALID_STATE", body)` |
+| `PIPELINE_STATUS: REJECTED` | `ok(body, status="REJECTED")` (not a failure; distinct from ghdag `failed("REJECTED")`) |
+| `PIPELINE_STATUS: ALREADY_APPLIED` | `ok(body, status="ALREADY_APPLIED")` |
+
+In `run_skill`, declaration lines on output that ends with a reserved status word are stripped and not executed.
+
 ### `mltgnt.skill.declarations`
 
 Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for SKILL.md declaration lines (split, validate, and run handler scripts).
@@ -464,6 +539,8 @@ Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for
 | `split_declarations`, `check_declarations`, `run_declaration` | Split prompt text into declarations, lint them, and execute one declaration |
 | `parse_declaration_item`, `parse_declarations_frontmatter` | Parse `Declaration` entries from skill frontmatter |
 | `resolve_run_argv`, `is_path_like_arg` | Resolve handler argv relative to the skill directory |
+
+Declarations with a `run` command are executed by mltgnt; handler stdout is appended to the skill body. Declarations without `run` stay on `Outcome.declarations` and, for scheduled jobs, are delivered to `PersonaScheduler(declaration_receivers={name: fn})` as `fn(job, line)` before daily state is written. Declarations without `run` cannot set `approval: true` or `needs`.
 
 A declaration with `approval: true` (it needs `run`) is not executed until it is approved: `run_declaration` returns `needs_approval` unless `approved=True`. The `patrol` action asks for the approval in its post; see [Scheduler jobs](#scheduler-jobs).
 
@@ -488,13 +565,13 @@ A declaration with `approval: true` (it needs `run`) is not executed until it is
 
 | Names | Purpose |
 |-------|---------|
-| `PersonaScheduler`, `ScheduleJob`, `atomic_write_text` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
+| `Outcome`, `PersonaScheduler`, `ScheduleJob`, `atomic_write_text` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
 | `SchedulePaths` | `mltgnt.scheduler.state` — `SchedulePaths(state_dir)` with per-day state files (`done`, `planned`, `missed`, `failed`, `skipped`) |
 | `load_schedule_jobs` | `mltgnt.scheduler.loader` — `(yaml_path, *, default_timezone="Asia/Tokyo")` |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
-| `PersonaScheduler` | class | `(slack, *, config=None, state_dir=None, yaml_path=None, salt="", jobs=None, notify_channel_resolver=None, default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None, append_memory_fn=None, actions=None, memory_config=None, state_keep_days=30)`. `slack` is a `MediaClient`. Unless you pass `config=SchedulerConfig(...)`, you must pass `state_dir` (or get it from `config.state_dir`). You must pass `yaml_path`, `config.schedule_yaml`, or `jobs=[...]`; when `jobs` is set, `yaml_path` may stay unset. Missing required paths raise `ConfigError` at construction time (there are no default state or schedule file paths). | `mltgnt.scheduler.runner` |
+| `PersonaScheduler` | class | `(slack, *, config=None, state_dir=None, yaml_path=None, salt="", jobs=None, notify_channel_resolver=None, default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None, append_memory_fn=None, actions=None, memory_config=None, turn_handler=None, state_keep_days=30, declaration_context=None, declaration_receivers=None)`. `slack` is a `MediaClient`. Unless you pass `config=SchedulerConfig(...)`, you must pass `state_dir` (or get it from `config.state_dir`). You must pass `yaml_path`, `config.schedule_yaml`, or `jobs=[...]`; when `jobs` is set, `yaml_path` may stay unset. Missing required paths raise `ConfigError` at construction time (there are no default state or schedule file paths). `turn_handler` runs `action: turn` jobs. `declaration_context` supplies context keys for `run` declarations; `declaration_receivers` handles declarations without `run`. | `mltgnt.scheduler.runner` |
 | `ScheduleJob` | dataclass | See [Scheduler jobs](#scheduler-jobs). Build one with `ScheduleJob.from_dict(raw)` | `mltgnt.scheduler.models` |
 
 `SchedulePaths.prune(today, keep_days=30) -> int` deletes state files named `<job_id>_<YYYY-MM-DD>.<ext>` whose date is older than `today - keep_days`, and returns how many it deleted. Files whose date does not parse, and the interval directory, are left alone. `keep_days < 1` raises `ValueError`. `PersonaScheduler` calls it once per calendar day with `state_keep_days`. A prune failure is logged and does not stop the tick.
@@ -671,8 +748,8 @@ Names exported from submodule `__all__` lists that are not repeated in the table
 | `LLMCaller` | `mltgnt.agent._runner` | `(prompt, *, tool_result=None) -> str \| None` | `AgentRunner(llm_call=...)`, `run_work_loop(llm_call=...)` |
 | `ToolExecutor` | `mltgnt.agent._runner` | `(tool_name, tool_args) -> str`. `MemoryToolExecutor` is a built-in implementation | `AgentRunner(tool_executor=...)`, `run_work_loop(tools=...)` |
 | `ReflexionEvaluator` | `mltgnt.agent._runner` | `(prompt, tool_name, tool_args, tool_result, tool_trace) -> ReflexionVerdict` | `AgentRunner(evaluator=...)` |
-| `SkillRunner` | `mltgnt.agent.work_loop` | `(skill_name, arguments, *, parent_correlation_id) -> tuple[bool, str]`. `GhdagSkillRunner` is the built-in implementation | `run_work_loop(skill_runner=...)`, `make_skill_tool` |
-| `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> tuple[bool, str]` | `PersonaScheduler(actions={name: fn})` |
+| `SkillRunner` | `mltgnt.agent.work_loop` | `(skill_name, arguments, *, parent_correlation_id) -> Outcome`. `GhdagSkillRunner` is the built-in implementation | `run_work_loop(skill_runner=...)`, `make_skill_tool` |
+| `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> Outcome` | `PersonaScheduler(actions={name: fn})` |
 | `PersonaProtocol`, `PersonaFMBase`, `ChatInputBase`, `ChatOutputBase` | `mltgnt.interfaces` | Structural types for personas and chat I/O | Skill runner, routing |
 | `LanguagePack` | `mltgnt.config.language` | Frozen dataclass of locale vocabulary | See [LanguagePack](#languagepack) |
 
@@ -686,7 +763,7 @@ All packages live under `src/mltgnt/`.
 |---------|------|
 | `agent` | Tool-calling loop, work loop with `run_skill`, dispatch decision, Reflexion, plan tracking |
 | `bridges` | ghdag integration: LLM calls, DAG submission and cancel requests, file I/O, VCS commits, audit hooks |
-| `cli` | `mltgnt` console entry point (`run`, `memory dream`, `hub serve`) |
+| `cli` | `mltgnt` console entry point (`run`, `memory dream`, `memory migrate`, `skill lint`, `skill explain`, `hub serve`) |
 | `config` | Frozen config dataclasses and `LanguagePack` |
 | `conversation` | Per-conversation queue, session ledger, thread index, persona bindings |
 | `daemon` | `DaemonRunner` supervises `DaemonComponent` instances (PID locking is internal to `DaemonRunner`) |
@@ -730,7 +807,8 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.cli.__init__` | CLI package root (`run`, `memory`, `hub` subcommand modules). | entry (CLI) |
 | `mltgnt.cli.hub` | mltgnt.cli.hub — hub serve subcommand. | entry (CLI) |
 | `mltgnt.cli.main` | Builds the root `argparse` tree and routes to subcommand handlers. | entry (CLI) |
-| `mltgnt.cli.memory` | mltgnt.cli.memory — memory dream show/forget subcommands. | entry (CLI) |
+| `mltgnt.cli.memory` | mltgnt.cli.memory — memory dream show/forget and migrate subcommands. | entry (CLI) |
+| `mltgnt.cli.skill` | mltgnt.cli.skill — skill lint and explain subcommands. | entry (CLI) |
 | `mltgnt.cli.run` | `mltgnt run` implementation: host factory, daemon components, process lifecycle. | entry (CLI) |
 | `mltgnt.config.__init__` | mltgnt.config — host-independent configuration dataclasses. | cross-cutting (any layer) |
 | `mltgnt.config.language` | mltgnt.config.language — language-pack dataclass for locale-specific vocabulary. | cross-cutting (any layer) |
@@ -857,7 +935,9 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.scheduler.state` | Persisted run ledger, pruning, and idempotency keys. | L2 → L3–L5 |
 | `mltgnt.skill.__init__` | mltgnt.skill — load and run Markdown-based skill files. | L3 → L4–L5 |
 | `mltgnt.skill.context` | mltgnt.skill.context — build extra_context from knowledge + memory. | L3 → L4–L5 |
-| `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V14). | L3 → L4–L5 |
+| `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V16). | L3 → L4–L5 |
+| `mltgnt.skill.outcome` | Structured `Outcome` for skill and scheduler boundaries. | L3 → L4–L5 |
+| `mltgnt.skill.signals` | Split skill output into body, status lines, and declarations. | L3 → L4–L5 |
 | `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. | L3 → L4–L5 |
 | `mltgnt.skill.declarations` | mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run. | L3 → L4–L5 |
 | `mltgnt.skill.matcher` | mltgnt.skill.matcher — skill matching (slash / literal / triggers / LLM). | L3 → L4–L5 |
@@ -875,7 +955,7 @@ Environment variables and config dataclass fields are taken from `os.getenv` / `
 |----------|---------|---------|--------|
 | names in `get_skill_config().passthrough_env` | `mltgnt.skill.runner` | empty | Replaces `$KEY` in skill bodies. Declare at startup with `from mltgnt.config import SkillConfig, set_skill_config` and `set_skill_config(SkillConfig(passthrough_env=("NOTES_ROOT", ...)))`. Undeclared `$KEY` stay as is. Built-in keys win over passthrough |
 | `REPO_ROOT` | `mltgnt.skill.runner` | empty | Replaces `$REPO_ROOT` in skill bodies |
-| `SKILL_IO_TYPECHECK` | `mltgnt.bridges.ghdag_bridge.enqueue_dag` | enabled | `0` turns off the skill I/O type check between DAG steps |
+| `SKILL_IO_TYPECHECK` | `mltgnt.bridges.ghdag_bridge.run_dag` | enabled | `0` turns off the skill I/O type check between DAG steps |
 | `THREAD_PERSONA_TTL_DAYS` | `mltgnt.conversation.thread_persona_store` | `30` | Lifetime of conversation-to-persona bindings. Invalid values fall back to `30`. Ignored once a `ConversationConfig` is configured |
 | `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | `claude` | Engine used when neither the persona nor the caller names one. Read on every call. Must be `claude`, `codex`, `cursor`, or `gemini`; any other value raises `ValueError` |
 | `SLACK_BOT_TOKEN` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. The variable name comes from `SlackMediaConfig.bot_token_env`. If unset, `RuntimeError` is raised |
@@ -973,6 +1053,18 @@ The first ten fields (request gates, persona text up to `persona_cut_re`, and `e
 
 If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory. Once per calendar day the scheduler prunes state files older than `state_keep_days` (default `30`) with `SchedulePaths.prune`.
 
+Built-in actions return `Outcome`. For jobs that write daily state (`mode` other than `interval`, and not `chain_every_run`):
+
+| Outcome | Daily state | Post | Memory | `depends_on` downstream | `chain_every_run` downstream |
+|---------|-------------|------|--------|---------------------------|------------------------------|
+| `ok` | done | body when non-empty | recorded | runs | passes body as `upstream_output` |
+| `skipped` | skipped | no | not recorded | marked skipped | not fired |
+| `failed` | failed (reason: first 400 chars of `detail`) | `code` and last 400 chars of `detail` | recorded | marked failed (`on_chain_failure` controls notify) | not fired |
+
+`mode: interval` and `chain_every_run` jobs skip daily state marks. They post only when `notify` is not `silent`. Memory recording additionally requires `memory: true`, a `persona`, and for `ok` outcomes a non-empty body.
+
+When a skill's `requires` are not met, the scheduler skips without calling `run_skill` and posts the skip reason (unlike `Outcome.skipped` from skill output). Custom `actions` must return `Outcome`; any other return becomes `failed("CONTRACT_VIOLATION")`. On `ok`, run-less declarations are passed to `declaration_receivers` before state is written; receiver exceptions become `DECLARATION_FAILED` and stop downstream chains. Missing receivers for run-less declarations make `start_background` raise `DeclarationError`. `run_skill` may also return `USAGE_ERROR`, `CONTRACT_VIOLATION`, `DECLARATION_FAILED`, and `PIPELINE_FAILED`.
+
 | Field | Default | Notes |
 |-------|---------|-------|
 | `id`, `mode`, `action` | required | `mode` is `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; windows that cross midnight are rejected), or `chained` (runs once every `depends_on` job is done) |
@@ -990,7 +1082,6 @@ If an action raises an exception, the job is marked failed with `<ExceptionType>
 | `memory` | `false` | |
 | `depends_on` | `[]` | Upstream job ids |
 | `on_chain_failure` | `abort_notify` | |
-| `on_exit` | `null` | Mapping with the required key `nonzero`: `fail` or `skip` |
 | `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`. Fires after every successful upstream run and passes the upstream output on as `upstream_output`. If the job is still running, the new upstream output is dropped with a warning |
 
 `action_args` of the built-in `skill` action:
@@ -1003,10 +1094,9 @@ If an action raises an exception, the job is marked failed with `<ExceptionType>
 | `permission` | `null` | Passed to ghdag |
 | `task_timeout_sec` | `null` | Positive number of seconds, sent to ghdag as the task execution limit. Invalid values are ignored with a warning |
 | `knowledge_count`, `memory_max_bytes`, `memory_exclude_source_tags` | `0`, `0`, `null` | Opt-in context from skill knowledge files and persona memory |
-| `enable_pipeline` | `false` | Match a skill pipeline, compose it, type-check it, and run it with `enqueue_dag` |
+| `enable_pipeline` | `false` | Match a skill pipeline, compose and type-check it, then run it with `run_dag`. A failing intermediate step yields `PIPELINE_FAILED` |
 | `enable_fanout` | `false` | Append `fanout_prompt_suffix` to the skill prompt so the engine may return a ghdag reply block with `children`; `fanout_children_count` in `mltgnt.bridges.ghdag_bridge` parses how many child tasks were emitted |
-| `enforce_status_markers` | `true` | Default `true` (**Unreleased**; `v0.152.5` defaulted to `false`). When `true`, a missing or unexpected `PIPELINE_STATUS` marker fails the job after at most one rewrite: eligible skills get one extra prompt, then fail if markers still do not match. No rewrite when `enable_fanout` is `true`, or when the skill declares `side_effects` with `writes`, `network`, or `mutates` (those cases fail immediately) |
-| `result_frontmatter` | `false` | Write skill I/O frontmatter at the top of the result |
+| `enforce_status_markers` | `true` | When `true`, P3 and P4 violations become `failed("CONTRACT_VIOLATION")`. LLM skills get at most one repair prompt that may change only the status word (body and declarations stay from the first reply). Script skills and `enable_pipeline` do not get a repair attempt. When `false`, status marker checks are skipped |
 
 `action_args` of the built-in `patrol` action:
 
@@ -1074,7 +1164,7 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
 | `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |
 | `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `check_declarations` or declaration frontmatter validation fails |
-| `SkillIOTypeError` | `mltgnt.bridges.ghdag_bridge` | `MltgntError`, `TypeError` | `SKILL_IO_TYPE_MISMATCH` | `enqueue_dag` or `compose_pipeline` finds a skill I/O type mismatch between steps (turn the check off with `SKILL_IO_TYPECHECK=0`) |
+| `SkillIOTypeError` | `mltgnt.bridges.ghdag_bridge` | `MltgntError`, `TypeError` | `SKILL_IO_TYPE_MISMATCH` | `run_dag` or `compose_pipeline` finds a skill I/O type mismatch between steps (turn the check off with `SKILL_IO_TYPECHECK=0`) |
 | `LlmCallError` | `mltgnt.memory.compaction` | `MltgntError`, `RuntimeError` | `MLTGNT_ERROR` | For hosts to signal that an injected `llm_call` failed during compaction. mltgnt never raises it itself; import from `mltgnt.memory.compaction` (not re-exported from `mltgnt.memory`) |
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `parse_reflection` gets no JSON object, invalid JSON, or fields of the wrong type |
 | `WorkLoopDeadline` | `mltgnt.agent.work_loop` (exported by `mltgnt.agent`) | `Exception` | — | For the host's `llm_call` to raise when the time budget is spent. `run_work_loop` catches it and returns `BLOCKED` (`deadline_before_plan` or `deadline`) |
