@@ -105,3 +105,26 @@ def test_apply_supersede_and_reflection(tmp_path: Path, caplog: pytest.LogCaptur
     assert reflection is not None
     assert (reflection.kind, reflection.subject, reflection.content) == ("reflection", "self", "user moved")
     assert {e.content for e in store.active()} == {"lives in lyon", "user moved"}
+
+
+def test_apply_reflection_copy_in_add_is_rejected_before_the_limit(tmp_path: Path) -> None:
+    """Issue #9873 AC2: reflection-kind adds are dropped before the add cap."""
+    store = _store(tmp_path)
+    copy_text = "nightly summary in add"
+    adds = (
+        ReflectionAdd(kind="reflection", content=copy_text, subject="bad-subject"),
+        *(
+            ReflectionAdd(kind="fact", content=f"keep-{i}", subject="user")
+            for i in range(5)
+        ),
+    )
+    result = ReflectionResult(reflection="real reflection body", add=adds, supersede=())
+    assert check_reflection(result, active_ids=set()) == []
+
+    report = apply_reflection(store, result, run_id="r3", ts=TS)
+    assert len(report.added) == 5
+    assert report.truncated == 0
+    assert report.rejected == [(copy_text, "reflection_in_add")]
+    reflections = [e for e in store.active() if e.kind == "reflection"]
+    assert len(reflections) == 1
+    assert reflections[0].content == "real reflection body"

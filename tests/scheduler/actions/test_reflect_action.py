@@ -14,7 +14,9 @@ from mltgnt.memory._format import (
     parse_timestamp,
     write_store_marker,
 )
+from mltgnt.memory import reflection as reflection_rules
 from mltgnt.memory.reflect_job import load_reflect_state
+from mltgnt.memory.semantic import SemanticStore
 from mltgnt.scheduler.actions.reflect import run_reflect_action
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.outcome import Outcome
@@ -49,6 +51,14 @@ def _write_persona(memory_dir: Path, stem: str, entries: list[MemoryEntry]) -> N
 
 def _valid_reply() -> str:
     return json.dumps({"reflection": "ok", "add": [], "supersede": []})
+
+
+def _adds_reply(n: int, *, prefix: str = "mem") -> str:
+    adds = [
+        {"kind": "fact", "content": f"{prefix}-{i}", "subject": "user"}
+        for i in range(n)
+    ]
+    return json.dumps({"reflection": "", "add": adds, "supersede": []})
 
 
 def _layout(tmp_path: Path) -> tuple[Path, Path]:
@@ -343,6 +353,122 @@ def test_does_not_call_llm_in_process(tmp_path: Path) -> None:
         )
 
     assert result.outcome == "ok"
+
+
+def test_over_limit_asks_once_to_choose_again(tmp_path: Path) -> None:
+    """Issue #9873 AC1: over-limit first reply triggers one retry that succeeds."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "picker", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    prompts: list[str] = []
+    call = 0
+
+    def fake_enqueue(prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        prompts.append(prompt)
+        if call == 1:
+            return Outcome.ok(_adds_reply(12))
+        return Outcome.ok(_adds_reply(5))
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    assert "truncated" not in result.body
+    violation_part = prompts[1].split("Previous reply violated", 1)[1]
+    assert "12" in violation_part
+    assert "5" in violation_part
+    store = SemanticStore(memory_dir / "picker" / "semantic.jsonl", persona_stem="picker")
+    assert len(store.active()) == 5
+    audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
+    assert audit["outcome"] == "applied"
+    assert audit["truncated"] == 0
+    state = load_reflect_state(memory_dir / ".reflect-state.json")
+    assert state["picker"]["failures"] == 0
+    assert state["picker"]["last_ts"] is not None
+
+
+def test_still_over_limit_after_retry_truncates(tmp_path: Path) -> None:
+    """Issue #9873 AC3: second reply still over limit applies head slice and succeeds."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "heavy", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    call = 0
+
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        if call == 1:
+            return Outcome.ok(_adds_reply(12, prefix="drop"))
+        return Outcome.ok(_adds_reply(7, prefix="keep"))
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    assert "truncated: heavy: 2" in result.body
+    store = SemanticStore(memory_dir / "heavy" / "semantic.jsonl", persona_stem="heavy")
+    assert [e.content for e in store.active()] == [f"keep-{i}" for i in range(5)]
+    audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
+    assert audit["outcome"] == "applied"
+    assert audit["truncated"] == 2
+    state = load_reflect_state(memory_dir / ".reflect-state.json")
+    assert state["heavy"]["failures"] == 0
+    assert state["heavy"]["last_ts"] is not None
+
+
+def test_prompt_and_check_share_the_limit(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #9873 AC4: prompt and limit checks read the same MAX_ADDS."""
+    monkeypatch.setattr(reflection_rules, "MAX_ADDS", 7)
+    memory_dir, repo = _layout(tmp_path)
+    body = "episode-body-without-seven"
+    assert "7" not in body
+    _write_persona(memory_dir, "lim", [_episode("2026-01-01T10:00:00+09:00", body)])
+    prompts: list[str] = []
+    call = 0
+
+    def fake_enqueue(prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        prompts.append(prompt)
+        return Outcome.ok(_adds_reply(8, prefix="eight"))
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    assert "at most 7 items" in prompts[0]
+    episode_block = prompts[0].split("Recent episodes (oldest first):\n", 1)[1]
+    episode_block = episode_block.split("\n\nCurrently active", 1)[0]
+    assert body in episode_block
+    assert "7" not in episode_block
+    store = SemanticStore(memory_dir / "lim" / "semantic.jsonl", persona_stem="lim")
+    assert len(store.active()) == 7
+    audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
+    assert audit["truncated"] == 1
 
 
 def test_writes_audit_line_per_persona(tmp_path: Path) -> None:
