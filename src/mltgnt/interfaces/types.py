@@ -47,5 +47,3 @@ class PersonaFMBase(Protocol):
     """L1 Protocol for persona frontmatter. Only name is required."""
 
     name: str
-
-
