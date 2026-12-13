@@ -18,6 +18,7 @@ from mltgnt.memory.turn_records import PATROL_SOURCE_TAG, patrol_dedupe_key
 from mltgnt.scheduler.actions.patrol import run_patrol_action
 from mltgnt.skill.declarations import DeclarationResult
 from mltgnt.skill.models import Declaration, SkillMeta
+from mltgnt.skill.outcome import Outcome
 
 TZ = ZoneInfo("Asia/Tokyo")
 
@@ -120,19 +121,40 @@ def _run_with_mocks(
     return result
 
 
+def _speak_outcome(
+    raw: str,
+    registry: dict[str, SkillMeta],
+    skill_name: str = "speak",
+) -> Outcome:
+    from mltgnt.skill.declarations import split_declarations
+
+    meta = registry[skill_name]
+    body, lines = split_declarations(raw, {skill_name: meta})
+    proposals = tuple(line for line in lines if line.declaration.approval)
+    return Outcome.ok(body, declarations=proposals)
+
+
+def _unpack_patrol(result: Outcome) -> tuple[bool, str]:
+    if result.outcome == "ok":
+        return True, result.body
+    if result.outcome == "skipped":
+        return True, ""
+    return False, result.detail or result.code or ""
+
+
 def test_invalid_reply_retries_once_then_posts_valid_reply(tmp_path: Path) -> None:
     """Issue #9006 AC-7."""
     speak_calls: list[str] = []
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_calls.append(job.upstream_output or "")
         if len(speak_calls) == 1:
-            return True, ""
-        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+            return Outcome.ok()
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhello')
 
-    ok, msg = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, msg = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok is True
     assert msg == ""
     assert len(speak_calls) == 2
@@ -147,20 +169,20 @@ def test_successful_post_records_id_targets_memory_and_affects_next_decision(
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted body')
 
     def record_memory(*args, **kwargs):
         memory.append((args, kwargs))
         return True
 
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         record_memory=record_memory,
         now=now,
-    )
+    ))
     assert ok
     state = load_state(tmp_path / "state", "patrol", now)
     assert state.posts.posts[0].post_id == "post-1"
@@ -173,16 +195,16 @@ def test_successful_post_records_id_targets_memory_and_affects_next_decision(
     def run_skill_second(job):
         nonlocal speak_called
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_called = True
-        return True, 'PATROL_TARGETS: []\n'
+        return Outcome.ok('PATROL_TARGETS: []\n')
 
     later = now + timedelta(minutes=30)
-    ok2, _ = _run_with_mocks(
+    ok2, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill_second,
         now=later,
-    )
+    ))
     assert ok2
     assert speak_called is False
     decision_block = json.loads(
@@ -197,20 +219,20 @@ def test_patrol_memory_uses_patrol_source_tag(tmp_path: Path) -> None:
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted body')
 
     def record_memory(*args, **kwargs):
         memory.append((args, kwargs))
         return True
 
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         record_memory=record_memory,
         now=now,
-    )
+    ))
     assert ok
     assert len(memory) == 1
     args, kwargs = memory[0]
@@ -232,16 +254,16 @@ def test_patrol_memory_callback_values_are_stored_by_memory(tmp_path: Path) -> N
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted body')
 
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         record_memory=partial(append_memory_entry, cfg),
         now=now,
-    )
+    ))
     assert ok
     entries = read_memory_entries(cfg, "alice")
     assert len(entries) == 1
@@ -259,10 +281,10 @@ def test_silent_outcomes_return_success_and_write_redacted_audit(
 
     def run_skill(job):
         observed["count"] += 1
-        return False, "broken"
+        return Outcome.failed("FAILED", "broken")
 
     outside = datetime(2026, 12, 8, 6, 0, tzinfo=TZ)
-    ok, msg = _run_with_mocks(tmp_path, skill_runner=run_skill, now=outside)
+    ok, msg = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill, now=outside))
     assert ok and msg == ""
     assert observed["count"] == 0
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
@@ -270,10 +292,10 @@ def test_silent_outcomes_return_success_and_write_redacted_audit(
     assert "posted body" not in audit_path.read_text(encoding="utf-8")
 
     observed["count"] = 0
-    ok2, _ = _run_with_mocks(
+    ok2, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
-        now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+        now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ)),
     )
     assert ok2
     assert observed["count"] == 1
@@ -283,21 +305,21 @@ def test_silent_outcomes_return_success_and_write_redacted_audit(
 
     def run_skill_no_candidates(job):
         if job.action_args.get("skill") == "observe":
-            return True, json.dumps(
+            return Outcome.ok(json.dumps(
                 {
                     "busy": False,
                     "last_user_at": None,
                     "candidates": [],
                     "context": {},
                 }
-            )
-        return True, ""
+            ))
+        return Outcome.ok()
 
-    ok3, _ = _run_with_mocks(
+    ok3, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill_no_candidates,
         now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
-    )
+    ))
     assert ok3
 
     invalid_speaks = 0
@@ -305,15 +327,15 @@ def test_silent_outcomes_return_success_and_write_redacted_audit(
     def run_skill_invalid(job):
         nonlocal invalid_speaks
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         invalid_speaks += 1
-        return True, "not a contract"
+        return Outcome.ok("not a contract")
 
-    ok4, _ = _run_with_mocks(
+    ok4, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill_invalid,
         now=datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
-    )
+    ))
     assert ok4
     assert invalid_speaks == 2
     assert json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])[
@@ -348,8 +370,8 @@ def test_scheduler_registers_patrol_and_does_not_double_post(
         skill = job.action_args.get("skill")
         calls.append(skill)
         if skill == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nfrom scheduler'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nfrom scheduler')
 
     sch = PersonaScheduler(
         FakeMedia(),
@@ -382,9 +404,10 @@ def test_scheduler_registers_patrol_and_does_not_double_post(
     )
 
     job = _patrol_job()
-    ok, msg = sch.execute_action(job)
-    assert ok is True
-    assert msg == ""
+    result = sch.execute_action(job)
+    assert isinstance(result, Outcome)
+    assert result.outcome == "ok"
+    assert result.body == ""
     assert calls.count("observe") == 1
     assert calls.count("speak") == 1
     assert posted == ["from scheduler"]
@@ -396,11 +419,11 @@ def test_speak_skill_inherits_job_persona(tmp_path: Path) -> None:
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         personas.append(job.action_args.get("persona"))
-        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhello')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok is True
     assert personas == ["alice"]
 
@@ -419,11 +442,11 @@ def test_speak_skill_receives_engine_and_model_overrides(tmp_path: Path) -> None
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_args.append(dict(skill_job.action_args))
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, msg = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, msg = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok and msg == ""
     assert speak_args[0]["engine"] == "patrol-engine"
     assert speak_args[0]["model"] == "patrol-model"
@@ -443,7 +466,7 @@ def test_speak_retry_receives_same_engine_and_model(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_pairs.append(
             (
                 skill_job.action_args.get("engine"),
@@ -451,10 +474,10 @@ def test_speak_retry_receives_same_engine_and_model(tmp_path: Path) -> None:
             )
         )
         if len(speak_pairs) == 1:
-            return True, ""
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+            return Outcome.ok()
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, msg = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, msg = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok and msg == ""
     assert speak_pairs == [
         ("patrol-engine", "patrol-model"),
@@ -470,11 +493,11 @@ def test_speak_skill_omits_engine_and_model_when_not_configured(
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_args.append(dict(skill_job.action_args))
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok
     assert "engine" not in speak_args[0]
     assert "model" not in speak_args[0]
@@ -497,10 +520,10 @@ def test_observe_skill_does_not_receive_engine_and_model(
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
             observe_args.append(dict(skill_job.action_args))
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, _ = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok
     assert "engine" not in observe_args[0]
     assert "model" not in observe_args[0]
@@ -527,13 +550,12 @@ def test_invalid_engine_or_model_fails_job_before_observe(
 
     def run_skill(skill_job):
         calls.append(skill_job)
-        return True, _observation_json()
+        return Outcome.ok(_observation_json())
 
-    ok, msg = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
-    assert (ok, msg) == (
-        False,
-        f"job patrol: action_args.{key} must be a non-empty string",
-    )
+    result = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    assert result.outcome == "failed"
+    assert result.code == "USAGE_ERROR"
+    assert result.detail == f"job patrol: action_args.{key} must be a non-empty string"
     assert calls == []
 
 
@@ -547,7 +569,7 @@ def test_cover_all_violation_retries_once_with_missing_ids(tmp_path: Path) -> No
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, json.dumps(
+            return Outcome.ok(json.dumps(
                 {
                     "busy": False,
                     "last_user_at": None,
@@ -569,13 +591,13 @@ def test_cover_all_violation_retries_once_with_missing_ids(tmp_path: Path) -> No
                     ],
                     "context": {},
                 }
-            )
+            ))
         speak_calls.append(skill_job.upstream_output or "")
         if len(speak_calls) == 1:
-            return True, 'PATROL_TARGETS: ["t:1"]\nhello'
-        return True, 'PATROL_TARGETS: ["t:1", "t:2"]\nhello'
+            return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhello')
+        return Outcome.ok('PATROL_TARGETS: ["t:1", "t:2"]\nhello')
 
-    ok, msg = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, msg = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok and msg == ""
     assert len(speak_calls) == 2
     assert "PATROL_VIOLATION: targets_incomplete" in speak_calls[1]
@@ -595,13 +617,12 @@ def test_non_bool_cover_all_fails_job_before_observe(
 
     def run_skill(skill_job):
         calls.append(skill_job)
-        return True, _observation_json()
+        return Outcome.ok(_observation_json())
 
-    ok, msg = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
-    assert (ok, msg) == (
-        False,
-        "job patrol: action_args.cover_all must be a boolean",
-    )
+    result = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    assert result.outcome == "failed"
+    assert result.code == "USAGE_ERROR"
+    assert result.detail == "job patrol: action_args.cover_all must be a boolean"
     assert calls == []
 
 
@@ -611,11 +632,11 @@ def test_speak_skill_defaults_to_text_only_permission(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_args.append(dict(skill_job.action_args))
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok
     assert speak_args[0]["permission"] == "text_only"
 
@@ -630,11 +651,11 @@ def test_speak_skill_receives_configured_permission(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_args.append(dict(skill_job.action_args))
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, _ = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok
     assert speak_args[0]["permission"] == "readonly_observe"
 
@@ -649,13 +670,13 @@ def test_speak_retry_receives_same_permission(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_permissions.append(skill_job.action_args.get("permission"))
         if len(speak_permissions) == 1:
-            return True, ""
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+            return Outcome.ok()
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, _ = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok
     assert speak_permissions == ["readonly_observe", "readonly_observe"]
 
@@ -671,10 +692,10 @@ def test_observe_skill_does_not_receive_permission(tmp_path: Path) -> None:
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
             observe_args.append(dict(skill_job.action_args))
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhi')
 
-    ok, _ = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok
     assert "permission" not in observe_args[0]
 
@@ -692,12 +713,13 @@ def test_invalid_permission_fails_job_without_running_skills(
 
     def run_skill(skill_job):
         calls.append(skill_job)
-        return True, _observation_json()
+        return Outcome.ok(_observation_json())
 
-    ok, msg = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
-    assert (ok, msg) == (
-        False,
-        "job patrol: action_args.permission must be a non-empty string",
+    result = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    assert result.outcome == "failed"
+    assert result.code == "USAGE_ERROR"
+    assert result.detail == (
+        "job patrol: action_args.permission must be a non-empty string"
     )
     assert calls == []
 
@@ -708,10 +730,10 @@ def test_patrol_decision_audit_records_permission(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
     assert line["event_type"] == "patrol_decision"
@@ -725,10 +747,10 @@ def test_patrol_decision_audit_records_timestamp(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill, now=now)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill, now=now))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
     assert line["timestamp"] == now.isoformat()
@@ -745,38 +767,38 @@ def test_patrol_decision_audit_timestamp_on_every_outcome(tmp_path: Path) -> Non
         return json.loads(rows[-1])
 
     def run_skill_observe_fail(skill_job):
-        return False, "broken"
+        return Outcome.failed("FAILED", "broken")
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path, skill_runner=run_skill_observe_fail, now=outside
-    )
+    ))
     assert ok
     assert last_audit_line()["timestamp"] == outside.isoformat()
 
     def run_skill_observe_fail_active(skill_job):
-        return False, "broken"
+        return Outcome.failed("FAILED", "broken")
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path, skill_runner=run_skill_observe_fail_active, now=active
-    )
+    ))
     assert ok
     assert last_audit_line()["timestamp"] == active.isoformat()
 
     def run_skill_no_candidates(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, json.dumps(
+            return Outcome.ok(json.dumps(
                 {
                     "busy": False,
                     "last_user_at": None,
                     "candidates": [],
                     "context": {},
                 }
-            )
-        return True, ""
+            ))
+        return Outcome.ok()
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path, skill_runner=run_skill_no_candidates, now=active
-    )
+    ))
     assert ok
     assert last_audit_line()["timestamp"] == active.isoformat()
 
@@ -785,30 +807,30 @@ def test_patrol_decision_audit_timestamp_on_every_outcome(tmp_path: Path) -> Non
     def run_skill_invalid(skill_job):
         nonlocal invalid_speaks
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         invalid_speaks += 1
-        return True, "not a contract"
+        return Outcome.ok("not a contract")
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill_invalid, now=active)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill_invalid, now=active))
     assert ok
     assert invalid_speaks == 2
     assert last_audit_line()["timestamp"] == active.isoformat()
 
     def run_skill_silent(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, "PATROL_TARGETS: []\n"
+            return Outcome.ok(_observation_json())
+        return Outcome.ok("PATROL_TARGETS: []\n")
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill_silent, now=active)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill_silent, now=active))
     assert ok
     assert last_audit_line()["timestamp"] == active.isoformat()
 
     def run_skill_post(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill_post, now=active)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill_post, now=active))
     assert ok
     assert last_audit_line()["timestamp"] == active.isoformat()
 
@@ -820,10 +842,10 @@ def test_patrol_decision_audit_other_fields_unchanged(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nposted body'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nposted body')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill, now=now)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill, now=now))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
     without_ts = {k: v for k, v in line.items() if k != "timestamp"}
@@ -915,13 +937,13 @@ def test_retry_includes_code_guidance_and_candidate_example_for_each_violation(
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, observation()
+            return Outcome.ok(observation())
         speak_inputs.append(skill_job.upstream_output or "")
         if len(speak_inputs) == 1:
-            return True, first_reply
-        return True, ok_reply
+            return Outcome.ok(first_reply)
+        return Outcome.ok(ok_reply)
 
-    ok, _ = _run_with_mocks(tmp_path, job=job, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, job=job, skill_runner=run_skill))
     assert ok
     assert len(speak_inputs) == 2
     retry_input = speak_inputs[1]
@@ -940,13 +962,13 @@ def test_success_after_retry_records_first_violation(tmp_path: Path) -> None:
     def run_skill(skill_job):
         nonlocal speak_n
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_n += 1
         if speak_n == 1:
-            return True, "PATROL_TARGETS: not-matching\nhello"
-        return True, 'PATROL_TARGETS: ["t:1"]\nhello'
+            return Outcome.ok("PATROL_TARGETS: not-matching\nhello")
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nhello')
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok
     assert speak_n == 2
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
@@ -960,10 +982,10 @@ def test_failed_retry_records_both_violations_in_order(tmp_path: Path) -> None:
 
     def run_skill(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, "not a contract"
+            return Outcome.ok(_observation_json())
+        return Outcome.ok("not a contract")
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
     assert line["reason"] == "reply_invalid"
@@ -982,16 +1004,16 @@ def test_reported_observation_error_is_silent_and_audited(
     def run_skill(skill_job):
         nonlocal speak_called
         if skill_job.action_args.get("skill") == "observe":
-            return True, json.dumps({"error": msg})
+            return Outcome.ok(json.dumps({"error": msg}))
         speak_called = True
-        return True, ""
+        return Outcome.ok()
 
     def post(job, text, thread=None):
         nonlocal post_called
         post_called = True
         return "p1"
 
-    ok, err = _run_with_mocks(tmp_path, skill_runner=run_skill, post=post)
+    ok, err = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill, post=post))
     assert ok and err == ""
     assert speak_called is False
     assert post_called is False
@@ -1003,34 +1025,47 @@ def test_reported_observation_error_is_silent_and_audited(
 def test_observation_runner_and_parse_failures_record_deterministic_detail(
     tmp_path: Path,
 ) -> None:
-    """Issue #9242 AC-12."""
+    """Issue #9242 AC-12; Issue #9791 AC2."""
     audit_path = tmp_path / "jobs" / "audit.jsonl"
     active = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
 
     def run_fail(skill_job):
-        return False, ""
+        return Outcome.failed("FAILED_EXIT")
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_fail, now=active)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_fail, now=active))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
-    assert line["detail"] == "exit_nonzero"
+    assert line["detail"] == "FAILED_EXIT"
 
     long_err = "x" * 400
 
     def run_fail_msg(skill_job):
-        return False, long_err
+        return Outcome.failed("FAILED_EXIT", long_err)
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_fail_msg, now=active)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_fail_msg, now=active))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
-    assert line["detail"] == f"exit_nonzero: {long_err}"[:300]
+    assert line["detail"] == f"FAILED_EXIT: {long_err}"[:300]
+
+    def run_fail_boom(skill_job):
+        if skill_job.action_args.get("skill") == "observe":
+            return Outcome.failed("FAILED_EXIT", "boom")
+        return Outcome.ok()
+
+    ok, _ = _unpack_patrol(
+        _run_with_mocks(tmp_path, skill_runner=run_fail_boom, now=active)
+    )
+    assert ok
+    line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
+    assert line["reason"] == "observation_error"
+    assert line["detail"] == "FAILED_EXIT: boom"
 
     def run_bad_json(skill_job):
         if skill_job.action_args.get("skill") == "observe":
-            return True, "not-json"
-        return True, ""
+            return Outcome.ok("not-json")
+        return Outcome.ok()
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_bad_json, now=active)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_bad_json, now=active))
     assert ok
     line = json.loads(audit_path.read_text(encoding="utf-8").splitlines()[-1])
     assert line["detail"].startswith("invalid_json: ")
@@ -1094,8 +1129,8 @@ def test_approval_declaration_is_proposed_not_run(
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nbody\nRUN_IT: go'
+            return Outcome.ok(_observation_json())
+        return _speak_outcome('PATROL_TARGETS: ["t:1"]\nbody\nRUN_IT: go', registry)
 
     def post(job, text, thread=None):
         posted.append(text)
@@ -1106,13 +1141,13 @@ def test_approval_declaration_is_proposed_not_run(
         return DeclarationResult(status="done", text="x")
 
     audit_path = tmp_path / "jobs" / "audit.jsonl"
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         post=post,
         run_approved=run_approved,
         skill_registry=registry,
-    )
+    ))
     assert ok
     assert run_approved_calls == []
     assert hint in posted[0]
@@ -1136,17 +1171,23 @@ def test_approval_declaration_is_proposed_not_run(
     assert "payload" not in line
 
 
-def _proposing_run_skill(proposals: int = 1):
+def _proposing_run_skill(
+    registry: dict[str, SkillMeta],
+    proposals: int = 1,
+):
     remaining = proposals
 
     def run_skill(job):
         nonlocal remaining
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         if remaining > 0:
             remaining -= 1
-            return True, 'PATROL_TARGETS: ["t:1"]\nbody\nRUN_IT: go'
-        return True, "PATROL_TARGETS: []\n"
+            return _speak_outcome(
+                'PATROL_TARGETS: ["t:1"]\nbody\nRUN_IT: go',
+                registry,
+            )
+        return Outcome.ok("PATROL_TARGETS: []\n")
 
     return run_skill
 
@@ -1170,13 +1211,13 @@ def test_proposal_post_carries_approval_id(
         return "post-approval"
 
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
-        skill_runner=_proposing_run_skill(),
+        skill_runner=_proposing_run_skill(_approval_registry()),
         post=post,
         skill_registry=_approval_registry(),
         now=now,
-    )
+    ))
 
     assert ok
     (appr,) = load_approvals(tmp_path / "state", "patrol", now)
@@ -1199,12 +1240,12 @@ def test_custom_hint_without_placeholder_is_appended_verbatim(
         posted.append(text)
         return "post-approval"
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
-        skill_runner=_proposing_run_skill(),
+        skill_runner=_proposing_run_skill(_approval_registry()),
         post=post,
         skill_registry=_approval_registry(),
-    )
+    ))
 
     assert ok
     assert posted[0].endswith(f"\n\n{hint}")
@@ -1227,20 +1268,20 @@ def test_approved_result_and_audit_carry_approval_id(
         return DeclarationResult(status="done", text="ran ok")
 
     now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
-    run_skill = _proposing_run_skill()
+    run_skill = _proposing_run_skill(_approval_registry())
     for step in range(2):
         if step == 1:
             set_approval_status(
                 tmp_path / "state", "patrol", "post-approval", "approved", now
             )
-        ok, _ = _run_with_mocks(
+        ok, _ = _unpack_patrol(_run_with_mocks(
             tmp_path,
             skill_runner=run_skill,
             post=post,
             run_approved=run_approved,
             skill_registry=_approval_registry(),
             now=now,
-        )
+        ))
         assert ok
 
     (appr,) = load_approvals(tmp_path / "state", "patrol", now)
@@ -1287,8 +1328,8 @@ def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> No
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: []\n'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: []\n')
 
     def post(job, text, thread=None):
         posted.append((text, thread))
@@ -1298,28 +1339,28 @@ def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> No
         calls.append((line.declaration.name, idem))
         return DeclarationResult(status="done", text="ran ok")
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         post=post,
         run_approved=run_approved,
         skill_registry=registry,
         now=now,
-    )
+    ))
     assert ok
     assert calls == [("RUN_IT", "patrol:patrol:approval:post-1")]
     assert posted == [("[AB2C] ran ok", "post-1")]
     approvals = load_approvals(tmp_path / "state", "patrol", now)
     assert approvals[0].status == "done"
 
-    ok2, _ = _run_with_mocks(
+    ok2, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         post=post,
         run_approved=run_approved,
         skill_registry=registry,
         now=now,
-    )
+    ))
     assert ok2
     assert len(calls) == 1
 
@@ -1357,8 +1398,8 @@ def test_failed_approved_proposal_is_not_retried(tmp_path: Path) -> None:
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, ""
+            return Outcome.ok(_observation_json())
+        return Outcome.ok()
 
     def post(job, text, thread=None):
         posted.append((text, thread))
@@ -1369,26 +1410,26 @@ def test_failed_approved_proposal_is_not_retried(tmp_path: Path) -> None:
         calls += 1
         return DeclarationResult(status="failed", detail="boom")
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         post=post,
         run_approved=run_approved,
         skill_registry=registry,
         now=now,
-    )
+    ))
     assert ok
     assert posted == [("[AB2C] RUN_IT: failed", "post-1")]
     assert load_approvals(tmp_path / "state", "patrol", now)[0].status == "failed"
 
-    ok2, _ = _run_with_mocks(
+    ok2, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         post=post,
         run_approved=run_approved,
         skill_registry=registry,
         now=now,
-    )
+    ))
     assert ok2
     assert calls == 1
 
@@ -1403,13 +1444,19 @@ def test_two_approval_declarations_retry_with_guidance(tmp_path: Path) -> None:
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+            return Outcome.ok(_observation_json())
         speak_inputs.append(job.upstream_output or "")
         if len(speak_inputs) == 1:
-            return True, 'PATROL_TARGETS: ["t:1"]\nhi\nRUN_IT: a\nRUN_IT: b'
-        return True, 'PATROL_TARGETS: ["t:1"]\nhi\nRUN_IT: a'
+            return _speak_outcome(
+                'PATROL_TARGETS: ["t:1"]\nhi\nRUN_IT: a\nRUN_IT: b',
+                registry,
+            )
+        return _speak_outcome(
+            'PATROL_TARGETS: ["t:1"]\nhi\nRUN_IT: a',
+            registry,
+        )
 
-    ok, _ = _run_with_mocks(tmp_path, skill_runner=run_skill, skill_registry=registry)
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill, skill_registry=registry))
     assert ok
     assert len(speak_inputs) == 2
     assert "PATROL_VIOLATION: approval_count" in speak_inputs[1]
@@ -1419,7 +1466,7 @@ def test_two_approval_declarations_retry_with_guidance(tmp_path: Path) -> None:
 def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Issue #9313."""
+    """Issue #9313; Issue #9791 AC1."""
     from mltgnt.patrol.state import set_approval_status
 
     fixed_now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
@@ -1432,6 +1479,21 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
     monkeypatch.setattr(
         "mltgnt.scheduler.actions.patrol.datetime", _FixedDatetime
     )
+
+    persona_dir = tmp_path / "agents"
+    persona_dir.mkdir(parents=True)
+    (persona_dir / "alice.md").write_text(
+        "---\npersona:\n  name: alice\nops:\n  engine: claude\n  model: m\n---\n\nP",
+        encoding="utf-8",
+    )
+    (tmp_path / "jobs" / "done").mkdir(parents=True, exist_ok=True)
+    for name, run in (("observe", ("true",)), ("speak", ())):
+        skill_dir = tmp_path / "skills" / name
+        skill_dir.mkdir(parents=True, exist_ok=True)
+        (skill_dir / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: d\n---\n\nbody",
+            encoding="utf-8",
+        )
 
     posted: list[tuple[str, str | None]] = []
 
@@ -1446,22 +1508,27 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
         def set_status(self, message_id, status):
             return False
 
-    keep_flags: list[bool] = []
     speak_n = 0
+    _RUN = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
 
-    def fake_run_skill_action(job, **kwargs):
+    def fake_run_job_with_reply(
+        prompt,
+        engine,
+        model,
+        timeout,
+        idempotency_key,
+        jobs_dir,
+        exec_done_dir,
+        **kwargs,
+    ):
         nonlocal speak_n
-        keep = kwargs.get("keep_approval_lines", False)
-        keep_flags.append(keep)
-        if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
+        del prompt, model, timeout, idempotency_key, jobs_dir, exec_done_dir, kwargs
+        if engine == "shell":
+            return Outcome.ok(_observation_json()), None
         speak_n += 1
         if speak_n > 1:
-            return True, "PATROL_TARGETS: []\n"
-        # Mirror _process_scheduler_declarations: the raw line survives
-        # only when the patrol wiring asks to keep approval lines.
-        tail = "RUN_IT: x" if keep else "RUN_IT: not run (approval required)"
-        return True, f'PATROL_TARGETS: ["t:1"]\npropose\n{tail}'
+            return Outcome.ok("PATROL_TARGETS: []\n"), None
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\npropose\nRUN_IT: x\n'), None
 
     run_decl_calls: list[dict] = []
 
@@ -1469,9 +1536,7 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
         run_decl_calls.append({"declaration": line.declaration.name, **kwargs})
         return DeclarationResult(status="done", text="executed")
 
-    monkeypatch.setattr(
-        "mltgnt.scheduler.runner.run_skill_action", fake_run_skill_action
-    )
+    monkeypatch.setattr(_RUN, fake_run_job_with_reply)
     monkeypatch.setattr(
         "mltgnt.skill.declarations.run_declaration", fake_run_declaration
     )
@@ -1482,17 +1547,19 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
         jobs=[],
         notify_channel_resolver=lambda _j: "room-a",
         repo_root=tmp_path,
-        persona_dir=tmp_path / "agents",
+        persona_dir=persona_dir,
     )
+    observe_path = tmp_path / "skills" / "observe" / "SKILL.md"
+    speak_path = tmp_path / "skills" / "speak" / "SKILL.md"
     sch._skill_registry = {
-        "observe": _meta("observe", run=("python",)),
-        "speak": _speak_with_approval(),
+        "observe": replace(_meta("observe", run=("true",)), path=observe_path),
+        "speak": replace(_speak_with_approval(), path=speak_path),
     }
     job = _patrol_job()
 
-    ok, _ = sch.execute_action(job)
-    assert ok
-    assert keep_flags == [True, True]
+    first = sch.execute_action(job)
+    assert isinstance(first, Outcome)
+    assert first.outcome == "ok"
     assert len(posted) == 1
     assert "not run (approval required)" not in posted[0][0]
     assert "RUN_IT" not in posted[0][0]
@@ -1504,8 +1571,9 @@ def test_scheduler_patrol_keeps_approval_lines_and_runs_approved(
     set_approval_status(
         tmp_path / "state", "patrol", "id-prop", "approved", fixed_now
     )
-    ok2, _ = sch.execute_action(job)
-    assert ok2
+    second = sch.execute_action(job)
+    assert isinstance(second, Outcome)
+    assert second.outcome == "ok"
     assert len(run_decl_calls) == 1
     call = run_decl_calls[0]
     assert call["declaration"] == "RUN_IT"
@@ -1534,8 +1602,8 @@ def _post_three_times(tmp_path: Path) -> list[tuple[str, str | None]]:
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, 'PATROL_TARGETS: ["t:1"]\nbody'
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nbody')
 
     def post(job, text, thread=None):
         posted.append((text, thread))
@@ -1543,13 +1611,13 @@ def _post_three_times(tmp_path: Path) -> list[tuple[str, str | None]]:
 
     start = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
     for i in range(3):
-        ok, msg = _run_with_mocks(
+        ok, msg = _unpack_patrol(_run_with_mocks(
             tmp_path,
             skill_runner=run_skill,
             post=post,
             job=_repeat_patrol_job(),
             now=start + timedelta(minutes=10 * i),
-        )
+        ))
         assert ok, msg
     return posted
 
@@ -1600,14 +1668,14 @@ def test_approved_proposal_result_posts_to_root_thread(tmp_path: Path) -> None:
 
     def run_skill(job):
         if job.action_args.get("skill") == "observe":
-            return True, _observation_json()
-        return True, "PATROL_TARGETS: []\n"
+            return Outcome.ok(_observation_json())
+        return Outcome.ok("PATROL_TARGETS: []\n")
 
     def post(job, text, thread=None):
         posted.append((text, thread))
         return "post-x"
 
-    ok, _ = _run_with_mocks(
+    ok, _ = _unpack_patrol(_run_with_mocks(
         tmp_path,
         skill_runner=run_skill,
         post=post,
@@ -1616,7 +1684,7 @@ def test_approved_proposal_result_posts_to_root_thread(tmp_path: Path) -> None:
             "speak": _speak_with_approval(),
         },
         now=now,
-    )
+    ))
 
     assert ok
     assert posted == [("[AB2C] done", "root")]
@@ -1635,9 +1703,9 @@ def test_patrol_rejects_speak_skill_with_runless_declaration(tmp_path: Path) -> 
     )
 
     def skill_runner(_job):
-        return True, ""
+        return Outcome.ok()
 
-    ok, msg = _run_with_mocks(
+    result = _run_with_mocks(
         tmp_path,
         skill_runner=skill_runner,
         skill_registry={
@@ -1645,5 +1713,6 @@ def test_patrol_rejects_speak_skill_with_runless_declaration(tmp_path: Path) -> 
             "speak": speak,
         },
     )
-    assert ok is False
-    assert "LATER" in msg
+    assert result.outcome == "failed"
+    assert result.code == "USAGE_ERROR"
+    assert "LATER" in (result.detail or "")

@@ -17,6 +17,7 @@ from mltgnt.memory._format import (
 from mltgnt.memory.reflect_job import load_reflect_state
 from mltgnt.scheduler.actions.reflect import run_reflect_action
 from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 NOW = datetime(2026, 3, 1, 12, 0, tzinfo=UTC)
 
@@ -72,11 +73,11 @@ def test_enqueues_one_job_per_persona(tmp_path: Path) -> None:
 
     calls: list[tuple[str, str]] = []
 
-    def fake_enqueue(prompt: str, *_a, persona_name: str | None = None, **_k) -> tuple[bool, str]:
+    def fake_enqueue(prompt: str, *_a, persona_name: str | None = None, **_k) -> Outcome:
         calls.append((persona_name or "", prompt))
-        return True, _valid_reply()
+        return Outcome.ok(_valid_reply())
 
-    ok, _msg = run_reflect_action(
+    result = run_reflect_action(
         _job(),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
@@ -86,7 +87,7 @@ def test_enqueues_one_job_per_persona(tmp_path: Path) -> None:
         enqueue=fake_enqueue,
     )
 
-    assert ok is True
+    assert result.outcome == "ok"
     assert len(calls) == 3
     for stem, body in unique.items():
         matching = [p for name, p in calls if name == stem]
@@ -105,9 +106,9 @@ def test_state_less_persona_continues_next_run(tmp_path: Path) -> None:
     _write_persona(memory_dir, "solo", entries)
     prompts: list[str] = []
 
-    def fake_enqueue(prompt: str, *_a, **_k) -> tuple[bool, str]:
+    def fake_enqueue(prompt: str, *_a, **_k) -> Outcome:
         prompts.append(prompt)
-        return True, _valid_reply()
+        return Outcome.ok(_valid_reply())
 
     for _ in range(2):
         run_reflect_action(
@@ -135,7 +136,7 @@ def test_invalid_reply_retries_once_then_fails(tmp_path: Path) -> None:
     _write_persona(memory_dir, "p1", [_episode("2026-01-01T10:00:00+09:00", "hi")])
     attempts: list[bool] = []
 
-    def fake_enqueue(_prompt: str, *_a, **_k) -> tuple[bool, str]:
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
         attempts.append(True)
         if len(attempts) == 1:
             bad = json.dumps(
@@ -145,16 +146,18 @@ def test_invalid_reply_retries_once_then_fails(tmp_path: Path) -> None:
                     "supersede": [],
                 }
             )
-            return True, bad
-        return True, json.dumps(
-            {
-                "reflection": "",
-                "add": [{"kind": "nope", "content": "y", "subject": "user"}],
-                "supersede": [],
-            }
+            return Outcome.ok(bad)
+        return Outcome.ok(
+            json.dumps(
+                {
+                    "reflection": "",
+                    "add": [{"kind": "nope", "content": "y", "subject": "user"}],
+                    "supersede": [],
+                }
+            )
         )
 
-    ok, _msg = run_reflect_action(
+    result = run_reflect_action(
         _job(),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
@@ -164,7 +167,7 @@ def test_invalid_reply_retries_once_then_fails(tmp_path: Path) -> None:
         enqueue=fake_enqueue,
     )
 
-    assert ok is True
+    assert result.outcome == "ok"
     assert len(attempts) == 2
     state = load_reflect_state(memory_dir / ".reflect-state.json")
     assert state["p1"]["failures"] == 1
@@ -175,10 +178,10 @@ def test_failed_job_counts_as_failure(tmp_path: Path) -> None:
     memory_dir, repo = _layout(tmp_path)
     _write_persona(memory_dir, "p1", [_episode("2026-01-01T10:00:00+09:00", "hi")])
 
-    def fake_enqueue(_prompt: str, *_a, **_k) -> tuple[bool, str]:
-        return False, "failed: boom"
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
+        return Outcome.failed("TIMEOUT", "boom")
 
-    ok, _msg = run_reflect_action(
+    result = run_reflect_action(
         _job(),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
@@ -188,7 +191,7 @@ def test_failed_job_counts_as_failure(tmp_path: Path) -> None:
         enqueue=fake_enqueue,
     )
 
-    assert ok is True
+    assert result.outcome == "ok"
     state = load_reflect_state(memory_dir / ".reflect-state.json")
     assert state["p1"]["failures"] == 1
     assert state["p1"]["last_ts"] is None
@@ -199,12 +202,12 @@ def test_one_failure_does_not_stop_others(tmp_path: Path) -> None:
     _write_persona(memory_dir, "bad", [_episode("2026-01-01T10:00:00+09:00", "bad")])
     _write_persona(memory_dir, "good", [_episode("2026-01-01T10:00:00+09:00", "good")])
 
-    def fake_enqueue(_prompt: str, *_a, persona_name: str | None = None, **_k) -> tuple[bool, str]:
+    def fake_enqueue(_prompt: str, *_a, persona_name: str | None = None, **_k) -> Outcome:
         if persona_name == "bad":
-            return False, "failed: nope"
-        return True, _valid_reply()
+            return Outcome.failed("TIMEOUT", "nope")
+        return Outcome.ok(_valid_reply())
 
-    ok, msg = run_reflect_action(
+    result = run_reflect_action(
         _job(),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
@@ -214,8 +217,8 @@ def test_one_failure_does_not_stop_others(tmp_path: Path) -> None:
         enqueue=fake_enqueue,
     )
 
-    assert ok is True
-    assert "applied 1" in msg
+    assert result.outcome == "ok"
+    assert "applied 1" in result.body
     state = load_reflect_state(memory_dir / ".reflect-state.json")
     assert state["bad"]["failures"] == 1
     assert state["good"]["failures"] == 0
@@ -231,10 +234,10 @@ def test_threshold_fails_job_with_reason(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    def fake_enqueue(_prompt: str, *_a, **_k) -> tuple[bool, str]:
-        return False, "failed: again"
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
+        return Outcome.failed("TIMEOUT", "again")
 
-    ok, msg = run_reflect_action(
+    result = run_reflect_action(
         _job(failure_threshold=3),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
@@ -244,9 +247,9 @@ def test_threshold_fails_job_with_reason(tmp_path: Path) -> None:
         enqueue=fake_enqueue,
     )
 
-    assert ok is False
-    assert "p1" in msg
-    assert "again" in msg
+    assert result.outcome == "failed"
+    assert result.code == "REFLECT_FAILED"
+    assert "p1: TIMEOUT" in result.detail
 
 
 def test_success_resets_failures(tmp_path: Path) -> None:
@@ -258,17 +261,17 @@ def test_success_resets_failures(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    ok, _msg = run_reflect_action(
+    result = run_reflect_action(
         _job(),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
         repo_root=repo,
         commit_debounce_sec=None,
         now=NOW,
-        enqueue=lambda *_a, **_k: (True, _valid_reply()),
+        enqueue=lambda *_a, **_k: Outcome.ok(_valid_reply()),
     )
 
-    assert ok is True
+    assert result.outcome == "ok"
     state = load_reflect_state(save)
     assert state["p1"]["failures"] == 0
 
@@ -279,9 +282,9 @@ def test_personas_and_exclude_filter_targets(tmp_path: Path) -> None:
         _write_persona(memory_dir, stem, [_episode("2026-01-01T10:00:00+09:00", stem)])
     seen: list[str] = []
 
-    def fake_enqueue(_prompt: str, *_a, persona_name: str | None = None, **_k) -> tuple[bool, str]:
+    def fake_enqueue(_prompt: str, *_a, persona_name: str | None = None, **_k) -> Outcome:
         seen.append(persona_name or "")
-        return True, _valid_reply()
+        return Outcome.ok(_valid_reply())
 
     run_reflect_action(
         _job(personas=["a", "b"], exclude=["b"]),
@@ -301,12 +304,12 @@ def test_unknown_arg_fails_before_enqueue(tmp_path: Path) -> None:
     _write_persona(memory_dir, "p1", [_episode("2026-01-01T10:00:00+09:00", "x")])
     calls = 0
 
-    def fake_enqueue(*_a, **_k) -> tuple[bool, str]:
+    def fake_enqueue(*_a, **_k) -> Outcome:
         nonlocal calls
         calls += 1
-        return True, _valid_reply()
+        return Outcome.ok(_valid_reply())
 
-    ok, msg = run_reflect_action(
+    result = run_reflect_action(
         _job(unknown_key=True),
         memory_dir=memory_dir,
         persona_dir=tmp_path / "agents",
@@ -316,8 +319,8 @@ def test_unknown_arg_fails_before_enqueue(tmp_path: Path) -> None:
         enqueue=fake_enqueue,
     )
 
-    assert ok is False
-    assert "unknown_key" in msg
+    assert result.outcome == "failed"
+    assert "unknown_key" in result.detail
     assert calls == 0
 
 
@@ -329,17 +332,17 @@ def test_does_not_call_llm_in_process(tmp_path: Path) -> None:
         "mltgnt.bridges.llm_adapter.call_llm",
         side_effect=AssertionError("call_llm must not run"),
     ):
-        ok, _msg = run_reflect_action(
+        result = run_reflect_action(
             _job(),
             memory_dir=memory_dir,
             persona_dir=tmp_path / "agents",
             repo_root=repo,
             commit_debounce_sec=None,
             now=NOW,
-            enqueue=lambda *_a, **_k: (True, _valid_reply()),
+            enqueue=lambda *_a, **_k: Outcome.ok(_valid_reply()),
         )
 
-    assert ok is True
+    assert result.outcome == "ok"
 
 
 def test_writes_audit_line_per_persona(tmp_path: Path) -> None:
@@ -354,7 +357,7 @@ def test_writes_audit_line_per_persona(tmp_path: Path) -> None:
         repo_root=repo,
         commit_debounce_sec=None,
         now=NOW,
-        enqueue=lambda *_a, **_k: (True, _valid_reply()),
+        enqueue=lambda *_a, **_k: Outcome.ok(_valid_reply()),
     )
 
     audit = repo / "jobs" / "audit.jsonl"

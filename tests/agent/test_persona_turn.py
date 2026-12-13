@@ -983,3 +983,48 @@ def test_legacy_flat_memory_file_is_not_switched_to_directory(tmp_path: Path) ->
 
     assert not (tmp_path / "memory" / "persona-a").exists()
     assert len(parse_jsonl(legacy)) == 2
+
+
+def test_default_enqueue_reports_failure_code_without_detail(
+    tmp_path: Path,
+) -> None:
+    """Issue #9791 AC5."""
+    from unittest.mock import patch
+
+    from mltgnt.skill.outcome import Outcome
+
+    _persona_dir(tmp_path)
+    with patch(
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        return_value=(Outcome.failed("ENGINE_ERROR", "secret tail"), None),
+    ):
+        handler = PersonaTurnHandler(
+            _turn_config(tmp_path),
+            resolve_persona=lambda _turn: "persona-a",
+            instruction="Reply.",
+        )
+        result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result.text == "(error: ENGINE_ERROR)"
+    assert "secret tail" not in result.text
+
+
+def test_default_enqueue_returns_success_body(tmp_path: Path) -> None:
+    """Issue #9791 AC6."""
+    from unittest.mock import patch
+
+    from mltgnt.skill.outcome import Outcome
+
+    _persona_dir(tmp_path)
+    with patch(
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        return_value=(Outcome.ok("hello"), None),
+    ):
+        handler = PersonaTurnHandler(
+            _turn_config(tmp_path),
+            resolve_persona=lambda _turn: "persona-a",
+            instruction="Reply.",
+        )
+        result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert result.text == "hello"
