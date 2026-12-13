@@ -28,7 +28,7 @@ _CORE_SOURCES: tuple[tuple[str, str, str], ...] = (
     ("id_map", "mltgnt.interfaces", "id_map"),
     ("MediaConfig", "mltgnt.media._core.config", "MediaConfig"),
     ("MediaEvent", "mltgnt.media._core.types", "MediaEvent"),
-    ("is_cancel_request", "mltgnt.media._core.cancel", "is_cancel_request"),
+    ("is_cancel_request", "mltgnt.config.language", "is_cancel_request"),
     (
         "dedupe_trailing_repeated_block",
         "mltgnt.media._core.sanitizer",
@@ -101,10 +101,6 @@ def test_import_media_does_not_load_slack_or_webchat_submodules() -> None:
 
 
 _REMOVED_FROM_MODULE_ALL: tuple[tuple[str, str], ...] = (
-    ("mltgnt.media._core.cancel", "CancelOutcome"),
-    ("mltgnt.media._core.cancel", "find_pending_uids"),
-    ("mltgnt.media._core.cancel", "handle_cancel"),
-    ("mltgnt.media._core.cancel", "is_cancel_request"),
     ("mltgnt.media._core.component", "MediaBridgeComponent"),
     ("mltgnt.media._core.jsonl_store", "KINDS"),
     ("mltgnt.media._core.jsonl_store", "MESSAGE_KINDS"),
@@ -167,9 +163,6 @@ def test_removed_names_not_in_module_all(mod_path: str, name: str) -> None:
 
 
 _DELETED_NAMES: tuple[tuple[str, str], ...] = (
-    ("mltgnt.media._core.cancel", "CancelOutcome"),
-    ("mltgnt.media._core.cancel", "find_pending_uids"),
-    ("mltgnt.media._core.cancel", "handle_cancel"),
     ("mltgnt.media._core.types", "OutboundMessage"),
     ("mltgnt.media.webchat.store", "KINDS"),
     ("mltgnt.media.webchat.store", "MESSAGE_KINDS"),

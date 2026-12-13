@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from mltgnt.config.language import EN, LanguagePack, is_approval
+from mltgnt.config.language import EN, LanguagePack, is_approval, is_cancel_request
 
 _DUMMY_ALIASES = {
     "LEGACY-LIGHT": "Light",
@@ -45,6 +45,19 @@ def _strings(value: object) -> list[str]:
     if isinstance(value, (tuple, frozenset)):
         return [s for item in value for s in _strings(item)]
     return []
+
+
+def test_is_cancel_request_detects_stop_running_work_at_text_start() -> None:
+    """Issue #9947 AC2: stop-work requests match at normalized text start with word edges."""
+    assert is_cancel_request("cancel")
+    assert is_cancel_request("  STOP now")
+    assert is_cancel_request("(stop) the job")
+    assert not is_cancel_request("stopwatch")
+    assert not is_cancel_request("please stop")
+    assert not is_cancel_request("")
+    pack = replace(EN, cancel_words=frozenset({"abort"}))
+    assert is_cancel_request("Abort!", pack)
+    assert not is_cancel_request("cancel", pack)
 
 
 def test_is_approval_word_boundaries_and_cancel() -> None:
