@@ -307,7 +307,7 @@ print(outcome.status, outcome.reason, outcome.message, outcome.artifacts)
 |------|------|----------|
 | `run_work_loop` | function | `(order_text, *, llm_call, tools, cfg, events_sink=None, skill_runner=None, parent_correlation_id=None) -> WorkLoopOutcome` |
 | `WorkLoopConfig` | frozen dataclass | `max_iterations=40`, `max_reflexions=5`, `tool_skills=()` (skills that the `run_skill` tool may call) |
-| `WorkLoopOutcome` | dataclass | `status`, `reason`, `message`, `artifacts`, `plan`, `trace` |
+| `WorkLoopOutcome` | dataclass | Import from `mltgnt.agent.work_loop`. `status`, `reason`, `message`, `artifacts`, `plan`, `trace` |
 | `WorkLoopDeadline` | exception | The host's `llm_call` raises it when the time budget runs out. The loop then returns `BLOCKED` |
 | `FINISH_TOOL` | constant | `"finish"`. Import from `mltgnt.agent.work_loop`. Its args `message` and `artifacts` become `WorkLoopOutcome.message` and `WorkLoopOutcome.artifacts` |
 | `SkillRunner` | Protocol | `(skill_name, arguments, *, parent_correlation_id) -> Outcome` |
@@ -399,7 +399,7 @@ Memory submodules that declare their own `__all__`:
 | Module | Names | Purpose |
 |--------|-------|---------|
 | `mltgnt.memory.semantic` | `SemanticStore`, `KINDS` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)` over `semantic.jsonl`. Kinds: `fact`, `preference`, `commitment`, `caveat`, `self`, `reflection` |
-| `mltgnt.memory.context` | (no `__all__`; import names from the module) | Deterministic assembly of semantic core plus episodic tail / cross-thread recent text (no LLM) |
+| `mltgnt.memory.context` | (empty `__all__`; import names from the module) | Deterministic assembly of semantic core plus episodic tail / cross-thread recent text (no LLM) |
 | `mltgnt.memory.turn_records` | (no `__all__`; import from the module) | Dedupe keys and tool-trace formatting for turn records |
 | `mltgnt.memory.tools` | `MigrationGuardedMemoryToolExecutor`, `build_memory_gate` | `mltgnt.memory.tools.__all__` |
 | `mltgnt.memory.reflect_job` | `load_reflect_state` | `.reflect-state.json` loader for the reflection job (no LLM) |
