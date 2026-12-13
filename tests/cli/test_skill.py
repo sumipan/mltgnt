@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from pathlib import Path
 
 import pytest
 
 from mltgnt.cli.main import main
+from mltgnt.skill.loader import discover
 
 
 def _write_skill(
@@ -30,7 +32,7 @@ def _write_skill(
 def test_skill_lint_reports_invalid_status_markers_and_exits_one(
     tmp_path: Path, capsys
 ) -> None:
-    """Issue #9757 AC5."""
+    """Issue #9797 AC1."""
     _write_skill(
         tmp_path,
         "bad-markers",
@@ -45,8 +47,9 @@ def test_skill_lint_reports_invalid_status_markers_and_exits_one(
         main(["skill", "lint", str(tmp_path)])
     assert exc.value.code == 1
     out = capsys.readouterr().out
-    assert "V15:" in out
+    assert "error: V15:" in out
     assert "REJECTED:" in out
+    assert "(warning)" not in out
 
 
 def test_skill_lint_skips_v13_scripts_without_readme(tmp_path: Path, capsys) -> None:
@@ -71,8 +74,48 @@ def test_skill_lint_skips_v13_scripts_without_readme(tmp_path: Path, capsys) -> 
     assert capsys.readouterr().out == ""
 
 
+def test_skill_lint_help_documents_error_output_and_v15_v16(capsys) -> None:
+    """Issue #9797 AC3."""
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", "--help"])
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "exits 1" in help_text
+    assert "V15 and V16" in help_text
+    assert "Warnings only" not in help_text
+
+
+def test_skill_discover_logs_v15_and_v16_load_time_warnings(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #9797 AC4."""
+    skill_dir = tmp_path / "dual-warn"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: dual-warn\n"
+        "description: desc\n"
+        "produces:\n"
+        "  status_markers:\n"
+        "    - 'REJECTED:'\n"
+        "declarations:\n"
+        "  - name: PIPELINE_STATUS\n"
+        "    payload: text\n"
+        "---\n\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
+        skills = discover([tmp_path])
+    assert "dual-warn" in skills
+    logged = [r.message for r in caplog.records]
+    v15_lines = [m for m in logged if "V15:" in m and m.endswith("(warning)")]
+    v16_lines = [m for m in logged if "V16:" in m and m.endswith("(warning)")]
+    assert len(v15_lines) == 1
+    assert len(v16_lines) == 1
+
+
 def test_skill_lint_missing_description_exits_one(tmp_path: Path, capsys) -> None:
-    """Issue #9757 AC7."""
+    """Issue #9797 AC5."""
     skill_dir = tmp_path / "nodesc"
     skill_dir.mkdir()
     skill_md = skill_dir / "SKILL.md"
@@ -81,6 +124,7 @@ def test_skill_lint_missing_description_exits_one(tmp_path: Path, capsys) -> Non
         main(["skill", "lint", str(tmp_path)])
     assert exc.value.code == 1
     out = capsys.readouterr().out
+    assert "error: cannot load:" in out
     assert str(skill_md) in out or skill_md.name in out
 
 
