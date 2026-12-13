@@ -5,6 +5,12 @@
 ### Changed
 
 - scheduler: built-in actions (`noop`, `memory_dream`, `memory_reflect`, `turn`, `patrol`) return `Outcome`; patrol uses `run_skill(keep_approval_lines=True)` and `PersonaTurnHandler` defaults to `run_job` (#9791)
+- scheduler: `run_skill` reads script-only (`run:`) and `enable_pipeline` skill output the same way as LLM skills (#9785):
+  - a script that prints `PIPELINE_STATUS: INVALID_STATE` now returns `failed("INVALID_STATE", body)` instead of `ok(status="INVALID_STATE")`, so the schedule posts `Job failed`
+  - declared declaration lines are stripped from the body; declarations with `run` are processed and run-less ones are returned on `Outcome.declarations`
+  - a script-only skill that declares declarations now fails with `USAGE_ERROR` before the script starts when the host `declaration_context` fails or `needs` keys are missing
+  - declaration lines after the status line no longer cause a missing-status warning (P3)
+  - the pipeline route writes the P3/P4 warning to the audit once instead of twice
 
 ## v0.153.3
 
