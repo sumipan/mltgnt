@@ -17,6 +17,8 @@
 | `write_result_frontmatter` / `action_args.result_frontmatter` | none (result files are not rewritten) |
 | bare-token and colon-suffix status markers | `PIPELINE_STATUS: <word>` on a trailing line; put the reason in the body |
 
+- BREAKING: media: the unused plan approval gate. `mltgnt.media` no longer exports `PlanGate`, `PlanState`, `AWAITING_STATE`, `PENDING_KEY` and `expire_pending` (the `mltgnt.media._core.plan_gate` module is gone); `MediaConfig.approval_ttl_sec` and the `ProgressWatcher` arguments `on_plan_expired` / `wall_clock` are removed. There is no replacement: use `approval: true` declarations and patrol for approved work. `mltgnt.media.is_approval` stays and is now `mltgnt.config.language.is_approval` (sumipan/nexus#9428)
+
 ### Changed
 
 - scheduler: P3/P4 (status line missing / unknown status) now fail script-only, `enable_pipeline` and LLM skills with `CONTRACT_VIOLATION`; `action_args.enforce_status_markers: false` turns the check off (#9719)
