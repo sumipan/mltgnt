@@ -1,12 +1,18 @@
-"""Opaque conversation id <-> (space, thread) mapping.
+"""Opaque conversation and message id <-> (space, part) mapping.
 
-Only media implementations split a conversation id; everything inward treats it
-as an opaque string.
+Only media implementations split a conversation id or message id; everything
+inward treats them as opaque strings.
 """
 
 from __future__ import annotations
 
-__all__ = ["resolve", "storage_key", "to_conversation_id"]
+__all__ = [
+    "resolve",
+    "resolve_message_id",
+    "storage_key",
+    "to_conversation_id",
+    "to_message_id",
+]
 
 _SEP = ":"
 
@@ -14,21 +20,56 @@ _ENCODE_SPECIAL = frozenset("%/-:\\")
 _CONTROL_MAX = 0x1F
 
 
-def to_conversation_id(space: str, thread: str) -> str:
-    """Build an opaque conversation id from a space and a thread id."""
+def _join(space: str, rest: str, rest_label: str) -> str:
     if not space or _SEP in space:
         raise ValueError(f"invalid space: {space!r}")
-    if not thread:
-        raise ValueError(f"invalid thread: {thread!r}")
-    return f"{space}{_SEP}{thread}"
+    if not rest:
+        raise ValueError(f"invalid {rest_label}: {rest!r}")
+    return f"{space}{_SEP}{rest}"
+
+
+def _split(value: str, label: str) -> tuple[str, str]:
+    space, sep, rest = value.partition(_SEP)
+    if not sep or not space or not rest:
+        raise ValueError(f"invalid {label}: {value!r}")
+    return space, rest
+
+
+def to_conversation_id(space: str, thread: str) -> str:
+    """Build an opaque conversation id from a space and a thread id."""
+    return _join(space, thread, "thread")
 
 
 def resolve(conversation_id: str) -> tuple[str, str]:
     """Split a conversation id back into ``(space, thread)``. Raise ValueError if malformed."""
-    space, sep, thread = conversation_id.partition(_SEP)
-    if not sep or not space or not thread:
-        raise ValueError(f"invalid conversation_id: {conversation_id!r}")
-    return space, thread
+    return _split(conversation_id, "conversation_id")
+
+
+def to_message_id(space: str, native_id: str) -> str:
+    """Build a message id ``<space>:<native_id>`` from posting location and media id."""
+    return _join(space, native_id, "native_id")
+
+
+def resolve_message_id(message_id: str, *, space: str | None = None) -> tuple[str, str]:
+    """Split a message id into ``(space, native_id)``.
+
+    Without ``space``, split on the first ``:``. With ``space`` (the posting
+    location), strip a leading ``<space>:`` if present; otherwise treat the full
+    ``message_id`` as the native id.
+    """
+    if space is not None:
+        if not space or _SEP in space:
+            raise ValueError(f"invalid space: {space!r}")
+        prefix = f"{space}{_SEP}"
+        if message_id.startswith(prefix):
+            native_id = message_id[len(prefix) :]
+        else:
+            native_id = message_id
+        if not native_id:
+            raise ValueError(f"invalid native_id: {native_id!r}")
+        canonical = to_message_id(space, native_id)
+        return _split(canonical, "message_id")
+    return _split(message_id, "message_id")
 
 
 def _encode_part(part: str) -> str:

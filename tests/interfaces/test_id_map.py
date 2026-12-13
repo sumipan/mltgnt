@@ -49,3 +49,65 @@ def test_conversation_id_from_storage_key_rejects_invalid(key: str) -> None:
     """Issue #9898 AC4."""
     with pytest.raises(ValueError):
         id_map.conversation_id_from_storage_key(key)
+
+
+@pytest.mark.parametrize(
+    ("space", "native_id"),
+    [("C1", "123.456"), ("room", "$abc:example.org")],
+)
+def test_message_id_round_trips_through_resolve(space: str, native_id: str) -> None:
+    """Issue #9936."""
+    assert id_map.resolve_message_id(id_map.to_message_id(space, native_id)) == (
+        space,
+        native_id,
+    )
+
+
+@pytest.mark.parametrize(
+    ("message_id", "space", "expected"),
+    [
+        ("123.456", "C1", ("C1", "123.456")),
+        ("C1:123.456", "C1", ("C1", "123.456")),
+        ("$abc:example.org", "room", ("room", "$abc:example.org")),
+    ],
+)
+def test_resolve_message_id_with_space_uses_posting_location(
+    message_id: str, space: str, expected: tuple[str, str]
+) -> None:
+    """Issue #9936."""
+    assert id_map.resolve_message_id(message_id, space=space) == expected
+
+
+@pytest.mark.parametrize(
+    ("message_id", "space"),
+    [
+        ("123.456", None),
+        (":1", None),
+        ("C1:", None),
+        ("", "C1"),
+        ("C1:", "C1"),
+        ("1", ""),
+        ("a:b:1", "a:b"),
+    ],
+)
+def test_resolve_message_id_rejects_malformed(
+    message_id: str, space: str | None
+) -> None:
+    """Issue #9936."""
+    with pytest.raises(ValueError):
+        if space is None:
+            id_map.resolve_message_id(message_id)
+        else:
+            id_map.resolve_message_id(message_id, space=space)
+
+
+@pytest.mark.parametrize(
+    ("space", "native_id"),
+    [("a:b", "x"), ("", "x"), ("s", "")],
+)
+def test_to_message_id_rejects_invalid_space_or_native_id(
+    space: str, native_id: str
+) -> None:
+    """Issue #9936."""
+    with pytest.raises(ValueError):
+        id_map.to_message_id(space, native_id)
