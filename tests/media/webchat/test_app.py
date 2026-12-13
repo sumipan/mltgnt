@@ -104,7 +104,7 @@ def test_post_message_stores_and_runs_the_turn(tmp_path: Path) -> None:
     message_id = resp.json()["message_id"]
     assert resp.json() == {"message_id": message_id, "thread_ts": None, "conversation_id": f"webchat:{message_id}"}
     assert [e.text for e in bridge.events] == ["ping"]
-    assert bridge.events[0].message_id == message_id
+    assert bridge.events[0].message_id == f"webchat:{message_id}"
     rows = client.get(f"{_API}/messages").json()
     assert [(r["author"], r["text"], r["thread_ts"]) for r in rows] == [
         ("u1", "ping", None),

@@ -94,7 +94,7 @@ def _reactions_for_ts(web: FakeWebClient, ts: str) -> list[dict[str, str]]:
 
 
 def _event(text: str = "ping", ts: str = "100.0", cid: str = CID) -> MediaEvent:
-    return MediaEvent(space_id="C1", conversation_id=cid, message_id=ts, author="U1", text=text)
+    return MediaEvent(space_id="C1", conversation_id=cid, message_id=f"C1:{ts}", author="U1", text=text)
 
 
 def _reactions(web: FakeWebClient, ts: str) -> list[str]:
@@ -129,7 +129,7 @@ def test_deliver_result_strips_source_marker_before_post_session_and_hook(tmp_pa
         hooks=hooks,
     )
     bridge.handle_event(_event())
-    assert bridge.deliver_result(UID, "[[source]]\nbody") == "1.000100"
+    assert bridge.deliver_result(UID, "[[source]]\nbody") == "C1:1.000100"
     assert web.calls_of("chat_postMessage") == [
         {"channel": "C1", "text": "body", "thread_ts": "100.0"}
     ]
@@ -156,12 +156,12 @@ def test_handle_event_passes_author_to_turn_input(tmp_path: Path) -> None:
     handler = RecordingHandler(TurnResult(kind="reply", text="pong"))
     bridge, _web = _bridge(tmp_path, handler)
     bridge.handle_event(
-        MediaEvent(space_id="C1", conversation_id=CID, message_id="100.0", author="alice", text="hi")
+        MediaEvent(space_id="C1", conversation_id=CID, message_id="C1:100.0", author="alice", text="hi")
     )
     assert handler.turns[0].author_id == "alice"
     handler.turns.clear()
     bridge.handle_event(
-        MediaEvent(space_id="C1", conversation_id=CID, message_id="101.0", author="", text="anon")
+        MediaEvent(space_id="C1", conversation_id=CID, message_id="C1:101.0", author="", text="anon")
     )
     assert handler.turns[0].author_id is None
 
@@ -181,7 +181,7 @@ def test_history_carries_earlier_turns(tmp_path: Path) -> None:
 def test_deliver_result_twice_posts_once(tmp_path: Path) -> None:
     bridge, web = _bridge(tmp_path, RecordingHandler(TurnResult(kind="task", task_ref=UID)))
     bridge.handle_event(_event())
-    assert bridge.deliver_result(UID, "body") == "1.000100"
+    assert bridge.deliver_result(UID, "body") == "C1:1.000100"
     assert bridge.deliver_result(UID, "body") is None
     assert len(web.calls_of("chat_postMessage")) == 1
 
@@ -227,7 +227,7 @@ def test_after_post_exception_does_not_stop_reply(tmp_path: Path) -> None:
     hooks.after_post(lambda result, message_id: seen.append(message_id))
     bridge, _web = _bridge(tmp_path, RecordingHandler(TurnResult(kind="reply", text="pong")), hooks=hooks)
     assert bridge.handle_event(_event()) == TurnResult(kind="reply", text="pong")
-    assert seen == ["1.000100"]
+    assert seen == ["C1:1.000100"]
 
 
 def test_before_dispatch_replaces_turn(tmp_path: Path) -> None:

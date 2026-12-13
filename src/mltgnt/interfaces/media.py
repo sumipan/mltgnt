@@ -35,15 +35,24 @@ class MediaClient(Protocol):
         *,
         extra: Mapping[str, Any] | None = None,
     ) -> str | None:
-        """Post ``text`` to ``space`` (optionally in ``thread``). Return the message id, or None on failure."""
+        """Post ``text`` to ``space`` (optionally in ``thread``).
+
+        Return the message id ``<space>:<native id>``, or None on failure.
+        """
         ...
 
     def update(self, message_id: str, text: str) -> bool:
-        """Replace the text of ``message_id``. Return False on failure."""
+        """Replace the text of ``message_id``.
+
+        ``message_id`` must be ``<space>:<native id>``; otherwise return False without raising.
+        """
         ...
 
     def set_status(self, message_id: str, status: Status) -> bool:
-        """Show ``status`` on ``message_id``. Return False on failure."""
+        """Show ``status`` on ``message_id``.
+
+        ``message_id`` must be ``<space>:<native id>``; otherwise return False without raising.
+        """
         ...
 
     def upload(self, path: str, space: str, thread: str | None = None) -> bool:
@@ -51,7 +60,11 @@ class MediaClient(Protocol):
         return False
 
     def react(self, message_id: str, name: str) -> bool:
-        """Add emoji ``name`` to ``message_id``. Default: unsupported (False)."""
+        """Add emoji ``name`` to ``message_id``.
+
+        ``message_id`` must be ``<space>:<native id>``; otherwise return False without raising.
+        Default implementation: unsupported (False).
+        """
         return False
 
 

@@ -50,25 +50,8 @@ def to_message_id(space: str, native_id: str) -> str:
     return _join(space, native_id, "native_id")
 
 
-def resolve_message_id(message_id: str, *, space: str | None = None) -> tuple[str, str]:
-    """Split a message id into ``(space, native_id)``.
-
-    Without ``space``, split on the first ``:``. With ``space`` (the posting
-    location), strip a leading ``<space>:`` if present; otherwise treat the full
-    ``message_id`` as the native id.
-    """
-    if space is not None:
-        if not space or _SEP in space:
-            raise ValueError(f"invalid space: {space!r}")
-        prefix = f"{space}{_SEP}"
-        if message_id.startswith(prefix):
-            native_id = message_id[len(prefix) :]
-        else:
-            native_id = message_id
-        if not native_id:
-            raise ValueError(f"invalid native_id: {native_id!r}")
-        canonical = to_message_id(space, native_id)
-        return _split(canonical, "message_id")
+def resolve_message_id(message_id: str) -> tuple[str, str]:
+    """Split a message id into ``(space, native_id)``. Raise ValueError if malformed."""
     return _split(message_id, "message_id")
 
 

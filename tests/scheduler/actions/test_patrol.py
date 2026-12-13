@@ -1716,3 +1716,46 @@ def test_patrol_rejects_speak_skill_with_runless_declaration(tmp_path: Path) -> 
     assert result.outcome == "failed"
     assert result.code == "USAGE_ERROR"
     assert "LATER" in (result.detail or "")
+
+
+def test_patrol_stores_native_thread_id_from_composite_post_id(tmp_path: Path) -> None:
+    """Issue #9899 AC7."""
+    from mltgnt.patrol import ack_reply_result
+
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nbody')
+
+    def post(job, text, thread=None):
+        return "C1:100.0"
+
+    ok, _ = _unpack_patrol(
+        _run_with_mocks(tmp_path, skill_runner=run_skill, post=post, now=now)
+    )
+    assert ok
+    state = load_state(tmp_path / "state", "patrol", now)
+    rec = state.posts.posts[-1]
+    assert rec.post_id == "C1:100.0"
+    assert rec.thread_id == "100.0"
+    result = ack_reply_result(tmp_path / "state", "patrol", "room-a", "100.0", now, text="ok")
+    assert result.target_ids == frozenset({"t:1"})
+
+
+def test_patrol_keeps_bare_post_id_as_thread_id(tmp_path: Path) -> None:
+    """Issue #9899 AC8."""
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\nbody')
+
+    ok, _ = _unpack_patrol(_run_with_mocks(tmp_path, skill_runner=run_skill, now=now))
+    assert ok
+    state = load_state(tmp_path / "state", "patrol", now)
+    rec = state.posts.posts[-1]
+    assert rec.post_id == "post-1"
+    assert rec.thread_id == "post-1"

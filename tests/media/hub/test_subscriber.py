@@ -138,7 +138,7 @@ def test_filters_self_other_host_and_non_message(tmp_path: Path) -> None:
     sub.start()
     _wait_for(lambda: len(handler.events) == 1, handler.activity)
     sub.stop()
-    assert handler.events[0].message_id == "m4"
+    assert handler.events[0].message_id == "hub.r1:m4"
 
 
 def test_cursor_resume_and_no_duplicate(tmp_path: Path) -> None:
@@ -179,7 +179,7 @@ def test_handle_event_exception_recorded_and_continues(tmp_path: Path) -> None:
     ]
     sub = HubSubscriber(_config(tmp_path), handler, transport=ScriptedTransport(batches))
     sub.start()
-    _wait_for(lambda: any(e.message_id == "good" for e in handler.events), handler.activity)
+    _wait_for(lambda: any(e.message_id == "hub.r1:good" for e in handler.events), handler.activity)
     sub.stop()
     state = json.loads((tmp_path / "s" / "hub-cursors" / "r1.json").read_text(encoding="utf-8"))
     assert "bad" in state["recent_ids"]

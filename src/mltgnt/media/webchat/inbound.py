@@ -81,7 +81,7 @@ def to_media_event(
     return MediaEvent(
         space_id=space_id,
         conversation_id=id_map.to_conversation_id(space_id, thread_ts or message_id),
-        message_id=message_id,
+        message_id=id_map.to_message_id(space_id, message_id),
         author=author,
         text=text.strip(),
         attachments=tuple(

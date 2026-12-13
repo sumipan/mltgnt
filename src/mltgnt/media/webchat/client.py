@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from mltgnt.interfaces.hub import HubDisplay
+from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import Status
 from mltgnt.media.webchat.config import ResolvedWebChatChannel, WebChatMediaConfig
 from mltgnt.media.webchat.files import WebChatFiles
@@ -98,6 +99,18 @@ class WebChatClient:
     def _upload_author(self, channel: ResolvedWebChatChannel) -> str:
         return channel.author if channel.author is not None else self._author
 
+    def _locate(self, message_id: str) -> tuple[WebChatStore, str] | None:
+        try:
+            space, native_id = id_map.resolve_message_id(message_id)
+        except ValueError:
+            _log.warning("webchat client: invalid message_id %s", message_id)
+            return None
+        store = self.store_for(space)
+        if store is None:
+            _log.warning("webchat client: unknown space in message_id %s", message_id)
+            return None
+        return store, native_id
+
     def post(
         self,
         text: str,
@@ -130,7 +143,7 @@ class WebChatClient:
         except OSError as exc:
             _log.warning("webchat client: post failed space=%s: %s", space, exc)
             return None
-        return message_id
+        return id_map.to_message_id(channel.space_id, message_id)
 
     def update(self, message_id: str, text: str) -> bool:
         return self._revise(message_id, "update", text=text)
@@ -160,27 +173,31 @@ class WebChatClient:
         return True
 
     def react(self, message_id: str, name: str) -> bool:
-        for ch in self._config.resolved_channels:
-            store = self._stores_by_space[ch.space_id]
-            try:
-                row = store.add_reaction(message_id, name)
-            except (OSError, ValueError) as exc:
-                _log.warning("webchat client: reaction failed message_id=%s: %s", message_id, exc)
-                return False
-            if row is not None:
-                return True
-        _log.warning("webchat client: unknown message_id=%s for reaction", message_id)
-        return False
+        located = self._locate(message_id)
+        if located is None:
+            return False
+        store, native_id = located
+        try:
+            row = store.add_reaction(native_id, name)
+        except (OSError, ValueError) as exc:
+            _log.warning("webchat client: reaction failed message_id=%s: %s", message_id, exc)
+            return False
+        if row is None:
+            _log.warning("webchat client: unknown message_id=%s for reaction", message_id)
+            return False
+        return True
 
     def _revise(self, message_id: str, kind: str, **changes: str) -> bool:
-        for ch in self._config.resolved_channels:
-            store = self._stores_by_space[ch.space_id]
-            try:
-                row = store.revise(message_id, kind, **changes)
-            except (OSError, ValueError) as exc:
-                _log.warning("webchat client: %s failed message_id=%s: %s", kind, message_id, exc)
-                return False
-            if row is not None:
-                return True
-        _log.warning("webchat client: unknown message_id=%s", message_id)
-        return False
+        located = self._locate(message_id)
+        if located is None:
+            return False
+        store, native_id = located
+        try:
+            row = store.revise(native_id, kind, **changes)
+        except (OSError, ValueError) as exc:
+            _log.warning("webchat client: %s failed message_id=%s: %s", kind, message_id, exc)
+            return False
+        if row is None:
+            _log.warning("webchat client: unknown message_id=%s", message_id)
+            return False
+        return True
