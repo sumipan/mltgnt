@@ -152,3 +152,51 @@ def test_migrate_aborts_on_unreadable_name(store_dirs: dict[str, Path]) -> None:
     assert unreadable.is_file()
     assert legacy.is_file()
     assert read_store_version(store_dirs["sessions"]) is None
+
+
+def test_migrate_keeps_underscore_in_legacy_thread(store_dirs: dict[str, Path]) -> None:
+    """Legacy keys keep ``_`` as ``_`` (no ``/`` restoration)."""
+    legacy = store_dirs["sessions"] / "hub.ops-a-b_c.jsonl"
+    legacy.write_text("{}\n", encoding="utf-8")
+    report = migrate_stores(
+        store_dirs["queue"],
+        store_dirs["sessions"],
+        store_dirs["index"],
+    )
+    expected = id_map.storage_key("hub.ops:a-b_c")
+    assert report.renames == [("hub.ops-a-b_c.jsonl", f"{expected}.jsonl", "hub.ops:a-b_c")]
+    assert (store_dirs["sessions"] / f"{expected}.jsonl").is_file()
+
+
+def test_migrate_skips_store_already_at_current_version(store_dirs: dict[str, Path]) -> None:
+    write_store_marker(store_dirs["sessions"])
+    untouched = store_dirs["sessions"] / "nodash.jsonl"
+    untouched.write_text("{}\n", encoding="utf-8")
+    legacy_queue = store_dirs["queue"] / "hub.ops-a-b"
+    legacy_queue.mkdir()
+    report = migrate_stores(
+        store_dirs["queue"],
+        store_dirs["sessions"],
+        store_dirs["index"],
+    )
+    assert report.unreadable == []
+    assert untouched.is_file()
+    assert (store_dirs["queue"] / id_map.storage_key("hub.ops:a-b")).is_dir()
+    for directory in store_dirs.values():
+        assert read_store_version(directory) == 2
+
+
+def test_configure_writes_no_marker_when_any_store_is_outdated(tmp_path: Path) -> None:
+    config = ConversationConfig(
+        queue_dir=tmp_path / "queue",
+        sessions_dir=tmp_path / "sessions",
+        ledger_dir=tmp_path / "ledger",
+        thread_index_dir=tmp_path / "thread-index",
+        thread_persona_path=tmp_path / "thread-persona-map.jsonl",
+    )
+    config.sessions_dir.mkdir(parents=True)
+    (config.sessions_dir / "C1-1.jsonl").write_text("{}\n", encoding="utf-8")
+    with pytest.raises(ConfigError):
+        conversation_configure(config)
+    for directory in (config.queue_dir, config.sessions_dir, config.thread_index_dir):
+        assert read_store_version(directory) is None

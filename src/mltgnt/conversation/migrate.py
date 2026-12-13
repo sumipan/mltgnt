@@ -91,7 +91,7 @@ def _legacy_key_to_conversation_id(key: str) -> str | None:
     if separator <= 0 or separator >= len(key) - 1:
         return None
     space = key[:separator]
-    thread = key[separator + 1 :].replace("_", "/")
+    thread = key[separator + 1 :]
     try:
         return to_conversation_id(space, thread)
     except ValueError:
@@ -210,9 +210,16 @@ def migrate_stores(
     if _store_already_v2(queue_dir, sessions_dir, thread_index_dir):
         return MigrateReport()
 
-    queue_plan = _plan_queue_dir(queue_dir)
-    sessions_plan = _plan_jsonl_dir(sessions_dir)
-    index_plan = _plan_jsonl_dir(thread_index_dir)
+    def _pending(directory: Path) -> bool:
+        return read_store_version(directory) != STORE_VERSION
+
+    queue_plan = _plan_queue_dir(queue_dir) if _pending(queue_dir) else MigrateReport()
+    sessions_plan = (
+        _plan_jsonl_dir(sessions_dir) if _pending(sessions_dir) else MigrateReport()
+    )
+    index_plan = (
+        _plan_jsonl_dir(thread_index_dir) if _pending(thread_index_dir) else MigrateReport()
+    )
     plan = _merge_reports(queue_plan, sessions_plan, index_plan)
     if plan.unreadable or plan.collisions:
         return plan
@@ -244,6 +251,7 @@ def require_conversation_stores(
         ("thread_index_dir", Path(thread_index_dir)),
     )
     problems: list[str] = []
+    to_seed: list[Path] = []
     for label, directory in directories:
         version = read_store_version(directory)
         if version == STORE_VERSION:
@@ -254,7 +262,7 @@ def require_conversation_stores(
             else _jsonl_has_content(directory)
         )
         if version is None and not has_content:
-            write_store_marker(directory)
+            to_seed.append(directory)
             continue
         if version is None:
             found = "no format marker"
@@ -263,6 +271,8 @@ def require_conversation_stores(
         problems.append(f"{label} {directory} has {found}")
 
     if not problems:
+        for directory in to_seed:
+            write_store_marker(directory)
         return
 
     paths = (Path(queue_dir), Path(sessions_dir), Path(thread_index_dir))
