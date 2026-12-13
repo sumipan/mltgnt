@@ -2,7 +2,7 @@
 
 Acceptance criteria:
   - Passing order_builder to run_dag / run_job injects it into TaskQueue
-  - When order_builder is omitted, InlineOrderBuilder() is used as a backward-compatible fallback
+  - When order_builder is omitted, orders are written verbatim (no template pass)
 """
 from __future__ import annotations
 
@@ -27,6 +27,12 @@ def _make_jobs_dir_dag(tmp: Path) -> tuple[Path, Path]:
     done = jobs / "done"
     done.mkdir()
     return jobs, done
+
+
+def _latest_order_body(jobs_dir: Path) -> str:
+    orders = sorted(jobs_dir.glob("*-order-*.md"), key=lambda p: p.stat().st_mtime)
+    assert orders, "expected a written order file"
+    return orders[-1].read_text(encoding="utf-8")
 
 
 class TestRunJobOrderBuilder:
@@ -62,24 +68,13 @@ class TestRunJobOrderBuilder:
         assert len(captured) == 1
         assert captured[0] is custom_builder
 
-    def test_default_order_builder_is_inline(self, tmp_path):
-        """When order_builder is omitted, InlineOrderBuilder() is the fallback."""
-        from ghdag.pipeline import InlineOrderBuilder, TaskQueue
-
+    def test_order_is_written_verbatim_by_default(self, tmp_path):
+        """Issue #9901 AC1: dollar names in the order are not substituted by default."""
         jobs_dir = _make_jobs_dir(tmp_path)
-        captured: list = []
-        original_init = TaskQueue.__init__
-
-        def capture_init(self_api, *args, **kwargs):
-            captured.append(kwargs.get("order_builder"))
-            original_init(self_api, *args, **kwargs)
-
-        with (
-            patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=_task_result("")),
-        ):
+        order = "cost $$5 $ts and $order_uuid and ${HOME}"
+        with patch(_WAIT, return_value=_task_result("")):
             run_job(
-                prompt="prompt",
+                prompt=order,
                 engine="cursor",
                 model="auto",
                 timeout=5.0,
@@ -88,8 +83,7 @@ class TestRunJobOrderBuilder:
                 exec_done_dir=jobs_dir / "done",
             )
 
-        assert len(captured) == 1
-        assert isinstance(captured[0], InlineOrderBuilder)
+        assert _latest_order_body(jobs_dir) == order
 
 
 class TestRunDagOrderBuilder:
@@ -122,30 +116,3 @@ class TestRunDagOrderBuilder:
 
         assert len(captured) == 1
         assert captured[0] is custom_builder
-
-    def test_default_order_builder_is_inline(self, tmp_path):
-        """When order_builder is omitted, InlineOrderBuilder() is the fallback."""
-        from ghdag.pipeline import InlineOrderBuilder, TaskQueue
-
-        jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
-        captured: list = []
-        original_init = TaskQueue.__init__
-
-        def capture_init(self_api, *args, **kwargs):
-            captured.append(kwargs.get("order_builder"))
-            original_init(self_api, *args, **kwargs)
-
-        with (
-            patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=_task_result("")),
-        ):
-            run_dag(
-                steps=[DagStep(id="s1", prompt="P1", engine="cursor")],
-                timeout=5.0,
-                idempotency_key=f"dag:{uuid.uuid4()}",
-                jobs_dir=jobs_dir,
-                exec_done_dir=done_dir,
-            )
-
-        assert len(captured) == 1
-        assert isinstance(captured[0], InlineOrderBuilder)

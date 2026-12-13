@@ -9,11 +9,18 @@ import pytest
 
 from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.scheduler.models import ScheduleJob
+from tests.ghdag_bridge_helpers import _WAIT, _task_result
 from mltgnt.skill.declarations import DeclarationResult
 from mltgnt.skill.models import Declaration, ProducesSpec, SkillMeta
 from mltgnt.skill.outcome import Outcome
 
 _RUN = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
+
+
+def _latest_order_body(jobs_dir: Path) -> str:
+    orders = sorted(jobs_dir.glob("*-order-*.md"), key=lambda p: p.stat().st_mtime)
+    assert orders, "expected a written order file"
+    return orders[-1].read_text(encoding="utf-8")
 
 
 def _job(**args) -> ScheduleJob:
@@ -73,6 +80,61 @@ def _persona(tmp_path: Path) -> Path:
 
 def _ok(body: str):
     return lambda **kwargs: (Outcome.ok(body), None)
+
+
+def test_only_skill_body_is_substituted(tmp_path: Path) -> None:
+    """Issue #9901 AC3: only the skill body gets ``$ARGUMENTS`` substitution."""
+    import dataclasses
+    from types import SimpleNamespace
+
+    skill_dir = tmp_path / "skills" / "demo"
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: demo\ndescription: d\n---\n\ndo $ARGUMENTS",
+        encoding="utf-8",
+    )
+    meta = SkillMeta(
+        name="demo",
+        description="d",
+        argument_hint="",
+        model=None,
+        path=skill_md,
+        produces=ProducesSpec(status_markers=["ACCEPTED"]),
+    )
+    meta = dataclasses.replace(meta, produces=None)
+    (tmp_path / "jobs").mkdir()
+    jobs_dir = tmp_path / "jobs"
+    (jobs_dir / "done").mkdir()
+
+    with (
+        patch(
+            "mltgnt.skill.context.build_extra_context",
+            return_value=SimpleNamespace(
+                text="price $ts", knowledge_paragraphs=0, memory_bytes=0
+            ),
+        ),
+        patch(_WAIT, return_value=_task_result("ok\nPIPELINE_STATUS: ACCEPTED")),
+    ):
+        outcome = run_skill(
+            _job(
+                action_args={
+                    "skill": "demo",
+                    "persona": "p",
+                    "argv": ["x"],
+                    "enforce_status_markers": False,
+                }
+            ),
+            persona_dir=_persona(tmp_path),
+            skill_registry={"demo": meta},
+            default_tz="Asia/Tokyo",
+            repo_root=tmp_path,
+        )
+
+    assert outcome.outcome == "ok"
+    order = _latest_order_body(jobs_dir)
+    assert "do x" in order
+    assert "price $ts" in order
 
 
 def test_pipeline_status_accepted(tmp_path: Path) -> None:

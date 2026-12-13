@@ -21,6 +21,13 @@ def _two_steps() -> list[DagStep]:
     ]
 
 
+def _order_bodies(jobs_dir) -> list[str]:
+    return [
+        p.read_text(encoding="utf-8")
+        for p in sorted(jobs_dir.glob("*-order-*.md"), key=lambda path: path.stat().st_mtime)
+    ]
+
+
 def _capture_enqueue(submitted_ids: list[str], contexts: list[dict] | None = None):
     original = TaskQueue.enqueue
 
@@ -206,64 +213,41 @@ class TestRunDag:
         assert results[1] == Outcome.failed("DEPENDENCY_FAILED")
 
 
-class TestRunDagPipelineStatus:
-    """Status words are split from step output and handed to dependents."""
+def test_upstream_output_is_appended_to_dependent_order(tmp_path):
+    """Issue #9901 AC2: upstream body and status appear in the dependent order file."""
+    jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
+    steps = [
+        DagStep(id="a", prompt="P_a", engine="cursor"),
+        DagStep(id="b", prompt="use $a_result", engine="cursor", depends=["a"]),
+    ]
+    results_iter = iter(
+        [
+            _task_result("A-OUT\nPIPELINE_STATUS: ACCEPTED\n"),
+            _task_result("summary"),
+        ]
+    )
 
-    def test_status_and_body_injected_into_downstream_context(self, tmp_path):
-        jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
-        submitted_ids: list[str] = []
-        captured_contexts: list[dict] = []
-        results_iter = iter(
-            [
-                _task_result("analysis result\nPIPELINE_STATUS: OK\n"),
-                _task_result("summary"),
-            ]
+    with patch(_WAIT, side_effect=lambda *a, **k: next(results_iter)):
+        results = run_dag(
+            steps=steps,
+            timeout=5.0,
+            idempotency_key=f"dag:upstream:{uuid.uuid4()}",
+            jobs_dir=jobs_dir,
+            exec_done_dir=done_dir,
         )
 
-        with (
-            patch.object(
-                TaskQueue, "enqueue", _capture_enqueue(submitted_ids, captured_contexts)
-            ),
-            patch(_WAIT, side_effect=lambda *a, **k: next(results_iter)),
-        ):
-            results = run_dag(
-                steps=_two_steps(),
-                timeout=5.0,
-                idempotency_key=f"dag:status:{uuid.uuid4()}",
-                jobs_dir=jobs_dir,
-                exec_done_dir=done_dir,
-            )
+    assert results == [
+        Outcome.ok("A-OUT", status="ACCEPTED"),
+        Outcome.ok("summary"),
+    ]
+    assert len(_order_bodies(jobs_dir)) == 2
+    assert _order_bodies(jobs_dir)[1] == (
+        "use $a_result\n\n## Upstream output (a)\n\nA-OUT\nPIPELINE_STATUS: ACCEPTED"
+    )
 
-        assert results == [Outcome.ok("analysis result", status="OK"), Outcome.ok("summary")]
-        assert captured_contexts[0]["workflow_name"] == "scheduler"
-        assert captured_contexts[1]["step_a_pipeline_status"] == "OK"
-        assert captured_contexts[1]["step_a_result"] == "analysis result"
 
-    def test_step_context_overrides_injected_context(self, tmp_path):
-        jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
-        captured_contexts: list[dict] = []
-        steps = [
-            DagStep(id="step_a", prompt="P_a", engine="cursor"),
-            DagStep(
-                id="step_b",
-                prompt="P_b",
-                engine="cursor",
-                depends=["step_a"],
-                context={"step_a_result": "pinned"},
-            ),
-        ]
-        with (
-            patch.object(TaskQueue, "enqueue", _capture_enqueue([], captured_contexts)),
-            patch(_WAIT, return_value=_task_result("body")),
-        ):
-            run_dag(
-                steps=steps,
-                timeout=5.0,
-                idempotency_key=f"dag:ctx:{uuid.uuid4()}",
-                jobs_dir=jobs_dir,
-                exec_done_dir=done_dir,
-            )
-        assert captured_contexts[1]["step_a_result"] == "pinned"
+class TestRunDagPipelineStatus:
+    """Status words are split from step output and handed to dependents."""
 
     def test_invalid_state_blocks_downstream(self, tmp_path):
         """AC10: INVALID_STATE on step 1 means step 2 is never run."""

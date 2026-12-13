@@ -1009,6 +1009,29 @@ def test_default_enqueue_reports_failure_code_without_detail(
     assert "secret tail" not in result.text
 
 
+def test_user_text_with_dollar_names_reaches_order_unchanged(tmp_path: Path) -> None:
+    """Issue #9901 AC4: user message dollar names are not template-substituted."""
+    from unittest.mock import patch
+
+    from tests.ghdag_bridge_helpers import _WAIT, _task_result
+
+    _persona_dir(tmp_path)
+    jobs = tmp_path / "jobs"
+    handler = PersonaTurnHandler(
+        _turn_config(tmp_path),
+        resolve_persona=lambda _turn: "persona-a",
+        instruction="Reply.",
+    )
+    with patch(_WAIT, return_value=_task_result("ok")):
+        handler.handle(
+            TurnInput(conversation_id="C1:1.0", text="see $result_filename")
+        )
+
+    orders = sorted(jobs.glob("*-order-*.md"), key=lambda p: p.stat().st_mtime)
+    assert orders, "expected a written order file"
+    assert "see $result_filename" in orders[-1].read_text(encoding="utf-8")
+
+
 def test_default_enqueue_returns_success_body(tmp_path: Path) -> None:
     """Issue #9791 AC6."""
     from unittest.mock import patch

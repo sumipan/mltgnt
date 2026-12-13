@@ -528,7 +528,9 @@ def _prepare_llm_skill_run(
     resolved_model = run_output.chat_input.model
     upstream_output = (getattr(job, "upstream_output", None) or "").strip()
     if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
-        prompt = f"{prompt}\n\n## Upstream output\n\n{upstream_output}"
+        from mltgnt.skill.runner import upstream_section
+
+        prompt = f"{prompt}{upstream_section(upstream_output)}"
 
     permission = aa.get("permission")
     if aa.get("enable_fanout", False):
