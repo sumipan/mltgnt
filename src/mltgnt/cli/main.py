@@ -2,6 +2,7 @@ import argparse
 import sys
 from typing import Optional
 
+from mltgnt.cli import conversation as conversation_module
 from mltgnt.cli import hub as hub_module
 from mltgnt.cli import memory as memory_module
 from mltgnt.cli import run as run_module
@@ -45,6 +46,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     )
 
     memory_module.register(subparsers)
+    conversation_module.register(subparsers)
     hub_module.register(subparsers)
     skill_module.register(subparsers)
 
@@ -60,6 +62,8 @@ def main(argv: Optional[list[str]] = None) -> None:
             return
         if args.subcommand == "memory":
             raise SystemExit(memory_module.execute(args))
+        if args.subcommand == "conversation":
+            raise SystemExit(conversation_module.execute(args))
         if args.subcommand == "hub":
             raise SystemExit(hub_module.execute(args))
         if args.subcommand == "skill":

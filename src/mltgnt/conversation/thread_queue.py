@@ -18,6 +18,8 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt.interfaces import id_map
+from mltgnt.interfaces.id_map import conversation_id_from_storage_key
 from mltgnt.interfaces.turn import Attachment
 from mltgnt.config.language import get_language_pack
 
@@ -32,6 +34,7 @@ __all__ = [
     "THREAD_QUEUE_DIR",
     "admit",
     "read_state",
+    "running_conversations",
 ]
 
 AdmitResult = namedtuple("AdmitResult", ["proceed", "queued", "status"])
@@ -82,11 +85,6 @@ def thread_queue_config() -> dict[str, int]:
         "max_queued": 20,
         "cleanup_ttl_days": 14,
     }
-
-
-def storage_key(conversation_id: str) -> str:
-    """conversation ID → state directory name."""
-    return conversation_id.replace(":", "-").replace("/", "_")
 
 
 def _get_lock(thread_key: str) -> threading.Lock:
@@ -166,7 +164,7 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
         raise
 
 
-def read_state(thread_key: str) -> dict:
+def _read_state(thread_key: str) -> dict:
     path = _state_path(thread_key)
     if not path.is_file():
         return {"status": "idle", "started_at": None, "current_uuid": None}
@@ -184,6 +182,32 @@ def read_state(thread_key: str) -> dict:
         "started_at": raw.get("started_at"),
         "current_uuid": raw.get("current_uuid"),
     }
+
+
+def read_state(conversation_id: str) -> dict:
+    return _read_state(id_map.storage_key(conversation_id))
+
+
+def running_conversations() -> list[str]:
+    """Return conversation ids for queue directories in the ``running`` state."""
+    queue_dir = _active_thread_queue_dir()
+    if not queue_dir.is_dir():
+        return []
+    result: list[str] = []
+    for child in sorted(queue_dir.iterdir(), key=lambda path: path.name):
+        if not child.is_dir() or child.name.startswith("."):
+            continue
+        state = _read_state(child.name)
+        if state.get("status") != "running":
+            continue
+        try:
+            result.append(conversation_id_from_storage_key(child.name))
+        except ValueError:
+            _log.warning(
+                "thread_queue skipping unreadable queue directory name=%s",
+                child.name,
+            )
+    return result
 
 
 def _write_state(thread_key: str, state: dict) -> None:
@@ -301,11 +325,11 @@ def admit(
     attachments: Sequence[Attachment] = (),
 ) -> AdmitResult:
     """idle→accepted / running→queued / over limit→rejected. No reactions."""
-    thread_key = storage_key(conversation_id)
+    thread_key = id_map.storage_key(conversation_id)
     lock = _get_lock(thread_key)
     with lock:
         cfg = thread_queue_config()
-        state = read_state(thread_key)
+        state = _read_state(thread_key)
 
         if is_stale(state, cfg["stale_after_sec"]):
             _log.warning(
@@ -402,8 +426,9 @@ def _clear_inbox(thread_key: str, read: list[Path], rejected: list[Path]) -> Non
     )
 
 
-def finish_turn(thread_key: str) -> list[dict] | None:
+def finish_turn(conversation_id: str) -> list[dict] | None:
     """On turn completion, drain inbox. If empty, set idle and return None."""
+    thread_key = id_map.storage_key(conversation_id)
     lock = _get_lock(thread_key)
     with lock:
         readable, rejected = _read_inbox_entries(thread_key)

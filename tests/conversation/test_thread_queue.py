@@ -218,7 +218,6 @@ def test_finish_turn_returns_entries_in_arrival_order(
     monkeypatch.setattr(tq, "is_stale", lambda _state, _sec: False)
 
     conversation_id = "C1:171.0000"
-    thread_key = tq.storage_key(conversation_id)
     ids = ["ff01", "0a02", "7c03"]
 
     assert admit(conversation_id, "running", message_ts="171.0001").proceed
@@ -229,7 +228,7 @@ def test_finish_turn_returns_entries_in_arrival_order(
             message_ts=message_id,
         ).status == "queued"
 
-    drained = finish_turn(thread_key)
+    drained = finish_turn(conversation_id)
     assert drained is not None
     assert [entry["ts"] for entry in drained] == ids
 
@@ -260,7 +259,8 @@ def test_admit_same_id_twice_keeps_one_entry(queue_root: Path) -> None:
 
 def test_round_trip_admit_then_finish_turn(queue_root: Path) -> None:
     """Issue #9377: OSS_QUALITY §7.3 F3 round-trip through admit and finish_turn."""
-    from mltgnt.conversation.thread_queue import admit, finish_turn, storage_key
+    from mltgnt.interfaces import id_map
+    from mltgnt.conversation.thread_queue import admit, finish_turn
 
     conversation_id = "C1:171.0000"
     attachment = Attachment(name="scan.png", content_type="image/png", uri="file:///tmp/x")
@@ -274,7 +274,7 @@ def test_round_trip_admit_then_finish_turn(queue_root: Path) -> None:
         attachments=(attachment,),
     ).queued
 
-    drained = finish_turn(storage_key(conversation_id))
+    drained = finish_turn(conversation_id)
     assert drained is not None
     assert len(drained) == 1
     entry = drained[0]
@@ -284,7 +284,7 @@ def test_round_trip_admit_then_finish_turn(queue_root: Path) -> None:
     assert entry["attachments"] == [
         {"name": "scan.png", "content_type": "image/png", "uri": "file:///tmp/x"},
     ]
-    inbox_dir = queue_root / storage_key(conversation_id) / "inbox"
+    inbox_dir = queue_root / id_map.storage_key(conversation_id) / "inbox"
     assert not any(inbox_dir.glob("*.json"))
 
 
@@ -294,9 +294,11 @@ def test_finish_turn_moves_unreadable_entry_aside_with_warning(
     """Issue #9377: corrupt inbox files move to inbox-rejected with a warning."""
     import logging
 
-    from mltgnt.conversation.thread_queue import _inbox_entry_name, finish_turn, storage_key
+    from mltgnt.interfaces import id_map
+    from mltgnt.conversation.thread_queue import _inbox_entry_name, finish_turn
 
-    thread_key = storage_key("C1:171.0000")
+    conversation_id = "C1:171.0000"
+    thread_key = id_map.storage_key(conversation_id)
     thread_dir = queue_root / thread_key
     inbox_dir = thread_dir / "inbox"
     rejected_dir = thread_dir / "inbox-rejected"
@@ -334,7 +336,7 @@ def test_finish_turn_moves_unreadable_entry_aside_with_warning(
     bad_path.write_text("not json", encoding="utf-8")
 
     caplog.set_level(logging.WARNING)
-    drained = finish_turn(thread_key)
+    drained = finish_turn(conversation_id)
     assert drained is not None
     assert drained[0]["text"] == "readable"
     assert not good_path.exists()
@@ -351,9 +353,12 @@ def test_finish_turn_moves_unreadable_entry_aside_with_warning(
 
 def test_finish_turn_moves_old_name_entry_aside(queue_root: Path) -> None:
     """Issue #9377: legacy filename entries are not returned from finish_turn."""
-    from mltgnt.conversation.thread_queue import finish_turn, storage_key
+    from mltgnt.conversation.thread_queue import finish_turn
 
-    thread_key = storage_key("C1:171.0000")
+    conversation_id = "C1:171.0000"
+    from mltgnt.interfaces import id_map
+
+    thread_key = id_map.storage_key(conversation_id)
     thread_dir = queue_root / thread_key
     inbox_dir = thread_dir / "inbox"
     rejected_dir = thread_dir / "inbox-rejected"
@@ -384,7 +389,24 @@ def test_finish_turn_moves_old_name_entry_aside(queue_root: Path) -> None:
         encoding="utf-8",
     )
 
-    drained = finish_turn(thread_key)
+    drained = finish_turn(conversation_id)
     assert drained is None
     assert not old_path.exists()
     assert (rejected_dir / "171.0001.json").is_file()
+
+
+def test_running_conversations_lists_only_running(queue_root: Path) -> None:
+    """Issue #9898 AC5."""
+    from mltgnt.conversation.thread_queue import admit, running_conversations
+    from mltgnt.interfaces import id_map
+
+    running_id = "hub.ops:00d2a2b9-f930-47a8"
+    idle_id = "C1:171.0000"
+    assert admit(running_id, "first", message_ts="1.0").proceed
+    idle_dir = queue_root / id_map.storage_key(idle_id)
+    idle_dir.mkdir(parents=True)
+    (idle_dir / "state.json").write_text(
+        json.dumps({"status": "idle", "started_at": None, "current_uuid": None}),
+        encoding="utf-8",
+    )
+    assert running_conversations() == [running_id]

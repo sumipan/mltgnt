@@ -110,6 +110,7 @@ EXPECTED_ALL: dict[str, list[str]] = {
         "THREAD_QUEUE_DIR",
         "admit",
         "read_state",
+        "running_conversations",
     ],
     "mltgnt.exceptions": [
         "ConfigError",

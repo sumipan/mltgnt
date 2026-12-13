@@ -60,7 +60,7 @@ def test_read_state_and_is_stale(
     config: ConversationConfig, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setattr(thread_queue, "THREAD_QUEUE_DIR", config.queue_dir)
-    assert thread_queue.read_state("missing")["status"] == "idle"
+    assert thread_queue.read_state("C1:missing")["status"] == "idle"
     now = datetime(2026, 11, 24, 12, 0, tzinfo=UTC)
     _patch_module_datetime(monkeypatch, thread_queue, now)
     old = (now - timedelta(seconds=10)).isoformat()

@@ -13,13 +13,13 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import (
     _KIND_COMPACTED,
     _KIND_TURN,
     _read_entries,
     load_turns,
     session_path,
-    storage_key,
 )
 
 if TYPE_CHECKING:
@@ -234,7 +234,7 @@ def compact(
     }
     summary_chars = len(summary)
 
-    key = storage_key(conversation_id)
+    key = id_map.storage_key(conversation_id)
     lock_path = path.parent / f".{key}.lock"
 
     wrote_file = False
