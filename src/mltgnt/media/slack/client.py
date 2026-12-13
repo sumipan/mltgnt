@@ -120,6 +120,8 @@ class SlackClient:
                     _log.warning("slack client: chat_postMessage returned no ts channel=%s", space)
                     return None
                 first_ts = ts
+        if first_ts is None:
+            return None
         return id_map.to_message_id(space, first_ts)
 
     def update(
