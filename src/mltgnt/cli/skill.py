@@ -16,9 +16,11 @@ from mltgnt.skill.signals import split_signals
 
 _LINT_HELP = (
     "Validate SKILL.md files under a skills tree. "
-    "Warnings only (including V15–V16); load failures and V1–V14 (except V13) "
-    "fail the command. V13 (scripts/ without README) is omitted here and remains "
-    "a load-time warning only."
+    "Prints one error: line per issue; exits 1 if any line is printed. "
+    "Reports unloadable files and every lint rule except V13. "
+    "V15 and V16 are warnings when skills are loaded but are treated as errors "
+    "here. V13 (scripts/ without README) is not reported and does not affect "
+    "the exit code."
 )
 
 
@@ -69,20 +71,21 @@ def _lint(args: argparse.Namespace) -> int:
         try:
             md = md_read(str(rel), repo_root=base)
         except Exception as exc:
-            print(f"{skill_file}: cannot load: {exc}")
+            print(f"{skill_file}: error: cannot load: {exc}")
             issues += 1
             continue
         try:
             build_meta(md.frontmatter, skill_file)
         except Exception as exc:
-            print(f"{skill_file}: cannot load: {exc}")
+            print(f"{skill_file}: error: cannot load: {exc}")
             issues += 1
             continue
 
         for message in lint_skill_meta(md.frontmatter, skill_file):
             if message.startswith("V13:"):
                 continue
-            print(f"{skill_file}: {message}")
+            text = message.removesuffix(" (warning)")
+            print(f"{skill_file}: error: {text}")
             issues += 1
 
     return 1 if issues else 0
