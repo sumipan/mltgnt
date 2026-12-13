@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import replace
+from unittest.mock import patch
 from datetime import datetime, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -1293,6 +1294,82 @@ def test_approved_result_and_audit_carry_approval_id(
         if row.get("event_type") == "patrol_approval"
     }
     assert audits == {"proposed": appr.approval_id, "done": appr.approval_id}
+
+
+def test_approved_proposal_runs_when_post_id_has_dollar(tmp_path: Path) -> None:
+    """Issue #9948 AC3."""
+    from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
+    from mltgnt.patrol.state import record_approval
+    from mltgnt.scheduler.actions.skill import run_approved_declaration
+
+    post_id = "matrix.ops:$abc"
+    idem = f"patrol:patrol:approval:{post_id}"
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    record_approval(
+        tmp_path / "state",
+        "patrol",
+        PatrolApproval(
+            approval_id="AB2C",
+            post_id=post_id,
+            thread_id=post_id,
+            space="room-a",
+            skill="speak",
+            declaration="RUN_IT",
+            payload="go",
+            targets=(PostTargetSnapshot("t:1", "sig1"),),
+            created_at=now,
+            expires_at=now.replace(hour=23),
+            status="approved",
+        ),
+        now,
+    )
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _speak_with_approval(),
+    }
+    run_job_calls: list[str] = []
+    posted: list[tuple[str, str | None]] = []
+
+    def run_skill(job):
+        if job.action_args.get("skill") == "observe":
+            return Outcome.ok(_observation_json())
+        return Outcome.ok('PATROL_TARGETS: ["t:1"]\npatrol body\n')
+
+    def post(job, text, thread=None):
+        posted.append((text, thread))
+        return "post-x"
+
+    def run_approved(job, line, idem_key):
+        return run_approved_declaration(
+            job,
+            line,
+            idempotency_key=idem_key,
+            repo_root=tmp_path,
+            default_tz="Asia/Tokyo",
+        )
+
+    def fake_run_job(cmd, engine, model, timeout, idempotency_key, jd, ed):
+        del cmd, engine, model, timeout, jd, ed
+        run_job_calls.append(idempotency_key)
+        return Outcome.ok('{"text": "executed"}')
+
+    with patch(
+        "mltgnt.bridges.ghdag_bridge.run_job",
+        side_effect=fake_run_job,
+    ):
+        ok, _ = _unpack_patrol(_run_with_mocks(
+            tmp_path,
+            skill_runner=run_skill,
+            post=post,
+            run_approved=run_approved,
+            skill_registry=registry,
+            now=now,
+        ))
+    assert ok
+    assert run_job_calls == [idem]
+    assert ("[AB2C] executed", post_id) in posted
+    assert ("patrol body", None) in posted
+    assert load_approvals(tmp_path / "state", "patrol", now)[0].status == "done"
 
 
 def test_approved_proposal_runs_once_and_replies_in_thread(tmp_path: Path) -> None:
