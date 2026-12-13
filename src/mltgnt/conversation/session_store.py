@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt.interfaces import id_map
+
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
 
@@ -99,13 +101,8 @@ def _ledger_dir() -> Path:
     )
 
 
-def storage_key(conversation_id: str) -> str:
-    """conversation ID → filename key (path-safe opaque string)."""
-    return conversation_id.replace(":", "-").replace("/", "_")
-
-
 def session_path(conversation_id: str) -> Path:
-    return sessions_dir() / f"{storage_key(conversation_id)}.jsonl"
+    return sessions_dir() / f"{id_map.storage_key(conversation_id)}.jsonl"
 
 
 def _ledger_path(key: str) -> Path:
@@ -113,10 +110,7 @@ def _ledger_path(key: str) -> Path:
 
 
 def latest_session(conversation_id: str) -> SessionRecord | None:
-    return lookup_ledger(storage_key(conversation_id))
-
-
-def lookup_ledger(key: str, *, max_age: timedelta | None = None) -> SessionRecord | None:
+    key = id_map.storage_key(conversation_id)
     path = _ledger_path(key)
     if not path.is_file():
         return None
@@ -134,8 +128,6 @@ def lookup_ledger(key: str, *, max_age: timedelta | None = None) -> SessionRecor
         return None
     created_at = _resolve_created_at(data, path)
     if created_at is None:
-        return None
-    if max_age is not None and created_at + max_age <= datetime.now(UTC):
         return None
     parent_session_id = data.get("parent_session_id")
     if parent_session_id is not None and not isinstance(parent_session_id, str):

@@ -50,8 +50,10 @@ def test_append_and_load_turns_by_conversation_id(isolated_store):
 def test_latest_session_reads_ledger_file(isolated_store):
     from mltgnt.conversation import session_store as ss
 
+    from mltgnt.interfaces import id_map
+
     cid = "C123:1.0"
-    key = ss.storage_key(cid)
+    key = id_map.storage_key(cid)
     ledger_path = isolated_store["ledger"] / f"{key}.json"
     ledger_path.write_text(
         json.dumps(
