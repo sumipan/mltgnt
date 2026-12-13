@@ -84,7 +84,6 @@ def _ok(body: str):
 
 def test_only_skill_body_is_substituted(tmp_path: Path) -> None:
     """Issue #9901 AC3: only the skill body gets ``$ARGUMENTS`` substitution."""
-    import dataclasses
     from types import SimpleNamespace
 
     skill_dir = tmp_path / "skills" / "demo"
@@ -100,12 +99,9 @@ def test_only_skill_body_is_substituted(tmp_path: Path) -> None:
         argument_hint="",
         model=None,
         path=skill_md,
-        produces=ProducesSpec(status_markers=["ACCEPTED"]),
     )
-    meta = dataclasses.replace(meta, produces=None)
-    (tmp_path / "jobs").mkdir()
     jobs_dir = tmp_path / "jobs"
-    (jobs_dir / "done").mkdir()
+    (jobs_dir / "done").mkdir(parents=True)
 
     with (
         patch(
