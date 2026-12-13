@@ -76,24 +76,18 @@ def _cancel_pack():
     )
 
 
-def test_default_pack_cancel_words_are_en():
-    from mltgnt.conversation.thread_queue import _is_cancel_instruction
+def test_default_pack_admit_stop_now_drains_as_cancel_composite(queue_root: Path) -> None:
+    """Issue #9947 AC3: queued STOP now is cancel through finish_turn and composite build."""
+    from mltgnt.conversation.thread_queue import admit, build_composite_instruction, finish_turn
 
-    assert "cancel" in EN.cancel_words
-    for word in EN.cancel_words:
-        assert _is_cancel_instruction(word) is True
-    assert _is_cancel_instruction("abort") is False
-
-
-def test_default_pack_admit_marks_cancel_entry(queue_root: Path):
-    from mltgnt.conversation.thread_queue import admit
-
-    assert admit("C1:171.0000", "first", message_ts="171.0001").proceed
-    assert admit("C1:171.0000", "cancel", message_ts="171.0002").queued
-    inbox = list((queue_root / "C1-171.0000" / "inbox").glob("*.json"))
-    assert len(inbox) == 1
-    payload = json.loads(inbox[0].read_text(encoding="utf-8"))
-    assert payload["kind"] == "cancel"
+    conversation_id = "C1:171.0000"
+    assert admit(conversation_id, "first", message_ts="171.0001").proceed
+    assert admit(conversation_id, "STOP now", message_ts="171.0002").queued
+    drained = finish_turn(conversation_id)
+    assert drained is not None
+    assert any(entry.get("kind") == "cancel" for entry in drained)
+    composite = build_composite_instruction(drained)
+    assert composite.endswith(EN.composite_cancel_suffix)
 
 
 def test_default_pack_composite_instruction_uses_en():
@@ -109,15 +103,6 @@ def test_default_pack_composite_instruction_uses_en():
     )
     assert with_cancel.startswith(EN.composite_header)
     assert with_cancel.endswith(EN.composite_cancel_suffix)
-
-
-def test_replaced_pack_changes_cancel_words(restore_language_pack):
-    from mltgnt.conversation.thread_queue import _is_cancel_instruction
-
-    set_language_pack(_cancel_pack())
-    assert _is_cancel_instruction("abort") is True
-    assert _is_cancel_instruction("cancel") is False
-    assert _is_cancel_instruction("stop") is False
 
 
 def test_replaced_pack_admit_marks_cancel_entry(queue_root: Path, restore_language_pack):

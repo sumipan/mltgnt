@@ -1,10 +1,9 @@
 """Media layer (Slack / WebChat implementations live in submodules)."""
 
-from mltgnt.config.language import is_approval
+from mltgnt.config.language import is_approval, is_cancel_request
 from mltgnt.interfaces import id_map
 from mltgnt.media._core.bridge import MediaBridge
 from mltgnt.media._core.component import MediaBridgeComponent
-from mltgnt.media._core.cancel import is_cancel_request
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.hooks import HookRegistry
 from mltgnt.media._core.pending import PendingStore
