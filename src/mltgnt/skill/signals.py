@@ -13,8 +13,15 @@ from mltgnt.skill.declarations import (
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.outcome import Outcome
 
+PIPELINE_STATUS = "PIPELINE_STATUS"
+
+PIPELINE_STATUS_PLAIN_TOKEN_HINT = (
+    "Use PIPELINE_STATUS: <value> on its own trailing line. "
+    "Do not rewrite the reply body."
+)
+
 _NAME_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
-_PIPELINE_STATUS_LINE_RE = declaration_line_re(["PIPELINE_STATUS"])
+_PIPELINE_STATUS_LINE_RE = declaration_line_re([PIPELINE_STATUS])
 
 RESERVED_STATUS_WORDS = frozenset(
     {"ALREADY_APPLIED", "INVALID_STATE", "REJECTED", "SKIPPED"}
@@ -34,6 +41,40 @@ class SignalSplit:
     status: str | None
     declarations: tuple[DeclaredLine, ...]
     violations: tuple[str, ...]
+
+
+def format_status_line(word: str) -> str:
+    """Return a single ``PIPELINE_STATUS: <word>`` line."""
+    if not word or " " in word or word.splitlines() != [word]:
+        raise ValueError(f"invalid pipeline status word: {word!r}")
+    return f"{PIPELINE_STATUS}: {word}"
+
+
+def status_line_instruction(
+    markers: Sequence[str],
+    declaration_names: Sequence[str],
+) -> str:
+    """Build the ``## Pipeline status`` section appended to skill orders."""
+    marker_lines = "\n".join(f"- {m}" for m in markers)
+    sections = [
+        "## Pipeline status",
+        "End the reply with exactly one trailing line:",
+        f"{PIPELINE_STATUS}: <value>",
+        "Allowed values:",
+        marker_lines,
+    ]
+    if declaration_names:
+        decl_lines = "\n".join(f"- {name}: <payload>" for name in declaration_names)
+        sections.extend(
+            [
+                "",
+                "Place each declaration on its own line before the status line:",
+                decl_lines,
+            ]
+        )
+    sections.append("")
+    sections.append(PIPELINE_STATUS_PLAIN_TOKEN_HINT)
+    return "\n".join(sections) + "\n"
 
 
 def status_markers_of(meta: SkillMeta) -> list[str]:

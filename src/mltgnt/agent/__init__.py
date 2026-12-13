@@ -9,13 +9,12 @@ from mltgnt.agent._runner import (
     RetryConfig,
     ToolExecutor,
 )
-from mltgnt.agent.plan import build_plan_prompt, parse_plan
+from mltgnt.agent.plan import build_plan_prompt, is_plan_prompt, parse_plan
 from mltgnt.agent.work_loop import (
     GhdagSkillRunner,
     SkillRunner,
     WorkLoopConfig,
     WorkLoopDeadline,
-    is_plan_prompt,
     run_skill_contract,
     run_work_loop,
 )

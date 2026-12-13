@@ -33,7 +33,6 @@ _logger = logging.getLogger(__name__)
 FINISH_TOOL = "finish"
 RUN_SKILL_TOOL = "run_skill"
 _MAX_CONSECUTIVE_SAME_CALL = 2
-_PLAN_PROMPT_MARKER = "Decompose the following task into a short ordered list"
 _EVENT_ARG_MAX = 200
 _EVENT_RESULT_MAX = 200
 
@@ -67,10 +66,6 @@ class SkillRunner(Protocol):
         *,
         parent_correlation_id: str | None,
     ) -> Outcome: ...
-
-
-def is_plan_prompt(prompt: str) -> bool:
-    return _PLAN_PROMPT_MARKER in prompt
 
 
 def _call_key(tool: str, args: dict[str, Any]) -> tuple[str, str]:

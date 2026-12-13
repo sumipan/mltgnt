@@ -6,6 +6,7 @@ Design: Issue #124 §6.1, Issue #1382 U1 (SKILL I/O redesign Phase 1)
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -51,6 +52,40 @@ class Declaration:
     approval: bool = False
 
 
+class MatchKind(StrEnum):
+    SLASH = "slash"
+    LITERAL = "literal"
+    TRIGGER = "trigger"
+    LLM = "llm"
+    AGENTIC = "agentic"
+    AGENTIC_AMBIGUOUS = "agentic-ambiguous"
+    NONE = "none"
+
+
+_KNOWN_MATCH_KIND_PREFIXES = frozenset(k.value for k in MatchKind if k is not MatchKind.NONE)
+
+
+def make_rationale(kind: MatchKind, detail: str | None = None) -> str:
+    if kind is MatchKind.NONE:
+        if detail is not None:
+            raise ValueError("NONE match kind must not have detail")
+        return MatchKind.NONE.value
+    if not detail:
+        raise ValueError(f"{kind.value} match kind requires detail")
+    return f"{kind.value}:{detail}"
+
+
+def rationale_kind(rationale: str) -> MatchKind | None:
+    if rationale == MatchKind.NONE.value:
+        return MatchKind.NONE
+    if ":" not in rationale:
+        return None
+    prefix, _, rest = rationale.partition(":")
+    if not rest or prefix not in _KNOWN_MATCH_KIND_PREFIXES:
+        return None
+    return MatchKind(prefix)
+
+
 class ExitStatus:
     SUCCESS = 0
     ALREADY_APPLIED = 1
@@ -90,7 +125,7 @@ class SkillMatchResult:
 
     decisive: SkillMeta | None
     candidates: list[SkillMeta]
-    rationale: str  # "slash:<name>" | "literal:<name>" | "trigger:<keyword>" | "llm:<name>" | "llm:unreadable" | "none"
+    rationale: str
     arguments: str
 
 

@@ -17,6 +17,7 @@ from mltgnt.agent.dispatch_preflight import (
     run_preflight,
 )
 from mltgnt.conversation.session_store import SessionRecord
+from mltgnt.skill.models import MatchKind, make_rationale
 
 def _preflight(
     selected_skill: str | None = None,
@@ -39,6 +40,24 @@ def _preflight(
         thread_context=None,
         preflight_note=None,
     )
+
+@pytest.mark.parametrize(
+    ("rationale", "expected"),
+    [
+        (make_rationale(MatchKind.LITERAL, "s"), True),
+        (make_rationale(MatchKind.TRIGGER, "k"), True),
+        (make_rationale(MatchKind.LLM, "s"), False),
+        ("foo:s", False),
+        (None, False),
+    ],
+)
+def test_selected_skill_is_deterministic(
+    rationale: str | None, expected: bool
+) -> None:
+    """Issue #9900 AC5."""
+    ctx = _preflight("skill", rationale=rationale)
+    assert ctx.selected_skill_is_deterministic is expected
+
 
 def test_run_preflight_requires_injected_workers() -> None:
     from types import SimpleNamespace
