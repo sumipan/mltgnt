@@ -31,6 +31,7 @@ from mltgnt.memory.semantic import SemanticStore
 from mltgnt.persona import load_persona
 from mltgnt.persona.schema import system_default_engine
 from mltgnt.scheduler.models import ScheduleJob, _unknown_keys_message
+from mltgnt.skill.outcome import Outcome
 
 _log = logging.getLogger(__name__)
 
@@ -163,6 +164,33 @@ def append_reflect_audit(
         f.write(json.dumps(entry, ensure_ascii=False) + "\n")
 
 
+def _default_reflect_enqueue(
+    body: str,
+    engine: str,
+    model: str | None,
+    timeout: float,
+    key: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    **kwargs: object,
+) -> Outcome:
+    from mltgnt.bridges import ghdag_bridge
+
+    kwargs.pop("persona_name", None)
+    kwargs.pop("persona_dir", None)
+    permission = kwargs.pop("permission", None)
+    return ghdag_bridge.run_job(
+        body,
+        engine,
+        model,
+        timeout,
+        key,
+        jobs_dir,
+        exec_done_dir,
+        permission=permission,  # type: ignore[arg-type]
+    )
+
+
 def run_reflect_action(
     job: ScheduleJob,
     *,
@@ -171,19 +199,20 @@ def run_reflect_action(
     repo_root: Path,
     commit_debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
     now: datetime | None = None,
-    enqueue: Callable[..., tuple[bool, str]] | None = None,
-) -> tuple[bool, str]:
-    from mltgnt.bridges.ghdag_bridge import enqueue_and_wait
-
-    enqueue_fn = enqueue or enqueue_and_wait
+    enqueue: Callable[..., Outcome] | None = None,
+) -> Outcome:
+    enqueue_fn = enqueue or _default_reflect_enqueue
 
     arg_err = _validate_reflect_args(job)
     if arg_err is not None:
-        return False, arg_err
+        return Outcome.failed("USAGE_ERROR", arg_err)
 
     resolved_now = now or datetime.now(ZoneInfo(job.timezone or "UTC"))
     if resolved_now.tzinfo is None:
-        return False, f"job {job.id}: memory_reflect requires timezone-aware clock"
+        return Outcome.failed(
+            "USAGE_ERROR",
+            f"job {job.id}: memory_reflect requires timezone-aware clock",
+        )
 
     aa = job.action_args
     max_chars = int(aa.get("max_chars", _DEFAULT_MAX_CHARS))
@@ -247,7 +276,7 @@ def run_reflect_action(
 
         active_ids = {e.id for e in store.active()}
 
-        def _call_llm(body: str, *, retry: bool) -> tuple[bool, str]:
+        def _call_llm(body: str, *, retry: bool) -> Outcome:
             key = f"{idem_base}:retry" if retry else idem_base
             agent_dir = persona_dir / stem
             return enqueue_fn(
@@ -280,29 +309,31 @@ def run_reflect_action(
                 return False, [line]
             return True, []
 
-        ok, raw = _call_llm(prompt, retry=False)
+        llm_outcome = _call_llm(prompt, retry=False)
         reason = ""
         outcome = "failed"
 
-        if not ok:
-            reason = raw.splitlines()[0] if raw else "enqueue failed"
+        if llm_outcome.outcome != "ok":
+            reason = llm_outcome.code or "enqueue failed"
             persona_state = record_failure(persona_state)
             failed_lines.append(f"{stem}: {reason}")
         else:
+            raw = llm_outcome.body
             success, problems = _try_apply(raw)
             if success:
                 persona_state = advance_state(persona_state, taken)
                 applied += 1
                 outcome = "applied"
             else:
-                ok2, raw2 = _call_llm(
+                llm_outcome2 = _call_llm(
                     _build_retry_prompt(prompt, problems), retry=True,
                 )
-                if not ok2:
-                    reason = raw2.splitlines()[0] if raw2 else "retry enqueue failed"
+                if llm_outcome2.outcome != "ok":
+                    reason = llm_outcome2.code or "retry enqueue failed"
                     persona_state = record_failure(persona_state)
                     failed_lines.append(f"{stem}: {reason}")
                 else:
+                    raw2 = llm_outcome2.body
                     success2, problems2 = _try_apply(raw2)
                     if success2:
                         persona_state = advance_state(persona_state, taken)
@@ -342,4 +373,8 @@ def run_reflect_action(
         parts.append("failed: " + "; ".join(failed_lines))
     if remaining_lines:
         parts.append("remaining: " + "; ".join(remaining_lines))
-    return job_ok, ", ".join(parts)
+    summary = ", ".join(parts)
+    if not job_ok:
+        detail = "; ".join(failed_lines) if failed_lines else summary
+        return Outcome.failed("REFLECT_FAILED", detail)
+    return Outcome.ok(summary)

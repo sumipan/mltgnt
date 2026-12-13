@@ -1,7 +1,7 @@
 """Standard one-turn persona conversation flow (#7434).
 
 ``PersonaTurnHandler`` loads a persona, assembles memory and history into a
-prompt, runs the LLM via DAG ``enqueue_and_wait``, optionally records episodes,
+prompt, runs the LLM via DAG ``run_job``, optionally records episodes,
 and returns a ``TurnResult``. Hosts inject routing (``resolve_persona``),
 static instructions, per-turn extensions, and reply post-processing.
 """
@@ -15,7 +15,8 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from mltgnt.bridges.ghdag_bridge import Permission, enqueue_and_wait
+from mltgnt.bridges.ghdag_bridge import Permission
+from mltgnt.bridges import ghdag_bridge
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
@@ -27,6 +28,46 @@ from mltgnt.persona.loader import load as load_persona_path
 from mltgnt.persona.schema import system_default_engine
 
 _log = logging.getLogger(__name__)
+
+
+def _default_persona_enqueue(
+    prompt: str,
+    engine: str,
+    model: str | None,
+    timeout: float,
+    idempotency_key: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    *,
+    persona_name: str | None = None,
+    persona_dir: Path | None = None,
+    permission: str | Permission | None = None,
+    **_: object,
+) -> tuple[bool, str]:
+    """Wrap :func:`run_job` for :class:`PersonaTurnHandler` (host-compatible tuple API)."""
+    del persona_name, persona_dir
+    job_outcome = ghdag_bridge.run_job(
+        prompt,
+        engine,
+        model,
+        timeout,
+        idempotency_key,
+        jobs_dir,
+        exec_done_dir,
+        permission=permission,
+    )
+    if job_outcome.outcome == "ok":
+        return True, job_outcome.body
+    if job_outcome.outcome == "skipped":
+        return True, ""
+    if job_outcome.detail:
+        _log.warning(
+            "[persona_turn] job failed code=%s detail=%s",
+            job_outcome.code,
+            job_outcome.detail,
+        )
+    return False, job_outcome.code or "FAILED"
+
 
 __all__ = [
     "PersonaTurnConfig",
@@ -121,7 +162,7 @@ class PersonaTurnHandler:
         episode_id: EpisodeIdFn | None = None,
         resolve_space: ResolveSpaceFn | None = None,
         memory_dir: MemoryDirFn | None = None,
-        enqueue: EnqueueFn = enqueue_and_wait,
+        enqueue: EnqueueFn = _default_persona_enqueue,
         now: NowFn | None = None,
     ) -> None:
         self._config = config

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.media import adapt_client
-from mltgnt.scheduler.actions.skill import run_skill, run_skill_action
+from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.skill.declarations import DeclaredLine, DeclarationError
 from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler.base_runner import BaseRunner
@@ -171,10 +171,13 @@ class PersonaScheduler(BaseRunner):
         if memory_config is not None and memory_config.use_dream_summary:
             from mltgnt.scheduler.actions.dream import run_dream_action
 
-            def _memory_dream_action(job: ScheduleJob) -> tuple[bool, str]:
+            def _memory_dream_action(job: ScheduleJob) -> Outcome:
                 persona_stem = job.persona or str(job.action_args.get("persona", "")).strip()
                 if not persona_stem:
-                    return False, f"job {job.id}: persona is not set"
+                    return Outcome.failed(
+                        "USAGE_ERROR",
+                        f"job {job.id}: persona is not set",
+                    )
                 target_dir = self.persona_dir / persona_stem
                 return run_dream_action(
                     job,
@@ -187,7 +190,7 @@ class PersonaScheduler(BaseRunner):
         if memory_config is not None and memory_config.chat_memory_dir is not None:
             from mltgnt.scheduler.actions.reflect import run_reflect_action
 
-            def _memory_reflect_action(job: ScheduleJob) -> tuple[bool, str]:
+            def _memory_reflect_action(job: ScheduleJob) -> Outcome:
                 return run_reflect_action(
                     job,
                     memory_dir=memory_config.chat_memory_dir,
@@ -201,7 +204,7 @@ class PersonaScheduler(BaseRunner):
         if turn_handler is not None:
             from mltgnt.scheduler.actions.turn import run_turn_action
 
-            def _turn_action(job: ScheduleJob) -> tuple[bool, str]:
+            def _turn_action(job: ScheduleJob) -> Outcome:
                 return run_turn_action(
                     job,
                     turn_handler=turn_handler,
@@ -213,10 +216,10 @@ class PersonaScheduler(BaseRunner):
         from mltgnt.scheduler.actions.patrol import run_patrol_action
         from mltgnt.scheduler.actions.skill import run_approved_declaration
 
-        def _patrol_action(job: ScheduleJob) -> tuple[bool, str]:
+        def _patrol_action(job: ScheduleJob) -> Outcome:
             return run_patrol_action(
                 job,
-                skill_runner=lambda skill_job: run_skill_action(
+                skill_runner=lambda skill_job: run_skill(
                     skill_job,
                     persona_dir=self.persona_dir,
                     skill_registry=self._skill_registry,
@@ -564,7 +567,7 @@ class PersonaScheduler(BaseRunner):
     def execute_action(self, job: ScheduleJob) -> Outcome | tuple[bool, str]:
         if job.action == "noop":
             _log.debug("noop: %s", job.id)
-            return True, ""
+            return Outcome.ok()
 
         if job.action in self._actions:
             return self._actions[job.action](job)

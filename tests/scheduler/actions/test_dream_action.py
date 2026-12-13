@@ -11,6 +11,7 @@ from mltgnt.memory._commit import flush_memory_commits
 from mltgnt.memory.dream.api import dream_json_path
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.scheduler.actions.dream import run_dream_action
+from mltgnt.skill.outcome import Outcome
 
 
 def _memory_config(tmp_path: Path) -> MemoryConfig:
@@ -55,10 +56,11 @@ def test_run_dream_action_llm_failure_returns_false(tmp_path: Path) -> None:
     job = _dream_job()
 
     with patch("mltgnt.bridges.llm_adapter.call_llm", side_effect=RuntimeError("boom")):
-        ok, msg = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
+        result = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
 
-    assert ok is False
-    assert "boom" in msg
+    assert result.outcome == "failed"
+    assert result.code == "DREAM_FAILED"
+    assert "boom" in result.detail
 
 
 def test_memory_dream_not_registered_when_disabled(tmp_path: Path) -> None:
@@ -89,10 +91,11 @@ def test_memory_dream_registered_and_fires(tmp_path: Path) -> None:
     llm_response = _text_result("## Behavior patterns\npattern\n\n## Preferences\npref")
 
     with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=llm_response):
-        ok, msg = sch.execute_action(job)
+        result = sch.execute_action(job)
 
-    assert ok is True
-    assert "synthesized" in msg
+    assert isinstance(result, Outcome)
+    assert result.outcome == "ok"
+    assert "synthesized" in result.body
 
 
 def test_persona_scheduler_default_memory_config_unchanged(tmp_path: Path) -> None:
@@ -104,9 +107,8 @@ def test_persona_scheduler_default_memory_config_unchanged(tmp_path: Path) -> No
         "action": "noop",
         "notify": "silent",
     })
-    ok, msg = sch.execute_action(job)
-    assert ok is True
-    assert msg == ""
+    result = sch.execute_action(job)
+    assert result == Outcome.ok()
 
 
 def test_dream_without_env_uses_system_default_engine_and_no_model(
@@ -132,10 +134,10 @@ def test_dream_uses_host_default_engine_and_engine_default_model(
     llm_response = _text_result("## Behavior patterns\npattern\n\n## Preferences\npref")
 
     with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=llm_response) as mock_call:
-        ok, msg = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
+        result = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
 
-    assert ok is True
-    assert "synthesized" in msg
+    assert result.outcome == "ok"
+    assert "synthesized" in result.body
     _, kwargs = mock_call.call_args
     assert kwargs.get("engine") == "cursor"
     assert kwargs.get("model") is None
@@ -172,9 +174,9 @@ def test_run_dream_action_with_commit_disabled_schedules_nothing(tmp_path: Path)
     llm_response = _text_result("## Behavior patterns\npattern\n\n## Preferences\npref")
 
     with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=llm_response):
-        ok, msg = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
+        result = run_dream_action(job, persona_dir=persona_dir, memory_config=config)
 
-    assert ok is True
-    assert "synthesized" in msg
+    assert result.outcome == "ok"
+    assert "synthesized" in result.body
     assert dream_json_path(persona_dir).is_file()
     assert flush_memory_commits() == 0

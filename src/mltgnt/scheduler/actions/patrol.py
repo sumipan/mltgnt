@@ -35,8 +35,9 @@ from mltgnt.patrol.state import (
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.declarations import DeclaredLine, DeclarationResult
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.outcome import Outcome
 
-SkillRunner = Callable[[ScheduleJob], tuple[bool, str]]
+SkillRunner = Callable[[ScheduleJob], Outcome]
 PostFn = Callable[[ScheduleJob, str, str | None], str | None]
 MemoryFn = Callable[..., bool]
 
@@ -377,31 +378,34 @@ def run_patrol_action(
     space_for_job: Callable[[ScheduleJob], str],
     run_approved: Callable[[ScheduleJob, DeclaredLine, str], DeclarationResult],
     now: datetime | None = None,
-) -> tuple[bool, str]:
+) -> Outcome:
     resolved_now = now or datetime.now(ZoneInfo(job.timezone or default_tz))
     tz = resolved_now.tzinfo
     if tz is None:
-        return False, f"job {job.id}: patrol requires timezone-aware clock"
+        return Outcome.failed(
+            "USAGE_ERROR",
+            f"job {job.id}: patrol requires timezone-aware clock",
+        )
 
     try:
         quiet = QuietConfig.from_mapping(job.action_args.get("quiet"))
     except ValueError as exc:
-        return False, f"job {job.id}: {exc}"
+        return Outcome.failed("USAGE_ERROR", f"job {job.id}: {exc}")
 
     skill_check = _validate_skills(job, skill_registry)
     if isinstance(skill_check, str):
-        return False, f"job {job.id}: {skill_check}"
+        return Outcome.failed("USAGE_ERROR", f"job {job.id}: {skill_check}")
     observe_skill, speak_skill = skill_check
 
     override_err = _validate_speak_overrides(job)
     if override_err is not None:
-        return False, f"job {job.id}: {override_err}"
+        return Outcome.failed("USAGE_ERROR", f"job {job.id}: {override_err}")
 
     if "cover_all" in job.action_args and not isinstance(
         job.action_args["cover_all"], bool
     ):
-        return (
-            False,
+        return Outcome.failed(
+            "USAGE_ERROR",
             f"job {job.id}: action_args.cover_all must be a boolean",
         )
     cover_all = bool(job.action_args.get("cover_all", False))
@@ -435,7 +439,7 @@ def run_patrol_action(
             permission=speak_permission,
             timestamp=resolved_now,
         )
-        return True, ""
+        return Outcome.ok()
 
     observe_job = replace(
         job,
@@ -449,12 +453,13 @@ def run_patrol_action(
             "skill": observe_skill,
         },
     )
-    ok, obs_raw = skill_runner(observe_job)
-    if not ok:
-        if not obs_raw or not obs_raw.strip():
-            obs_detail = "exit_nonzero"
+    obs_outcome = skill_runner(observe_job)
+    if obs_outcome.outcome != "ok":
+        code = obs_outcome.code or "FAILED"
+        if obs_outcome.detail:
+            obs_detail = _truncate_detail(f"{code}: {obs_outcome.detail}")
         else:
-            obs_detail = _truncate_detail(f"exit_nonzero: {obs_raw}")
+            obs_detail = code
         append_patrol_audit(
             audit_path,
             job_id=job.id,
@@ -467,8 +472,9 @@ def run_patrol_action(
             timestamp=resolved_now,
             detail=obs_detail,
         )
-        return True, ""
+        return Outcome.ok()
 
+    obs_raw = obs_outcome.body
     try:
         observation = Observation.from_json(obs_raw, tz=tz)  # type: ignore[arg-type]
     except ValueError as exc:
@@ -484,7 +490,7 @@ def run_patrol_action(
             timestamp=resolved_now,
             detail=_truncate_detail(f"invalid_json: {exc}"),
         )
-        return True, ""
+        return Outcome.ok()
 
     if observation.error:
         append_patrol_audit(
@@ -499,7 +505,7 @@ def run_patrol_action(
             timestamp=resolved_now,
             detail=_truncate_detail(observation.error),
         )
-        return True, ""
+        return Outcome.ok()
 
     approvals = load_approvals(state_dir, job.id, resolved_now)
     decision = decide(
@@ -522,7 +528,7 @@ def run_patrol_action(
             permission=speak_permission,
             timestamp=resolved_now,
         )
-        return True, ""
+        return Outcome.ok()
 
     speak_payload = _eligible_speak_payload(observation, decision.eligible_ids)
     speak_args = {
@@ -539,21 +545,18 @@ def run_patrol_action(
         upstream_output=speak_payload,
     )
 
-    sp_meta = skill_registry[speak_skill]
-
     def _run_speak(upstream: str) -> tuple[Reply | Violation, DeclaredLine | None]:
-        from mltgnt.skill.declarations import split_declarations
-
         sj = replace(speak_job, upstream_output=upstream)
-        ok_speak, raw_reply = skill_runner(sj)
-        if not ok_speak:
+        speak_outcome = skill_runner(sj)
+        if speak_outcome.outcome != "ok":
             return Violation("empty"), None
-        body, decl_lines = split_declarations(raw_reply, {speak_skill: sp_meta})
         proposals = tuple(
-            line for line in decl_lines if line.declaration.approval
+            line
+            for line in speak_outcome.declarations
+            if line.declaration.approval
         )
         parsed = parse_reply(
-            body,
+            speak_outcome.body,
             decision.eligible_ids,
             quiet.text_max_chars,
             cover_all=cover_all,
@@ -594,7 +597,7 @@ def run_patrol_action(
                 timestamp=resolved_now,
                 violations=(first_reply.code, second_reply.code),
             )
-            return True, ""
+            return Outcome.ok()
 
     if not reply.targets:
         append_patrol_audit(
@@ -609,7 +612,7 @@ def run_patrol_action(
             timestamp=resolved_now,
             violations=retry_violations,
         )
-        return True, ""
+        return Outcome.ok()
 
     by_id = {c.id: c for c in observation.candidates}
     selected = [by_id[tid] for tid in reply.targets]
@@ -634,7 +637,7 @@ def run_patrol_action(
         post_text = f"{reply.text}\n\n{hint}"
     post_id = post(job, post_text, thread)
     if post_id is None:
-        return False, f"job {job.id}: patrol post failed"
+        return Outcome.failed("POST_FAILED", f"job {job.id}: patrol post failed")
     thread_id = thread if thread is not None else post_id
 
     snapshots = tuple(
@@ -710,4 +713,4 @@ def run_patrol_action(
         timestamp=resolved_now,
         violations=retry_violations,
     )
-    return True, ""
+    return Outcome.ok()

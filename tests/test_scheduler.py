@@ -13,6 +13,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from mltgnt.exceptions import ConfigError
+from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler import (
     ScheduleJob,
     PersonaScheduler,
@@ -219,9 +220,8 @@ def test_noop_action_returns_true(tmp_path: Path) -> None:
         "notify": "silent",
     })
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[])
-    ok, msg = sch.execute_action(job)
-    assert ok is True
-    assert msg == ""
+    result = sch.execute_action(job)
+    assert result == Outcome.ok()
 
 
 def test_unknown_action_raises_value_error(tmp_path: Path) -> None:
