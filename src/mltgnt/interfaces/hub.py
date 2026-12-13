@@ -135,13 +135,6 @@ def _address_from_post_body(data: Any, *, field: str) -> HubAddress | None:
     return HubAddress(host, persona)
 
 
-def _resend_compare_signature(message: HubMessage) -> dict[str, Any]:
-    row = dict(message.to_row())
-    for key in ("ts", "author", "sender"):
-        row.pop(key, None)
-    return row
-
-
 def _mapping_to_address(data: Any) -> HubAddress | None:
     if data is None:
         return None

@@ -7,7 +7,7 @@ from typing import Any, Literal
 
 import pytest
 
-from mltgnt.interfaces.hub import HubAddress, HubMessage, HubTransport
+from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubTransport
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
 
@@ -219,4 +219,22 @@ def test_canonical_post_body_round_trips_through_post_body() -> None:
         "display": {"name": "Staff A", "icon_url": "https://example.com/a.png"},
     }
     parsed = HubMessage.from_post_body(body, room="lobby")
+    assert parsed == HubMessage(
+        id="m-1",
+        ts=None,
+        room="lobby",
+        thread="t-1",
+        sender=HubAddress("host-a", "persona-x"),
+        to=HubAddress("host-b", "persona-y"),
+        text="hello",
+        attachments=(
+            Attachment(name="a.png", content_type="image/png", uri="file:///a.png"),
+            Attachment(name="b.txt"),
+        ),
+        hop=1,
+        origin_id="o-1",
+        kind="message",
+        status=None,
+        display=HubDisplay(name="Staff A", icon_url="https://example.com/a.png"),
+    )
     assert parsed.to_post_body() == body
