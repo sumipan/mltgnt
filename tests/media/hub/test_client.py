@@ -407,6 +407,24 @@ def test_patch_403_logs_debug_not_warning(tmp_path: Path, caplog: pytest.LogCapt
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 
+def test_poll_without_reset_or_missed_does_not_warn(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #9946 AC5."""
+    transport = UrllibTransport(_config(tmp_path), environ={"HUB_TOKEN": "secret"})
+    payload = {"messages": [], "cursor": None}
+    with patch.object(
+        transport,
+        "_request",
+        return_value=(200, payload),
+    ):
+        caplog.set_level(logging.WARNING)
+        result = transport.poll("r1", None)
+    assert result == ([], None)
+    assert not [r for r in caplog.records if "reset" in r.getMessage() or "missed" in r.getMessage()]
+
+
 def test_bare_native_id_is_rejected_without_sending(tmp_path: Path) -> None:
     """Issue #9899 AC5 (hub)."""
     transport = FakeTransport()

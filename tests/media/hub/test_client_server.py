@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import socket
 import threading
 import uuid
@@ -28,12 +29,8 @@ class _FixedClock:
         return self.now
 
 
-@pytest.fixture
-def live_hub(tmp_path: Path) -> tuple[int, threading.Thread, uvicorn.Server]:
-    sock = socket.create_server(("127.0.0.1", 0))
-    port = sock.getsockname()[1]
-    clock = _FixedClock()
-    server_config = HubServerConfig(
+def _hub_server_config(tmp_path: Path) -> HubServerConfig:
+    return HubServerConfig(
         store_dir=tmp_path / "store",
         rooms=("lobby",),
         memory_rooms=frozenset({"lobby"}),
@@ -41,8 +38,24 @@ def live_hub(tmp_path: Path) -> tuple[int, threading.Thread, uvicorn.Server]:
         token_env={"host-a": "TOKEN_A"},
         guard=GuardConfig(hop_limit=3, max_agent_run=4, min_interval_sec=5.0, room_daily_limit=200),
     )
+
+
+def _listen_on_port(port: int) -> socket.socket:
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(("127.0.0.1", port))
+    sock.listen()
+    return sock
+
+
+def start_live_hub(
+    sock: socket.socket,
+    tmp_path: Path,
+    clock: _FixedClock,
+) -> tuple[uvicorn.Server, threading.Thread]:
+    port = sock.getsockname()[1]
     app = create_app(
-        server_config,
+        _hub_server_config(tmp_path),
         environ={"TOKEN_A": "secret-a"},
         clock=clock,
     )
@@ -50,9 +63,41 @@ def live_hub(tmp_path: Path) -> tuple[int, threading.Thread, uvicorn.Server]:
     server = uvicorn.Server(config)
     thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
     thread.start()
-    yield port, thread, server
+    return server, thread
+
+
+def stop_live_hub(server: uvicorn.Server, thread: threading.Thread) -> None:
     server.should_exit = True
     thread.join()
+
+
+@pytest.fixture
+def live_hub(tmp_path: Path) -> tuple[int, threading.Thread, uvicorn.Server, _FixedClock, socket.socket]:
+    sock = socket.create_server(("127.0.0.1", 0))
+    port = sock.getsockname()[1]
+    clock = _FixedClock()
+    server, thread = start_live_hub(sock, tmp_path, clock)
+    yield port, thread, server, clock, sock
+    stop_live_hub(server, thread)
+    sock.close()
+
+
+def _post_memory_row(transport: UrllibTransport, message_id: str, text: str = "x") -> None:
+    message = HubMessage(
+        id=message_id,
+        ts=None,
+        room="lobby",
+        thread=None,
+        sender=HubAddress("host-a", None),
+        to=None,
+        text=text,
+        attachments=(),
+        hop=0,
+        origin_id=None,
+        kind="message",
+        status=None,
+    )
+    assert transport.send(message) == message_id
 
 
 def _media_config(tmp_path: Path, port: int) -> HubMediaConfig:
@@ -68,9 +113,12 @@ def _media_config(tmp_path: Path, port: int) -> HubMediaConfig:
     )
 
 
-def test_client_posts_revises_and_polls_three_rows(tmp_path: Path, live_hub: tuple[int, threading.Thread, uvicorn.Server]) -> None:
+def test_client_posts_revises_and_polls_three_rows(
+    tmp_path: Path,
+    live_hub: tuple[int, threading.Thread, uvicorn.Server, _FixedClock, socket.socket],
+) -> None:
     """Issue #9945 AC2."""
-    port, _thread, _server = live_hub
+    port, _thread, _server, _clock, _sock = live_hub
     environ = {"TOKEN_A": "secret-a"}
     media = _media_config(tmp_path, port)
     display = HubDisplay(name="Staff A", icon_url="https://example.com/a.png")
@@ -136,10 +184,10 @@ def test_client_posts_revises_and_polls_three_rows(tmp_path: Path, live_hub: tup
 
 def test_send_with_attachments_round_trips_through_poll(
     tmp_path: Path,
-    live_hub: tuple[int, threading.Thread, uvicorn.Server],
+    live_hub: tuple[int, threading.Thread, uvicorn.Server, _FixedClock, socket.socket],
 ) -> None:
     """Issue #9945 AC3."""
-    port, _thread, _server = live_hub
+    port, _thread, _server, _clock, _sock = live_hub
     environ = {"TOKEN_A": "secret-a"}
     media = _media_config(tmp_path, port)
     transport = UrllibTransport(media, environ=environ)
@@ -186,3 +234,63 @@ def test_send_with_attachments_round_trips_through_poll(
         )
 
     assert without_ts(rows[0]) == without_ts(message)
+
+
+def test_poll_after_server_restart_returns_all_new_rows_and_warns(
+    tmp_path: Path,
+    live_hub: tuple[int, threading.Thread, uvicorn.Server, _FixedClock, socket.socket],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #9946 AC1."""
+    port, thread, server, clock, sock = live_hub
+    environ = {"TOKEN_A": "secret-a"}
+    media = _media_config(tmp_path, port)
+    transport = UrllibTransport(media, environ=environ)
+    for idx in range(57):
+        _post_memory_row(transport, f"pre-{idx}")
+    polled = transport.poll("lobby", None, limit=100)
+    assert polled is not None
+    _messages, cursor = polled
+    assert cursor is not None
+    stop_live_hub(server, thread)
+    sock.close()
+    restarted_sock = _listen_on_port(port)
+    server, thread = start_live_hub(restarted_sock, tmp_path, clock)
+    for idx in range(60):
+        _post_memory_row(transport, f"post-{idx}")
+    caplog.set_level(logging.WARNING)
+    after = transport.poll("lobby", cursor, limit=200)
+    assert after is not None
+    messages, new_cursor = after
+    assert len(messages) == 60
+    assert new_cursor is not None
+    assert any("lobby" in r.getMessage() and "reset" in r.getMessage() for r in caplog.records)
+    stop_live_hub(server, thread)
+    restarted_sock.close()
+
+
+def test_poll_reports_missed_rows_when_reader_lags(
+    tmp_path: Path,
+    live_hub: tuple[int, threading.Thread, uvicorn.Server, _FixedClock, socket.socket],
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #9946 AC2."""
+    port, _thread, _server, _clock, _sock = live_hub
+    environ = {"TOKEN_A": "secret-a"}
+    media = _media_config(tmp_path, port)
+    transport = UrllibTransport(media, environ=environ)
+    _post_memory_row(transport, "first")
+    first = transport.poll("lobby", None, limit=1)
+    assert first is not None
+    _messages, cursor = first
+    assert cursor is not None
+    for idx in range(150):
+        _post_memory_row(transport, f"lag-{idx}")
+    caplog.set_level(logging.WARNING)
+    lagged = transport.poll("lobby", cursor, limit=200)
+    assert lagged is not None
+    messages, _new_cursor = lagged
+    assert len(messages) == 100
+    missed_logs = [r for r in caplog.records if "missed" in r.getMessage() and "lobby" in r.getMessage()]
+    assert missed_logs
+    assert "50" in missed_logs[0].getMessage()
