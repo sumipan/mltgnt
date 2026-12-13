@@ -7,9 +7,51 @@ from pathlib import Path
 import pytest
 
 from mltgnt.config import MemoryConfig
+from mltgnt.interfaces import id_map
 from mltgnt.scheduler.state import SchedulePaths
 from mltgnt.skill.models import MatchKind, make_rationale, rationale_kind
 from mltgnt.skill.signals import format_status_line, split_status_lines
+
+
+@pytest.mark.parametrize(
+    "conversation_id",
+    [
+        "C0123:1796695836.207919",
+        "hub.ops:00d2a2b9-f930-47a8",
+        "a:b-c",
+        "a-b:c",
+        "s:x/y",
+        "s:..",
+    ],
+    ids=[
+        "slack",
+        "hub-uuid",
+        "colon-in-thread",
+        "hyphen-in-space",
+        "slash-in-thread",
+        "dots-in-thread",
+    ],
+)
+def test_storage_key_round_trips_conversation_id(conversation_id: str) -> None:
+    """Issue #9898 AC2."""
+    key = id_map.storage_key(conversation_id)
+    assert id_map.conversation_id_from_storage_key(key) == conversation_id
+    assert "/" not in key
+    assert not key.startswith(".")
+
+
+def test_storage_key_round_trip_produces_distinct_keys() -> None:
+    """Issue #9898 AC2."""
+    ids = [
+        "C0123:1796695836.207919",
+        "hub.ops:00d2a2b9-f930-47a8",
+        "a:b-c",
+        "a-b:c",
+        "s:x/y",
+        "s:..",
+    ]
+    keys = [id_map.storage_key(cid) for cid in ids]
+    assert len(set(keys)) == len(keys)
 
 
 @pytest.mark.parametrize(

@@ -10,6 +10,8 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mltgnt.interfaces import id_map
+
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
 
@@ -45,10 +47,6 @@ def _posts_dir() -> Path:
     return _active_config.thread_index_dir.parent / "posts"
 
 
-def storage_key(conversation_id: str) -> str:
-    return conversation_id.replace(":", "-").replace("/", "_")
-
-
 def append_entry(
     conversation_id: str,
     posted_ts: str,
@@ -58,7 +56,7 @@ def append_entry(
 ) -> None:
     index_dir = _thread_index_dir()
     index_dir.mkdir(parents=True, exist_ok=True)
-    index_path = index_dir / f"{storage_key(conversation_id)}.jsonl"
+    index_path = index_dir / f"{id_map.storage_key(conversation_id)}.jsonl"
     entry = {
         "posted_ts": posted_ts,
         "uid": uid,

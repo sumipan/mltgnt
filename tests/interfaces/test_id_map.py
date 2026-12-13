@@ -1,4 +1,4 @@
-"""mltgnt.interfaces.id_map (#8540)."""
+"""mltgnt.interfaces.id_map (#8540, #9898)."""
 
 from __future__ import annotations
 
@@ -21,5 +21,31 @@ def test_resolve_rejects_invalid(bad: str) -> None:
         id_map.resolve(bad)
 
 
-def test_storage_key() -> None:
-    assert id_map.storage_key("C1", "1.2") == "C1-1.2"
+@pytest.mark.parametrize(
+    ("space", "thread"),
+    [
+        ("a:b", "t"),
+        ("", "t"),
+        ("s", ""),
+        ("bad:space", "t"),
+    ],
+)
+def test_to_conversation_id_rejects_invalid_space_or_thread(space: str, thread: str) -> None:
+    """Issue #9898 AC1."""
+    with pytest.raises(ValueError):
+        id_map.to_conversation_id(space, thread)
+
+
+def test_storage_key_matches_slack_legacy_shape() -> None:
+    """Issue #9898 AC3."""
+    assert id_map.storage_key("C0123:1796695836.207919") == "C0123-1796695836.207919"
+
+
+@pytest.mark.parametrize(
+    "key",
+    ["nodash", "a-b-c", "a-b%2dc", "-t"],
+)
+def test_conversation_id_from_storage_key_rejects_invalid(key: str) -> None:
+    """Issue #9898 AC4."""
+    with pytest.raises(ValueError):
+        id_map.conversation_id_from_storage_key(key)

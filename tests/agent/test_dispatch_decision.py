@@ -106,7 +106,6 @@ def test_make_dispatch_decision_reply() -> None:
         is_reply_tool_fn=lambda tool: tool == MODE_REPLY,
         latest_session_fn=lambda *_a: None,
         invalidate_session_fn=lambda *_a: False,
-        ledger_key_fn=lambda space, thread: f"conv-{space}-{thread}",
     )
     assert decision.mode == MODE_REPLY
     assert decision.reply_text == "sounds good"
@@ -131,6 +130,34 @@ def test_make_dispatch_decision_preempt() -> None:
     )
     assert decision.mode == MODE_DELEGATE
     assert decision.preempted is True
+
+
+def test_resume_payload_uses_storage_key() -> None:
+    """Issue #9898 AC6."""
+    ledger = SessionRecord(
+        engine="claude",
+        session_id="sess-resume-01",
+        created_at=datetime(2026, 1, 15, 12, 0, tzinfo=UTC),
+    )
+    decision = make_dispatch_decision(
+        preflight=_preflight(),
+        instruction="continue",
+        space_id="hub.ops",
+        thread_key="a-b",
+        engine="claude",
+        model="m",
+        run_agent_fn=lambda **_kw: DirectAgentResult(
+            tool=MODE_REPLY, message="ok", raw_response="", session_id="sess-2"
+        ),
+        should_preempt_delegate_fn=lambda _i: False,
+        match_deferred_promise_fn=lambda _t: None,
+        is_reply_tool_fn=lambda tool: tool == MODE_REPLY,
+        latest_session_fn=lambda *_a: ledger,
+        invalidate_session_fn=lambda *_a: False,
+        resume_supported_fn=lambda _e: True,
+    )
+    assert decision.resumed_from_session is not None
+    assert decision.resumed_from_session["key"] == "hub.ops-a%2Db"
 
 
 def test_make_dispatch_decision_resume_three_engines() -> None:
@@ -169,11 +196,10 @@ def test_make_dispatch_decision_resume_three_engines() -> None:
             latest_session_fn=lambda *_a, _ledger=ledger: _ledger,
             invalidate_session_fn=lambda *_a: False,
             resume_supported_fn=lambda eng: eng in {"claude", "cursor", "codex"},
-            ledger_key_fn=lambda space, thread: f"conv-{space}-{thread}",
         )
         assert calls == [session_id]
         assert decision.resumed_from_session == {
-            "key": "conv-C1-1.0",
+            "key": "C1-1.0",
             "engine": engine,
             "session_id_prefix": session_id[:8],
         }
