@@ -249,7 +249,7 @@ def _str_or_none(val: Any) -> str | None:
 # Engine / command builders
 # ---------------------------------------------------------------------------
 
-VALID_ENGINES: frozenset[str] = frozenset({"claude", "gemini", "cursor", "codex"})
+VALID_ENGINES: frozenset[str] = frozenset({"claude", "cursor", "codex"})
 
 SYSTEM_DEFAULT_ENGINE: str = "claude"
 SYSTEM_DEFAULT_MODEL: str = ""

@@ -69,7 +69,6 @@ def test_unset_returns_claude(monkeypatch: pytest.MonkeyPatch) -> None:
         ("cursor", "cursor"),
         (" codex ", "codex"),
         ("claude", "claude"),
-        ("gemini", "gemini"),
     ],
 )
 def test_env_values(monkeypatch: pytest.MonkeyPatch, value: str, expected: str) -> None:
@@ -77,7 +76,7 @@ def test_env_values(monkeypatch: pytest.MonkeyPatch, value: str, expected: str) 
     assert system_default_engine() == expected
 
 
-@pytest.mark.parametrize("value", ["foo", "Cursor"])
+@pytest.mark.parametrize("value", ["foo", "Cursor", "gemini"])
 def test_invalid_value_raises(monkeypatch: pytest.MonkeyPatch, value: str) -> None:
     monkeypatch.setenv(ENV, value)
     with pytest.raises(ValueError, match=repr(value)):
