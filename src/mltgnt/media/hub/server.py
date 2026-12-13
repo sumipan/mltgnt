@@ -592,12 +592,7 @@ def create_app(
             parsed = parse_cursor(after)
             if parsed is None:
                 raise HTTPException(status_code=422, detail="invalid cursor")
-            start_day, start_offset = parsed
-            if start_day == _MEMORY_CURSOR_DAY:
-                days = store.days()
-                start = (days[0], 0) if days else (store.today(), 0)
-            else:
-                start = (start_day, start_offset)
+            start = parsed
         messages, cursor = _iter_from_cursor(stores, room, start, limit=limit)
         return {"messages": messages, "cursor": cursor}
 

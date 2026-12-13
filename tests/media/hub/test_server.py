@@ -711,7 +711,9 @@ def test_persist_room_poll_payload_shape_unchanged(tmp_path: Path) -> None:
         headers=_auth(),
     ).json()
     assert set(first.keys()) == {"messages", "cursor"}
-    assert isinstance(first["cursor"], str)
+    cursor_day, _, cursor_offset = first["cursor"].partition(":")
+    assert cursor_day == "2026-01-06"
+    assert int(cursor_offset) > 0
     again = client.get(
         "/rooms/lobby/messages",
         params={"after": "2026-01-05:0", "limit": 10},
