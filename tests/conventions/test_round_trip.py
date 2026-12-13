@@ -8,7 +8,16 @@ import pytest
 
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces import id_map
-from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubRevision
+from mltgnt.interfaces.hub import (
+    HubAddress,
+    HubDisplay,
+    HubMessage,
+    HubRevision,
+    format_author,
+    format_sender_prefix,
+    parse_author,
+    split_sender_prefix,
+)
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
 from mltgnt.scheduler.state import SchedulePaths
@@ -182,3 +191,44 @@ def test_hub_patch_body_round_trip(revision: HubRevision, body: dict[str, str]) 
     """Issue #9945 AC5."""
     assert revision.to_patch_body() == body
     assert HubRevision.from_patch_body(body) == revision
+
+
+@pytest.mark.parametrize(
+    "address",
+    [
+        HubAddress("host-a", "persona-x"),
+        HubAddress("host-a", None),
+    ],
+    ids=["persona", "human"],
+)
+@pytest.mark.parametrize(
+    "body",
+    [
+        "hello",
+        "",
+        "[host-b/persona-y] quoted",
+        "line1\nline2",
+        " x] y",
+    ],
+    ids=["plain", "empty", "bracket", "newline", "space-and-bracket"],
+)
+def test_hub_sender_prefix_round_trip(address: HubAddress, body: str) -> None:
+    """Issue #9954 AC2."""
+    assert parse_author(format_author(address)) == address
+    assert split_sender_prefix(format_sender_prefix(address) + body) == (address, body)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "hello",
+        "[note] hello",
+        "[host-a/persona-x]hello",
+        "x [host-a/persona-x] y",
+        "[a b/p] hello",
+    ],
+)
+def test_split_sender_prefix_returns_none_without_prefix(text: str) -> None:
+    """Issue #9954 AC3."""
+    assert split_sender_prefix(text) is None

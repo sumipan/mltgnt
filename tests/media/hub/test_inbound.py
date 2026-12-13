@@ -30,10 +30,10 @@ def test_to_media_event_with_persona() -> None:
     assert event.space_id == "hub.r1"
     assert event.conversation_id == "hub.r1:m1"
     assert event.author == "host-a/persona-x"
-    assert event.text.startswith("[host-a/persona-x] ")
+    assert event.text == "[host-a/persona-x] hello"
 
 
 def test_to_media_event_without_persona() -> None:
     event = to_media_event(_message(sender=HubAddress("host-a", None)), space_prefix="hub.")
     assert event.author == "host-a/user"
-    assert event.text.startswith("[host-a/user] ")
+    assert event.text == "[host-a/user] hello"

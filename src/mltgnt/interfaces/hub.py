@@ -10,7 +10,17 @@ from typing import Any, Literal, Protocol, runtime_checkable
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
 
-__all__ = ["HubAddress", "HubDisplay", "HubMessage", "HubTransport"]
+__all__ = [
+    "HubAddress",
+    "HubDisplay",
+    "HubMessage",
+    "HubTransport",
+    "format_author",
+    "parse_author",
+    "split_sender_prefix",
+]
+
+HUMAN_PERSONA_AUTHOR = "user"
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HUB_KINDS = frozenset({"message", "status", "update"})
@@ -51,26 +61,46 @@ def _validate_persona(value: str) -> str:
         raise ValueError(f"invalid persona: {value!r}")
     if "/" in value or ":" in value or any(ord(c) < 32 for c in value):
         raise ValueError(f"invalid persona: {value!r}")
+    if "[" in value or "]" in value:
+        raise ValueError(f"invalid persona: {value!r}")
+    if value == HUMAN_PERSONA_AUTHOR:
+        raise ValueError(f"invalid persona: {value!r}")
     return value
 
 
-def _address_to_author(host: str, persona: str | None) -> str:
-    _validate_identifier(host, field="host")
-    if persona is not None:
-        _validate_persona(persona)
-        return f"{host}/{persona}"
-    return f"{host}/user"
+def format_author(address: HubAddress) -> str:
+    if address.persona is not None:
+        return f"{address.host}/{address.persona}"
+    return f"{address.host}/{HUMAN_PERSONA_AUTHOR}"
 
 
-def _author_to_address(author: str) -> HubAddress:
+def parse_author(author: str) -> HubAddress:
     if "/" not in author:
         raise ValueError(f"invalid author: {author!r}")
     host, tail = author.split("/", 1)
     _validate_identifier(host, field="host")
-    if tail == "user":
+    if tail == HUMAN_PERSONA_AUTHOR:
         return HubAddress(host, None)
     _validate_persona(tail)
     return HubAddress(host, tail)
+
+
+def format_sender_prefix(address: HubAddress) -> str:
+    return f"[{format_author(address)}] "
+
+
+def split_sender_prefix(text: str) -> tuple[HubAddress, str] | None:
+    if not text.startswith("["):
+        return None
+    close = text.find("] ")
+    if close < 0:
+        return None
+    inner = text[1:close]
+    try:
+        address = parse_author(inner)
+    except ValueError:
+        return None
+    return address, text[close + 2 :]
 
 
 def _address_to_mapping(addr: HubAddress) -> dict[str, Any]:
@@ -226,7 +256,7 @@ class HubMessage:
             raise ValueError(f"unknown kind: {self.kind!r}")
         row: dict[str, Any] = {
             "message_id": self.id,
-            "author": _address_to_author(self.sender.host, self.sender.persona),
+            "author": format_author(self.sender),
             "text": self.text,
             "thread_ts": self.thread,
             "kind": self.kind,
@@ -355,7 +385,7 @@ class HubMessage:
             author = row.get("author")
             if not isinstance(author, str):
                 raise ValueError(f"invalid author: {author!r}")
-            sender = _author_to_address(author)
+            sender = parse_author(author)
         to = _mapping_to_address(row.get("to"))
         origin_id = row.get("origin_id")
         if origin_id is not None and not isinstance(origin_id, str):
