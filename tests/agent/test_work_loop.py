@@ -7,14 +7,13 @@ from typing import Any
 
 import pytest
 
-from mltgnt.agent import build_plan_prompt
+from mltgnt.agent import build_plan_prompt, is_plan_prompt
 from mltgnt.agent.work_loop import (
     FINISH_TOOL,
     RepeatGuard,
     TrackingCaller,
     WorkLoopConfig,
     WorkLoopDeadline,
-    is_plan_prompt,
     run_work_loop,
 )
 
@@ -243,9 +242,6 @@ def test_repeat_guard_blocks_third_identical_call() -> None:
     assert guard("t", args) == "ok"
 
 
-def test_is_plan_prompt() -> None:
-    assert is_plan_prompt(build_plan_prompt("x")) is True
-    assert is_plan_prompt("hello") is False
 
 
 def test_tracking_caller_appends_plan() -> None:

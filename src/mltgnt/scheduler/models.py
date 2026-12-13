@@ -4,6 +4,8 @@ import difflib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from mltgnt.skill.signals import format_status_line
+
 if TYPE_CHECKING:
     from mltgnt.skill.outcome import Outcome
 
@@ -113,7 +115,7 @@ class ScheduleJob:
             jid_for_msg = raw.get("id", "<unknown>")
             raise ValueError(
                 f"job {jid_for_msg}: on_exit was removed. Remove the key; "
-                'when there is nothing to do, print "PIPELINE_STATUS: SKIPPED" '
+                f'when there is nothing to do, print "{format_status_line("SKIPPED")}" '
                 "and exit 0."
             )
         unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)

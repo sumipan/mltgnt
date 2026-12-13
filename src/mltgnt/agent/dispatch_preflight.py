@@ -57,7 +57,10 @@ class PreflightContext:
         rationale = self.skill_worker.rationale
         if not rationale:
             return False
-        return rationale.startswith("literal:") or rationale.startswith("trigger:")
+        from mltgnt.skill.models import MatchKind, rationale_kind
+
+        kind = rationale_kind(rationale)
+        return kind in (MatchKind.LITERAL, MatchKind.TRIGGER)
 
 
 def _utc_now() -> str:

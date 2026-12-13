@@ -141,6 +141,13 @@ def parse_plan(raw: str) -> Plan:
     return Plan(items=items)
 
 
+_PLAN_PROMPT_MARKER = "Decompose the following task into a short ordered list"
+
+
+def is_plan_prompt(prompt: str) -> bool:
+    return _PLAN_PROMPT_MARKER in prompt
+
+
 def build_plan_prompt(prompt: str) -> str:
     """Build a request asking the LLM to decompose ``prompt`` into plan items."""
     return (

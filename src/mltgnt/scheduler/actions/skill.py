@@ -21,9 +21,10 @@ from mltgnt.skill.outcome import Outcome
 
 _ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
 
-PIPELINE_STATUS_PLAIN_TOKEN_HINT = (
-    "Use PIPELINE_STATUS: <value> on its own trailing line. "
-    "Do not rewrite the reply body."
+from mltgnt.skill.signals import (  # noqa: E402
+    PIPELINE_STATUS_PLAIN_TOKEN_HINT,
+    format_status_line,
+    status_line_instruction,
 )
 
 _OUTPUT_TAIL_CHARS = 2000
@@ -172,26 +173,6 @@ def _write_side_effect_audit(
         print(f"side_effect_audit: write failed: {e}", file=sys.stderr)
 
 
-def _audit_stats_from_extra_context(extra_context: str | None) -> tuple[int, int]:
-    """Compute knowledge paragraph count and memory bytes for audit from extra_context."""
-    if not extra_context:
-        return 0, 0
-    knowledge_count = 0
-    memory_bytes = 0
-    remainder = extra_context
-    mem_header = "### Memory (tail)\n\n"
-    if mem_header in remainder:
-        before, memory_text = remainder.split(mem_header, 1)
-        memory_bytes = len(memory_text.encode("utf-8"))
-        remainder = before.rstrip("\n")
-    if remainder.startswith("### knowledge"):
-        parts = remainder.split("\n\n", 1)
-        if len(parts) == 2:
-            knowledge_text = parts[1]
-            knowledge_count = len([p for p in knowledge_text.split("\n\n") if p.strip()])
-    return knowledge_count, memory_bytes
-
-
 def _write_context_injection_audit(
     audit_path: Path,
     *,
@@ -283,7 +264,7 @@ def _with_status(reply: str, status: str, markers: list[str]) -> str:
     from mltgnt.skill.signals import split_status_lines
 
     base = split_status_lines(reply, markers).body.rstrip("\n")
-    line = f"PIPELINE_STATUS: {status}"
+    line = format_status_line(status)
     return f"{base}\n{line}" if base else line
 
 
@@ -482,7 +463,6 @@ def _build_script_skill_command(
 class _LlmSkillPrep:
     skill_file: Any
     argv_str: str
-    extra_context: str | None
     knowledge_count_audit: int
     memory_bytes_audit: int
     knowledge_count_cfg: int
@@ -516,7 +496,7 @@ def _prepare_llm_skill_run(
     knowledge_count_cfg = aa.get("knowledge_count", 0)
     memory_max_bytes_cfg = aa.get("memory_max_bytes", 0)
     memory_exclude_source_tags_cfg = aa.get("memory_exclude_source_tags")
-    extra_context = build_extra_context(
+    built_context = build_extra_context(
         meta,
         repo_root,
         persona_ctx.context_persona_name,
@@ -524,9 +504,11 @@ def _prepare_llm_skill_run(
         memory_max_bytes=memory_max_bytes_cfg,
         memory_exclude_source_tags=memory_exclude_source_tags_cfg,
     )
-    knowledge_count_audit, memory_bytes_audit = _audit_stats_from_extra_context(
-        extra_context
+    extra_context = built_context.text if built_context is not None else None
+    knowledge_count_audit = (
+        built_context.knowledge_paragraphs if built_context is not None else 0
     )
+    memory_bytes_audit = built_context.memory_bytes if built_context is not None else 0
     chat_input = ChatInput(
         source="scheduler",
         session_key=job.id,
@@ -565,7 +547,6 @@ def _prepare_llm_skill_run(
         _LlmSkillPrep(
             skill_file=skill_file,
             argv_str=argv_str,
-            extra_context=extra_context,
             knowledge_count_audit=knowledge_count_audit,
             memory_bytes_audit=memory_bytes_audit,
             knowledge_count_cfg=knowledge_count_cfg,
@@ -688,7 +669,7 @@ def _run_pipeline_action(
     for step, mr in zip(steps, match_results):
         assert mr.decisive is not None
         skill_file = load(mr.decisive)
-        extra_context = build_extra_context(
+        built_context = build_extra_context(
             mr.decisive,
             repo_root,
             persona.name,
@@ -696,6 +677,7 @@ def _run_pipeline_action(
             memory_max_bytes=memory_max_bytes_cfg,
             memory_exclude_source_tags=memory_exclude_source_tags_cfg,
         )
+        extra_context = built_context.text if built_context is not None else None
         chat_input = ChatInput(
             source="scheduler",
             session_key=job.id,
@@ -751,7 +733,7 @@ def _run_pipeline_action(
             )
     final = dag_results[-1]
     if final.status:
-        status_line = f"PIPELINE_STATUS: {final.status}"
+        status_line = format_status_line(final.status)
         return Outcome.ok(
             f"{final.body}\n{status_line}" if final.body else status_line
         )
@@ -767,27 +749,11 @@ def _append_pipeline_status_order_hint(prompt: str, meta: SkillMeta) -> str:
     if meta.run:
         return prompt
     decl_names = [d.name for d in meta.declarations]
-    marker_lines = "\n".join(f"- {m}" for m in markers)
-    sections = [
-        "",
-        "## Pipeline status",
-        "End the reply with exactly one trailing line:",
-        "PIPELINE_STATUS: <value>",
-        "Allowed values:",
-        marker_lines,
-    ]
-    if decl_names:
-        decl_lines = "\n".join(f"- {name}: <payload>" for name in decl_names)
-        sections.extend(
-            [
-                "",
-                "Place each declaration on its own line before the status line:",
-                decl_lines,
-            ]
-        )
-    sections.append("")
-    sections.append(PIPELINE_STATUS_PLAIN_TOKEN_HINT)
-    return prompt.rstrip("\n") + "\n".join(sections) + "\n"
+    return (
+        prompt.rstrip("\n")
+        + "\n"
+        + status_line_instruction(markers, decl_names)
+    )
 
 
 def _runless_declarations_from_text(

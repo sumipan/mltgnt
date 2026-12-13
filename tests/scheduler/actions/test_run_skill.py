@@ -222,9 +222,21 @@ def test_order_pipeline_status_hint_appended(tmp_path: Path) -> None:
             default_tz="Asia/Tokyo",
             repo_root=tmp_path,
         )
-    from mltgnt.scheduler.actions.skill import PIPELINE_STATUS_PLAIN_TOKEN_HINT
+    from mltgnt.skill.signals import (
+        PIPELINE_STATUS_PLAIN_TOKEN_HINT,
+        format_status_line,
+        status_line_instruction,
+    )
 
+    instruction = status_line_instruction(["ACCEPTED", "REJECTED"], [])
+    assert captured[0].endswith(instruction)
     assert PIPELINE_STATUS_PLAIN_TOKEN_HINT in captured[0]
+    status_line = format_status_line("ACCEPTED")
+    from mltgnt.skill.signals import split_status_lines
+
+    assert (
+        split_status_lines(f"ignored\n{status_line}", ["ACCEPTED"]).status == "ACCEPTED"
+    )
     assert captured[0].count("## Pipeline status") == 1
     assert "- ACCEPTED" in captured[0]
     assert "- REJECTED" in captured[0]
@@ -252,7 +264,7 @@ def test_order_hint_absent_without_markers_and_for_script_skills(tmp_path: Path)
 
 
 def test_hint_text_has_no_colon_marker_guidance() -> None:
-    from mltgnt.scheduler.actions.skill import PIPELINE_STATUS_PLAIN_TOKEN_HINT
+    from mltgnt.skill.signals import PIPELINE_STATUS_PLAIN_TOKEN_HINT
 
     assert "ends with ':'" not in PIPELINE_STATUS_PLAIN_TOKEN_HINT
     assert "colon" not in PIPELINE_STATUS_PLAIN_TOKEN_HINT
@@ -647,6 +659,30 @@ def test_llm_declarations_without_status_line_still_violate_p3(
         outcome = _run(tmp_path, meta)
     assert outcome.code == "CONTRACT_VIOLATION"
     assert "P3: status line missing" in outcome.detail
+
+
+@pytest.mark.parametrize(
+    "repaired",
+    ["PIPELINE_STATUS: done", "PIPELINE_STATUS: `DONE` because x"],
+)
+def test_llm_repair_non_name_status_is_contract_violation(
+    tmp_path: Path, repaired: str
+) -> None:
+    """Issue #9900 AC3."""
+    meta = _meta(tmp_path, markers=["ACCEPTED"])
+    calls: list[int] = []
+
+    def _side(**kwargs):
+        calls.append(1)
+        if len(calls) == 1:
+            return Outcome.ok("body"), None
+        return Outcome.ok(repaired), None
+
+    with patch(_RUN, side_effect=_side):
+        outcome = _run(tmp_path, meta)
+    assert outcome.outcome == "failed"
+    assert outcome.code == "CONTRACT_VIOLATION"
+    assert "P4: unknown status" in outcome.detail
 
 
 def test_llm_repair_supplies_status_word_only(tmp_path: Path) -> None:
