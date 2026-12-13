@@ -18,9 +18,7 @@ import yaml
 
 from mltgnt import __version__
 from mltgnt.exceptions import ConfigError
-from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage
-from mltgnt.interfaces.media import Status
-from mltgnt.interfaces.turn import Attachment
+from mltgnt.interfaces.hub import HubMessage, HubRevision
 from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS
 from mltgnt.media.hub.guard import GuardConfig, check
 
@@ -30,25 +28,6 @@ _log = logging.getLogger(__name__)
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _EXTRA_HINT = "fastapi is not installed; install the extra: pip install 'mltgnt[hub]'"
 _SSE_KINDS = frozenset(MESSAGE_KINDS)
-_POST_BODY_KEYS = frozenset(
-    {
-        "id",
-        "room",
-        "thread",
-        "sender",
-        "to",
-        "text",
-        "attachments",
-        "hop",
-        "origin_id",
-        "kind",
-        "status",
-        "display",
-    }
-)
-_PATCH_BODY_KEYS = frozenset({"kind", "text", "status"})
-_ADDRESS_KEYS = frozenset({"host", "persona"})
-_ATTACHMENT_KEYS = frozenset({"name", "content_type", "uri"})
 
 
 def _validate_identifier(value: str, *, field: str) -> str:
@@ -285,132 +264,11 @@ def _sse(row: dict[str, Any], event_id: str) -> str:
     return f"id: {event_id}\nevent: {kind}\ndata: {json.dumps(row, ensure_ascii=False)}\n\n"
 
 
-def _attachments_from_body(items: Any) -> tuple[Attachment, ...]:
-    if items is None:
-        return ()
-    if not isinstance(items, list):
-        raise ValueError("attachments must be a list")
-    out: list[Attachment] = []
-    for item in items:
-        if not isinstance(item, dict):
-            raise ValueError("invalid attachments")
-        if set(item) - _ATTACHMENT_KEYS:
-            raise ValueError("unexpected attachment fields")
-        name = item.get("name")
-        if not isinstance(name, str):
-            raise ValueError("invalid attachments")
-        content_type = item.get("content_type")
-        uri = item.get("uri")
-        if content_type is not None and not isinstance(content_type, str):
-            raise ValueError("invalid attachments")
-        if uri is not None and not isinstance(uri, str):
-            raise ValueError("invalid attachments")
-        out.append(
-            Attachment(
-                name=name,
-                content_type=content_type,
-                uri=uri,
-            )
-        )
-    return tuple(out)
-
-
-def _address_from_body(data: Any, *, field: str) -> HubAddress | None:
-    if data is None:
-        return None
-    if not isinstance(data, dict):
-        raise ValueError(f"invalid {field}")
-    if set(data) - _ADDRESS_KEYS:
-        raise ValueError(f"unexpected {field} fields")
-    host = data.get("host")
-    if not isinstance(host, str):
-        raise ValueError(f"invalid {field}")
-    persona = data.get("persona")
-    if persona is not None and not isinstance(persona, str):
-        raise ValueError(f"invalid {field}")
-    return HubAddress(host, persona)
-
-
-def _hub_message_from_post(body: dict[str, Any], *, room: str) -> HubMessage:
-    extra = set(body.keys()) - _POST_BODY_KEYS
-    if extra:
-        raise ValueError(f"unexpected fields: {sorted(extra)!r}")
-    message_id = body.get("id")
-    if not isinstance(message_id, str) or not message_id:
-        raise ValueError("id is required")
-    if body.get("room") != room:
-        raise ValueError("room mismatch")
-    sender = _address_from_body(body.get("sender"), field="sender")
-    if sender is None:
-        raise ValueError("sender is required")
-    kind = body.get("kind", "message")
-    if kind not in ("message", "status", "update"):
-        raise ValueError("invalid kind")
-    text = body.get("text")
-    if not isinstance(text, str):
-        raise ValueError("text must be a string")
-    if kind == "message" and not text:
-        raise ValueError("text must not be empty")
-    hop = body.get("hop", 0)
-    if not isinstance(hop, int) or hop < 0:
-        raise ValueError("invalid hop")
-    thread = body.get("thread")
-    if thread is not None and not isinstance(thread, str):
-        raise ValueError("invalid thread")
-    status = body.get("status")
-    if status is not None and not isinstance(status, str):
-        raise ValueError("invalid status")
-    origin_id = body.get("origin_id")
-    if origin_id is not None and not isinstance(origin_id, str):
-        raise ValueError("invalid origin_id")
-    return HubMessage(
-        id=message_id,
-        ts=None,
-        room=room,
-        thread=thread,
-        sender=sender,
-        to=_address_from_body(body.get("to"), field="to"),
-        text=text,
-        attachments=_attachments_from_body(body.get("attachments")),
-        hop=hop,
-        origin_id=origin_id,
-        kind=kind,
-        status=status,
-        display=HubDisplay.from_mapping(body.get("display")),
-    )
-
-
-def _normalized_row_signature(row: Mapping[str, Any]) -> dict[str, Any]:
-    msg = HubMessage.from_row(row)
-    return {
-        "room": msg.room,
-        "thread": msg.thread,
-        "text": msg.text,
-        "to": msg.to.host if msg.to else None,
-        "to_persona": msg.to.persona if msg.to else None,
-        "hop": msg.hop,
-        "origin_id": msg.origin_id,
-        "kind": msg.kind,
-        "status": msg.status,
-        "attachments": tuple((a.name, a.content_type, a.uri) for a in msg.attachments),
-        "display": (msg.display.to_mapping() or None) if msg.display else None,
-    }
-
-
-def _message_signature(message: HubMessage) -> dict[str, Any]:
-    return {
-        "room": message.room,
-        "thread": message.thread,
-        "text": message.text,
-        "to": message.to.host if message.to else None,
-        "to_persona": message.to.persona if message.to else None,
-        "hop": message.hop,
-        "origin_id": message.origin_id,
-        "kind": message.kind,
-        "status": message.status,
-        "attachments": tuple((a.name, a.content_type, a.uri) for a in message.attachments),
-        "display": (message.display.to_mapping() or None) if message.display else None,
-    }
+def _resend_compare_signature(message: HubMessage) -> dict[str, Any]:
+    row = message.to_row()
+    for key in ("ts", "author", "sender"):
+        row.pop(key, None)
+    return row
 
 
 def _thread_display_rows(store: JsonlMessageStore, thread_id: str | None) -> list[dict[str, Any]]:
@@ -544,14 +402,14 @@ def create_app(
         if not isinstance(body, dict):
             raise HTTPException(status_code=422, detail="body must be an object")
         try:
-            message = _hub_message_from_post(body, room=room)
+            message = HubMessage.from_post_body(body, room=room)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from exc
         if message.sender.host != auth_host:
             raise HTTPException(status_code=403, detail="sender.host does not match token")
         existing = store.latest(message.id)
         if existing is not None:
-            if _normalized_row_signature(existing) == _message_signature(message):
+            if _resend_compare_signature(HubMessage.from_row(existing)) == _resend_compare_signature(message):
                 return JSONResponse(status_code=200, content={"id": message.id, "ts": existing.get("ts")})
             raise HTTPException(status_code=409, detail="id_conflict")
         if room not in config.unguarded_rooms:
@@ -613,34 +471,23 @@ def create_app(
             raise HTTPException(status_code=422, detail="body must be JSON") from exc
         if not isinstance(body, dict):
             raise HTTPException(status_code=422, detail="body must be an object")
-        extra = set(body.keys()) - _PATCH_BODY_KEYS
-        if extra:
-            raise HTTPException(status_code=422, detail=f"unexpected fields: {sorted(extra)!r}")
-        kind = body.get("kind")
-        if kind not in ("update", "status"):
-            raise HTTPException(status_code=422, detail="kind must be update or status")
+        try:
+            revision = HubRevision.from_patch_body(body)
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from exc
         current = store.latest(message_id)
         if current is None:
             raise HTTPException(status_code=404, detail="unknown message id")
         author = current.get("author")
         if not isinstance(author, str) or not author.startswith(f"{auth_host}/"):
             raise HTTPException(status_code=403, detail="forbidden")
-        if kind == "update":
-            text = body.get("text")
-            if not isinstance(text, str) or not text:
-                raise HTTPException(status_code=422, detail="text is required for update")
-            changes: dict[str, Any] = {"text": text}
+        if revision.kind == "update":
+            changes = {"text": revision.text}
         else:
-            status_val = body.get("status")
-            if status_val is None:
-                raise HTTPException(status_code=422, detail="status is required")
-            try:
-                status_str = Status(status_val).value
-            except (TypeError, ValueError):
-                raise HTTPException(status_code=422, detail="invalid status")
-            changes = {"status": status_str}
+            assert revision.status is not None
+            changes = {"status": revision.status.value}
         try:
-            row = store.revise(message_id, kind, **changes)
+            row = store.revise(message_id, revision.kind, **changes)
         except OSError as exc:
             _log.warning("[hub] store revise failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc

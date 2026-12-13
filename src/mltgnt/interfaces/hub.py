@@ -17,6 +17,25 @@ _HUB_KINDS = frozenset({"message", "status", "update"})
 _DISPLAY_NAME_MAX = 80
 _ICON_URL_MAX = 2048
 _DISPLAY_KEYS = frozenset({"name", "icon_url"})
+_POST_BODY_KEYS = frozenset(
+    {
+        "id",
+        "room",
+        "thread",
+        "sender",
+        "to",
+        "text",
+        "attachments",
+        "hop",
+        "origin_id",
+        "kind",
+        "status",
+        "display",
+    }
+)
+_PATCH_BODY_KEYS = frozenset({"kind", "text", "status"})
+_ADDRESS_KEYS = frozenset({"host", "persona"})
+_ATTACHMENT_KEYS = frozenset({"name", "content_type", "uri"})
 
 
 def _validate_identifier(value: str, *, field: str) -> str:
@@ -59,6 +78,61 @@ def _address_to_mapping(addr: HubAddress) -> dict[str, Any]:
     if addr.persona is not None:
         out["persona"] = addr.persona
     return out
+
+
+def _attachment_to_mapping(att: Attachment) -> dict[str, Any]:
+    item: dict[str, Any] = {"name": att.name}
+    if att.content_type is not None:
+        item["content_type"] = att.content_type
+    if att.uri is not None:
+        item["uri"] = att.uri
+    return item
+
+
+def _attachments_from_post_body(items: Any) -> tuple[Attachment, ...]:
+    if items is None:
+        return ()
+    if not isinstance(items, list):
+        raise ValueError("attachments must be a list")
+    out: list[Attachment] = []
+    for item in items:
+        if not isinstance(item, dict):
+            raise ValueError("invalid attachments")
+        if set(item) - _ATTACHMENT_KEYS:
+            raise ValueError("unexpected attachment fields")
+        name = item.get("name")
+        if not isinstance(name, str):
+            raise ValueError("invalid attachments")
+        content_type = item.get("content_type")
+        uri = item.get("uri")
+        if content_type is not None and not isinstance(content_type, str):
+            raise ValueError("invalid attachments")
+        if uri is not None and not isinstance(uri, str):
+            raise ValueError("invalid attachments")
+        out.append(
+            Attachment(
+                name=name,
+                content_type=content_type,
+                uri=uri,
+            )
+        )
+    return tuple(out)
+
+
+def _address_from_post_body(data: Any, *, field: str) -> HubAddress | None:
+    if data is None:
+        return None
+    if not isinstance(data, dict):
+        raise ValueError(f"invalid {field}")
+    if set(data) - _ADDRESS_KEYS:
+        raise ValueError(f"unexpected {field} fields")
+    host = data.get("host")
+    if not isinstance(host, str):
+        raise ValueError(f"invalid {field}")
+    persona = data.get("persona")
+    if persona is not None and not isinstance(persona, str):
+        raise ValueError(f"invalid {field}")
+    return HubAddress(host, persona)
 
 
 def _mapping_to_address(data: Any) -> HubAddress | None:
@@ -170,19 +244,80 @@ class HubMessage:
         if self.display is not None and self.display.to_mapping():
             row["display"] = self.display.to_mapping()
         if self.attachments:
-            row["files"] = [
-                {
-                    k: v
-                    for k, v in (
-                        ("name", att.name),
-                        ("content_type", att.content_type),
-                        ("uri", att.uri),
-                    )
-                    if v is not None
-                }
-                for att in self.attachments
-            ]
+            row["files"] = [_attachment_to_mapping(att) for att in self.attachments]
         return row
+
+    def to_post_body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {
+            "id": self.id,
+            "room": self.room,
+            "sender": {"host": self.sender.host},
+            "text": self.text,
+            "hop": self.hop,
+            "kind": self.kind,
+        }
+        if self.sender.persona is not None:
+            body["sender"]["persona"] = self.sender.persona
+        if self.thread is not None:
+            body["thread"] = self.thread
+        if self.to is not None:
+            body["to"] = _address_to_mapping(self.to)
+        if self.origin_id is not None:
+            body["origin_id"] = self.origin_id
+        if self.attachments:
+            body["attachments"] = [_attachment_to_mapping(att) for att in self.attachments]
+        if self.display is not None and self.display.to_mapping():
+            body["display"] = self.display.to_mapping()
+        return body
+
+    @classmethod
+    def from_post_body(cls, body: Mapping[str, Any], *, room: str) -> HubMessage:
+        extra = set(body.keys()) - _POST_BODY_KEYS
+        if extra:
+            raise ValueError(f"unexpected fields: {sorted(extra)!r}")
+        message_id = body.get("id")
+        if not isinstance(message_id, str) or not message_id:
+            raise ValueError("id is required")
+        if body.get("room") != room:
+            raise ValueError("room mismatch")
+        sender = _address_from_post_body(body.get("sender"), field="sender")
+        if sender is None:
+            raise ValueError("sender is required")
+        kind = body.get("kind", "message")
+        if kind not in _HUB_KINDS:
+            raise ValueError("invalid kind")
+        text = body.get("text")
+        if not isinstance(text, str):
+            raise ValueError("text must be a string")
+        if kind == "message" and not text:
+            raise ValueError("text must not be empty")
+        hop = body.get("hop", 0)
+        if not isinstance(hop, int) or hop < 0:
+            raise ValueError("invalid hop")
+        thread = body.get("thread")
+        if thread is not None and not isinstance(thread, str):
+            raise ValueError("invalid thread")
+        status = body.get("status")
+        if status is not None and not isinstance(status, str):
+            raise ValueError("invalid status")
+        origin_id = body.get("origin_id")
+        if origin_id is not None and not isinstance(origin_id, str):
+            raise ValueError("invalid origin_id")
+        return cls(
+            id=message_id,
+            ts=None,
+            room=room,
+            thread=thread,
+            sender=sender,
+            to=_address_from_post_body(body.get("to"), field="to"),
+            text=text,
+            attachments=_attachments_from_post_body(body.get("attachments")),
+            hop=hop,
+            origin_id=origin_id,
+            kind=kind,
+            status=status,
+            display=HubDisplay.from_mapping(body.get("display")),
+        )
 
     @classmethod
     def from_row(cls, row: Mapping[str, Any]) -> HubMessage:
@@ -260,6 +395,50 @@ class HubMessage:
             status=status,
             display=HubDisplay.from_mapping(row.get("display")),
         )
+
+
+@dataclass(frozen=True)
+class HubRevision:
+    kind: Literal["update", "status"]
+    text: str | None = None
+    status: Status | None = None
+
+    def to_patch_body(self) -> dict[str, Any]:
+        body: dict[str, Any] = {"kind": self.kind}
+        if self.kind == "update":
+            if self.text is None:
+                raise ValueError("text is required for update")
+            body["text"] = self.text
+        else:
+            if self.status is None:
+                raise ValueError("status is required")
+            try:
+                body["status"] = Status(self.status).value
+            except (TypeError, ValueError) as exc:
+                raise ValueError("invalid status") from exc
+        return body
+
+    @classmethod
+    def from_patch_body(cls, body: Mapping[str, Any]) -> HubRevision:
+        extra = set(body.keys()) - _PATCH_BODY_KEYS
+        if extra:
+            raise ValueError(f"unexpected fields: {sorted(extra)!r}")
+        kind = body.get("kind")
+        if kind not in ("update", "status"):
+            raise ValueError("kind must be update or status")
+        if kind == "update":
+            text = body.get("text")
+            if not isinstance(text, str) or not text:
+                raise ValueError("text is required for update")
+            return cls(kind="update", text=text)
+        status_val = body.get("status")
+        if status_val is None:
+            raise ValueError("status is required")
+        try:
+            status = Status(status_val)
+        except (TypeError, ValueError) as exc:
+            raise ValueError("invalid status") from exc
+        return cls(kind="status", status=status)
 
 
 @runtime_checkable
