@@ -22,6 +22,7 @@
 - scheduler: P3/P4 (status line missing / unknown status) now fail script-only, `enable_pipeline` and LLM skills with `CONTRACT_VIOLATION`; `action_args.enforce_status_markers: false` turns the check off (#9719)
 - skill: lint rules V15 and V16 are errors; skills that violate them are not loaded (#9719)
 - scheduler: a successful job with an empty body no longer writes `Schedule task completed` to memory (#9719)
+- bridge: `run_job` returns `Outcome.failed("INVALID_STATE", body)` when the output ends with `PIPELINE_STATUS: INVALID_STATE` (it already mapped `SKIPPED`) (#9719)
 
 - scheduler: built-in actions (`noop`, `memory_dream`, `memory_reflect`, `turn`, `patrol`) return `Outcome`; patrol uses `run_skill(keep_approval_lines=True)` and `PersonaTurnHandler` defaults to `run_job` (#9791)
 - scheduler: `run_skill` reads script-only (`run:`) and `enable_pipeline` skill output the same way as LLM skills (#9785):
