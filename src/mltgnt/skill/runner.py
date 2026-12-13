@@ -52,6 +52,12 @@ def _substitute(
     return _VAR_PATTERN.sub(replacer, body)
 
 
+def upstream_section(output: str, step_id: str = "") -> str:
+    """Return the order section that hands an upstream output to the next skill."""
+    source = f" ({step_id})" if step_id else ""
+    return f"\n\n## Upstream output{source}\n\n{output}"
+
+
 def run(
     skill: SkillFile,
     persona: PersonaProtocol | None,
