@@ -8,6 +8,9 @@ import pytest
 
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces import id_map
+from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubRevision
+from mltgnt.interfaces.media import Status
+from mltgnt.interfaces.turn import Attachment
 from mltgnt.scheduler.state import SchedulePaths
 from mltgnt.skill.models import MatchKind, make_rationale, rationale_kind
 from mltgnt.skill.signals import format_status_line, split_status_lines
@@ -112,3 +115,70 @@ def test_rationale_kind_round_trips_make_rationale() -> None:
     assert rationale_kind("none") == MatchKind.NONE
     assert rationale_kind("foo:bar") is None
     assert rationale_kind("literal") is None
+
+
+def _hub_message(**overrides: object) -> HubMessage:
+    defaults: dict[str, object] = {
+        "id": "m-1",
+        "ts": None,
+        "room": "lobby",
+        "thread": None,
+        "sender": HubAddress("host-a", None),
+        "to": None,
+        "text": "hello",
+        "attachments": (),
+        "hop": 0,
+        "origin_id": None,
+        "kind": "message",
+        "status": None,
+        "display": None,
+    }
+    defaults.update(overrides)
+    return HubMessage(**defaults)  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        _hub_message(),
+        _hub_message(thread="t-1"),
+        _hub_message(to=HubAddress("host-b", None)),
+        _hub_message(to=HubAddress("host-b", "persona-y")),
+        _hub_message(
+            attachments=(
+                Attachment(name="a.png", content_type="image/png", uri="file:///a.png"),
+                Attachment(name="b.txt"),
+            )
+        ),
+        _hub_message(display=HubDisplay(name="Staff A")),
+        _hub_message(display=HubDisplay(name="Staff A", icon_url="https://example.com/a.png")),
+        _hub_message(origin_id="o-1"),
+    ],
+    ids=[
+        "minimal",
+        "thread",
+        "to-host",
+        "to-persona",
+        "attachments",
+        "display-name",
+        "display-icon",
+        "origin",
+    ],
+)
+def test_hub_post_body_round_trip(message: HubMessage) -> None:
+    """Issue #9945 AC5."""
+    assert HubMessage.from_post_body(message.to_post_body(), room=message.room) == message
+
+
+@pytest.mark.parametrize(
+    ("revision", "body"),
+    [
+        (HubRevision(kind="update", text="revised"), {"kind": "update", "text": "revised"}),
+        (HubRevision(kind="status", status=Status.DONE), {"kind": "status", "status": "done"}),
+    ],
+    ids=["update", "status"],
+)
+def test_hub_patch_body_round_trip(revision: HubRevision, body: dict[str, str]) -> None:
+    """Issue #9945 AC5."""
+    assert revision.to_patch_body() == body
+    assert HubRevision.from_patch_body(body) == revision

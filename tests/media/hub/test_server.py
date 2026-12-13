@@ -50,8 +50,6 @@ def _client(
     memory_rooms: frozenset[str] = frozenset(),
     unguarded_rooms: frozenset[str] = frozenset(),
 ) -> Any:
-    pytest.importorskip("fastapi")
-    pytest.importorskip("httpx")
     from fastapi.testclient import TestClient
 
     if clock is None:
