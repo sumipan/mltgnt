@@ -1,4 +1,4 @@
-"""Text extraction from Slack messages (blocks / attachments / tables) and thread fetch."""
+"""Text extraction from Slack messages (blocks / attachments / tables)."""
 
 from __future__ import annotations
 
@@ -6,15 +6,10 @@ import logging
 from typing import Any
 
 __all__ = [
-    "extract_text_from_blocks",
     "extract_text_from_message",
-    "fetch_thread_messages",
-    "table_block_to_markdown",
 ]
 
 _log = logging.getLogger(__name__)
-
-_SLACK_API_MAX = 1000  # conversations_replies limit
 
 
 def _rich_text_display(node: object) -> str:
@@ -127,43 +122,3 @@ def extract_text_from_message(message: dict[str, Any]) -> str:
     if blocks_text.strip():
         return blocks_text
     return _extract_attachment_layer(message.get("attachments")).strip()
-
-
-def fetch_thread_messages(
-    client: Any,
-    channel: str,
-    thread_ts: str,
-    *,
-    limit: int | None = None,
-    exclude_ts: str | None = None,
-) -> list[dict[str, Any]]:
-    """Fetch a thread via ``conversations_replies``.
-
-    Returns ``[{"user", "text", "ts", "is_bot", "bot_id"}, ...]`` (oldest first, the
-    latest ``limit`` when given), or ``[]`` on API error.
-    """
-    try:
-        resp = client.conversations_replies(
-            channel=channel, ts=thread_ts, limit=limit if limit is not None else _SLACK_API_MAX
-        )
-    except Exception as exc:
-        _log.warning("slack history: conversations_replies failed: %s", exc)
-        return []
-    result: list[dict[str, Any]] = []
-    for m in resp.get("messages", []):
-        ts = m.get("ts", "")
-        if exclude_ts is not None and ts == exclude_ts:
-            continue
-        bot_id = m.get("bot_id") or None
-        result.append(
-            {
-                "user": m.get("user", ""),
-                "text": extract_text_from_message(m),
-                "ts": ts,
-                "is_bot": bot_id is not None,
-                "bot_id": bot_id,
-            }
-        )
-    if limit is not None and len(result) > limit:
-        result = result[-limit:]
-    return result

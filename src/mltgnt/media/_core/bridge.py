@@ -3,7 +3,7 @@
 A reply is posted to the event's thread right away. A delegated task is saved as a
 pending record (``state`` / ``space`` / ``thread`` / ``conversation_id`` /
 ``message_ids`` / ``persona_id``) and the conversation stays running until the
-watchers call ``deliver_result``. Messages queued meanwhile run as the next turn.
+whoever detects job completion calls ``deliver_result``. Messages queued meanwhile run as the next turn.
 """
 
 from __future__ import annotations
@@ -36,7 +36,7 @@ def _thread_of(conversation_id: str) -> str | None:
 
 
 class MediaBridge:
-    """Run turns for ``handler`` on ``client``; ``deliver_result`` is the watchers' deliver target."""
+    """Run turns for ``handler`` on ``client``; ``deliver_result`` is the completion deliver target."""
 
     def __init__(
         self,

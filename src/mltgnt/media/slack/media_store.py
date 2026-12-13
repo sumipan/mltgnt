@@ -16,10 +16,9 @@ from pathlib import Path
 from typing import Any, Literal
 
 __all__ = [
-    "SavedMedia",
     "SaveImagesResult",
+    "SavedMedia",
     "SkippedMedia",
-    "ext_from_mimetype",
     "safe_filename",
     "save_images",
 ]

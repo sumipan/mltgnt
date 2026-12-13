@@ -31,27 +31,22 @@ def test_import_assemble_entries_text_from_mltgnt_memory() -> None:
     from mltgnt.memory import assemble_entries_text  # noqa: F401
 
 
-def test_import_tail_utf8_bytes_from_mltgnt_memory() -> None:
-    """`from mltgnt.memory import tail_utf8_bytes` Home ImportError without success."""
-    from mltgnt.memory import tail_utf8_bytes  # noqa: F401
-
-
 def test_all_symbols_in_dunder_all() -> None:
-    """MemoryEntry, parse_jsonl, serialize_entry, assemble_entries_text, tail_utf8_bytes Home __all__ Included."""
+    """Pinned names in ``mltgnt.memory.__all__`` stay importable from the package."""
     import mltgnt.memory as m
-    for symbol in ("MemoryEntry", "parse_jsonl", "serialize_entry", "assemble_entries_text", "tail_utf8_bytes"):
+    for symbol in (
+        "MemoryEntry",
+        "MemoryToolExecutor",
+        "append_memory_entry",
+        "append_turn_episodes",
+        "build_memory_context",
+        "memory_file_path",
+        "parse_jsonl",
+        "persona_memory_lock",
+        "read_memory_tail_text",
+        "serialize_entry",
+    ):
         assert symbol in m.__all__, f"{symbol!r} should be in mltgnt.memory.__all__"
-
-
-# ---------------------------------------------------------------------------
-# Normal: tail_utf8_bytes Check operation
-# ---------------------------------------------------------------------------
-
-def test_tail_utf8_bytes_equivalent_to_private() -> None:
-    """`tail_utf8_bytes` Home api Inside `_tail_utf8_bytes` Returns the same results as#3023: package from private."""
-    from mltgnt.memory import tail_utf8_bytes
-    from mltgnt.memory.api import _tail_utf8_bytes
-    assert tail_utf8_bytes("Home", 6) == _tail_utf8_bytes("Home", 6)
 
 
 def test_private_tail_utf8_bytes_not_exported_from_package() -> None:
@@ -83,31 +78,6 @@ def test_private_memory_names_not_exported_from_package(name: str) -> None:
     assert name not in m.__all__
     with pytest.raises(ImportError):
         exec(f"from mltgnt.memory import {name}")  # noqa: S102
-
-
-# ---------------------------------------------------------------------------
-# Abnormal/Boundary
-# ---------------------------------------------------------------------------
-
-def test_tail_utf8_bytes_empty_string() -> None:
-    """`tail_utf8_bytes("", 0)` returns an empty string."""
-    from mltgnt.memory import tail_utf8_bytes
-    assert tail_utf8_bytes("", 0) == ""
-
-
-def test_tail_utf8_bytes_max_bytes_larger_than_content() -> None:
-    """`tail_utf8_bytes("abc", 100)` Home "abc" max_bytes > size)."""
-    from mltgnt.memory import tail_utf8_bytes
-    assert tail_utf8_bytes("abc", 100) == "abc"
-
-
-def test_tail_utf8_bytes_truncates_correctly() -> None:
-    """`tail_utf8_bytes` Home UTF-8 Cut the end correctly with the number of bytes."""
-    from mltgnt.memory import tail_utf8_bytes
-    # "a" Home UTF-8 Home 3 Byte × 5 English = 15 Byte
-    # max_bytes=6 → Close 2 6 byte)= "Home"
-    result = tail_utf8_bytes("Home", 6)
-    assert result == "Home"
 
 
 # ---------------------------------------------------------------------------
@@ -199,6 +169,8 @@ _REMOVED_MEMORY_REEXPORTS: tuple[str, ...] = (
     "needs_compaction",
     "recent_episodes_text",
     "thread_tail_text",
+    "MEMORY_DEDUPE_SCAN_BYTES",
+    "tail_utf8_bytes",
     "forced_memory_tool",
     "strip_trigger_words",
     "ApplyReport",
@@ -244,36 +216,23 @@ _SUBMODULE_ALL_EXPECTED: dict[str, list[str]] = {
     ],
     "mltgnt.memory._iterative": [],
     "mltgnt.memory._sufficiency": [],
-    "mltgnt.memory.compaction": ["LlmCallError"],
     "mltgnt.memory.context": [],
     "mltgnt.memory.core_render": ["render_core"],
-    "mltgnt.memory.dream": [
-        "DreamSection",
-        "DreamSummary",
-        "read_dream",
-        "write_dream",
-    ],
+    "mltgnt.memory.dream": [],
     "mltgnt.memory.dream._format": [],
     "mltgnt.memory.dream.api": [],
     "mltgnt.memory.dream.selector": [],
     "mltgnt.memory.dream.synthesizer": [],
     "mltgnt.memory.reflect_job": [
-        "collect_new_episodes",
         "load_reflect_state",
     ],
     "mltgnt.memory.migrate": ["FileReport", "MigrateReport", "migrate_store"],
-    "mltgnt.memory.reflection": ["ReflectionParseError"],
+    "mltgnt.memory.reflection": [],
     "mltgnt.memory.semantic": ["KINDS", "SemanticStore"],
     "mltgnt.memory.tools": ["MigrationGuardedMemoryToolExecutor", "build_memory_gate"],
 }
 
 _DELETED_DEFINITIONS: tuple[tuple[str, str], ...] = (
-    ("mltgnt.memory.compaction", "CompactionResult"),
-    ("mltgnt.memory.compaction", "PromoteCandidate"),
-    ("mltgnt.memory.compaction", "extract_promote_candidates"),
-    ("mltgnt.memory.compaction", "needs_compaction"),
-    ("mltgnt.memory.compaction", "compact"),
-    ("mltgnt.memory.compaction", "LlmCall"),
     ("mltgnt.memory._iterative", "SearchResult"),
     ("mltgnt.memory.dream.api", "read_dream_summary"),
     ("mltgnt.memory.dream.api", "write_global"),
@@ -287,7 +246,6 @@ _DELETED_DEFINITIONS: tuple[tuple[str, str], ...] = (
 )
 
 _HOST_USED_IMPORTS: tuple[tuple[str, str], ...] = (
-    ("mltgnt.memory", "MEMORY_DEDUPE_SCAN_BYTES"),
     ("mltgnt.memory", "MEMORY_DEDUPE_SCAN_LINES"),
     ("mltgnt.memory", "MEMORY_TOOL_SPECS"),
     ("mltgnt.memory", "MemoryEntry"),
@@ -306,7 +264,6 @@ _HOST_USED_IMPORTS: tuple[tuple[str, str], ...] = (
     ("mltgnt.memory", "read_memory_by_relevance"),
     ("mltgnt.memory", "read_memory_tail_text"),
     ("mltgnt.memory", "serialize_entry"),
-    ("mltgnt.memory", "tail_utf8_bytes"),
     ("mltgnt.memory.turn_records", ""),
     ("mltgnt.memory.api", "_sync_chroma_entry"),
     ("mltgnt.memory.archive", "archive_episodes"),
@@ -318,8 +275,6 @@ _HOST_USED_IMPORTS: tuple[tuple[str, str], ...] = (
     ("mltgnt.memory.semantic", "SemanticStore"),
     ("mltgnt.memory.tools", "MigrationGuardedMemoryToolExecutor"),
     ("mltgnt.memory.tools", "build_memory_gate"),
-    ("mltgnt.memory.triggers", "forced_memory_tool"),
-    ("mltgnt.memory.triggers", "strip_trigger_words"),
     ("mltgnt.memory.turn_records", "DIRECT_DEDUPE_PREFIX"),
     ("mltgnt.memory.turn_records", "LEGACY_DIRECT_DEDUPE_PREFIX"),
     ("mltgnt.memory.turn_records", "LEGACY_OBSERVE_SOURCE_TAG"),
@@ -358,11 +313,6 @@ def test_deleted_definitions_not_importable(module_path: str, name: str) -> None
     """Issue #8630: removed defs are not importable from their defining module."""
     with pytest.raises(ImportError):
         exec(f"from {module_path} import {name}")  # noqa: S102
-
-
-def test_compaction_llm_call_error_still_importable() -> None:
-    """Issue #8630: ``LlmCallError`` remains on the compaction module."""
-    from mltgnt.memory.compaction import LlmCallError  # noqa: F401
 
 
 @pytest.mark.parametrize(("module_path", "attr_name"), _HOST_USED_IMPORTS)

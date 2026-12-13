@@ -20,13 +20,9 @@ if TYPE_CHECKING:
 _log = logging.getLogger(__name__)
 
 __all__ = [
-    "LOCK",
-    "compact",
     "configure_on_set",
-    "is_expired",
     "load",
     "set_persona",
-    "ttl_days",
 ]
 
 LOCK = threading.Lock()

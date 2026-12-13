@@ -60,13 +60,6 @@ def test_empty_and_empty_heading() -> None:
     assert mrkdwn.markdown_to_mrkdwn("#   \nx") == "#   \nx"
 
 
-def test_normalize_markdown_residual() -> None:
-    text = "## Head\n**b** *i* _u_\n- a\n1. one\n| x | y |\n|---|---|"
-    assert mrkdwn.normalize_markdown_residual(text) == "Head\nb i u\n• a\n• one\n• x / y"
-    assert mrkdwn.normalize_markdown_residual("") == ""
-    assert mrkdwn.normalize_markdown_residual("#  \nz") == "#  \nz"
-
-
 def test_code_pads_after_fullwidth_punctuation() -> None:
     """Issue #9560."""
     assert mrkdwn.markdown_to_mrkdwn("\u044b\u0434\u0436\u0445\u3002`--by human`\u043f\u0434\u0436") == (
