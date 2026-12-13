@@ -10,6 +10,7 @@ from mltgnt.memory.dream import read_dream, write_dream
 from mltgnt.memory.dream.selector import DreamSelector
 from mltgnt.memory.dream.synthesizer import Synthesizer
 from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 __all__: list[str] = []
 
@@ -25,22 +26,24 @@ def run_dream_action(
     *,
     persona_dir: Path,
     memory_config: MemoryConfig,
-) -> tuple[bool, str]:
+) -> Outcome:
     persona_stem = job.persona or str(job.action_args.get("persona", "")).strip()
     if not persona_stem:
-        return False, f"job {job.id}: persona is not set"
+        return Outcome.failed("USAGE_ERROR", f"job {job.id}: persona is not set")
 
     dir_name = memory_config.dream_dir_name
     targets = DreamSelector.pick_targets([persona_dir], memory_dir_name=dir_name)
     if persona_dir not in targets:
-        return True, f"dream: {persona_stem} is excluded from synthesis (no JSONL update)"
+        return Outcome.ok(
+            f"dream: {persona_stem} is excluded from synthesis (no JSONL update)"
+        )
 
     memory_dir = persona_dir / dir_name
     entries = []
     for jsonl_path in sorted(memory_dir.glob("*.jsonl")):
         entries.extend(parse_jsonl(jsonl_path))
     if not entries:
-        return True, f"dream: {persona_stem} has no JSONL entries"
+        return Outcome.ok(f"dream: {persona_stem} has no JSONL entries")
 
     existing = read_dream(persona_dir, memory_dir_name=dir_name)
     engine, model = _resolve_dream_llm(memory_config)
@@ -64,7 +67,10 @@ def run_dream_action(
             llm_call=llm_call,
         )
     except Exception as e:
-        return False, f"dream synthesis failed for {persona_stem}: {e}"
+        return Outcome.failed(
+            "DREAM_FAILED",
+            f"dream synthesis failed for {persona_stem}: {e}",
+        )
 
     write_dream(
         persona_dir,
@@ -72,4 +78,6 @@ def run_dream_action(
         memory_dir_name=dir_name,
         commit_debounce_sec=memory_config.commit_debounce_sec,
     )
-    return True, f"dream: synthesized {persona_stem} ({len(summary.sections)} sections)"
+    return Outcome.ok(
+        f"dream: synthesized {persona_stem} ({len(summary.sections)} sections)"
+    )

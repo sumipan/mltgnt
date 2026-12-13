@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- scheduler: built-in actions (`noop`, `memory_dream`, `memory_reflect`, `turn`, `patrol`) return `Outcome`; patrol uses `run_skill(keep_approval_lines=True)` and `PersonaTurnHandler` defaults to `run_job` (#9791)
+
 ## v0.153.3
 
 ### Added
