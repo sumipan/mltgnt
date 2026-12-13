@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from mltgnt.skill.models import MatchKind
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _LEDGER_FILE = Path(__file__).resolve().parent / "known_form_owner_exceptions.txt"
 _SRC_GLOB = "src/mltgnt"
@@ -32,25 +34,14 @@ _OWNER_FILES: dict[str, str] = {
     "context": "src/mltgnt/skill/context.py",
 }
 
-_ID_METHODS = frozenset(
-    {"split", "rsplit", "partition", "rpartition", "startswith", "endswith", "find", "index"}
-)
+_ID_METHODS = frozenset({"split", "rsplit", "partition", "rpartition", "startswith", "endswith", "find", "index"})
 _ID_NAME_PARTS = ("conversation_id", "message_id", "post_id", "thread_key", "storage_key")
 _PLAN_SNIPPET = "Decompose the following task"
 _UPSTREAM_HEADING = "## Upstream output"
 _CONTEXT_HEADINGS = ("### knowledge", "### Memory (tail)")
-_RATIONALE_KIND_PREFIXES = (
-    "slash:",
-    "literal:",
-    "trigger:",
-    "llm:",
-    "agentic:",
-    "agentic-ambiguous:",
-)
+_RATIONALE_KIND_PREFIXES = tuple(f"{kind.value}:" for kind in MatchKind)
 _SUBSTITUTE_METHODS = frozenset({"substitute", "safe_substitute"})
-_RE_COMPILED_NAMES = frozenset(
-    {"compile", "search", "match", "fullmatch", "sub", "split", "findall", "finditer"}
-)
+_RE_COMPILED_NAMES = frozenset({"compile", "search", "match", "fullmatch", "sub", "split", "findall", "finditer"})
 
 
 def _value_name(expr: ast.expr) -> str | None:
@@ -85,17 +76,13 @@ def _docstring_line_numbers(tree: ast.AST) -> set[int]:
         lines.update(range(node.lineno, end + 1))
 
     if isinstance(tree, ast.Module) and (
-        tree.body
-        and isinstance(tree.body[0], ast.Expr)
-        and isinstance(tree.body[0].value, ast.Constant)
+        tree.body and isinstance(tree.body[0], ast.Expr) and isinstance(tree.body[0].value, ast.Constant)
     ):
         _mark_string(tree.body[0].value)
 
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and (
-            node.body
-            and isinstance(node.body[0], ast.Expr)
-            and isinstance(node.body[0].value, ast.Constant)
+            node.body and isinstance(node.body[0], ast.Expr) and isinstance(node.body[0].value, ast.Constant)
         ):
             _mark_string(node.body[0].value)
     return lines
@@ -110,9 +97,9 @@ def _constant_string(node: ast.AST, doc_lines: set[int]) -> str | None:
 
 
 def _re_substitution_pattern(value: str) -> bool:
-    if "\\$" not in value:
-        return False
-    return bool(re.search(r"(ARGUMENTS|\(\\w\+\)|\\w\+|\(\\d\+\|\\w\+\))", value))
+    # ``\$`` directly followed by a name or a group (``\$(\w+)``, ``\$ARGUMENTS``);
+    # a bare end-of-line ``$`` is not a substitution pattern.
+    return bool(re.search(r"\\\$(?:\(|\\w|[A-Za-z_])", value))
 
 
 def _fstring_space_colon_media(joined: ast.JoinedStr) -> bool:
@@ -213,8 +200,10 @@ class _FormScan(ast.NodeVisitor):
             self._record(node.lineno, "id")
         if not self._skip("rationale"):
             for part in node.values:
-                if isinstance(part, ast.Constant) and isinstance(part.value, str) and any(
-                    part.value.startswith(prefix) for prefix in _RATIONALE_KIND_PREFIXES
+                if (
+                    isinstance(part, ast.Constant)
+                    and isinstance(part.value, str)
+                    and any(part.value.startswith(prefix) for prefix in _RATIONALE_KIND_PREFIXES)
                 ):
                     self._record(node.lineno, "rationale")
         self.generic_visit(node)
@@ -224,24 +213,15 @@ class _FormScan(ast.NodeVisitor):
         for op, right in zip(node.ops, node.comparators, strict=True):
             if not isinstance(op, (ast.In, ast.NotIn)):
                 continue
-            for expr in (left, right):
+            for expr, other in ((left, right), (right, left)):
                 name = _value_name(expr)
-                if name and _is_id_name(name):
-                    other = right if expr is left else left
-                    if (
-                        isinstance(other, ast.Constant)
-                        and other.value == ":"
-                        and not self._skip("id")
-                    ):
-                        self._record(node.lineno, "id")
-                    if (
-                        name
-                        and "rationale" in name
-                        and not self._skip("rationale")
-                        and isinstance(other, ast.Constant)
-                        and other.value == ":"
-                    ):
-                        self._record(node.lineno, "rationale")
+                if not name or not (isinstance(other, ast.Constant) and other.value == ":"):
+                    continue
+                if _is_id_name(name) and not self._skip("id"):
+                    self._record(node.lineno, "id")
+                if "rationale" in name and not self._skip("rationale"):
+                    self._record(node.lineno, "rationale")
+            left = right
         self.generic_visit(node)
 
     def visit_Call(self, node: ast.Call) -> None:
@@ -324,7 +304,8 @@ def _read_ledger(path: Path) -> set[str]:
 
 
 def _report(root: Path, ledger: Path) -> str:
-    measured = set(_violations(root))
+    violations = _violations(root)
+    measured = set(violations)
     known = _read_ledger(ledger)
     parts: list[str] = []
     unlisted = sorted(measured - known)
@@ -332,7 +313,7 @@ def _report(root: Path, ledger: Path) -> str:
         parts.append("unlisted form-owner violations (fix src or add a justified ledger line):")
         for key in unlisted:
             parts.append(f"  {key}")
-            for detail in _violations(root)[key]:
+            for detail in violations[key]:
                 parts.append(f"    {detail}")
     stale = sorted(known - measured)
     if stale:
@@ -349,12 +330,12 @@ def test_form_owner_matches_ledger() -> None:
 
 
 @pytest.mark.parametrize(
-  ("snippet", "expected_form"),
-  [
-      ('return f"{space}:{ts}"', "id"),
-      ('return conversation_id.partition(":")', "id"),
-      ('return ":" in turn.message_id', "id"),
-  ],
+    ("snippet", "expected_form"),
+    [
+        ('return f"{space}:{ts}"', "id"),
+        ('return conversation_id.partition(":")', "id"),
+        ('return ":" in turn.message_id', "id"),
+    ],
 )
 def test_form_owner_reports_id_outside_owner(snippet: str, expected_form: str, tmp_path: Path) -> None:
     """Issue #9949 AC2."""
@@ -365,10 +346,7 @@ def test_form_owner_reports_id_outside_owner(snippet: str, expected_form: str, t
         ledger_text="# empty\n",
     )
     report = _report(root, root / "tests" / "conventions" / "known_form_owner_exceptions.txt")
-    assert "unlisted" in report
-    assert expected_form in report
-    assert _OWNERS[expected_form] in report
-    assert "outside/outside.py::outside" in report
+    _assert_unlisted_in_outside(report, expected_form)
 
 
 @pytest.mark.parametrize(
@@ -381,14 +359,13 @@ def test_form_owner_reports_id_outside_owner(snippet: str, expected_form: str, t
             "plan",
         ),
         ("return Template(body).substitute()", "substitution"),
+        ('return ":" in rationale', "rationale"),
         (r'return re.sub(r"\$(\w+)", repl, body)', "substitution"),
         ('return "\\n\\n## Upstream output\\n\\n"', "upstream"),
         ('return "### knowledge (last 1)\\n\\nhi"', "context"),
     ],
 )
-def test_form_owner_reports_llm_marker_outside_owner(
-    snippet: str, expected_form: str, tmp_path: Path
-) -> None:
+def test_form_owner_reports_llm_marker_outside_owner(snippet: str, expected_form: str, tmp_path: Path) -> None:
     """Issue #9949 AC3."""
     body_lines = ["def outside():"]
     for line in snippet.split("\n"):
@@ -400,23 +377,24 @@ def test_form_owner_reports_llm_marker_outside_owner(
         ledger_text="# empty\n",
     )
     report = _report(root, root / "tests" / "conventions" / "known_form_owner_exceptions.txt")
-    assert "unlisted" in report
-    assert expected_form in report
-    assert _OWNERS[expected_form] in report
+    _assert_unlisted_in_outside(report, expected_form)
+
+
+def _assert_unlisted_in_outside(report: str, expected_form: str) -> None:
+    lines = report.splitlines()
+    assert lines[0].startswith("unlisted"), report
+    assert lines[1] == "  src/mltgnt/outside/outside.py::outside", report
+    assert re.fullmatch(rf"    2: {expected_form} \(owner: {re.escape(_OWNERS[expected_form])}\)", lines[2]), report
+    assert len(lines) == 3, report
 
 
 def test_form_owner_ledger_reports_stale_line(tmp_path: Path) -> None:
     """Issue #9949 AC4."""
     root = _tiny_repo(
         tmp_path,
-        module_body=(
-            'def ok_only_docstring():\n'
-            '    """PIPELINE_STATUS should not be scanned."""\n'
-            "    return None\n"
-        ),
+        module_body=('def ok_only_docstring():\n    """PIPELINE_STATUS should not be scanned."""\n    return None\n'),
         owner_modules=(),
         ledger_text="src/mltgnt/outside/outside.py::ok_only_docstring  # was status\n",
-        outside_imports=False,
     )
     report = _report(root, root / "tests" / "conventions" / "known_form_owner_exceptions.txt")
     assert "stale (remove this ledger line)" in report
@@ -436,15 +414,12 @@ def test_form_owner_ledger_reports_stale_line(tmp_path: Path) -> None:
         ("context", 'return "### knowledge (last 1)\\n\\nhi"'),
     ],
 )
-def test_form_owner_allows_form_inside_owner(
-    owner_key: str, snippet: str, tmp_path: Path
-) -> None:
+def test_form_owner_allows_form_inside_owner(owner_key: str, snippet: str, tmp_path: Path) -> None:
     """Issue #9949 AC5."""
     owner_file = _OWNER_FILES[owner_key]
     module_name = Path(owner_file).stem
     rel_dir = str(Path(owner_file).parent.relative_to("src/mltgnt"))
-    prefix = "import re\n\n" if owner_key == "substitution" else ""
-    body = f"{prefix}def inside():\n    {snippet}\n"
+    body = f"def inside():\n    {snippet}\n"
     root = _tiny_repo(
         tmp_path,
         module_body=None,
@@ -461,16 +436,15 @@ def _tiny_repo(
     module_body: str | None,
     owner_modules: tuple[tuple[str, str, str], ...],
     ledger_text: str,
-    outside_imports: bool = True,
 ) -> Path:
+    # Modules are only parsed, never imported, so no import header is written:
+    # an import of ``string.Template`` would itself be a substitution hit and
+    # mask whether the snippet under test was detected.
     root = tmp_path / "repo"
     if module_body is not None:
         outside = root / "src" / "mltgnt" / "outside"
         outside.mkdir(parents=True)
-        header = ""
-        if outside_imports:
-            header = "import re\nfrom string import Template\n\n"
-        (outside / "outside.py").write_text(header + module_body, encoding="utf-8")
+        (outside / "outside.py").write_text(module_body, encoding="utf-8")
     for rel_dir, module_name, body in owner_modules:
         dest_dir = root / "src" / "mltgnt" / rel_dir
         dest_dir.mkdir(parents=True, exist_ok=True)
