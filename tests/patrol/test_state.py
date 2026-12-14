@@ -234,6 +234,30 @@ def test_ack_reply_result_rejects_when_cancel_names_open_proposal(
     assert load_approvals(state_dir, "patrol_job", t1)[0].status == "rejected"
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        "please cancel ID-msg-1",
+        "ID-msg-1 cancel",
+        "ok but cancel ID-msg-1",
+    ],
+)
+def test_ack_reply_result_leaves_proposal_open_when_cancel_word_is_not_leading(
+    tmp_path: Path,
+    text: str,
+) -> None:
+    """Issue #9960."""
+    state_dir, t1 = _room_a_pending_proposal_on_msg_1(tmp_path)
+
+    result = ack_reply_result(
+        state_dir, "patrol_job", "room-a", "msg-1", t1, text=text
+    )
+
+    assert result.approval_id is None
+    assert result.target_ids == frozenset({"t:1"})
+    assert load_approvals(state_dir, "patrol_job", t1)[0].status == "pending"
+
+
 def test_ack_reply_result_thanks_acks_without_changing_approval(
     tmp_path: Path,
 ) -> None:

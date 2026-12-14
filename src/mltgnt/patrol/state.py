@@ -11,7 +11,12 @@ from pathlib import Path
 from typing import Any, Iterator
 
 from mltgnt.exceptions import MltgntError
-from mltgnt.config.language import has_cancel_word, is_approval, mentions_word
+from mltgnt.config.language import (
+    has_cancel_word,
+    is_approval,
+    is_cancel_request,
+    mentions_word,
+)
 from mltgnt.patrol.rules import (
     PatrolAck,
     PatrolAcks,
@@ -542,7 +547,7 @@ def ack_reply_result(
             chosen = _pick_replied_approval(
                 approvals, space=space, thread_root=thread_root, text=text, now=now
             )
-            if has_cancel_word(text):
+            if is_cancel_request(text):
                 new_status = "rejected"
             elif is_approval(text):
                 new_status = "approved"
