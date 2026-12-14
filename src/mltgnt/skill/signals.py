@@ -1,6 +1,7 @@
 """Split scheduler skill output into body and trailing status lines (Issue #9681)."""
 from __future__ import annotations
 
+import json
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -75,6 +76,36 @@ def status_line_instruction(
     sections.append("")
     sections.append(PIPELINE_STATUS_PLAIN_TOKEN_HINT)
     return "\n".join(sections) + "\n"
+
+
+def status_repair_prompt(
+    reply: str,
+    violation: str,
+    status: str | None,
+    expected_markers: Sequence[str],
+) -> str:
+    """Build the one-shot prompt asking an LLM to append a valid status marker."""
+    status_display = status if status else "<absent>"
+    lines = [
+        "The scheduled skill reply below is missing a valid status marker.",
+        f"{PIPELINE_STATUS}_VIOLATION: {violation}",
+        f"{PIPELINE_STATUS}_GOT: {status_display}",
+        (
+            f"{PIPELINE_STATUS}_EXPECTED: "
+            f"{json.dumps(list(expected_markers), ensure_ascii=False)}"
+        ),
+        "",
+        (
+            "Choose exactly one marker from the expected list that fits the reply "
+            "content. Return only that single line — nothing else."
+        ),
+        PIPELINE_STATUS_PLAIN_TOKEN_HINT,
+        "",
+        "<<<REPLY",
+        reply.rstrip("\n"),
+        "REPLY>>>",
+    ]
+    return "\n".join(lines) + "\n"
 
 
 def status_markers_of(meta: SkillMeta) -> list[str]:

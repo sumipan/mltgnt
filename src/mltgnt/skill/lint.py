@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from mltgnt.skill.signals import is_name_shape
+from mltgnt.skill.signals import PIPELINE_STATUS, is_name_shape
 
 
 _ALLOWED_MUTATES = frozenset({"config", "env", "git", "github", "process"})
@@ -156,10 +156,10 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
     if (
         isinstance(decls_raw, list)
         and all(isinstance(d, dict) for d in decls_raw)
-        and any(item.get("name") == "PIPELINE_STATUS" for item in decls_raw)
+        and any(item.get("name") == PIPELINE_STATUS for item in decls_raw)
     ):
         errors.append(
-            "V16: declarations must not use reserved name PIPELINE_STATUS"
+            f"V16: declarations must not use reserved name {PIPELINE_STATUS}"
         )
 
     return errors

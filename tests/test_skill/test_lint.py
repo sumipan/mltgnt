@@ -393,6 +393,10 @@ class TestLintV15V16:
         v16 = [e for e in errors if e.startswith("V16:")]
         assert len(v16) == 1
         assert not v16[0].endswith("(warning)")
+        assert (
+            v16[0]
+            == "V16: declarations must not use reserved name PIPELINE_STATUS"
+        )
 
     def test_v15_silent_when_status_markers_absent(self) -> None:
         errors = lint_skill_meta(
