@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 
@@ -12,14 +13,24 @@ from mltgnt.memory._commit import flush_memory_commits
 _VCS_ENV = ("ENABLE_GIT", "GHDAG_VCS_CONFIG", "GHDAG_AUDIT_PATH")
 
 
+@pytest.fixture(scope="session")
+def memory_commit_isolation_cwd(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Empty directory used as cwd when draining pending memory commits after each test."""
+    return tmp_path_factory.mktemp("memory_commit_isolation")
+
+
 @pytest.fixture(autouse=True)
-def _isolate_memory_commits(monkeypatch: pytest.MonkeyPatch):
+def _isolate_memory_commits(
+    monkeypatch: pytest.MonkeyPatch,
+    memory_commit_isolation_cwd: Path,
+):
     """Keep memory commits off real repos: clear VCS env, drain pending commits via NullSink."""
     for name in _VCS_ENV:
         monkeypatch.delenv(name, raising=False)
     yield
     for name in _VCS_ENV:
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.chdir(memory_commit_isolation_cwd)
     flush_memory_commits()
 
 

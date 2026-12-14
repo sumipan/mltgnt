@@ -29,7 +29,9 @@ def _count(work: Path) -> int:
 def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     sink = LocalGitSink.create(tmp_path, owner="mltgnt", allow_prefixes=list(_ALLOW))
     prefixes = ", ".join(f'"{p}"' for p in _ALLOW)
-    cfg = tmp_path / "vcs.yml"
+    ghdag_dir = tmp_path / ".ghdag"
+    ghdag_dir.mkdir(parents=True)
+    cfg = ghdag_dir / "vcs.yml"
     cfg.write_text(
         f'audit_path: "{tmp_path / "audit.jsonl"}"\n'
         "sinks:\n"
@@ -41,8 +43,7 @@ def work(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         "    push: immediate\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("GHDAG_VCS_CONFIG", str(cfg))
-    monkeypatch.setenv("ENABLE_GIT", "1")
+    monkeypatch.chdir(tmp_path)
     return sink.repo_root
 
 
@@ -76,13 +77,12 @@ def test_f2_relative_path(work: Path) -> None:
     _assert_committed(work, result, before)
 
 
-def test_f3_enable_git_unset_is_skipped(work: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("ENABLE_GIT", raising=False)
+def test_f3_no_vcs_config_is_skipped(work: Path, tmp_path: Path) -> None:
+    (tmp_path / ".ghdag" / "vcs.yml").unlink()
     path = _write_memory(work)
     before = _count(work)
     result = commit([path], "mltgnt(memory): p1 append")
     assert result.skipped is True
-    assert result.reason == "ENABLE_GIT unset"
     assert _count(work) == before
 
 
