@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.154.0
+
 ### Removed
 
 - BREAKING: legacy job exit protocols (#9719). Migrate as follows:
@@ -40,6 +42,60 @@
   - a script-only skill that declares declarations now fails with `USAGE_ERROR` before the script starts when the host `declaration_context` fails or `needs` keys are missing
   - declaration lines after the status line no longer cause a missing-status warning (P3)
   - the pipeline route writes the P3/P4 warning to the audit once instead of twice
+- deps: raise ghdag lower bound to 0.163.4
+- readme: align ghdag install lower bound with pyproject.toml
+- **Breaking:** persona: drop gemini from VALID_ENGINES; use claude, codex or cursor
+- readme: align with #9428/#9429 API removals and patrol approval
+- importlinter: include matrix in media implementation layers
+- **Breaking:** remove unused public API names and modules (#9828)
+- readme: document Outcome-based job exit protocol
+- readme: align public API docs with #9828 exports
+- skill: centralize status, rationale, and context protocol owners (#9900)
+- **Breaking:** conversation: centralize reversible storage keys in id_map
+- feat!(media): unify message ids as space:native
+- skill: own status repair and $ARGUMENTS checks (#9958)
+
+### Added
+
+- scheduler: migrate built-in actions to Outcome protocol
+- scheduler: unify run_skill output parsing across paths
+- **Breaking:** scheduler: remove legacy job exit protocols
+- media: remove unused PlanGate and related public API
+- agent: remove unused ActionClassifier and classifier kwarg
+- memory: drop manual reflect collect/validate/apply API
+- patrol: expose ack_reply_result for approval-aware thread acks
+- reflection: let LLM choose adds within MAX_ADDS (#9873)
+- **Breaking:** bridges: hand orders to ghdag verbatim and append upstream sections
+- interfaces: add message id helpers to id_map
+- hub: centralize request body encoding in interfaces.hub
+- language: unify cancel-request matching for media and queue
+- hub: memory room cursors with reset and missed poll hints
+- hub: centralize sender author and prefix formatting (#9954)
+
+### Fixed
+
+- cli: align skill lint stdout with error semantics (#9797)
+- address CP2 review findings (#9791)
+- address CP2 review findings (#9785)
+- address CP2 review findings (#9719)
+- address CP2 review findings (#9428)
+- address CP2 review findings (#9429)
+- address CP2 review findings (#9566)
+- bridge: strip trailing status lines from run_job output and set Outcome.status
+- address CP2 review findings (#9828)
+- address CP2 review findings (#9836)
+- address CP2 review findings (#9900)
+- address CP2 review findings (#9898)
+- address CP2 review findings (#9936)
+- repair: narrow first_ts before to_message_id in Slack post (#9899)
+- address CP2 review findings (#9899)
+- address CP2 review findings (#9945)
+- declarations: hash idempotency key for declaration input filenames
+- address CP2 review findings (#9946)
+- address CP2 review findings (#9949)
+- slack: pass message_id to unreact in set_status (#9957)
+- address CP2 review findings (#9958)
+- patrol: reject a proposal only when the reply starts with a cancel word (#9960)
 
 ## v0.153.3
 
