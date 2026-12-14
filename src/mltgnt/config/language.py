@@ -205,7 +205,11 @@ def mentions_word(text: str, word: str) -> bool:
 
 
 def has_cancel_word(text: str, language: LanguagePack | None = None) -> bool:
-    """True when ``text`` declines a proposal by containing a cancel word anywhere."""
+    """True when ``text`` contains a cancel word anywhere in normalized text.
+
+    Use :func:`is_cancel_request` to tell whether a reply declines a proposal
+    or asks to stop work in progress.
+    """
     if language is None:
         language = get_language_pack()
     normalized = _normalize(text)
@@ -213,8 +217,9 @@ def has_cancel_word(text: str, language: LanguagePack | None = None) -> bool:
 
 
 def is_cancel_request(text: str, language: LanguagePack | None = None) -> bool:
-    """True when ``text`` asks to stop work already in progress.
+    """True when ``text`` asks to stop work or declines a proposal.
 
+    Used for in-flight work cancellation and for patrol proposal rejection.
     Matching is at the start of normalized text, with the same word boundaries as
     :func:`has_cancel_word`.
     """
