@@ -231,8 +231,6 @@ def _status_check(
     return status_violation(split.status, status_markers_of(meta)), split.status
 
 
-
-
 def _with_status(reply: str, status: str, markers: list[str]) -> str:
     """Return *reply* with its trailing status lines replaced by *status*."""
     from mltgnt.skill.signals import split_status_lines
