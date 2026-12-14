@@ -69,7 +69,9 @@ def _setup_git_sink(
 ) -> Path:
     sink = LocalGitSink.create(tmp_path, owner="mltgnt", allow_prefixes=list(_MEMORY_ALLOW))
     prefixes = ", ".join(f'"{p}"' for p in _MEMORY_ALLOW)
-    cfg = tmp_path / "vcs.yml"
+    ghdag_dir = tmp_path / ".ghdag"
+    ghdag_dir.mkdir(parents=True)
+    cfg = ghdag_dir / "vcs.yml"
     cfg.write_text(
         f'audit_path: "{tmp_path / "audit.jsonl"}"\n'
         "sinks:\n"
@@ -81,8 +83,7 @@ def _setup_git_sink(
         "    push: immediate\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("GHDAG_VCS_CONFIG", str(cfg))
-    monkeypatch.setenv("ENABLE_GIT", "1")
+    monkeypatch.chdir(tmp_path)
     return sink.repo_root
 
 

@@ -48,11 +48,16 @@ def _setup_sink(
     monkeypatch: pytest.MonkeyPatch,
     *,
     allow_prefixes: tuple[str, ...] = _ALLOW,
-    enable_git: bool = True,
+    vcs_config: bool = True,
 ) -> Path:
     sink = LocalGitSink.create(tmp_path, owner="mltgnt", allow_prefixes=list(_ALLOW))
+    monkeypatch.chdir(tmp_path)
+    if not vcs_config:
+        return sink.repo_root
     prefixes = ", ".join(f'"{p}"' for p in allow_prefixes)
-    cfg = tmp_path / "vcs.yml"
+    ghdag_dir = tmp_path / ".ghdag"
+    ghdag_dir.mkdir(parents=True)
+    cfg = ghdag_dir / "vcs.yml"
     cfg.write_text(
         f'audit_path: "{tmp_path / "audit.jsonl"}"\n'
         "sinks:\n"
@@ -64,9 +69,6 @@ def _setup_sink(
         "    push: immediate\n",
         encoding="utf-8",
     )
-    monkeypatch.setenv("GHDAG_VCS_CONFIG", str(cfg))
-    if enable_git:
-        monkeypatch.setenv("ENABLE_GIT", "1")
     return sink.repo_root
 
 
@@ -146,10 +148,10 @@ def test_m3_zero_debounce_commits_immediately(
     assert _count(work) == before + 1
 
 
-def test_m4_enable_git_unset_makes_no_commit(
+def test_m4_no_vcs_config_makes_no_commit(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    work = _setup_sink(tmp_path, monkeypatch, enable_git=False)
+    work = _setup_sink(tmp_path, monkeypatch, vcs_config=False)
     config = _config(work, 300)
     before = _count(work)
     for i in range(3):
