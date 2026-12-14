@@ -12,7 +12,7 @@ import pytest
 
 from mltgnt.interfaces.types import ChatInput
 from mltgnt.skill.models import ProducesSpec, SkillFile, SkillMeta, SkillRunResult
-from mltgnt.skill.runner import run
+from mltgnt.skill.runner import has_arguments_placeholder, run
 
 
 def _make_skill(
@@ -49,6 +49,14 @@ def _make_chat_input(model: str | None = "default-model") -> ChatInput:
         messages=[{"role": "user", "content": "hello"}],
         model=model,
     )
+
+
+def test_has_arguments_placeholder() -> None:
+    """Issue #9958 AC3."""
+    assert has_arguments_placeholder("in: $ARGUMENTS.") is True
+    assert has_arguments_placeholder("$0 then $ARGUMENTS") is True
+    assert has_arguments_placeholder("see $ARGUMENTS_FILE") is False
+    assert has_arguments_placeholder("no args") is False
 
 
 class TestRunVariableSubstitution:

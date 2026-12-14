@@ -1,3 +1,1 @@
-src/mltgnt/skill/lint.py::lint_skill_meta  # compares reserved declaration name as a plain string without using the signals constant
-src/mltgnt/scheduler/actions/skill.py::_build_marker_repair_prompt  # composes pipeline status repair instructions outside the signals owner
-src/mltgnt/scheduler/actions/skill.py::_ARGUMENTS_PLACEHOLDER_RE  # detects $ARGUMENTS outside the runner substitution owner
+# <path>::<name>  # reason

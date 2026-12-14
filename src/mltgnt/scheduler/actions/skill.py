@@ -19,12 +19,10 @@ from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ExitStatus, SkillMeta, SkillRunResult
 from mltgnt.skill.outcome import Outcome
 from mltgnt.skill.signals import (
-    PIPELINE_STATUS_PLAIN_TOKEN_HINT,
     format_status_line,
     status_line_instruction,
+    status_repair_prompt,
 )
-
-_ARGUMENTS_PLACEHOLDER_RE = re.compile(r"\$ARGUMENTS\b")
 
 _OUTPUT_TAIL_CHARS = 2000
 
@@ -231,31 +229,6 @@ def _status_check(
     if not enforce:
         return "", split.status
     return status_violation(split.status, status_markers_of(meta)), split.status
-
-
-def _build_marker_repair_prompt(
-    first_reply: str,
-    violation: str,
-    status: str | None,
-    expected_markers: list[str],
-) -> str:
-    lines = [
-        "The scheduled skill reply below is missing a valid status marker.",
-        f"PIPELINE_STATUS_VIOLATION: {violation}",
-        f"PIPELINE_STATUS_GOT: {status or '<absent>'}",
-        f"PIPELINE_STATUS_EXPECTED: {json.dumps(expected_markers, ensure_ascii=False)}",
-        "",
-        (
-            "Choose exactly one marker from the expected list that fits the reply "
-            "content. Return only that single line — nothing else."
-        ),
-        PIPELINE_STATUS_PLAIN_TOKEN_HINT,
-        "",
-        "<<<REPLY",
-        first_reply.rstrip("\n"),
-        "REPLY>>>",
-    ]
-    return "\n".join(lines) + "\n"
 
 
 def _with_status(reply: str, status: str, markers: list[str]) -> str:
@@ -527,7 +500,7 @@ def _prepare_llm_skill_run(
     )
     resolved_model = run_output.chat_input.model
     upstream_output = (getattr(job, "upstream_output", None) or "").strip()
-    if upstream_output and not _ARGUMENTS_PLACEHOLDER_RE.search(skill_file.body):
+    if upstream_output and not skill_runner.has_arguments_placeholder(skill_file.body):
         from mltgnt.skill.runner import upstream_section
 
         prompt = f"{prompt}{upstream_section(upstream_output)}"
@@ -1070,7 +1043,7 @@ def run_skill(
     if violation:
         first_violation = violation
         repair_outcome, _repair_reply = run_job_with_reply(
-            prompt=_build_marker_repair_prompt(
+            prompt=status_repair_prompt(
                 msg, first_violation, status, expected_markers
             ),
             engine=persona_ctx.engine,
