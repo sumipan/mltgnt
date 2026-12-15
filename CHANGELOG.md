@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## v0.154.1
+
+### Added
+
+- skill: skip unsafe write snapshots and lint absolute paths
+- skill: add V18 lint for unknown consumes producers
+
 ## v0.154.0
 
 ### Removed
