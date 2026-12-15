@@ -351,6 +351,28 @@ class TestLintV13:
         assert not any(e.startswith("V13:") for e in errors)
 
 
+class TestV17AbsoluteWrites:
+    def test_reports_each_absolute_or_home_pattern_as_warning(self) -> None:
+        """Issue #10021 AC5."""
+        errors = lint_skill_meta(
+            {
+                "name": "review",
+                "description": "desc",
+                "side_effects": {
+                    "writes": ["/x", "~/x", "relative/x", "${ROOT}/x"],
+                },
+            },
+            _path(),
+        )
+        v17 = [e for e in errors if e.startswith("V17:")]
+        assert len(v17) == 2
+        assert all(e.endswith("(warning)") for e in v17)
+        assert any("'/x'" in e for e in v17)
+        assert any("'~/x'" in e for e in v17)
+        assert not any("relative/x" in e for e in v17)
+        assert not any("${ROOT}/x" in e for e in v17)
+
+
 class TestLintPass:
     def test_legacy_frontmatter_passes(self) -> None:
         errors = lint_skill_meta(
