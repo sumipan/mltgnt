@@ -86,25 +86,70 @@ def _checked_declaration_context(
     return context, ""
 
 
-def _snapshot_writes(patterns: list[str], repo_root: Path) -> dict[str, float]:
+def _merge_snapshot_skipped(
+    before: list[tuple[str, str]],
+    after: list[tuple[str, str]],
+) -> list[tuple[str, str]]:
+    seen: set[tuple[str, str]] = set()
+    merged: list[tuple[str, str]] = []
+    for item in before + after:
+        if item in seen:
+            continue
+        seen.add(item)
+        merged.append(item)
+    return merged
+
+
+def _snapshot_writes(
+    patterns: list[str], repo_root: Path
+) -> tuple[dict[str, float], list[tuple[str, str]]]:
     result: dict[str, float] = {}
+    skipped: list[tuple[str, str]] = []
     scanned: set[Path] = set()
+    root_resolved = repo_root.resolve()
+
     for pattern in patterns:
-        # Find the non-wildcard prefix directory to scan broadly
+        if pattern.startswith("/") or pattern.startswith("~"):
+            skipped.append((pattern, "absolute_path"))
+            continue
+        if "$" in pattern:
+            skipped.append((pattern, "variable"))
+            continue
+
         dir_parts: list[str] = []
         for part in Path(pattern).parts:
             if any(c in part for c in "*?["):
                 break
             dir_parts.append(part)
         scan_dir = repo_root.joinpath(*dir_parts) if dir_parts else repo_root
+        try:
+            scan_resolved = scan_dir.resolve()
+        except OSError:
+            skipped.append((pattern, "unreadable"))
+            continue
+
+        if not scan_resolved.is_relative_to(root_resolved):
+            skipped.append((pattern, "outside_repo_root"))
+            continue
+
         if scan_dir in scanned or not scan_dir.is_dir():
             continue
         scanned.add(scan_dir)
-        for p in scan_dir.iterdir():
-            if p.is_file():
-                rel = str(p.relative_to(repo_root))
+
+        try:
+            for p in scan_dir.iterdir():
+                if not p.is_file():
+                    continue
+                try:
+                    rel = str(p.relative_to(repo_root))
+                except ValueError:
+                    skipped.append((pattern, "outside_repo_root"))
+                    break
                 result[rel] = p.stat().st_mtime
-    return result
+        except OSError:
+            skipped.append((pattern, "unreadable"))
+
+    return result, skipped
 
 
 def _compute_write_diff(
@@ -147,6 +192,7 @@ def _write_side_effect_audit(
     job_id: str,
     declared_writes: list[str],
     actual_writes: list[str],
+    snapshot_skipped: list[tuple[str, str]],
 ) -> None:
     all_covered = all(
         any(fnmatch.fnmatch(f, pat) for pat in declared_writes)
@@ -162,6 +208,10 @@ def _write_side_effect_audit(
         "declared_writes": declared_writes,
         "actual_writes": actual_writes,
         "all_declared_covered": all_covered,
+        "snapshot_skipped": [
+            {"pattern": pattern, "reason": reason}
+            for pattern, reason in snapshot_skipped
+        ],
     }
     try:
         with audit_path.open("a", encoding="utf-8") as f:
@@ -998,7 +1048,10 @@ def run_skill(
 
     prompt = _append_pipeline_status_order_hint(prep.prompt, meta)
     write_patterns = meta.side_effects.writes if meta.side_effects else []
-    before = _snapshot_writes(write_patterns, repo_root) if write_patterns else {}
+    before_writes: dict[str, float] = {}
+    before_skipped: list[tuple[str, str]] = []
+    if write_patterns:
+        before_writes, before_skipped = _snapshot_writes(write_patterns, repo_root)
     expected_markers = run_output.expected_markers
     base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
     audit_ctx: dict[str, Any] = {
@@ -1081,14 +1134,16 @@ def run_skill(
             return failure
 
     if write_patterns:
-        after = _snapshot_writes(write_patterns, repo_root)
-        actual = _compute_write_diff(before, after)
+        after_writes, after_skipped = _snapshot_writes(write_patterns, repo_root)
+        actual = _compute_write_diff(before_writes, after_writes)
+        snapshot_skipped = _merge_snapshot_skipped(before_skipped, after_skipped)
         _write_side_effect_audit(
             repo_root / "jobs" / "audit.jsonl",
             skill_name=skill_name,
             job_id=job.id,
             declared_writes=write_patterns,
             actual_writes=actual,
+            snapshot_skipped=snapshot_skipped,
         )
 
     if aa.get("enable_fanout", False):

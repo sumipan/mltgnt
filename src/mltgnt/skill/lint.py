@@ -1,5 +1,5 @@
 """
-mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V16).
+mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V17).
 
 Design: Issue #1383 U3, Issue #1832 (V10–V12), Issue #1828 V13, Issue #2066 (V14),
 Issue #9183 (scripts/ detection ignores __pycache__ and dotfiles only)
@@ -29,9 +29,9 @@ def _has_scripts(scripts_dir: Path) -> bool:
 
 
 def lint_skill_meta(fm: dict, path: Path) -> list[str]:
-    """Validate a frontmatter dict with V1–V16; return error message list.
+    """Validate a frontmatter dict with V1–V17; return error message list.
 
-    Empty list = pass. Warnings (only V13) end with ``(warning)``.
+    Empty list = pass. Warnings end with ``(warning)``.
     """
     errors: list[str] = []
 
@@ -102,6 +102,13 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
                     errors.append(
                         "V10: side_effects.writes must be a list of strings"
                     )
+                elif isinstance(writes, list):
+                    for item in writes:
+                        if item.startswith("/") or item.startswith("~"):
+                            errors.append(
+                                "V17: side_effects.writes must be relative to the "
+                                f"host root, got '{item}' (warning)"
+                            )
             if "network" in side_effects:
                 network = side_effects["network"]
                 if not isinstance(network, list) or not all(isinstance(n, str) for n in network):
