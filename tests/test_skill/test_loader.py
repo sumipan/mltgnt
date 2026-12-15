@@ -359,6 +359,31 @@ class TestDiscoverLintIntegration:
         assert "review" in skills
         assert skills["review"].skill_io == "legacy"
 
+    def test_v17_warning_keeps_skill_discoverable(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Issue #10021 AC6."""
+        skill_dir = tmp_path / "abs-writes"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: abs-writes\n"
+            "description: desc\n"
+            "side_effects:\n"
+            "  writes:\n"
+            "    - /tmp/out-*\n"
+            "---\n\n",
+            encoding="utf-8",
+        )
+        with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
+            skills = discover([tmp_path])
+        assert "abs-writes" in skills
+        warning_lines = [
+            r.message for r in caplog.records if r.message.startswith("skill lint warning:")
+        ]
+        assert len(warning_lines) == 1
+        assert "V17:" in warning_lines[0]
+
 
 # --- Issue #3030: knowledge index during discover ---
 

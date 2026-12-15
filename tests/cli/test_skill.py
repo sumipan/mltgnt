@@ -85,6 +85,58 @@ def test_skill_lint_help_documents_error_output_and_v15_v16(capsys) -> None:
     assert "Warnings only" not in help_text
 
 
+def test_skill_lint_reports_v17_warning_and_exits_zero(tmp_path: Path, capsys) -> None:
+    """Issue #10021 AC7."""
+    _write_skill(
+        tmp_path,
+        "abs-write",
+        frontmatter_extra=(
+            "side_effects:\n"
+            "  writes:\n"
+            "    - /notes/docs/*.md\n"
+        ),
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", str(tmp_path)])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    assert ": warning: V17:" in out
+
+
+def test_skill_lint_warning_does_not_mask_error_exit(tmp_path: Path, capsys) -> None:
+    """Issue #10021 AC8."""
+    _write_skill(
+        tmp_path,
+        "warn-and-error",
+        frontmatter_extra=(
+            "side_effects:\n"
+            "  writes:\n"
+            "    - /tmp/x-*\n"
+            "produces:\n"
+            "  status_markers:\n"
+            "    - 'REJECTED:'\n"
+        ),
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", str(tmp_path)])
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert ": warning: V17:" in out
+    assert "error: V15:" in out
+
+
+def test_skill_lint_help_documents_warning_exit_semantics(capsys) -> None:
+    """Issue #10021 AC9."""
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", "--help"])
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "warning:" in help_text
+    assert "do not affect the exit code" in help_text
+    assert "V13" in help_text
+    assert "is not reported" in help_text
+
+
 def test_skill_discover_excludes_v15_and_v16_skills_and_logs_errors(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
