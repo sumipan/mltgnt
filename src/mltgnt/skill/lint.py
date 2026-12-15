@@ -1,13 +1,15 @@
 """
-mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V17).
+mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V18).
 
 Design: Issue #1383 U3, Issue #1832 (V10–V12), Issue #1828 V13, Issue #2066 (V14),
 Issue #9183 (scripts/ detection ignores __pycache__ and dotfiles only)
 """
 from __future__ import annotations
 
+from collections.abc import Mapping
 from pathlib import Path
 
+from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.signals import PIPELINE_STATUS, is_name_shape
 
 
@@ -170,3 +172,22 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
         )
 
     return errors
+
+
+def lint_skill_set(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str]]:
+    """V18: each consumes[].producer must name a skill present in *metas*."""
+    findings: list[tuple[Path, str]] = []
+    for meta in metas.values():
+        for i, item in enumerate(meta.consumes):
+            producer = item.producer
+            if not isinstance(producer, str) or not producer:
+                continue
+            if producer not in metas:
+                findings.append(
+                    (
+                        meta.path,
+                        f"V18: consumes[{i}].producer '{producer}' "
+                        "is not a skill in this tree",
+                    )
+                )
+    return findings
