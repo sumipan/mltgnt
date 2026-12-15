@@ -10,7 +10,8 @@ from pathlib import Path
 from mltgnt.bridges.ghdag_bridge import strip_reply_block
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.exceptions import ConfigError
-from mltgnt.skill.lint import lint_skill_meta
+from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
+from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.loader import build_meta, iter_skill_files
 from mltgnt.skill.signals import split_signals
 
@@ -19,7 +20,9 @@ _LINT_HELP = (
     "Prints one line per issue; exits 1 if any error: line is printed. "
     "Messages ending in (warning) are printed as warning: and do not affect "
     "the exit code. V13 (scripts/ without README) is not reported. "
-    "V15 and V16 are errors: skills that violate them are not loaded."
+    "V15 and V16 are errors: skills that violate them are not loaded. "
+    "V18 checks the whole skill tree (consumes producer names must exist); "
+    "it is an error here but does not stop skill loading (discover)."
 )
 
 
@@ -65,6 +68,7 @@ def _lint(args: argparse.Namespace) -> int:
         raise ConfigError(f"no SKILL.md files under {base}")
 
     issues = 0
+    metas: dict[str, SkillMeta] = {}
     for skill_file in skill_files:
         rel = skill_file.relative_to(base)
         try:
@@ -74,11 +78,14 @@ def _lint(args: argparse.Namespace) -> int:
             issues += 1
             continue
         try:
-            build_meta(md.frontmatter, skill_file)
+            meta = build_meta(md.frontmatter, skill_file)
         except Exception as exc:
             print(f"{skill_file}: error: cannot load: {exc}")
             issues += 1
             continue
+
+        if meta.name not in metas:
+            metas[meta.name] = meta
 
         for message in lint_skill_meta(md.frontmatter, skill_file):
             if message.startswith("V13:"):
@@ -88,6 +95,10 @@ def _lint(args: argparse.Namespace) -> int:
                 continue
             print(f"{skill_file}: error: {message}")
             issues += 1
+
+    for skill_path, message in lint_skill_set(metas):
+        print(f"{skill_path}: error: {message}")
+        issues += 1
 
     return 1 if issues else 0
 

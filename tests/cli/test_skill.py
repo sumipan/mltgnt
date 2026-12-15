@@ -137,6 +137,66 @@ def test_skill_lint_help_documents_warning_exit_semantics(capsys) -> None:
     assert "is not reported" in help_text
 
 
+def test_skill_lint_reports_v18_error_and_exits_one(tmp_path: Path, capsys) -> None:
+    """Issue #10030 AC4."""
+    alpha_md = _write_skill(
+        tmp_path,
+        "alpha",
+        frontmatter_extra="consumes:\n  - producer: missing\n",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", str(tmp_path)])
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert (
+        f"{alpha_md}: error: V18: consumes[0].producer 'missing' is not a skill in this tree"
+        in out
+    )
+
+
+def test_skill_lint_reports_v18_when_producer_cannot_load(
+    tmp_path: Path, capsys
+) -> None:
+    """Issue #10030 AC5."""
+    broken_dir = tmp_path / "broken"
+    broken_dir.mkdir()
+    broken_md = broken_dir / "SKILL.md"
+    broken_md.write_text("---\nname: broken\n---\n\n", encoding="utf-8")
+    _write_skill(
+        tmp_path,
+        "downstream",
+        frontmatter_extra="consumes:\n  - producer: broken\n",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", str(tmp_path)])
+    assert exc.value.code == 1
+    out = capsys.readouterr().out
+    assert f"{broken_md}: error: cannot load:" in out
+    assert "error: V18: consumes[0].producer 'broken' is not a skill in this tree" in out
+
+
+def test_skill_lint_help_documents_v18(capsys) -> None:
+    """Issue #10030 AC6."""
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", "--help"])
+    assert exc.value.code == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert "V18" in help_text
+
+
+def test_skill_discover_loads_skill_with_missing_producer(
+    tmp_path: Path,
+) -> None:
+    """Issue #10030 AC7."""
+    _write_skill(
+        tmp_path,
+        "orphan-ref",
+        frontmatter_extra="consumes:\n  - producer: no-such-skill\n",
+    )
+    skills = discover([tmp_path])
+    assert "orphan-ref" in skills
+
+
 def test_skill_discover_excludes_v15_and_v16_skills_and_logs_errors(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:

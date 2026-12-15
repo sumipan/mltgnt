@@ -10,8 +10,8 @@ from pathlib import Path
 
 import pytest
 
-from mltgnt.skill.lint import lint_skill_meta
-from mltgnt.skill.loader import discover
+from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
+from mltgnt.skill.loader import build_meta, discover
 
 
 def _path(name: str = "review") -> Path:
@@ -484,6 +484,67 @@ class TestLintV15V16:
             skills = discover([tmp_path])
         assert "bad-decl" not in skills
         assert any("V16:" in r.message for r in caplog.records)
+
+
+def _skill_md(tmp_path: Path, name: str, extra_fm: str = "") -> Path:
+    skill_dir = tmp_path / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_text(
+        f"---\nname: {name}\ndescription: desc\n{extra_fm}---\n\n",
+        encoding="utf-8",
+    )
+    return skill_md
+
+
+def test_lint_skill_set_reports_v18_for_missing_producer(tmp_path: Path) -> None:
+    """Issue #10030 AC1."""
+    alpha_md = _skill_md(
+        tmp_path,
+        "alpha",
+        "consumes:\n  - producer: missing\n",
+    )
+    alpha = build_meta(
+        {"name": "alpha", "description": "desc", "consumes": [{"producer": "missing"}]},
+        alpha_md,
+    )
+    findings = lint_skill_set({"alpha": alpha})
+    assert findings == [
+        (
+            alpha_md.resolve(),
+            "V18: consumes[0].producer 'missing' is not a skill in this tree",
+        )
+    ]
+
+
+def test_lint_skill_set_accepts_existing_producer(tmp_path: Path) -> None:
+    """Issue #10030 AC2."""
+    alpha_md = _skill_md(
+        tmp_path,
+        "alpha",
+        "consumes:\n  - producer: beta\n",
+    )
+    beta_md = _skill_md(tmp_path, "beta")
+    alpha = build_meta(
+        {"name": "alpha", "description": "desc", "consumes": [{"producer": "beta"}]},
+        alpha_md,
+    )
+    beta = build_meta({"name": "beta", "description": "desc"}, beta_md)
+    assert lint_skill_set({"alpha": alpha, "beta": beta}) == []
+
+
+def test_lint_skill_set_skips_empty_producer(tmp_path: Path) -> None:
+    """Issue #10030 AC3."""
+    alpha_md = _skill_md(
+        tmp_path,
+        "alpha",
+        "consumes:\n  - producer: ''\n",
+    )
+    alpha = build_meta(
+        {"name": "alpha", "description": "desc", "consumes": [{"producer": ""}]},
+        alpha_md,
+    )
+    assert lint_skill_set({"alpha": alpha}) == []
 
 
 class TestLintV7TypeOnly:
