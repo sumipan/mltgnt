@@ -2,9 +2,38 @@
 
 ## Unreleased
 
+## v0.154.2
+
 ### Changed
 
 - scheduler: include procedure note bodies in the reflect success summary (sumipan/nexus#10153)
+- deps: require ghdag>=0.164.2 for StepConfig cwd (#10113)
+
+### Added
+
+- skill: add git-backed skill catalog command
+- skill: add mltgnt skill fence command
+- skill: load SKILL.md commands and add lint V19
+- config: add host roots and LLM job cwd (#10102)
+- bridges: assemble persona job permissions from skill commands
+- permission: add capability_tools mapping for MCP connector tools
+- skill: add bundled SKILL.md frontmatter JSON Schema (#10132)
+- memory: enforce mandatory caveat/commitment budget in reflection
+- scheduler: include procedure note bodies in reflect summary
+
+### Fixed
+
+- address CP2 review findings (#10079)
+- repair: construct StepConfig with explicit kwargs for mypy (#10102)
+- address CP2 review findings (#10102)
+- repair: resolve GhdagSkillRunner permission typing for mypy (#10104)
+- address CP2 review findings (#10104)
+- bridges: drop host commands from default file tool allowlist
+- address CP2 review findings (#10114)
+- address CP2 review findings (#10120)
+- address CP2 review findings (#10132)
+- address CP2 review findings (#10147)
+- address CP2 review findings (#10153)
 
 ## v0.154.1
 
