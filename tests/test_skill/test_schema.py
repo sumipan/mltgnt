@@ -1,0 +1,147 @@
+"""Skill frontmatter JSON Schema validation (Issue #10132)."""
+
+from __future__ import annotations
+
+import copy
+
+import pytest
+from jsonschema import Draft202012Validator
+
+from mltgnt.exceptions import ConfigError
+from mltgnt.skill.schema import (
+    Finding,
+    _validate_schema_definition,
+    load_schema,
+    validate_frontmatter,
+)
+
+
+def _paths(findings: list[Finding]) -> set[str]:
+    return {f.path for f in findings}
+
+
+def _jsonschema_paths(fm: dict) -> set[str]:
+    validator = Draft202012Validator(load_schema())
+    return {"/".join(str(p) for p in err.absolute_path) for err in validator.iter_errors(fm)}
+
+
+def test_minimal_description_passes() -> None:
+    """Issue #10132 AC1."""
+    assert validate_frontmatter({"description": "x"}) == []
+
+
+def test_missing_required_description_at_root() -> None:
+    """Issue #10132 AC2."""
+    findings = validate_frontmatter({})
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.code == "SCHEMA"
+    assert f.severity == "error"
+    assert f.path == ""
+    assert "description" in f.message
+
+
+def test_unknown_top_level_key_is_note_with_hint() -> None:
+    """Issue #10132 AC3."""
+    findings = validate_frontmatter({"description": "x", "side_effect": {}})
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "note"
+    assert f.path == ""
+    assert "side_effect" in f.message
+    assert f.hint is not None and "side_effects" in f.hint
+
+
+def test_skill_io_v1_requires_produces() -> None:
+    """Issue #10132 AC4."""
+    findings = validate_frontmatter({"description": "x", "skill_io": "v1"})
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "error"
+    assert f.path == ""
+    assert "produces" in f.message
+
+
+def test_status_marker_pattern_violation_path() -> None:
+    """Issue #10132 AC5."""
+    findings = validate_frontmatter(
+        {"description": "x", "produces": {"status_markers": ["accepted"]}}
+    )
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "error"
+    assert f.path == "produces/status_markers/0"
+
+
+def test_declaration_name_must_not_be_pipeline_status() -> None:
+    """Issue #10132 AC6."""
+    findings = validate_frontmatter(
+        {"description": "x", "declarations": [{"name": "PIPELINE_STATUS"}]}
+    )
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "error"
+    assert f.path == "declarations/0/name"
+
+
+def test_declaration_approval_true_requires_run() -> None:
+    """Issue #10132 AC7."""
+    bare = validate_frontmatter(
+        {"description": "x", "declarations": [{"name": "DO", "approval": True}]}
+    )
+    assert len(bare) == 1
+    assert bare[0].path == "declarations/0"
+    assert validate_frontmatter(
+        {
+            "description": "x",
+            "declarations": [{"name": "DO", "approval": True, "run": ["a"]}],
+        }
+    ) == []
+
+
+def test_command_name_pattern_violation_path() -> None:
+    """Issue #10132 AC8."""
+    findings = validate_frontmatter(
+        {
+            "description": "x",
+            "commands": [{"name": "Chat_Log", "run": ["python3", "scripts/x.py"]}],
+        }
+    )
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "error"
+    assert f.path == "commands/0/name"
+
+
+_AC9_CASES = [
+    {"description": "x"},
+    {},
+    {"description": "x", "side_effect": {}},
+    {"description": "x", "skill_io": "v1"},
+    {"description": "x", "produces": {"status_markers": ["accepted"]}},
+    {"description": "x", "declarations": [{"name": "PIPELINE_STATUS"}]},
+    {"description": "x", "declarations": [{"name": "DO", "approval": True}]},
+    {
+        "description": "x",
+        "commands": [{"name": "Chat_Log", "run": ["python3", "scripts/x.py"]}],
+    },
+    {
+        "description": "x",
+        "declarations": [{"name": "DO", "approval": True, "run": ["a"]}],
+    },
+]
+
+
+@pytest.mark.parametrize("fm", _AC9_CASES)
+def test_paths_match_jsonschema_reference(fm: dict) -> None:
+    """Issue #10132 AC9."""
+    assert _paths(validate_frontmatter(fm)) == _jsonschema_paths(fm)
+
+
+def test_unsupported_schema_keyword_raises_config_error() -> None:
+    """Issue #10132 AC12."""
+    schema = copy.deepcopy(load_schema())
+    schema["properties"]["description"]["maxLength"] = 3
+    with pytest.raises(ConfigError, match="maxLength"):
+        _validate_schema_definition(schema)
+    load_schema()  # bundled schema still loads
