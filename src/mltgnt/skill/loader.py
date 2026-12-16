@@ -13,6 +13,7 @@ from pathlib import Path
 
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.skill.lint import lint_skill_meta
+from mltgnt.skill.commands import parse_commands_frontmatter
 from mltgnt.skill.declarations import (
     parse_declarations_frontmatter,
     parse_run_frontmatter,
@@ -146,6 +147,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         )
 
     declarations = parse_declarations_frontmatter(fm.get("declarations"))
+    commands = parse_commands_frontmatter(fm.get("commands"))
     skill_run = parse_run_frontmatter(fm.get("run"))
     requires = parse_requires_frontmatter(fm.get("requires"))
 
@@ -163,6 +165,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         consumes=consumes,
         side_effects=side_effects,
         declarations=declarations,
+        commands=commands,
         run=skill_run,
         requires=requires,
     )
