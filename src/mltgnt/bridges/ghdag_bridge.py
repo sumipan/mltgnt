@@ -370,18 +370,28 @@ def run_job_with_reply(
 
     base_context: dict[str, str] = {"workflow_name": "scheduler"}
 
-    step_fields = {
-        "id": "skill",
-        "template": prompt,
-        "engine": engine,
-        "model": model or "",
-        "permission": permission,
-    }
-    step_fields.update(_step_config_optional_cwd(engine))
+    optional_cwd = _step_config_optional_cwd(engine)
+    if optional_cwd:
+        skill_step = StepConfig(
+            id="skill",
+            template=prompt,
+            engine=engine,
+            model=model or "",
+            permission=permission,
+            cwd=optional_cwd["cwd"],
+        )
+    else:
+        skill_step = StepConfig(
+            id="skill",
+            template=prompt,
+            engine=engine,
+            model=model or "",
+            permission=permission,
+        )
 
     exec_lines = api.enqueue(
         [
-            StepConfig(**step_fields)
+            skill_step
         ],
         base_context=base_context,
         idempotency_key=idempotency_key,
