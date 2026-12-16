@@ -10,7 +10,10 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 _SRC_ROOT = REPO_ROOT / "src" / "mltgnt"
 _THIS_FILE = Path(__file__).resolve()
 
-_VOCAB = re.compile(r"nexus|diary|secretary|notes_root|/users/", re.IGNORECASE)
+_VOCAB = re.compile(
+    r"nexus|diary|secretary|notes_root|/users/|wsl-host|corklab",
+    re.IGNORECASE,
+)
 
 _KNOWN_VIOLATIONS: dict[str, tuple[str, ...]] = {
     "src/mltgnt/scheduler/models.py": (
@@ -85,6 +88,8 @@ def test_downstream_vocabulary_detects_host_vocabulary() -> None:
     [
         ("NOTES_ROOT=/x", ["NOTES_ROOT=/x"]),
         ('p = "/Users/a/b"', ['p = "/Users/a/b"']),
+        ("# see wsl-host web.py", ["# see wsl-host web.py"]),
+        ("CORKLAB = 1", ["CORKLAB = 1"]),
     ],
 )
 def test_downstream_vocabulary_detects_added_tokens(sample: str, expected: list[str]) -> None:
