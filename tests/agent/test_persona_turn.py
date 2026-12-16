@@ -1051,3 +1051,182 @@ def test_default_enqueue_returns_success_body(tmp_path: Path) -> None:
         result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
 
     assert result.text == "hello"
+
+
+@pytest.fixture
+def restore_host_roots(monkeypatch: pytest.MonkeyPatch) -> None:
+    import mltgnt.config as config_module
+
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+    yield
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+
+
+def _set_host_roots(tmp_path: Path) -> Path:
+    from mltgnt.config import HostRoots, set_host_roots
+
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    (host / "skills").mkdir()
+    set_host_roots(HostRoots(notes=notes, host=host))
+    return host
+
+
+def _persona_dir_with_skills(tmp_path: Path, *, engine: str, skills: list[str]) -> Path:
+    d = tmp_path / "agents"
+    d.mkdir(exist_ok=True)
+    skills_yaml = "\n".join(f"      - {s}" for s in skills)
+    content = textwrap.dedent(
+        f"""\
+        ---
+        persona:
+          name: persona-a
+        ops:
+          engine: {engine}
+          model: claude-sonnet-4-6
+          skills:
+        {skills_yaml}
+        ---
+
+        ## Basic information
+
+        persona-a is a test persona.
+
+        ## Values
+
+        Curious.
+
+        ## Reaction patterns
+
+        Answers questions.
+
+        ## Tone
+
+        Friendly.
+
+        ## Output format
+
+        Be concise.
+        """
+    )
+    (d / "persona-a.md").write_text(content, encoding="utf-8")
+    return d
+
+
+def _host_skill_with_command(host: Path, name: str) -> None:
+    skill_dir = host / "skills" / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    script = skill_dir / "scripts" / "run.py"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text("# stub\n", encoding="utf-8")
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_text(
+        textwrap.dedent(
+            f"""\
+            ---
+            name: {name}
+            description: desc
+            commands:
+              - name: {name}-cmd
+                run: [python3, scripts/run.py]
+            side_effects:
+              network: []
+            ---
+
+            Skill body.
+            """
+        ),
+        encoding="utf-8",
+    )
+
+
+def test_host_roots_assemble_permission_for_persona_skill(
+    tmp_path: Path, restore_host_roots: None
+) -> None:
+    """Issue #10104 AC16: persona turn passes assembled permission when roots are set."""
+    host = _set_host_roots(tmp_path)
+    _host_skill_with_command(host, "alpha")
+    jobs = tmp_path / "jobs"
+    jobs.mkdir(exist_ok=True)
+    (jobs / "done").mkdir()
+    seen: list[object] = []
+
+    def enqueue(_prompt: str, *_args, permission=None, **_kwargs) -> tuple[bool, str]:
+        seen.append(permission)
+        return True, "ok"
+
+    handler = PersonaTurnHandler(
+        _turn_config(
+            tmp_path,
+            persona_dir=_persona_dir_with_skills(
+                tmp_path, engine="claude", skills=["alpha"]
+            ),
+        ),
+        resolve_persona=lambda _turn: "persona-a",
+        enqueue=enqueue,
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert len(seen) == 1
+    perm = seen[0]
+    assert isinstance(perm, Permission)
+    script = (host / "skills" / "alpha" / "scripts" / "run.py").resolve()
+    assert f"Bash(python3 {script}:*)" in perm.allowed_tools
+
+
+def test_explicit_permission_on_unsupported_engine_is_unchanged(
+    tmp_path: Path, restore_host_roots: None
+) -> None:
+    """Issue #10104 AC17: explicit permission is not replaced by assembly."""
+    _set_host_roots(tmp_path)
+    explicit = Permission(allowed_tools=("Read",))
+    seen: list[object] = []
+
+    def enqueue(_prompt: str, *_args, permission=None, **_kwargs) -> tuple[bool, str]:
+        seen.append(permission)
+        return True, "ok"
+
+    handler = PersonaTurnHandler(
+        _turn_config(
+            tmp_path,
+            persona_dir=_persona_dir_with_skills(
+                tmp_path, engine="cursor", skills=["alpha"]
+            ),
+            permission=explicit,
+        ),
+        resolve_persona=lambda _turn: "persona-a",
+        enqueue=enqueue,
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert seen == [explicit]
+
+
+def test_cursor_turn_without_explicit_permission_fails_before_enqueue(
+    tmp_path: Path, restore_host_roots: None
+) -> None:
+    """Issue #10104 AC18: assembly on unsupported engine stops before enqueue."""
+    _set_host_roots(tmp_path)
+    called = False
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        nonlocal called
+        called = True
+        return True, "ok"
+
+    handler = PersonaTurnHandler(
+        _turn_config(
+            tmp_path,
+            persona_dir=_persona_dir_with_skills(
+                tmp_path, engine="cursor", skills=[]
+            ),
+        ),
+        resolve_persona=lambda _turn: "persona-a",
+        enqueue=enqueue,
+    )
+    result = handler.handle(TurnInput(conversation_id="C1:1.0", text="hi"))
+
+    assert not called
+    assert "PERMISSION_ENGINE_UNSUPPORTED" in result.text
