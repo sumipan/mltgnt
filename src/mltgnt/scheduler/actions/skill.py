@@ -1004,7 +1004,19 @@ def run_skill(
     run_output = prep.run_output
     decl_context = prep.decl_context
     fired_at = prep.fired_at
-    permission = aa.get("permission")
+    if "permission" in aa:
+        permission = aa.get("permission")
+    else:
+        from mltgnt.bridges.permission import assemble_job_permission_if_roots
+
+        persona_skills = None
+        if persona_ctx.persona is not None:
+            persona_skills = persona_ctx.persona.fm.skills or None
+        permission = assemble_job_permission_if_roots(
+            persona_ctx.engine,
+            skill_registry,
+            persona_skills,
+        )
 
     if aa.get("enable_pipeline", False):
         pipe_outcome = _run_pipeline_action(

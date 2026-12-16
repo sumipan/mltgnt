@@ -1088,3 +1088,133 @@ class TestMarkerRepair:
         )
         assert outcome == Outcome.ok("no marker")
         assert len(calls) == 1
+
+
+class TestScheduledSkillPermissionAssembly:
+    """Issue #10104 AC19."""
+
+    @pytest.fixture
+    def restore_host_roots(self, monkeypatch: pytest.MonkeyPatch):
+        import mltgnt.config as config_module
+
+        monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+        yield
+        monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+
+    def test_assembles_permission_without_action_arg(
+        self, tmp_path: Path, restore_host_roots: None
+    ) -> None:
+        from ghdag.llm import Permission
+
+        from mltgnt.config import HostRoots, set_host_roots
+        from mltgnt.scheduler.actions.skill import run_skill
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.loader import build_meta
+
+        from .skill_helpers import _ENQUEUE, _make_persona
+
+        notes = tmp_path / "notes"
+        host = tmp_path / "host"
+        notes.mkdir()
+        host.mkdir()
+        set_host_roots(HostRoots(notes=notes, host=host))
+
+        skill_dir = tmp_path / "skills" / "job-skill"
+        skill_dir.mkdir(parents=True)
+        script = skill_dir / "scripts" / "run.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("# stub\n", encoding="utf-8")
+        skill_file = skill_dir / "SKILL.md"
+        skill_file.write_text(
+            "---\nname: job-skill\ndescription: d\n"
+            "commands:\n  - name: job-cmd\n    run: [python3, scripts/run.py]\n"
+            "side_effects:\n  network: []\n---\n\nbody",
+            encoding="utf-8",
+        )
+        meta = build_meta(
+            {
+                "name": "job-skill",
+                "description": "d",
+                "commands": [{"name": "job-cmd", "run": ["python3", "scripts/run.py"]}],
+            },
+            skill_file,
+        )
+        persona_dir = _make_persona(tmp_path)
+        job = ScheduleJob.from_dict(
+            {
+                "id": "skill_job",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "10:00",
+                "action_args": {"skill": "job-skill", "persona": "persona-a"},
+            }
+        )
+        seen: list[object] = []
+
+        def fake_enqueue(**kwargs: object) -> tuple[Outcome, None]:
+            seen.append(kwargs.get("permission"))
+            return Outcome.ok("ok"), None
+
+        with patch(_ENQUEUE, side_effect=fake_enqueue):
+            outcome = run_skill(
+                job,
+                persona_dir=persona_dir,
+                skill_registry={"job-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+
+        assert outcome.outcome == "ok"
+        perm = seen[0]
+        assert isinstance(perm, Permission)
+        script_resolved = script.resolve()
+        assert f"Bash(python3 {script_resolved}:*)" in perm.allowed_tools
+
+    def test_action_args_permission_overrides_assembly(
+        self, tmp_path: Path, restore_host_roots: None
+    ) -> None:
+        from mltgnt.config import HostRoots, set_host_roots
+        from mltgnt.scheduler.actions.skill import run_skill
+        from mltgnt.scheduler.models import ScheduleJob
+
+        from .skill_helpers import _ENQUEUE, _make_persona, _make_skill_meta
+
+        notes = tmp_path / "notes"
+        host = tmp_path / "host"
+        notes.mkdir()
+        host.mkdir()
+        set_host_roots(HostRoots(notes=notes, host=host))
+
+        meta = _make_skill_meta("job-skill", tmp_path)
+        persona_dir = _make_persona(tmp_path)
+        job = ScheduleJob.from_dict(
+            {
+                "id": "skill_job",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "10:00",
+                "action_args": {
+                    "skill": "job-skill",
+                    "persona": "persona-a",
+                    "permission": "text_only",
+                },
+            }
+        )
+        seen: list[object] = []
+
+        def fake_enqueue(**kwargs: object) -> tuple[Outcome, None]:
+            seen.append(kwargs.get("permission"))
+            return Outcome.ok("ok"), None
+
+        with patch(_ENQUEUE, side_effect=fake_enqueue):
+            run_skill(
+                job,
+                persona_dir=persona_dir,
+                skill_registry={"job-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+
+        assert seen == ["text_only"]
