@@ -18,13 +18,16 @@ from mltgnt.config.language import (
     get_language_pack,
     set_language_pack,
 )
+from mltgnt.exceptions import ConfigError
 
 __all__ = [
     "ConversationConfig",
+    "HostRoots",
     "MemoryConfig",
     "PersonaConfig",
     "SchedulerConfig",
     "SkillConfig",
+    "set_host_roots",
     "set_skill_config",
 ]
 
@@ -167,3 +170,66 @@ def set_skill_config(config: SkillConfig) -> None:
     """Replace the process-wide skill-layer settings."""
     global _current_skill_config
     _current_skill_config = config
+
+
+def _paths_nested(a: Path, b: Path) -> bool:
+    try:
+        a.relative_to(b)
+        return True
+    except ValueError:
+        pass
+    try:
+        b.relative_to(a)
+        return True
+    except ValueError:
+        return False
+
+
+@dataclass(frozen=True)
+class HostRoots:
+    """Process-wide notes and host repository roots injected once at startup."""
+
+    notes: Path
+    host: Path
+
+    def __post_init__(self) -> None:
+        for label, path in (("notes", self.notes), ("host", self.host)):
+            if not path.exists() or not path.is_dir():
+                raise ConfigError(
+                    f"host root path is not a directory: {label}={path!s}",
+                    code="HOST_ROOTS_INVALID",
+                )
+        notes_resolved = self.notes.resolve()
+        host_resolved = self.host.resolve()
+        if notes_resolved == host_resolved:
+            raise ConfigError(
+                "notes and host roots must not resolve to the same path",
+                code="HOST_ROOTS_INVALID",
+            )
+        if _paths_nested(notes_resolved, host_resolved):
+            raise ConfigError(
+                "notes and host roots must not contain one another",
+                code="HOST_ROOTS_INVALID",
+            )
+
+
+_host_roots: HostRoots | None = None
+
+
+def get_host_roots() -> HostRoots | None:
+    """Return host roots when set; otherwise ``None``."""
+    return _host_roots
+
+
+def set_host_roots(roots: HostRoots) -> None:
+    """Set process-wide host roots once; repeat with the same value is a no-op."""
+    global _host_roots
+    if _host_roots is None:
+        _host_roots = roots
+        return
+    if _host_roots == roots:
+        return
+    raise ConfigError(
+        "host roots were already configured for this process",
+        code="HOST_ROOTS_ALREADY_SET",
+    )

@@ -1,6 +1,7 @@
 """run_job tests using ghdag wait_result (Issue #9705)."""
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
 from pathlib import Path
@@ -8,9 +9,9 @@ from unittest.mock import patch
 
 import pytest
 
-from mltgnt.bridges.ghdag_bridge import run_job
+from mltgnt.bridges.ghdag_bridge import run_dag, run_job, run_job_with_reply
 from mltgnt.skill.outcome import Outcome
-from tests.ghdag_bridge_helpers import _make_jobs_dir
+from tests.ghdag_bridge_helpers import _WAIT, _make_jobs_dir, _task_result
 
 
 def _write_done_marker(done_dir: Path, step_uuid: str, exit_code: int) -> None:
@@ -266,3 +267,107 @@ def test_run_job_success_leaves_non_pipeline_status_lines(tmp_path: Path) -> Non
             jobs_dir / "done",
         )
     assert outcome == Outcome.ok("done\nTASK_STATUS: DONE")
+
+
+@pytest.fixture
+def restore_host_roots(monkeypatch):
+    import mltgnt.config as config_module
+
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+    yield
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+
+
+def _set_tmp_host_roots(tmp_path: Path) -> Path:
+    from mltgnt.config import HostRoots, set_host_roots
+
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    set_host_roots(HostRoots(notes=notes, host=host))
+    return notes
+
+
+def _run_job_and_read_exec_record(
+    tmp_path: Path, prompt: str, engine: str, model: str
+) -> dict:
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    with patch(_WAIT, return_value=_task_result("skill body")):
+        run_job(
+            prompt,
+            engine,
+            model,
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    assert len(lines) == 1
+    return json.loads(lines[0])
+
+
+def test_run_job_sets_llm_exec_cwd_to_resolved_notes_with_host_roots(
+    tmp_path: Path, restore_host_roots
+) -> None:
+    """Issue #10102 AC3."""
+    notes = _set_tmp_host_roots(tmp_path)
+    record = _run_job_and_read_exec_record(
+        tmp_path, "prompt", "claude", "claude-sonnet-4-6"
+    )
+    assert record.get("cwd") == str(notes.resolve())
+
+
+def test_run_job_shell_omits_exec_cwd_even_with_host_roots(
+    tmp_path: Path, restore_host_roots
+) -> None:
+    """Issue #10102 AC3."""
+    _set_tmp_host_roots(tmp_path)
+    record = _run_job_and_read_exec_record(tmp_path, "true", "shell", "bash")
+    assert "cwd" not in record
+
+
+def test_run_job_without_host_roots_omits_exec_cwd_and_uses_text_only(
+    tmp_path: Path, restore_host_roots
+) -> None:
+    """Issue #10102 AC5."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir()
+    with patch(_WAIT, return_value=_task_result("skill body")):
+        run_job(
+            "prompt",
+            "claude",
+            "claude-sonnet-4-6",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    record = json.loads(lines[0])
+    assert "cwd" not in record
+    assert "--dangerously-skip-permissions" not in record["command"]
+    assert "--permission-mode default" in record["command"]
+    annotations = record.get("annotations") or {}
+    assert annotations.get("safe_default_preset") == "text_only"
+
+
+@pytest.mark.parametrize(
+    "callable_",
+    [run_job, run_job_with_reply, run_dag],
+)
+def test_job_entrypoints_do_not_accept_cwd_or_root_arguments(callable_):
+    """Issue #10102 AC6."""
+    names = set(inspect.signature(callable_).parameters)
+    assert "cwd" not in names
+    rootish = {name for name in names if "root" in name.casefold()}
+    assert rootish == set()
