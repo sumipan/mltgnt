@@ -9,10 +9,11 @@ from pathlib import Path
 
 from mltgnt.bridges.ghdag_bridge import strip_reply_block
 from mltgnt.bridges.files_adapter import md_read
-from mltgnt.exceptions import ConfigError
+from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.skill._fence import check_fence
 from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.catalog import build_catalog, render_markdown
 from mltgnt.skill.loader import build_meta, iter_skill_files
 from mltgnt.skill.signals import split_signals
 
@@ -78,6 +79,41 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     fence_parser.set_defaults(handler=_fence)
 
+    catalog_parser = skill_sub.add_parser(
+        "catalog",
+        help="Build a markdown table of skills from git history at a revision",
+    )
+    catalog_parser.add_argument(
+        "skills_dir",
+        help="Skills directory path relative to --repo",
+    )
+    catalog_parser.add_argument(
+        "--repo",
+        default=".",
+        help="Git repository path (default: current directory)",
+    )
+    catalog_parser.add_argument(
+        "--rev",
+        default="HEAD",
+        help="Revision to read (default: HEAD)",
+    )
+    catalog_parser.add_argument(
+        "--issue-repo",
+        default=None,
+        help="OWNER/REPO for bare #N issue references",
+    )
+    catalog_parser.add_argument(
+        "--titles",
+        default=None,
+        help="JSON file mapping OWNER/REPO#N to issue titles",
+    )
+    catalog_parser.add_argument(
+        "--out",
+        default=None,
+        help="Write markdown to this file instead of stdout",
+    )
+    catalog_parser.set_defaults(handler=_catalog)
+
 
 def execute(args: argparse.Namespace) -> int:
     return int(args.handler(args))
@@ -123,6 +159,41 @@ def _lint(args: argparse.Namespace) -> int:
         issues += 1
 
     return 1 if issues else 0
+
+
+def _catalog(args: argparse.Namespace) -> int:
+    repo = Path(args.repo).resolve()
+    titles: dict[str, str] | None = None
+    if args.titles is not None:
+        titles_path = Path(args.titles)
+        try:
+            raw = titles_path.read_text(encoding="utf-8")
+            loaded = json.loads(raw)
+        except (OSError, json.JSONDecodeError) as exc:
+            print(str(exc), file=sys.stderr)
+            return 1
+        if not isinstance(loaded, dict):
+            print("titles file must be a JSON object", file=sys.stderr)
+            return 1
+        titles = {str(k): str(v) for k, v in loaded.items()}
+
+    try:
+        entries = build_catalog(
+            repo,
+            args.skills_dir,
+            rev=args.rev,
+            issue_repo=args.issue_repo,
+        )
+    except MltgntError as exc:
+        print(str(exc), file=sys.stderr)
+        return 1
+
+    markdown = render_markdown(entries, titles)
+    if args.out is not None:
+        Path(args.out).write_text(markdown, encoding="utf-8")
+    else:
+        sys.stdout.write(markdown)
+    return 0
 
 
 def _fence(args: argparse.Namespace) -> int:
