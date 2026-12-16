@@ -1,6 +1,7 @@
 """Tests for mltgnt.memory.reflection (Issue #4037)."""
 from __future__ import annotations
 
+import json
 import logging
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -67,13 +68,13 @@ def test_apply_validates_and_dedupes(tmp_path: Path) -> None:
 def test_check_reflection_reports_violations(tmp_path: Path) -> None:
     """Issue #9562: invalid add kinds and supersede ids are reported."""
     store = _store(tmp_path)
-    active = store.append("fact", "seed", "user", "s", ts=TS)
+    store.append("fact", "seed", "user", "s", ts=TS)
     bad = ReflectionResult(
         reflection="",
         add=(ReflectionAdd(kind="unknown", content="x", subject="user"),),
         supersede=("m_missing",),
     )
-    violations = check_reflection(bad, active_ids={active.id})
+    violations = check_reflection(bad, active=list(store.active()))
     assert any("invalid_kind" in v for v in violations)
     assert any("m_missing" in v for v in violations)
 
@@ -82,7 +83,7 @@ def test_check_reflection_reports_violations(tmp_path: Path) -> None:
         add=(ReflectionAdd(kind="fact", content="new", subject="user"),),
         supersede=(),
     )
-    assert check_reflection(ok, active_ids={active.id}) == []
+    assert check_reflection(ok, active=list(store.active())) == []
 
 
 def test_apply_supersede_and_reflection(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -119,7 +120,7 @@ def test_apply_reflection_copy_in_add_is_rejected_before_the_limit(tmp_path: Pat
         ),
     )
     result = ReflectionResult(reflection="real reflection body", add=adds, supersede=())
-    assert check_reflection(result, active_ids=set()) == []
+    assert check_reflection(result, active=[]) == []
 
     report = apply_reflection(store, result, run_id="r3", ts=TS)
     assert len(report.added) == 5
@@ -128,3 +129,41 @@ def test_apply_reflection_copy_in_add_is_rejected_before_the_limit(tmp_path: Pat
     reflections = [e for e in store.active() if e.kind == "reflection"]
     assert len(reflections) == 1
     assert reflections[0].content == "real reflection body"
+
+
+def test_procedure_notes_parse_apply_and_reject_invalid(tmp_path: Path) -> None:
+    """Issue #10147 AC5: procedure_notes are parsed but not stored in semantic memory."""
+    notes = ("restart svc before db", "roll back cfg first")
+    parsed = parse_reflection(
+        json.dumps(
+            {
+                "reflection": "",
+                "add": [{"kind": "fact", "content": "stable", "subject": "user"}],
+                "supersede": [],
+                "procedure_notes": list(notes),
+            }
+        )
+    )
+    assert parsed.procedure_notes == notes
+    store = _store(tmp_path)
+    before = len(store.active())
+    report = apply_reflection(store, parsed, run_id="r4", ts=TS)
+    assert len(report.added) == 1
+    assert len(store.active()) == before + 1
+
+    empty = parse_reflection(
+        json.dumps({"reflection": "", "add": [], "supersede": []})
+    )
+    assert empty.procedure_notes == ()
+
+    with pytest.raises(ReflectionParseError, match="procedure_notes"):
+        parse_reflection(
+            json.dumps(
+                {
+                    "reflection": "",
+                    "add": [],
+                    "supersede": [],
+                    "procedure_notes": "x",
+                }
+            )
+        )

@@ -3,17 +3,19 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
 from mltgnt.exceptions import MltgntError
+from mltgnt.memory.core_render import MANDATORY_KINDS, mandatory_bytes
 from mltgnt.memory.semantic import SemanticEntry, SemanticStore, validate_entry
 
 __all__: list[str] = []
 
 MAX_ADDS = 5
+MANDATORY_BUDGET_BYTES = 1024
 
 _log = logging.getLogger(__name__)
 
@@ -36,6 +38,7 @@ class ReflectionResult:
     reflection: str
     add: tuple[ReflectionAdd, ...] = ()
     supersede: tuple[str, ...] = ()
+    procedure_notes: tuple[str, ...] = ()
 
 
 @dataclass
@@ -75,14 +78,15 @@ def _partition_adds(
 def check_reflection(
     result: ReflectionResult,
     *,
-    active_ids: Collection[str],
+    active: Sequence[SemanticEntry],
     enforce_limit: bool = True,
 ) -> list[str]:
     """Return human-readable violation messages (empty when valid)."""
     violations: list[str] = []
-    active = set(active_ids)
+    active_id_set = {e.id for e in active}
     probe_ts = datetime(1970, 1, 1, tzinfo=UTC)
     candidates, _ = _partition_adds(result.add)
+    mandatory_probes: list[SemanticEntry] = []
     for add in candidates:
         probe = SemanticEntry(
             id="",
@@ -94,6 +98,8 @@ def check_reflection(
         )
         for code in validate_entry(probe):
             violations.append(f"add: {code} (kind={add.kind!r}, subject={add.subject!r})")
+        if add.kind in MANDATORY_KINDS:
+            mandatory_probes.append(probe)
     if enforce_limit and len(candidates) > MAX_ADDS:
         n = len(candidates)
         violations.append(
@@ -101,8 +107,19 @@ def check_reflection(
             f"Return only the {MAX_ADDS} most valuable items to keep."
         )
     for entry_id in result.supersede:
-        if entry_id not in active:
+        if entry_id not in active_id_set:
             violations.append(f"supersede: unknown or inactive id {entry_id!r}")
+    if enforce_limit:
+        superseded = set(result.supersede)
+        kept = [e for e in active if e.id not in superseded]
+        total = mandatory_bytes([*kept, *mandatory_probes])
+        budget = MANDATORY_BUDGET_BYTES
+        if total > budget:
+            violations.append(
+                f"budget: caveat/commitment entries would total {total} bytes after "
+                f"your reply; the budget is {budget} bytes. Supersede the ones that "
+                f"no longer apply, or add fewer."
+            )
     return violations
 
 
@@ -114,12 +131,17 @@ def parse_reflection(text: str) -> ReflectionResult:
     reflection = data.get("reflection") or ""
     raw_add = data.get("add") or []
     raw_supersede = data.get("supersede") or []
+    raw_notes = data.get("procedure_notes")
     if not isinstance(reflection, str):
         raise ReflectionParseError("'reflection' must be a string")
     if not isinstance(raw_add, list) or not all(isinstance(a, dict) for a in raw_add):
         raise ReflectionParseError("'add' must be a list of objects")
     if not isinstance(raw_supersede, list) or not all(isinstance(s, str) for s in raw_supersede):
         raise ReflectionParseError("'supersede' must be a list of strings")
+    if raw_notes is not None and (
+        not isinstance(raw_notes, list) or not all(isinstance(s, str) for s in raw_notes)
+    ):
+        raise ReflectionParseError("'procedure_notes' must be a list of strings")
     add = tuple(
         ReflectionAdd(
             kind=str(a.get("kind") or ""),
@@ -128,7 +150,16 @@ def parse_reflection(text: str) -> ReflectionResult:
         )
         for a in raw_add
     )
-    return ReflectionResult(reflection=reflection.strip(), add=add, supersede=tuple(raw_supersede))
+    if raw_notes is None:
+        procedure_notes: tuple[str, ...] = ()
+    else:
+        procedure_notes = tuple(s.strip() for s in raw_notes if s.strip())
+    return ReflectionResult(
+        reflection=reflection.strip(),
+        add=add,
+        supersede=tuple(raw_supersede),
+        procedure_notes=procedure_notes,
+    )
 
 
 def apply_reflection(

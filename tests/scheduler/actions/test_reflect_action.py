@@ -15,8 +15,10 @@ from mltgnt.memory._format import (
     write_store_marker,
 )
 from mltgnt.memory import reflection as reflection_rules
+from mltgnt.memory.core_render import mandatory_bytes
 from mltgnt.memory.reflect_job import load_reflect_state
-from mltgnt.memory.semantic import SemanticStore
+from mltgnt.memory.reflection import ReflectionAdd, ReflectionResult, check_reflection
+from mltgnt.memory.semantic import SemanticEntry, SemanticStore
 from mltgnt.scheduler.actions.reflect import run_reflect_action
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.outcome import Outcome
@@ -469,6 +471,306 @@ def test_prompt_and_check_share_the_limit(tmp_path: Path, monkeypatch: pytest.Mo
     assert len(store.active()) == 7
     audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
     assert audit["truncated"] == 1
+
+
+def _caveat_content_for_line_bytes(target: int, *, prefix: str = "c") -> str:
+    content = prefix
+    while True:
+        probe = SemanticEntry(
+            id="probe",
+            ts=NOW,
+            kind="caveat",
+            content=content,
+            subject="user",
+            source="s",
+        )
+        size = mandatory_bytes([probe])
+        if size == target:
+            return content
+        if size > target:
+            content = content[:-1]
+            continue
+        content += "x"
+
+
+def _projected_mandatory_after_reply(
+    active: list,
+    *,
+    add_caveats: list[str] | None = None,
+    supersede: list[str] | None = None,
+) -> int:
+    kept = [e for e in active if e.id not in set(supersede or ())]
+    probes = [
+        SemanticEntry(
+            id="",
+            ts=NOW,
+            kind="caveat",
+            content=text,
+            subject="user",
+            source="probe",
+        )
+        for text in add_caveats or ()
+    ]
+    return mandatory_bytes([*kept, *probes])
+
+
+def _caveat_content_for_total_bytes(
+    active: list,
+    target_total: int,
+    *,
+    prefix: str = "k",
+) -> str:
+    content = prefix
+    while True:
+        probe = SemanticEntry(
+            id="",
+            ts=NOW,
+            kind="caveat",
+            content=content,
+            subject="user",
+            source="probe",
+        )
+        total = mandatory_bytes([*active, probe])
+        if total == target_total:
+            return content
+        if total > target_total:
+            content = content[:-1]
+            continue
+        content += "x"
+
+
+def _seed_caveats(
+    store: SemanticStore,
+    contents: list[str],
+) -> list[str]:
+    ids: list[str] = []
+    for text in contents:
+        ids.append(store.append("caveat", text, "user", "seed", ts=NOW).id)
+    return ids
+
+
+def _reflect_reply(
+    *,
+    add: list[dict[str, object]] | None = None,
+    supersede: list[str] | None = None,
+    procedure_notes: list[str] | None = None,
+) -> str:
+    body: dict[str, object] = {"reflection": "", "add": add or [], "supersede": supersede or []}
+    if procedure_notes is not None:
+        body["procedure_notes"] = procedure_notes
+    return json.dumps(body)
+
+
+def test_mandatory_budget_retry_fits_after_supersede(tmp_path: Path) -> None:
+    """Issue #10147 AC1: budget violation triggers one retry that can supersede."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "picker", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    store = SemanticStore(memory_dir / "picker" / "semantic.jsonl", persona_stem="picker")
+    seed_content = _caveat_content_for_line_bytes(900)
+    seed_ids = _seed_caveats(store, [seed_content])
+    assert mandatory_bytes(store.active()) == 900
+    added = _caveat_content_for_line_bytes(200, prefix="n")
+    before_active = list(store.active())
+    projected = _projected_mandatory_after_reply(before_active, add_caveats=[added])
+    assert projected > reflection_rules.MANDATORY_BUDGET_BYTES
+    prompts: list[str] = []
+    call = 0
+
+    def fake_enqueue(prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        prompts.append(prompt)
+        if call == 1:
+            return Outcome.ok(_reflect_reply(add=[{"kind": "caveat", "content": added, "subject": "user"}]))
+        return Outcome.ok(
+            _reflect_reply(
+                add=[{"kind": "caveat", "content": added, "subject": "user"}],
+                supersede=[seed_ids[0]],
+            )
+        )
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    assert "1024" in prompts[0]
+    assert "900" in prompts[0]
+    retry = prompts[1]
+    assert "1024" in retry
+    violation = retry.split("Previous reply violated", 1)[1]
+    assert str(projected) in violation
+    store = SemanticStore(memory_dir / "picker" / "semantic.jsonl", persona_stem="picker")
+    active_caveats = [e for e in store.active() if e.kind == "caveat"]
+    assert len(active_caveats) == 1
+    assert active_caveats[0].content == added
+    assert mandatory_bytes(store.active()) <= reflection_rules.MANDATORY_BUDGET_BYTES
+    audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
+    assert audit["outcome"] == "applied"
+    assert audit["over_budget"] is False
+    assert audit["mandatory_bytes"] == mandatory_bytes(store.active())
+    state = load_reflect_state(memory_dir / ".reflect-state.json")
+    assert state["picker"]["failures"] == 0
+    assert state["picker"]["last_ts"] is not None
+
+
+def test_still_over_mandatory_budget_after_retry_applies(tmp_path: Path) -> None:
+    """Issue #10147 AC2: retry still over budget applies and records over_budget."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "heavy", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    store = SemanticStore(memory_dir / "heavy" / "semantic.jsonl", persona_stem="heavy")
+    seed_content = _caveat_content_for_line_bytes(900)
+    _seed_caveats(store, [seed_content])
+    big = _caveat_content_for_line_bytes(200, prefix="b")
+    call = 0
+
+    def fake_enqueue(_prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        reply = _reflect_reply(add=[{"kind": "caveat", "content": big, "subject": "user"}])
+        return Outcome.ok(reply)
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    store = SemanticStore(memory_dir / "heavy" / "semantic.jsonl", persona_stem="heavy")
+    mb = mandatory_bytes(store.active())
+    assert mb > reflection_rules.MANDATORY_BUDGET_BYTES
+    assert f"over budget: heavy: {mb} bytes" in result.body
+    audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
+    assert audit["outcome"] == "applied"
+    assert audit["mandatory_bytes"] == mb
+    assert audit["over_budget"] is True
+    state = load_reflect_state(memory_dir / ".reflect-state.json")
+    assert state["heavy"]["failures"] == 0
+    assert state["heavy"]["last_ts"] is not None
+
+
+def test_over_mandatory_budget_without_add_triggers_retry(tmp_path: Path) -> None:
+    """Issue #10147 AC3: existing mandatory over budget prompts close even without adds."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "tight", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    store = SemanticStore(memory_dir / "tight" / "semantic.jsonl", persona_stem="tight")
+    over = _caveat_content_for_line_bytes(reflection_rules.MANDATORY_BUDGET_BYTES + 40)
+    _seed_caveats(store, [over])
+    mb = mandatory_bytes(store.active())
+    prompts: list[str] = []
+    call = 0
+
+    def fake_enqueue(prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        prompts.append(prompt)
+        return Outcome.ok(
+            _reflect_reply(
+                add=[{"kind": "fact", "content": "still relevant", "subject": "user"}]
+            )
+        )
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    assert str(mb) in prompts[0]
+    assert "budget" in prompts[1].lower()
+
+
+def test_prompt_and_check_share_mandatory_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #10147 AC4: prompt and check read the same mandatory budget constant."""
+    monkeypatch.setattr(reflection_rules, "MANDATORY_BUDGET_BYTES", 512)
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "lim", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    store = SemanticStore(memory_dir / "lim" / "semantic.jsonl", persona_stem="lim")
+    seed = _caveat_content_for_line_bytes(400)
+    _seed_caveats(store, [seed])
+    active = list(store.active())
+    over_add = _caveat_content_for_total_bytes(active, 513, prefix="o")
+    ok_add = _caveat_content_for_total_bytes(active, 512, prefix="k")
+    over_result = ReflectionResult(
+        reflection="",
+        add=(ReflectionAdd(kind="caveat", content=over_add, subject="user"),),
+    )
+    ok_result = ReflectionResult(
+        reflection="",
+        add=(ReflectionAdd(kind="caveat", content=ok_add, subject="user"),),
+    )
+    assert check_reflection(over_result, active=list(store.active())) != []
+    assert check_reflection(ok_result, active=list(store.active())) == []
+    prompts: list[str] = []
+    call = 0
+
+    def fake_enqueue(prompt: str, *_a, **_k) -> Outcome:
+        nonlocal call
+        call += 1
+        prompts.append(prompt)
+        content = over_add if call == 1 else ok_add
+        return Outcome.ok(
+            _reflect_reply(add=[{"kind": "caveat", "content": content, "subject": "user"}])
+        )
+
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue,
+    )
+
+    assert result.outcome == "ok"
+    assert call == 2
+    assert "512" in prompts[0]
+
+
+def test_applied_procedure_notes_land_in_audit_and_summary(tmp_path: Path) -> None:
+    """Issue #10147 AC6: procedure_notes are audited and summarized."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "runbook", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    notes = ["drain queue first", "replay offset file"]
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=lambda *_a, **_k: Outcome.ok(
+            _reflect_reply(
+                add=[{"kind": "fact", "content": "ops fact", "subject": "user"}],
+                procedure_notes=notes,
+            )
+        ),
+    )
+
+    assert result.outcome == "ok"
+    assert "procedure notes: runbook: 2" in result.body
+    audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
+    assert audit["procedure_notes"] == notes
 
 
 def test_writes_audit_line_per_persona(tmp_path: Path) -> None:
