@@ -145,3 +145,11 @@ def test_unsupported_schema_keyword_raises_config_error() -> None:
     with pytest.raises(ConfigError, match="maxLength"):
         _validate_schema_definition(schema)
     load_schema()  # bundled schema still loads
+
+
+def test_unsupported_schema_type_raises_config_error() -> None:
+    """Issue #10132 design 3: unsupported type names are rejected, not ignored."""
+    schema = copy.deepcopy(load_schema())
+    schema["properties"]["name"]["type"] = "integer"
+    with pytest.raises(ConfigError, match="integer"):
+        _validate_schema_definition(schema)
