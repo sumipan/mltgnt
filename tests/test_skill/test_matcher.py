@@ -228,13 +228,18 @@ class TestMatcherEngine:
     @pytest.mark.parametrize("engine", [None, ""])
     async def test_no_engine_skips_llm_stages(self, engine: str | None) -> None:
         """Issue #8358: no engine skips AgenticSkillDiscoverer and llm_call."""
-        def _fail_llm(*_a, **_k):
+        # match() swallows llm_call exceptions, so record calls instead of relying on the raise.
+        llm_calls: list[str] = []
+
+        def _fail_llm(prompt: str, **_k):
+            llm_calls.append(prompt)
             raise AssertionError("llm_call must not run when engine is empty")
 
         with patch("mltgnt.skill.matcher.llm_call", new=_fail_llm):
             result = await match("plain greeting", SKILLS, engine=engine)
         assert result.decisive is None
         assert result.rationale == "none"
+        assert llm_calls == []
 
     @pytest.mark.asyncio
     async def test_claude_engine_defers_model_to_engine(self) -> None:
@@ -285,12 +290,16 @@ class TestMatcherEngine:
     ) -> None:
         skills = {"review": _meta("review"), "edit2": _meta("edit2", triggers=["trig-edit"])}
         kwargs = {} if engine is None else {"engine": engine}
-        def _fail_llm(*_a, **_k):
+        llm_calls: list[str] = []
+
+        def _fail_llm(prompt: str, **_k):
+            llm_calls.append(prompt)
             raise AssertionError("llm_call must not run for deterministic match input")
 
         with patch("mltgnt.skill.matcher.llm_call", new=_fail_llm):
             result = await match(user_input, skills, **kwargs)
         assert result.decisive is not None
+        assert llm_calls == []
 
     @pytest.mark.asyncio
     async def test_match_pipeline_passes_engine(self) -> None:
