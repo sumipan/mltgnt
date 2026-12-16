@@ -696,7 +696,9 @@ def test_over_mandatory_budget_without_add_triggers_retry(tmp_path: Path) -> Non
     assert result.outcome == "ok"
     assert call == 2
     assert str(mb) in prompts[0]
-    assert "budget" in prompts[1].lower()
+    violation = prompts[1].split("Previous reply violated", 1)[1]
+    assert "budget:" in violation
+    assert str(mb) in violation
 
 
 def test_prompt_and_check_share_mandatory_budget(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
