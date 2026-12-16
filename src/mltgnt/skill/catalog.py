@@ -109,11 +109,9 @@ def _first_sentence(description: str) -> str:
     collapsed = " ".join(description.split())
     if not collapsed:
         return ""
-    for sep in ("\u3002", ". "):
-        idx = collapsed.find(sep)
-        if idx != -1:
-            end = idx + (1 if sep == "\u3002" else 2)
-            return collapsed[:end].strip()
+    ends = [idx + 1 for idx in (collapsed.find("\u3002"), collapsed.find(". ")) if idx != -1]
+    if ends:
+        return collapsed[: min(ends)].strip()
     return collapsed.strip()
 
 
@@ -196,14 +194,23 @@ def _first_added_commits(
         rev,
         "--reverse",
         "--diff-filter=A",
-        "--format=>>>%H%n%s%n%B",
+        "--format=%x1e%H%x1f%s%x1f%B%x1f",
         "--name-only",
         "--",
         prefix,
     )
     found: dict[str, tuple[str, str, str]] = {}
-    if not out:
-        return found
+    for chunk in out.split("\x1e"):
+        parts = chunk.split("\x1f")
+        if len(parts) != 4:
+            continue
+        commit_hash, subject, body, names = parts
+        for line in names.splitlines():
+            folder = _skill_folder_from_path(skills_dir, line.strip())
+            if folder is None or folder not in folders or folder in found:
+                continue
+            found[folder] = (commit_hash.strip(), subject, body)
+    return found
     for chunk in out.split(">>>"):
         chunk = chunk.strip()
         if not chunk:
