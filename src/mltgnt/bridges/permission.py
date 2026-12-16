@@ -10,7 +10,7 @@ from mltgnt.exceptions import MltgntError
 from mltgnt.skill.commands import command_argvs
 from mltgnt.skill.models import SkillMeta
 
-# wsl-host ``host/web.py`` ``_NOTES_BASE_ALLOWED_TOOLS`` (file ops only; no connectors).
+# Default file-operation tools; host commands are declared via skill ``commands``.
 _DEFAULT_FILE_TOOLS: tuple[str, ...] = (
     "Read",
     "Edit",
@@ -34,14 +34,6 @@ _DEFAULT_FILE_TOOLS: tuple[str, ...] = (
     "Bash(rm:*)",
     "Bash(rmdir:*)",
     "Bash(git:*)",
-    "Bash(office-read:*)",
-    "Bash(office-write:*)",
-    "Bash(browse:*)",
-    "Bash(chat-log:*)",
-    "Bash(task:*)",
-    "Bash(tasksmith:*)",
-    "Bash(memory:*)",
-    "Bash(commit-note:*)",
 )
 
 _DISALLOWED_TOOLS: tuple[str, ...] = (
