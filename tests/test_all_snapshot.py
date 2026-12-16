@@ -79,10 +79,12 @@ EXPECTED_ALL: dict[str, list[str]] = {
     ],
     "mltgnt.config": [
         "ConversationConfig",
+        "HostRoots",
         "MemoryConfig",
         "PersonaConfig",
         "SchedulerConfig",
         "SkillConfig",
+        "set_host_roots",
         "set_skill_config",
     ],
     "mltgnt.conversation": [
