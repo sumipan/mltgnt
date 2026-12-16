@@ -52,6 +52,15 @@ class Declaration:
     approval: bool = False
 
 
+@dataclass(frozen=True)
+class SkillCommand:
+    """SKILL.md frontmatter commands[] entry (Issue #10078 W4)."""
+
+    name: str
+    run: tuple[str, ...]
+    subcommands: tuple[str, ...] = ()
+
+
 class MatchKind(StrEnum):
     SLASH = "slash"
     LITERAL = "literal"
@@ -153,6 +162,7 @@ class SkillMeta:
     side_effects: SideEffectsSpec | None = None
     knowledge_paths: list[Path] = field(default_factory=list)
     declarations: list[Declaration] = field(default_factory=list)
+    commands: list[SkillCommand] = field(default_factory=list)
     run: tuple[str, ...] = ()
     requires: list[str] = field(default_factory=list)
 
