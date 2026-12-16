@@ -1,0 +1,370 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sumipan/mltgnt/schemas/skill-frontmatter.schema.json",
+  "title": "SKILL.md frontmatter",
+  "description": "Frontmatter of a mltgnt skill (SKILL.md). Unknown keys are not allowed.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "description"
+  ],
+  "properties": {
+    "name": {
+      "description": "Skill name. Must equal the directory name (rule SK-NAME-DIR). Defaults to the directory name.",
+      "type": "string",
+      "minLength": 1
+    },
+    "description": {
+      "description": "What the skill does and when to use it. Shown to the model when choosing a skill.",
+      "type": "string",
+      "minLength": 1
+    },
+    "argument_hint": {
+      "description": "Usage hint for arguments.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "model": {
+      "description": "Model override. null = persona default.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "triggers": {
+      "description": "Phrases that select this skill.",
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    },
+    "skill_io": {
+      "description": "I/O contract version.",
+      "enum": [
+        "legacy",
+        "v1"
+      ],
+      "default": "legacy"
+    },
+    "input_schema": {
+      "description": "JSON Schema of the skill's own arguments.",
+      "type": [
+        "object",
+        "array",
+        "null"
+      ]
+    },
+    "produces": {
+      "description": "Output contract. Required when skill_io is v1.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "content_type": {
+          "type": "string",
+          "minLength": 1,
+          "default": "text/markdown"
+        },
+        "artifacts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path"
+            ],
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1
+              },
+              "role": {
+                "enum": [
+                  "primary",
+                  "log",
+                  "attachment"
+                ],
+                "default": "primary"
+              }
+            }
+          }
+        },
+        "status_markers": {
+          "description": "Status words the output may end with (PIPELINE_STATUS: <WORD>).",
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$"
+          }
+        }
+      }
+    },
+    "consumes": {
+      "description": "Upstream skills whose output this skill accepts.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "producer"
+        ],
+        "properties": {
+          "producer": {
+            "description": "Upstream skill name (rule SK-CONSUMES-EXISTS).",
+            "type": "string",
+            "minLength": 1
+          },
+          "content_type": {
+            "type": "string",
+            "minLength": 1,
+            "default": "text/markdown"
+          }
+        }
+      }
+    },
+    "run": {
+      "$ref": "#/$defs/argv",
+      "description": "Script-only skill: command run as a shell job instead of an LLM turn."
+    },
+    "commands": {
+      "description": "Commands the model may call during a turn.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "run"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9-]*$"
+          },
+          "run": {
+            "$ref": "#/$defs/argv"
+          },
+          "subcommands": {
+            "description": "Allowed first arguments. Omit to allow any.",
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          }
+        }
+      }
+    },
+    "declarations": {
+      "description": "Lines the model may write at the end of its reply; the host or a script handles them.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[A-Z][A-Z0-9_]*$",
+            "not": {
+              "const": "PIPELINE_STATUS"
+            }
+          },
+          "payload": {
+            "enum": [
+              "none",
+              "text",
+              "json"
+            ],
+            "default": "none"
+          },
+          "run": {
+            "$ref": "#/$defs/argv"
+          },
+          "needs": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "approval": {
+            "type": "boolean",
+            "default": false
+          }
+        },
+        "allOf": [
+          {
+            "if": {
+              "required": [
+                "approval"
+              ],
+              "properties": {
+                "approval": {
+                  "const": true
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "run"
+              ]
+            }
+          },
+          {
+            "if": {
+              "required": [
+                "needs"
+              ],
+              "properties": {
+                "needs": {
+                  "type": "array",
+                  "minItems": 1
+                }
+              }
+            },
+            "then": {
+              "required": [
+                "run"
+              ]
+            }
+          }
+        ]
+      }
+    },
+    "requires": {
+      "description": "Capabilities the host must provide before the skill runs. Checked before each run.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "uniqueItems": true
+    },
+    "side_effects": {
+      "description": "Declared side effects.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "writes": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "network": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "mutates": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "enum": [
+              "config",
+              "env",
+              "git",
+              "github",
+              "process"
+            ]
+          }
+        },
+        "conditional": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      }
+    },
+    "tools": {
+      "description": "Deprecated. ghdag tool names.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string"
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "skill_io"
+        ],
+        "properties": {
+          "skill_io": {
+            "const": "v1"
+          }
+        }
+      },
+      "then": {
+        "required": [
+          "produces"
+        ],
+        "properties": {
+          "input_schema": {
+            "type": [
+              "object",
+              "null"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "argv": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "minLength": 1
+      }
+    }
+  }
+}
