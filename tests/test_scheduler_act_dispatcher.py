@@ -3,8 +3,6 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
-
 import pytest
 
 from mltgnt.scheduler.models import ScheduleJob
@@ -39,13 +37,14 @@ def test_skill_action_registered_on_init(tmp_path):
 def test_execute_action_skill_calls_registered_handler(tmp_path):
     """execute_action('skill') Home _actions['skill'] Called via"""
     sched = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[])
-    mock_fn = MagicMock(return_value=(True, "skill_ok"))
-    sched.register_action("skill", mock_fn)
+    def skill_handler(job: ScheduleJob) -> tuple[bool, str]:
+        return True, "skill_ok"
+
+    sched.register_action("skill", skill_handler)
 
     job = _make_job("skill")
     result = sched.execute_action(job)
 
-    mock_fn.assert_called_once_with(job)
     assert result == (True, "skill_ok")
 
 

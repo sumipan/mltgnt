@@ -3,7 +3,8 @@ from __future__ import annotations
 
 from pathlib import Path
 from typing import Any
-from unittest.mock import MagicMock, patch
+import textwrap
+from unittest.mock import patch
 
 from mltgnt.agent.work_loop import (
     GhdagSkillRunner,
@@ -14,7 +15,45 @@ from mltgnt.agent.work_loop import (
 )
 from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.skill.models import SkillMeta, SkillRunResult
+from mltgnt.persona import load_persona
 from mltgnt.skill.outcome import Outcome
+
+
+def _write_persona(agents_dir: Path, name: str = "persona-a") -> None:
+    agents_dir.mkdir(parents=True, exist_ok=True)
+    agents_dir.joinpath(f"{name}.md").write_text(
+        textwrap.dedent(
+            f"""\
+            ---
+            persona:
+              name: {name}
+            ops:
+              engine: claude
+            ---
+
+            ## Basic information
+
+            Work loop test persona.
+
+            ## Values
+
+            Values.
+
+            ## Reaction patterns
+
+            Patterns.
+
+            ## Tone
+
+            Tone.
+
+            ## Output format
+
+            Format.
+            """
+        ),
+        encoding="utf-8",
+    )
 
 
 def test_run_skill_contract() -> None:
@@ -154,9 +193,9 @@ def test_ghdag_skill_runner_enqueue(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     meta = SkillMeta(name="demo", description="d", argument_hint="", model=None, path=skill_file)
-    persona = MagicMock()
-    persona.name = "persona-a"
-    persona.format_prompt.return_value = "system prompt text"
+    agents_dir = tmp_path / "agents"
+    _write_persona(agents_dir)
+    persona = load_persona("persona-a", persona_dir=agents_dir)
 
     captured: dict[str, Any] = {}
 
@@ -164,61 +203,40 @@ def test_ghdag_skill_runner_enqueue(tmp_path: Path) -> None:
         captured.update(kwargs)
         return Outcome.ok("result-body")
 
-    run_result = SkillRunResult(
-        chat_input=ChatInput(
-            source="work_loop",
-            session_key="s",
-            messages=[
-                Message(role="system", content="system prompt text"),
-                Message(role="user", content="argv"),
-            ],
-            persona_name="persona-a",
-            model="m1",
-        ),
-        expected_markers=(),
-        skill_io="legacy",
-        produces=None,
+    runner = GhdagSkillRunner(
+        {"demo": meta},
+        persona,
+        engine="cursor",
+        model="m1",
+        jobs_dir=tmp_path / "jobs",
+        exec_done_dir=tmp_path / "jobs" / "done",
+        timeout=30.0,
+        permission_by_skill={"demo": "allow"},
+        enqueue=fake_enqueue,
     )
-
-    with patch(
-        "mltgnt.agent.work_loop.skill_runner_mod.run",
-        return_value=run_result,
-    ):
-        runner = GhdagSkillRunner(
-            {"demo": meta},
-            persona,
-            engine="cursor",
-            model=None,
-            jobs_dir=tmp_path / "jobs",
-            exec_done_dir=tmp_path / "jobs" / "done",
-            timeout=30.0,
-            permission_by_skill={"demo": "allow"},
-            enqueue=fake_enqueue,
-        )
-        outcome = runner("demo", "argv", parent_correlation_id="parent-corr")
+    outcome = runner("demo", "argv", parent_correlation_id="parent-corr")
     assert outcome == Outcome.ok("result-body")
-    assert captured["prompt"] == "system prompt text"
+    run_result = captured["run_result"]
+    assert isinstance(run_result, SkillRunResult)
+    sys_msg = next(m["content"] for m in run_result.chat_input.messages if m["role"] == "system")
+    assert "body" in sys_msg
+    assert captured["prompt"] == sys_msg
     assert captured["parent_correlation_id"] == "parent-corr"
     assert captured["persona_name"] == "persona-a"
     assert captured["permission"] == "allow"
-    assert captured["run_result"] is run_result
 
     captured.clear()
-    with patch(
-        "mltgnt.agent.work_loop.skill_runner_mod.run",
-        return_value=run_result,
-    ):
-        runner_no_perm = GhdagSkillRunner(
-            {"demo": meta},
-            persona,
-            engine="cursor",
-            model=None,
-            jobs_dir=tmp_path / "jobs",
-            exec_done_dir=tmp_path / "jobs" / "done",
-            timeout=30.0,
-            enqueue=fake_enqueue,
-        )
-        runner_no_perm("demo", "argv", parent_correlation_id=None)
+    runner_no_perm = GhdagSkillRunner(
+        {"demo": meta},
+        persona,
+        engine="cursor",
+        model="m1",
+        jobs_dir=tmp_path / "jobs",
+        exec_done_dir=tmp_path / "jobs" / "done",
+        timeout=30.0,
+        enqueue=fake_enqueue,
+    )
+    runner_no_perm("demo", "argv", parent_correlation_id=None)
     assert captured["permission"] is None
 
     runner2 = GhdagSkillRunner(
@@ -248,9 +266,9 @@ def test_default_enqueue_drops_persona_keywords_and_calls_run_job(
         encoding="utf-8",
     )
     meta = SkillMeta(name="demo", description="d", argument_hint="", model=None, path=skill_file)
-    persona = MagicMock()
-    persona.name = "persona-a"
-    persona.format_prompt.return_value = "system prompt text"
+    agents_dir = tmp_path / "agents"
+    _write_persona(agents_dir)
+    persona = load_persona("persona-a", persona_dir=agents_dir)
     runner = GhdagSkillRunner(
         {"demo": meta},
         persona,

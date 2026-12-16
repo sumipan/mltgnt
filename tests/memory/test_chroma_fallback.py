@@ -5,13 +5,35 @@ import logging
 import sys
 import types
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
 from mltgnt.config import MemoryConfig
 from mltgnt.memory._scoring import ScoredEntry, score_entries
 from mltgnt.memory.api import append_memory_entry, memory_file_path
+
+
+class _FailingCollection:
+    def __init__(self, *, query_error: str | None = None, upsert_error: str | None = None) -> None:
+        self._query_error = query_error
+        self._upsert_error = upsert_error
+
+    def query(self, **_kwargs: object) -> dict:
+        if self._query_error:
+            raise RuntimeError(self._query_error)
+        return {}
+
+    def upsert(self, **_kwargs: object) -> None:
+        if self._upsert_error:
+            raise RuntimeError(self._upsert_error)
+
+
+class _ChromaClient:
+    def __init__(self, collection: _FailingCollection) -> None:
+        self._collection = collection
+
+    def get_or_create_collection(self, **_kwargs: object) -> _FailingCollection:
+        return self._collection
 
 
 def test_score_entries_without_chromadb_uses_tfidf() -> None:
@@ -32,8 +54,12 @@ def test_get_collection_init_failure_returns_none(
     tmp_path: Path, caplog, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """On Chroma init failure, emit a warning and return None."""
+
+    def _failing_client(*_args: object, **_kwargs: object) -> object:
+        raise RuntimeError("init failed")
+
     fake_chromadb = types.ModuleType("chromadb")
-    fake_chromadb.PersistentClient = MagicMock(side_effect=RuntimeError("init failed"))
+    fake_chromadb.PersistentClient = _failing_client
     monkeypatch.setitem(sys.modules, "chromadb", fake_chromadb)
 
     with caplog.at_level(logging.WARNING, logger="mltgnt.memory._chroma"):
@@ -47,12 +73,11 @@ def test_get_collection_init_failure_returns_none(
 
 def test_score_entries_chroma_query_failure_falls_back_to_tfidf(caplog) -> None:
     """On Chroma query exception, fall back to TF-IDF."""
-    mock_collection = MagicMock()
-    mock_collection.query.side_effect = RuntimeError("query failed")
+    collection = _FailingCollection(query_error="query failed")
     entries = ["Python decorators", "weather talk"]
 
     with caplog.at_level(logging.WARNING, logger="mltgnt.memory._scoring"):
-        scored = score_entries("Python", entries, chroma_collection=mock_collection)
+        scored = score_entries("Python", entries, chroma_collection=collection)
 
     assert len(scored) == 2
     assert any("Chroma query failed" in r.message for r in caplog.records)
@@ -67,12 +92,10 @@ def test_append_memory_entry_chroma_upsert_failure_still_writes_jsonl(
         chat_memory_dir=tmp_path / "memory",
     )
 
-    mock_collection = MagicMock()
-    mock_collection.upsert.side_effect = RuntimeError("upsert failed")
-    mock_client = MagicMock()
-    mock_client.get_or_create_collection.return_value = mock_collection
+    collection = _FailingCollection(upsert_error="upsert failed")
+    client = _ChromaClient(collection)
     fake_chromadb = types.ModuleType("chromadb")
-    fake_chromadb.PersistentClient = MagicMock(return_value=mock_client)
+    fake_chromadb.PersistentClient = lambda *_a, **_k: client
     monkeypatch.setitem(sys.modules, "chromadb", fake_chromadb)
 
     with caplog.at_level(logging.WARNING, logger="mltgnt.memory.api"):

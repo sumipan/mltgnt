@@ -9,33 +9,33 @@ Hypotheses:
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from ghdag.llm import LLMResult
 
-from mltgnt.routing.agentic_discover import DiscoverResult
 from mltgnt.skill.loader import discover, load
 from mltgnt.skill.matcher import match
 from mltgnt.skill.models import SkillMatchResult, SkillMeta
 
 
-def _mock_agentic_unresolved():
-    patcher = patch("mltgnt.skill.matcher.AgenticSkillDiscoverer")
-    mock_cls = patcher.start()
-    mock_discoverer = MagicMock()
-    mock_discoverer.discover.return_value = DiscoverResult(kind="unresolved")
-    mock_cls.return_value = mock_discoverer
-    return patcher
+_DISCOVER_PROMPT_MARKER = "picks the single skill"
 
 
-def _fake_llm_none(*_args, **_kwargs):
-    return MagicMock(ok=True, body="none", stderr="")
+def _llm_result(body: str = "none") -> LLMResult:
+    return LLMResult(body=body, stdout=body, stderr="", returncode=0)
+
+
+def _llm_unresolved_then_none(prompt: str, **_kwargs) -> LLMResult:
+    if _DISCOVER_PROMPT_MARKER in prompt:
+        return _llm_result("UNRESOLVED")
+    return _llm_result("none")
 
 
 def _tracking_llm_none(captured: list):
-    def _fake(*_args, **_kwargs):
+    def _fake(prompt: str, **_kwargs):
         captured.append(1)
-        return MagicMock(ok=True, body="none", stderr="")
+        return _llm_unresolved_then_none(prompt)
 
     return _fake
 
@@ -111,37 +111,29 @@ class TestSlackInputEdgeCases:
 
     async def test_leading_whitespace(self) -> None:
         """Leading space misses slash pattern but literal matcher picks it up"""
-        agentic_patcher = _mock_agentic_unresolved()
         llm_calls: list[int] = []
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=_tracking_llm_none(llm_calls),
-            ):
-                result = await match(" /persona-create Fumio Koga", SKILLS_WITH_HYPHEN, persona_skills=None)
-            assert result.decisive is not None
-            assert result.decisive.name == "persona-create"
-            assert result.rationale.startswith("literal:")
-            assert llm_calls == []
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_tracking_llm_none(llm_calls),
+        ):
+            result = await match(" /persona-create Fumio Koga", SKILLS_WITH_HYPHEN, persona_skills=None)
+        assert result.decisive is not None
+        assert result.decisive.name == "persona-create"
+        assert result.rationale.startswith("literal:")
+        assert llm_calls == []
 
     async def test_leading_newline(self) -> None:
         """Leading newline misses slash pattern but literal matcher picks it up"""
-        agentic_patcher = _mock_agentic_unresolved()
         llm_calls: list[int] = []
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=_tracking_llm_none(llm_calls),
-            ):
-                result = await match("\n/persona-create Fumio Koga", SKILLS_WITH_HYPHEN, persona_skills=None)
-            assert result.decisive is not None
-            assert result.decisive.name == "persona-create"
-            assert result.rationale.startswith("literal:")
-            assert llm_calls == []
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_tracking_llm_none(llm_calls),
+        ):
+            result = await match("\n/persona-create Fumio Koga", SKILLS_WITH_HYPHEN, persona_skills=None)
+        assert result.decisive is not None
+        assert result.decisive.name == "persona-create"
+        assert result.rationale.startswith("literal:")
+        assert llm_calls == []
 
     async def test_multiline_with_slash_on_first_line(self) -> None:
         """/name on the first line with following newline text"""
@@ -153,20 +145,16 @@ class TestSlackInputEdgeCases:
 
     async def test_slash_in_middle_of_text(self) -> None:
         """/name mid-text misses slash pattern but literal matcher picks it up"""
-        agentic_patcher = _mock_agentic_unresolved()
         llm_calls: list[int] = []
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=_tracking_llm_none(llm_calls),
-            ):
-                result = await match("I want to use /persona-create today", SKILLS_WITH_HYPHEN, persona_skills=None)
-            assert result.decisive is not None
-            assert result.decisive.name == "persona-create"
-            assert result.rationale.startswith("literal:")
-            assert llm_calls == []
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_tracking_llm_none(llm_calls),
+        ):
+            result = await match("I want to use /persona-create today", SKILLS_WITH_HYPHEN, persona_skills=None)
+        assert result.decisive is not None
+        assert result.decisive.name == "persona-create"
+        assert result.rationale.startswith("literal:")
+        assert llm_calls == []
 
 
 # --------------- discover + match integration (hypothesis 1 filesystem) ---------------

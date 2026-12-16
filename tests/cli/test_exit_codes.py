@@ -1,6 +1,6 @@
 """CLI exit code 0/1/2/3 checks (Issue #1254)."""
 import os
-from unittest.mock import MagicMock, patch
+import textwrap
 
 import pytest
 
@@ -43,18 +43,48 @@ def test_module_not_found_exits_2(capsys):
     assert exc_info.value.code == 2
 
 
-def test_valid_os_getcwd_resolves(capsys, tmp_path):
+def test_valid_os_getcwd_resolves(capsys, tmp_path, monkeypatch):
     """Resolvable ``--components`` builds a DaemonRunner and runs it (CLI side effects)."""
-    mock_runner = MagicMock()
+    from pathlib import Path
 
-    with patch("mltgnt.cli.run.DaemonRunner", return_value=mock_runner) as mock_runner_cls:
-        pid_file = str(tmp_path / "test.pid")
-        main(["run", "--components", "os:getcwd", "--pid-file", pid_file])
+    log_path = tmp_path / "component.log"
+    mod_path = tmp_path / "sigterm_component.py"
+    mod_path.write_text(
+        textwrap.dedent(
+            f"""\
+            import os
+            import signal
+            from pathlib import Path
 
-        mock_runner_cls.assert_called_once()
-        call_kwargs = mock_runner_cls.call_args.kwargs
-        assert call_kwargs["components"] == os.getcwd()
-        mock_runner.run.assert_called_once()
+            _LOG = Path({str(log_path)!r})
+
+            class _Component:
+                @property
+                def name(self) -> str:
+                    return "sigterm"
+
+                def start(self) -> None:
+                    _LOG.write_text("start\\n", encoding="utf-8")
+                    os.kill(os.getpid(), signal.SIGTERM)
+
+                def stop(self) -> None:
+                    _LOG.write_text(
+                        _LOG.read_text(encoding="utf-8") + "stop\\n",
+                        encoding="utf-8",
+                    )
+
+            def build():
+                return [_Component()]
+            """
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    pid_file = tmp_path / "test.pid"
+    main(["run", "--components", "sigterm_component:build", "--pid-file", str(pid_file)])
+
+    assert log_path.read_text(encoding="utf-8") == "start\nstop\n"
+    assert not pid_file.exists()
 
 
 def test_pid_lock_failure_exits_3(capsys, tmp_path, monkeypatch):
@@ -100,15 +130,29 @@ def test_mltgnt_error_exits_1(capsys, tmp_path, monkeypatch):
     assert "hint: retry with valid input" in err
 
 
-def test_config_error_from_execute_exits_2(capsys):
-    with patch("mltgnt.cli.run.execute", side_effect=ConfigError("bad config")):
-        with pytest.raises(SystemExit) as exc_info:
-            main(["run", "--components", "m:m"])
-        assert exc_info.value.code == 2
+def test_config_error_from_execute_exits_2(capsys, tmp_path, monkeypatch):
+    mod_path = tmp_path / "cfg_err.py"
+    mod_path.write_text(
+        "from mltgnt.exceptions import ConfigError\n"
+        "def build():\n"
+        "    raise ConfigError('bad config')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(SystemExit) as exc_info:
+        main(["run", "--components", "cfg_err:build"])
+    assert exc_info.value.code == 2
 
 
-def test_dependency_error_from_execute_exits_3(capsys):
-    with patch("mltgnt.cli.run.execute", side_effect=DependencyError("dep failed")):
-        with pytest.raises(SystemExit) as exc_info:
-            main(["run", "--components", "m:m"])
-        assert exc_info.value.code == 3
+def test_dependency_error_from_execute_exits_3(capsys, tmp_path, monkeypatch):
+    mod_path = tmp_path / "dep_err.py"
+    mod_path.write_text(
+        "from mltgnt.exceptions import DependencyError\n"
+        "def build():\n"
+        "    raise DependencyError('dep failed')\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(SystemExit) as exc_info:
+        main(["run", "--components", "dep_err:build"])
+    assert exc_info.value.code == 3
