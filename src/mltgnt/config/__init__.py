@@ -6,9 +6,11 @@ Design: Issue #118 §4.1, Issue #123 §4.1
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection
+import re
+from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from types import MappingProxyType
 from typing import TypeVar, overload
 
 # get_language_pack / set_language_pack are importable from here; adding them
@@ -49,6 +51,9 @@ class _CanonicalWeightMap(dict[str, str]):
     def get(self, key: str, default: _T | None = None, /) -> str | _T | None:
         canonical = get_language_pack().persona_section_aliases.get(key, key)
         return super().get(canonical, default)
+
+
+_CAPABILITY_MCP_TOOL_RE = re.compile(r"^mcp__[A-Za-z0-9_-]+__[A-Za-z0-9_-]+$")
 
 
 DEFAULT_WEIGHT_MAP = _CanonicalWeightMap(
@@ -145,17 +150,60 @@ class SkillConfig:
 
     requires_skip_message: optional formatter for skip notifications; receives the
     skill name and missing capability names in ``requires`` order.
+
+    capability_tools: maps capability names (as in ``requires``) to MCP tool names
+    allowed when assembling persona permissions. Empty by default.
     """
 
     passthrough_env: tuple[str, ...] = ()
     provided_capabilities: Callable[[], Collection[str]] | None = None
     requires_skip_message: Callable[[str, list[str]], str] | None = None
+    capability_tools: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:
         value = self.passthrough_env
         if isinstance(value, str):
             raise TypeError("passthrough_env must be an iterable of names, not a str")
         object.__setattr__(self, "passthrough_env", tuple(value))
+
+        tools_raw = self.capability_tools
+        if isinstance(tools_raw, str):
+            raise ConfigError(
+                "capability_tools must be a mapping of capability names to tool tuples",
+                code="SKILL_CAPABILITY_TOOLS_INVALID",
+            )
+        normalized: dict[str, tuple[str, ...]] = {}
+        for key, tool_names in tools_raw.items():
+            if not isinstance(key, str) or not key:
+                raise ConfigError(
+                    f"capability_tools key must be a non-empty string: {key!r}",
+                    code="SKILL_CAPABILITY_TOOLS_INVALID",
+                )
+            if isinstance(tool_names, str):
+                raise ConfigError(
+                    f"capability_tools[{key!r}] must be a sequence of tool names, not str",
+                    code="SKILL_CAPABILITY_TOOLS_INVALID",
+                )
+            try:
+                names_tuple = tuple(tool_names)
+            except TypeError as exc:
+                raise ConfigError(
+                    f"capability_tools[{key!r}] must be a sequence of tool names: "
+                    f"{tool_names!r}",
+                    code="SKILL_CAPABILITY_TOOLS_INVALID",
+                ) from exc
+            for tool_name in names_tuple:
+                if (
+                    not isinstance(tool_name, str)
+                    or not tool_name
+                    or not _CAPABILITY_MCP_TOOL_RE.match(tool_name)
+                ):
+                    raise ConfigError(
+                        f"capability_tools[{key!r}] invalid MCP tool name: {tool_name!r}",
+                        code="SKILL_CAPABILITY_TOOLS_INVALID",
+                    )
+            normalized[key] = names_tuple
+        object.__setattr__(self, "capability_tools", MappingProxyType(normalized))
 
 
 _current_skill_config: SkillConfig = SkillConfig()

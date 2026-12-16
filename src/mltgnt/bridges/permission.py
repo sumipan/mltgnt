@@ -5,10 +5,11 @@ from collections.abc import Collection, Mapping
 
 from ghdag.llm import ENGINE_SPECS, Permission, supports_capability
 
-from mltgnt.config import get_host_roots
+from mltgnt.config import get_host_roots, get_skill_config
 from mltgnt.exceptions import MltgntError
 from mltgnt.skill.commands import command_argvs
 from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.requires import missing_requires
 
 # Default file-operation tools; host commands are declared via skill ``commands``.
 _DEFAULT_FILE_TOOLS: tuple[str, ...] = (
@@ -49,6 +50,47 @@ def _argv_bash_tool(argv: tuple[str, ...]) -> str:
     return f"Bash({' '.join(argv)}:*)"
 
 
+def _skills_for_persona(
+    skills: Mapping[str, SkillMeta],
+    persona_skills: Collection[str] | None,
+) -> dict[str, SkillMeta]:
+    if persona_skills is None:
+        return dict(skills)
+    return {
+        name: meta for name, meta in skills.items() if name in persona_skills
+    }
+
+
+def _capability_mcp_tools(
+    skills: Mapping[str, SkillMeta],
+    persona_skills: Collection[str] | None,
+) -> tuple[str, ...]:
+    capability_tools = get_skill_config().capability_tools
+    if not capability_tools:
+        return ()
+    targeted = _skills_for_persona(skills, persona_skills)
+    unmapped = missing_requires(targeted, provided=capability_tools.keys())
+    if unmapped:
+        parts = [
+            f"{skill} missing {', '.join(missing)}"
+            for skill, missing in unmapped.items()
+        ]
+        raise MltgntError(
+            "persona permission capability_tools map does not cover skill requires: "
+            + "; ".join(parts),
+            code="PERMISSION_CAPABILITY_UNMAPPED",
+        )
+    seen: set[str] = set()
+    ordered: list[str] = []
+    for meta in targeted.values():
+        for req in meta.requires:
+            for tool in capability_tools.get(req, ()):
+                if tool not in seen:
+                    seen.add(tool)
+                    ordered.append(tool)
+    return tuple(ordered)
+
+
 def _command_bash_tools(
     skills: Mapping[str, SkillMeta],
     persona_skills: Collection[str] | None,
@@ -81,9 +123,10 @@ def persona_permission(
             code="PERMISSION_ENGINE_UNSUPPORTED",
         )
     command_tools = _command_bash_tools(skills, persona_skills)
+    connector_tools = _capability_mcp_tools(skills, persona_skills)
     return Permission(
         permission_mode="default",
-        allowed_tools=_DEFAULT_FILE_TOOLS + command_tools,
+        allowed_tools=_DEFAULT_FILE_TOOLS + command_tools + connector_tools,
         disallowed_tools=_DISALLOWED_TOOLS,
     )
 

@@ -221,6 +221,57 @@ def test_skill_config_set_and_get(restore_skill_config):
     assert get_skill_config() is config
 
 
+def test_skill_config_capability_tools_defaults_empty():
+    """Issue #10115 AC1."""
+    from mltgnt.config import SkillConfig
+
+    assert SkillConfig().capability_tools == {}
+    assert SkillConfig(
+        capability_tools={"slack": ("mcp__claude_ai_Slack__slack_read_thread",)}
+    ).capability_tools == {"slack": ("mcp__claude_ai_Slack__slack_read_thread",)}
+
+
+@pytest.mark.parametrize(
+    ("capability_tools", "match"),
+    [
+        pytest.param(
+            {"": ("mcp__srv__tool",)},
+            "''",
+            id="empty-key",
+        ),
+        pytest.param(
+            {"slack": ("Bash(ls:*)",)},
+            "Bash",
+            id="bash-tool",
+        ),
+        pytest.param(
+            {"slack": ("Read",)},
+            "Read",
+            id="non-mcp-tool",
+        ),
+        pytest.param(
+            {"slack": ("mcp__x",)},
+            "mcp__x",
+            id="single-separator",
+        ),
+        pytest.param(
+            {"slack": ("",)},
+            "''",
+            id="empty-tool-name",
+        ),
+    ],
+)
+def test_skill_config_rejects_invalid_capability_tools(capability_tools, match):
+    """Issue #10115 AC2."""
+    from mltgnt.config import SkillConfig
+    from mltgnt.exceptions import ConfigError
+
+    with pytest.raises(ConfigError) as exc_info:
+        SkillConfig(capability_tools=capability_tools)
+    assert exc_info.value.code == "SKILL_CAPABILITY_TOOLS_INVALID"
+    assert match in str(exc_info.value)
+
+
 # ---------------------------------------------------------------------------
 # HostRoots (Issue #10102)
 # ---------------------------------------------------------------------------
