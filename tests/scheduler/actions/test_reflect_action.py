@@ -780,10 +780,10 @@ def test_prompt_and_check_share_mandatory_budget(tmp_path: Path, monkeypatch: py
 
 
 def test_applied_procedure_notes_land_in_audit_and_summary(tmp_path: Path) -> None:
-    """Issue #10147 AC6: procedure_notes are audited and summarized."""
+    """Issue #10153 AC1: procedure note counts, bodies, and audit stay in sync."""
     memory_dir, repo = _layout(tmp_path)
     _write_persona(memory_dir, "runbook", [_episode("2026-01-01T10:00:00+09:00", "ep")])
-    notes = ["drain queue first", "replay offset file"]
+    notes = ["do not rerun CI during m1", "line one\nline two"]
     result = run_reflect_action(
         _job(),
         memory_dir=memory_dir,
@@ -801,8 +801,34 @@ def test_applied_procedure_notes_land_in_audit_and_summary(tmp_path: Path) -> No
 
     assert result.outcome == "ok"
     assert "procedure notes: runbook: 2" in result.body
+    assert "- runbook: do not rerun CI during m1" in result.body
+    assert "- runbook: line one line two" in result.body
+    count_pos = result.body.index("procedure notes: runbook: 2")
+    first_detail = result.body.index("- runbook: do not rerun CI during m1")
+    second_detail = result.body.index("- runbook: line one line two")
+    assert count_pos < first_detail < second_detail
     audit = json.loads((repo / "jobs" / "audit.jsonl").read_text(encoding="utf-8").strip())
     assert audit["procedure_notes"] == notes
+
+
+def test_summary_omits_procedure_note_details_when_none_applied(tmp_path: Path) -> None:
+    """Issue #10153 AC2: success summary omits procedure note lines when none apply."""
+    memory_dir, repo = _layout(tmp_path)
+    _write_persona(memory_dir, "solo", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    result = run_reflect_action(
+        _job(),
+        memory_dir=memory_dir,
+        persona_dir=tmp_path / "agents",
+        repo_root=repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=lambda *_a, **_k: Outcome.ok(_valid_reply()),
+    )
+
+    assert result.outcome == "ok"
+    assert result.body == "applied 1, no new episodes 0"
+    assert "procedure notes:" not in result.body
+    assert "- solo:" not in result.body
 
 
 def test_writes_audit_line_per_persona(tmp_path: Path) -> None:
