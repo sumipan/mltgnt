@@ -746,6 +746,36 @@ def test_prompt_and_check_share_mandatory_budget(tmp_path: Path, monkeypatch: py
     assert call == 2
     assert "512" in prompts[0]
 
+    ok_dir = tmp_path / "fits"
+    ok_dir.mkdir()
+    ok_memory_dir, ok_repo = _layout(ok_dir)
+    _write_persona(ok_memory_dir, "lim", [_episode("2026-01-01T10:00:00+09:00", "ep")])
+    ok_store = SemanticStore(ok_memory_dir / "lim" / "semantic.jsonl", persona_stem="lim")
+    _seed_caveats(ok_store, [seed])
+    ok_calls = 0
+
+    def fake_enqueue_fits(_prompt: str, *_a, **_k) -> Outcome:
+        nonlocal ok_calls
+        ok_calls += 1
+        return Outcome.ok(
+            _reflect_reply(add=[{"kind": "caveat", "content": ok_add, "subject": "user"}])
+        )
+
+    ok_run = run_reflect_action(
+        _job(),
+        memory_dir=ok_memory_dir,
+        persona_dir=ok_dir / "agents",
+        repo_root=ok_repo,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=fake_enqueue_fits,
+    )
+
+    assert ok_run.outcome == "ok"
+    assert ok_calls == 1
+    ok_store = SemanticStore(ok_memory_dir / "lim" / "semantic.jsonl", persona_stem="lim")
+    assert mandatory_bytes(ok_store.active()) == 512
+
 
 def test_applied_procedure_notes_land_in_audit_and_summary(tmp_path: Path) -> None:
     """Issue #10147 AC6: procedure_notes are audited and summarized."""
