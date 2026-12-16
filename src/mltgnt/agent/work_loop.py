@@ -20,7 +20,7 @@ from mltgnt.agent._runner import (
 )
 from mltgnt.agent.plan import Plan, build_plan_prompt, parse_plan
 from mltgnt.agent.reflexion import DefaultReflexionEvaluator
-from mltgnt.bridges.ghdag_bridge import run_job
+from mltgnt.bridges.ghdag_bridge import Permission, run_job
 from mltgnt.interfaces.persona import PersonaProtocol
 from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.skill.loader import load as load_skill
@@ -249,12 +249,13 @@ class GhdagSkillRunner:
             if m["role"] == "system"
         )
         resolved_model = run_output.chat_input.model
+        permission: str | Permission | None
         if skill_name in self._permission_by_skill:
             permission = self._permission_by_skill[skill_name]
         else:
             from mltgnt.bridges.permission import assemble_job_permission_if_roots
 
-            persona_skills = self._persona.fm.skills or None
+            persona_skills = getattr(self._persona.fm, "skills", None) or None
             permission = assemble_job_permission_if_roots(
                 self._engine,
                 self._skills,
