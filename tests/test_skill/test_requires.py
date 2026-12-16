@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -51,11 +50,16 @@ def test_missing_requires_all_provided_returns_empty() -> None:
 
 
 def test_unmet_requires_does_not_call_provider_for_empty_requires() -> None:
-    provider = MagicMock(return_value=frozenset({"cap-a"}))
+    provider_calls: list[int] = []
+
+    def provider() -> frozenset[str]:
+        provider_calls.append(1)
+        raise AssertionError("provider must not be called when requires is empty")
+
     set_skill_config(SkillConfig(provided_capabilities=provider))
     meta = _meta("empty", [])
     assert unmet_requires(meta) == []
-    provider.assert_not_called()
+    assert provider_calls == []
 
     set_skill_config(SkillConfig())
     meta_needs = _meta("needs", ["cap-b"])

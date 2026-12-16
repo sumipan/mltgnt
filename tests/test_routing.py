@@ -5,12 +5,75 @@ Design: Issue #118 §7 AC-4
 """
 from __future__ import annotations
 
-from unittest.mock import MagicMock
+from pathlib import Path
 
 import pytest
 
 from mltgnt.exceptions import DependencyError
+from mltgnt.persona import load_persona
 from mltgnt.routing import SpacePersonaEntry, load_channel_persona_map
+
+
+def _persona_md(
+    name: str,
+    *,
+    channel: str | None,
+    secondary: list[str] | None = None,
+    nickname: str | None = None,
+) -> str:
+    lines = [
+        "---",
+        "persona:",
+        f"  name: {name}",
+        "ops:",
+        "  engine: claude",
+    ]
+    if channel is not None or secondary or nickname is not None:
+        lines.append("  slack:")
+        if channel is not None:
+            lines.append(f"    channel: {channel}")
+        if secondary:
+            lines.append("    secondary_channels:")
+            lines.extend(f"      - {c}" for c in secondary)
+        if nickname is not None:
+            lines.append(f"    nickname: {nickname}")
+    lines.extend(
+        [
+            "---",
+            "",
+            "## Basic information",
+            "",
+            f"{name} profile.",
+            "",
+            "## Values",
+            "",
+            "Values.",
+            "",
+            "## Reaction patterns",
+            "",
+            "Patterns.",
+            "",
+            "## Tone",
+            "",
+            "Tone.",
+            "",
+            "## Output format",
+            "",
+            "Format.",
+            "",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def _load_persona(tmp_path: Path, name: str, **slack_kwargs: object):
+    agents = tmp_path / "agents"
+    agents.mkdir(parents=True, exist_ok=True)
+    (agents / f"{name}.md").write_text(
+        _persona_md(name, **slack_kwargs),
+        encoding="utf-8",
+    )
+    return load_persona(name, persona_dir=agents)
 
 
 def test_channel_persona_entry_instantiation() -> None:
@@ -27,19 +90,21 @@ def test_channel_persona_entry_secondary() -> None:
     assert entry.role == "secondary"
 
 
-def test_load_channel_persona_map_builds_map() -> None:
+def test_load_channel_persona_map_builds_map(tmp_path: Path) -> None:
     """load channel persona map builds channel maps."""
-    persona_a = MagicMock()
-    persona_a.name = "PersonaA"
-    persona_a.fm.slack_channel = "C_A"
-    persona_a.fm.slack_secondary_channels = []
-    persona_a.fm.slack_nickname = "nick_a"
-
-    persona_b = MagicMock()
-    persona_b.name = "PersonaB"
-    persona_b.fm.slack_channel = "C_B"
-    persona_b.fm.slack_secondary_channels = ["C_A"]
-    persona_b.fm.slack_nickname = "nick_b"
+    persona_a = _load_persona(
+        tmp_path,
+        "PersonaA",
+        channel="C_A",
+        nickname="nick_a",
+    )
+    persona_b = _load_persona(
+        tmp_path,
+        "PersonaB",
+        channel="C_B",
+        secondary=["C_A"],
+        nickname="nick_b",
+    )
 
     def loader():
         return [persona_a, persona_b]
@@ -53,13 +118,9 @@ def test_load_channel_persona_map_builds_map() -> None:
     assert ("PersonaB", "secondary") in c_a_names_roles
 
 
-def test_load_channel_persona_map_nickname_fallback() -> None:
+def test_load_channel_persona_map_nickname_fallback(tmp_path: Path) -> None:
     """If slack nickname=None, use persona.name as the command line."""
-    persona = MagicMock()
-    persona.name = "PersonaA"
-    persona.fm.slack_channel = "C_A"
-    persona.fm.slack_secondary_channels = []
-    persona.fm.slack_nickname = None
+    persona = _load_persona(tmp_path, "PersonaA", channel="C_A", nickname=None)
 
     result = load_channel_persona_map(lambda: [persona])
 
@@ -67,19 +128,10 @@ def test_load_channel_persona_map_nickname_fallback() -> None:
     assert entry.nickname == "PersonaA"
 
 
-def test_load_channel_persona_map_primary_duplicate_raises_config_error() -> None:
+def test_load_channel_persona_map_primary_duplicate_raises_config_error(tmp_path: Path) -> None:
     """Two primary channels → ConfigError."""
-    persona_a = MagicMock()
-    persona_a.name = "PersonaA"
-    persona_a.fm.slack_channel = "C_SAME"
-    persona_a.fm.slack_secondary_channels = []
-    persona_a.fm.slack_nickname = "nick_a"
-
-    persona_b = MagicMock()
-    persona_b.name = "PersonaB"
-    persona_b.fm.slack_channel = "C_SAME"  # same channel, also primary
-    persona_b.fm.slack_secondary_channels = []
-    persona_b.fm.slack_nickname = "nick_b"
+    persona_a = _load_persona(tmp_path, "PersonaA", channel="C_SAME", nickname="nick_a")
+    persona_b = _load_persona(tmp_path, "PersonaB", channel="C_SAME", nickname="nick_b")
 
     from mltgnt.exceptions import ConfigError
 
@@ -89,6 +141,7 @@ def test_load_channel_persona_map_primary_duplicate_raises_config_error() -> Non
 
 def test_load_channel_persona_map_loader_exception_raises_dependency_error() -> None:
     """If the persona loader throws an exception, send theependencyE or."""
+
     def failing_loader():
         raise RuntimeError("connection refused")
 
@@ -96,13 +149,9 @@ def test_load_channel_persona_map_loader_exception_raises_dependency_error() -> 
         load_channel_persona_map(failing_loader)
 
 
-def test_load_channel_persona_map_no_channel_skipped() -> None:
+def test_load_channel_persona_map_no_channel_skipped(tmp_path: Path) -> None:
     """Persona not set by channel is not included in the map."""
-    persona = MagicMock()
-    persona.name = "PersonaNoChannel"
-    persona.fm.slack_channel = None
-    persona.fm.slack_secondary_channels = []
-    persona.fm.slack_nickname = "nick"
+    persona = _load_persona(tmp_path, "PersonaNoChannel", channel=None, nickname="nick")
 
     result = load_channel_persona_map(lambda: [persona])
     assert result == {}

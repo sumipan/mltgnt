@@ -5,12 +5,14 @@ Design: Issue #124 §8 AC-4, AC-5, Issue #1384 U6
 """
 from __future__ import annotations
 
+import textwrap
 from pathlib import Path
-from unittest.mock import MagicMock
 
 import pytest
 
 from mltgnt.interfaces.types import ChatInput
+from mltgnt.persona import load_persona
+from mltgnt.persona.loader import Persona
 from mltgnt.skill.models import ProducesSpec, SkillFile, SkillMeta, SkillRunResult
 from mltgnt.skill.runner import has_arguments_placeholder, run
 
@@ -35,11 +37,42 @@ def _make_skill(
     return SkillFile(meta=meta, body=body)
 
 
-def _make_persona(name: str = "persona-a") -> MagicMock:
-    persona = MagicMock()
-    persona.name = name
-    persona.format_prompt = lambda instruction: f"[PERSONA:{name}]\n{instruction}"
-    return persona
+_PERSONA_MD = textwrap.dedent("""\
+    ---
+    persona:
+      name: persona-a
+    ops:
+      engine: claude
+    ---
+
+    ## Basic information
+
+    Test persona.
+
+    ## Values
+
+    Values.
+
+    ## Reaction patterns
+
+    Patterns.
+
+    ## Tone
+
+    Tone.
+
+    ## Output format
+
+    Format.
+""")
+
+
+@pytest.fixture
+def persona(tmp_path: Path) -> Persona:
+    agents = tmp_path / "agents"
+    agents.mkdir()
+    (agents / "persona-a.md").write_text(_PERSONA_MD, encoding="utf-8")
+    return load_persona("persona-a", persona_dir=agents)
 
 
 def _make_chat_input(model: str | None = "default-model") -> ChatInput:
@@ -60,104 +93,98 @@ def test_has_arguments_placeholder() -> None:
 
 
 class TestRunVariableSubstitution:
-    def test_arguments_and_positional(self) -> None:
+    def test_arguments_and_positional(self, persona: Persona) -> None:
         """AC-4-1: $ARGUMENTS, $0, $1 substitution"""
         skill = _make_skill("file=$0 mode=$1 all=$ARGUMENTS")
-        persona = _make_persona()
         result = run(skill, persona, "notes/2026-04-17.md critique", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "notes/2026-04-17.md critique" in sys_content  # $ARGUMENTS
         assert "file=notes/2026-04-17.md" in sys_content       # $0
         assert "mode=critique" in sys_content                  # $1
 
-    def test_empty_arguments(self) -> None:
+    def test_empty_arguments(self, persona: Persona) -> None:
         """AC-4-2: empty args → $ARGUMENTS → "", $0 → """
         skill = _make_skill("args=[$ARGUMENTS] pos=[$0]")
-        persona = _make_persona()
         result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "args=[]" in sys_content
         assert "pos=[]" in sys_content
 
-    def test_persona_substitution(self) -> None:
+    def test_persona_substitution(self, persona: Persona) -> None:
         """AC-4-3: $PERSONA → persona name"""
         skill = _make_skill("persona=$PERSONA")
-        persona = _make_persona("persona-a")
         result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
-        assert "persona-a" in sys_content
+        assert "persona=persona-a" in sys_content
 
-    def test_skill_dir_substitution(self) -> None:
+    def test_skill_dir_substitution(self, persona: Persona) -> None:
         """AC-4-4: $SKILL_DIR → parent directory of SKILL.md"""
         skill = _make_skill("dir=$SKILL_DIR")
-        persona = _make_persona()
         result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "/fake/skills/review" in sys_content
 
-    def test_out_of_range_positional(self) -> None:
+    def test_out_of_range_positional(self, persona: Persona) -> None:
         """AC-4-5: $3 with only 2 args → empty string"""
         skill = _make_skill("$3")
-        persona = _make_persona()
         result = run(skill, persona, "a b", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "$3" not in sys_content  # substituted
         # $3 → "" so that part is empty
-        assert "[PERSONA:" in sys_content
+        assert "Test persona" in sys_content
 
 
 class TestRunPromptComposition:
-    def test_system_prompt_contains_persona_and_skill(self) -> None:
+    def test_system_prompt_contains_persona_and_skill(self, persona: Persona) -> None:
         """AC-5-1: system prompt includes persona instructions and skill body"""
         skill = _make_skill("skill body")
-        persona = _make_persona("persona-a")
         result = run(skill, persona, "", _make_chat_input())
         assert result.chat_input.messages[0]["role"] == "system"
         sys_content = result.chat_input.messages[0]["content"]
-        assert "persona-a" in sys_content
+        assert "Test persona" in sys_content
         assert "skill body" in sys_content
 
-    def test_skill_model_overrides(self) -> None:
+    def test_skill_model_overrides(self, persona: Persona) -> None:
         """AC-5-2: when skill.meta.model is set, returned model uses skill value"""
         skill = _make_skill("body", model="claude-opus-4-6")
-        result = run(skill, _make_persona(), "", _make_chat_input(model="default-model"))
+        result = run(skill, persona, "", _make_chat_input(model="default-model"))
         assert result.chat_input.model == "claude-opus-4-6"
 
-    def test_null_model_inherits(self) -> None:
+    def test_null_model_inherits(self, persona: Persona) -> None:
         """AC-5-3: when skill.meta.model is null, inherit chat_input.model"""
         skill = _make_skill("body", model=None)
-        result = run(skill, _make_persona(), "", _make_chat_input(model="default-model"))
+        result = run(skill, persona, "", _make_chat_input(model="default-model"))
         assert result.chat_input.model == "default-model"
 
-    def test_user_message_preserved(self) -> None:
+    def test_user_message_preserved(self, persona: Persona) -> None:
         """Original user message is preserved"""
         skill = _make_skill("body")
         chat_input = _make_chat_input()
-        result = run(skill, _make_persona(), "", chat_input)
+        result = run(skill, persona, "", chat_input)
         user_msgs = [m for m in result.chat_input.messages if m["role"] == "user"]
         assert len(user_msgs) == 1
         assert user_msgs[0]["content"] == "hello"
 
 
 class TestSkillRunResult:
-    def test_returns_skill_run_result_instance(self) -> None:
-        result = run(_make_skill("body"), _make_persona(), "", _make_chat_input())
+    def test_returns_skill_run_result_instance(self, persona: Persona) -> None:
+        result = run(_make_skill("body"), persona, "", _make_chat_input())
         assert isinstance(result, SkillRunResult)
 
-    def test_diagnostics_defaults_to_empty_list(self) -> None:
-        result = run(_make_skill("body"), _make_persona(), "", _make_chat_input())
+    def test_diagnostics_defaults_to_empty_list(self, persona: Persona) -> None:
+        result = run(_make_skill("body"), persona, "", _make_chat_input())
         assert result.diagnostics == []
 
-    def test_expected_markers_from_produces(self) -> None:
+    def test_expected_markers_from_produces(self, persona: Persona) -> None:
         produces = ProducesSpec(status_markers=["DONE", "ERROR"])
         skill = _make_skill("body", produces=produces, skill_io="v1")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         assert result.expected_markers == ["DONE", "ERROR"]
         assert result.skill_io == "v1"
 
-    def test_expected_markers_empty_when_no_produces(self) -> None:
+    def test_expected_markers_empty_when_no_produces(self, persona: Persona) -> None:
         skill = _make_skill("body", produces=None, skill_io="legacy")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         assert result.expected_markers == []
         assert result.skill_io == "legacy"
 
@@ -172,62 +199,62 @@ def restore_skill_config():
 
 
 class TestRunEnvVarSubstitution:
-    def test_repo_root_substitution(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_repo_root_substitution(self, persona: Persona, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv("REPO_ROOT", "/path/to/host")
         skill = _make_skill("root=$REPO_ROOT")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "/path/to/host" in sys_content
 
-    def test_repo_root_empty_when_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_repo_root_empty_when_unset(self, persona: Persona, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv("REPO_ROOT", raising=False)
         skill = _make_skill("root=[$REPO_ROOT]")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "root=[]" in sys_content
 
 
 @pytest.mark.usefixtures("restore_skill_config")
 class TestRunPassthroughEnv:
-    def test_declared_key_is_substituted(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_declared_key_is_substituted(self, persona: Persona, monkeypatch: pytest.MonkeyPatch) -> None:
         from mltgnt.config import SkillConfig, set_skill_config
 
         set_skill_config(SkillConfig(passthrough_env=("DATA_ROOT",)))
         monkeypatch.setenv("DATA_ROOT", "/n")
         monkeypatch.setenv("NIKKI_ROOT", "/k")
         skill = _make_skill("a=$DATA_ROOT b=$NIKKI_ROOT")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "a=/n b=$NIKKI_ROOT" in sys_content
 
-    def test_default_substitutes_nothing(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_default_substitutes_nothing(self, persona: Persona, monkeypatch: pytest.MonkeyPatch) -> None:
         from mltgnt.config import SkillConfig, set_skill_config
 
         set_skill_config(SkillConfig())
         monkeypatch.setenv("DATA_ROOT", "/n")
         monkeypatch.setenv("NIKKI_ROOT", "/k")
         skill = _make_skill("a=$DATA_ROOT b=$NIKKI_ROOT")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "a=$DATA_ROOT b=$NIKKI_ROOT" in sys_content
 
-    def test_declared_key_empty_when_unset(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_declared_key_empty_when_unset(self, persona: Persona, monkeypatch: pytest.MonkeyPatch) -> None:
         from mltgnt.config import SkillConfig, set_skill_config
 
         set_skill_config(SkillConfig(passthrough_env=("DATA_ROOT",)))
         monkeypatch.delenv("DATA_ROOT", raising=False)
         skill = _make_skill("root=[$DATA_ROOT]")
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "root=[]" in sys_content
 
-    def test_builtin_takes_precedence(self, monkeypatch: pytest.MonkeyPatch) -> None:
+    def test_builtin_takes_precedence(self, persona: Persona, monkeypatch: pytest.MonkeyPatch) -> None:
         from mltgnt.config import SkillConfig, set_skill_config
 
         set_skill_config(SkillConfig(passthrough_env=("ARGUMENTS",)))
         monkeypatch.setenv("ARGUMENTS", "from-env")
         skill = _make_skill("args=$ARGUMENTS")
-        result = run(skill, _make_persona(), "from-arg", _make_chat_input())
+        result = run(skill, persona, "from-arg", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
         assert "args=from-arg" in sys_content
         assert "from-env" not in sys_content
@@ -236,12 +263,12 @@ class TestRunPassthroughEnv:
 class TestRunExtraContext:
     """Issue #3021: context injection via extra_context."""
 
-    def test_extra_context_appends_section(self) -> None:
+    def test_extra_context_appends_section(self, persona: Persona) -> None:
         """When extra_context is passed, the production context header is inserted into the system prompt."""
         skill = _make_skill("skill body")
         result = run(
             skill,
-            _make_persona(),
+            persona,
             "",
             _make_chat_input(),
             extra_context="knowledge and memory snippet",
@@ -253,10 +280,9 @@ class TestRunExtraContext:
         # Context is appended after the skill body
         assert sys_content.index("skill body") < sys_content.index("## Context")
 
-    def test_extra_context_none_is_backward_compatible(self) -> None:
+    def test_extra_context_none_is_backward_compatible(self, persona: Persona) -> None:
         """Without extra_context / None, output matches prior behavior."""
         skill = _make_skill("skill body")
-        persona = _make_persona()
         chat_input = _make_chat_input()
         without = run(skill, persona, "", chat_input)
         with_none = run(skill, persona, "", chat_input, extra_context=None)
@@ -265,10 +291,10 @@ class TestRunExtraContext:
 
 
 class TestRunProduces:
-    def test_run_sets_produces(self) -> None:
+    def test_run_sets_produces(self, persona: Persona) -> None:
         """AC-3: run() return value includes produces"""
         produces = ProducesSpec(content_type="text/plain", status_markers=["DONE"])
         skill = _make_skill("body", skill_io="v1", produces=produces)
-        result = run(skill, _make_persona(), "", _make_chat_input())
+        result = run(skill, persona, "", _make_chat_input())
         assert result.produces is produces
         assert result.skill_io == "v1"

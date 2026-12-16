@@ -4,8 +4,9 @@ tests/test_skill/test_tool_validation.py — Issue #2090: tools frontmatter and 
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 
@@ -29,6 +30,15 @@ def _meta(name: str, tools: list[str], path: Path | None = None) -> SkillMeta:
         model=None,
         path=path or Path(f"/fake/skills/{name}/SKILL.md"),
         tools=tools,
+    )
+
+
+def _completed_process(stdout: str, *, returncode: int = 0, stderr: str = "") -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess(
+        args=["ghdag", "tools", "list"],
+        returncode=returncode,
+        stdout=stdout,
+        stderr=stderr,
     )
 
 
@@ -56,8 +66,8 @@ class TestValidateToolRefs:
     def test_unknown_tool_raises(self, tmp_path: Path) -> None:
         """unknown Tool reference raises SkillLoadError (includes skill and Tool names)"""
         skills = {"bad-skill": _meta("bad-skill", ["nonexistent_tool"])}
-        mock_result = MagicMock(returncode=0, stdout=json.dumps({"tools": []}), stderr="")
-        with patch("mltgnt.skill.loader.subprocess.run", return_value=mock_result):
+        proc = _completed_process(json.dumps({"tools": []}))
+        with patch("mltgnt.skill.loader.subprocess.run", return_value=proc):
             with pytest.raises(SkillLoadError) as exc_info:
                 validate_tool_refs(skills, tmp_path)
         msg = str(exc_info.value)
@@ -67,26 +77,28 @@ class TestValidateToolRefs:
     def test_empty_tools_skipped(self, tmp_path: Path) -> None:
         """skills with empty tools skip validation"""
         skills = {"no-tools": _meta("no-tools", [])}
-        with patch("mltgnt.skill.loader.subprocess.run") as mock_run:
+        run_calls: list[object] = []
+
+        def _fail_run(*_args: object, **_kwargs: object) -> object:
+            run_calls.append(1)
+            raise AssertionError("subprocess.run must not be called for empty tools")
+
+        with patch("mltgnt.skill.loader.subprocess.run", new=_fail_run):
             validate_tool_refs(skills, tmp_path)
-            mock_run.assert_not_called()
+        assert run_calls == []
 
     def test_existing_tool_passes(self, tmp_path: Path) -> None:
         """known Tool references do not error"""
         skills = {"good-skill": _meta("good-skill", ["existing_tool"])}
-        mock_result = MagicMock(
-            returncode=0,
-            stdout=json.dumps({"tools": [{"name": "existing_tool"}]}),
-            stderr="",
-        )
-        with patch("mltgnt.skill.loader.subprocess.run", return_value=mock_result):
+        proc = _completed_process(json.dumps({"tools": [{"name": "existing_tool"}]}))
+        with patch("mltgnt.skill.loader.subprocess.run", return_value=proc):
             validate_tool_refs(skills, tmp_path)
 
     def test_ghdag_failure_raises(self, tmp_path: Path) -> None:
         """SkillLoadError includes stderr when ghdag tools list fails"""
         skills = {"any": _meta("any", ["tool-a"])}
-        mock_result = MagicMock(returncode=1, stdout="", stderr="command failed: not found")
-        with patch("mltgnt.skill.loader.subprocess.run", return_value=mock_result):
+        proc = _completed_process("", returncode=1, stderr="command failed: not found")
+        with patch("mltgnt.skill.loader.subprocess.run", return_value=proc):
             with pytest.raises(SkillLoadError) as exc_info:
                 validate_tool_refs(skills, tmp_path)
         assert "command failed: not found" in str(exc_info.value)
@@ -97,8 +109,8 @@ class TestValidateToolRefs:
             "skill-a": _meta("skill-a", ["unknown-a"]),
             "skill-b": _meta("skill-b", ["unknown-b", "unknown-c"]),
         }
-        mock_result = MagicMock(returncode=0, stdout=json.dumps({"tools": []}), stderr="")
-        with patch("mltgnt.skill.loader.subprocess.run", return_value=mock_result):
+        proc = _completed_process(json.dumps({"tools": []}))
+        with patch("mltgnt.skill.loader.subprocess.run", return_value=proc):
             with pytest.raises(SkillLoadError) as exc_info:
                 validate_tool_refs(skills, tmp_path)
         msg = str(exc_info.value)
