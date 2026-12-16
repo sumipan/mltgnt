@@ -17,7 +17,10 @@ from uuid import uuid4
 
 from mltgnt.bridges.ghdag_bridge import Permission
 from mltgnt.bridges import ghdag_bridge
-from mltgnt.config import MemoryConfig
+from mltgnt.bridges.permission import assemble_job_permission_if_roots
+from mltgnt.config import MemoryConfig, get_host_roots
+from mltgnt.exceptions import MltgntError
+from mltgnt.skill import discover
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.memory import append_turn_episodes, build_memory_context
@@ -208,16 +211,23 @@ class PersonaTurnHandler:
         engine = persona.fm.engine or system_default_engine()
         model = persona.fm.model or None
 
-        ok, content = self._run_llm(
-            prompt,
-            engine,
-            model,
-            turn,
-            turn_id,
-            persona,
-            enqueue_persona_dir=enqueue_persona_dir,
-            suffix="",
-        )
+        try:
+            ok, content = self._run_llm(
+                prompt,
+                engine,
+                model,
+                turn,
+                turn_id,
+                persona,
+                enqueue_persona_dir=enqueue_persona_dir,
+                suffix="",
+            )
+        except MltgntError as exc:
+            if self._on_error is not None:
+                err_out = self._on_error(turn, exc.code)
+                if err_out is not None:
+                    return err_out
+            return TurnResult(kind="reply", text=f"(error: {exc.code})")
         if not ok:
             if self._on_error is not None:
                 err_out = self._on_error(turn, content)
@@ -235,16 +245,20 @@ class PersonaTurnHandler:
                 break
             rewrites_done += 1
             rewrite_prompt = prompt + rewrite_request.addendum
-            ok, content = self._run_llm(
-                rewrite_prompt,
-                engine,
-                model,
-                turn,
-                turn_id,
-                persona,
-                enqueue_persona_dir=enqueue_persona_dir,
-                suffix=f":r{rewrites_done}",
-            )
+            try:
+                ok, content = self._run_llm(
+                    rewrite_prompt,
+                    engine,
+                    model,
+                    turn,
+                    turn_id,
+                    persona,
+                    enqueue_persona_dir=enqueue_persona_dir,
+                    suffix=f":r{rewrites_done}",
+                )
+            except MltgntError:
+                result = self._rewrite_fallback(rewrite_request)
+                break
             if not ok:
                 result = self._rewrite_fallback(rewrite_request)
                 break
@@ -276,6 +290,16 @@ class PersonaTurnHandler:
             return self._episode_id(turn)
         return turn_id
 
+    def _job_permission(self, persona, engine: str) -> str | Permission | None:
+        if self._config.permission is not None:
+            return self._config.permission
+        roots = get_host_roots()
+        if roots is None:
+            return None
+        skills = discover(paths=[roots.host / "skills"])
+        persona_skills = persona.fm.skills or None
+        return assemble_job_permission_if_roots(engine, skills, persona_skills)
+
     def _run_llm(
         self,
         prompt: str,
@@ -289,6 +313,7 @@ class PersonaTurnHandler:
         suffix: str,
     ) -> tuple[bool, str]:
         key = f"turn:{turn.conversation_id}:{turn_id}{suffix}"
+        permission = self._job_permission(persona, engine)
         return self._enqueue(
             prompt,
             engine,
@@ -299,7 +324,7 @@ class PersonaTurnHandler:
             self._config.exec_done_dir,
             persona_name=persona.name,
             persona_dir=enqueue_persona_dir,
-            permission=self._config.permission,
+            permission=permission,
         )
 
     @staticmethod

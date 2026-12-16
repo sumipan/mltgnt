@@ -249,7 +249,17 @@ class GhdagSkillRunner:
             if m["role"] == "system"
         )
         resolved_model = run_output.chat_input.model
-        permission = self._permission_by_skill.get(skill_name)
+        if skill_name in self._permission_by_skill:
+            permission = self._permission_by_skill[skill_name]
+        else:
+            from mltgnt.bridges.permission import assemble_job_permission_if_roots
+
+            persona_skills = self._persona.fm.skills or None
+            permission = assemble_job_permission_if_roots(
+                self._engine,
+                self._skills,
+                persona_skills,
+            )
         return self._enqueue(
             prompt=prompt,
             engine=self._engine,
