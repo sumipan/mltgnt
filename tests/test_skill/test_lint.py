@@ -533,6 +533,67 @@ def test_lint_skill_set_accepts_existing_producer(tmp_path: Path) -> None:
     assert lint_skill_set({"alpha": alpha, "beta": beta}) == []
 
 
+def test_lint_skill_set_reports_v19_for_missing_run_path(tmp_path: Path) -> None:
+    """Issue #10103 AC11."""
+    skill_md = _skill_md(
+        tmp_path,
+        "chat-log",
+        "commands:\n  - name: chat-log\n    run: [python3, scripts/missing.py]\n",
+    )
+    meta = build_meta(
+        {
+            "name": "chat-log",
+            "description": "desc",
+            "commands": [{"name": "chat-log", "run": ["python3", "scripts/missing.py"]}],
+        },
+        skill_md,
+    )
+    findings = lint_skill_set({"chat-log": meta})
+    assert len(findings) == 1
+    assert findings[0][0] == skill_md.resolve()
+    assert findings[0][1].startswith("V19: commands[0].run path 'scripts/missing.py'")
+
+
+def test_lint_skill_set_reports_v19_for_duplicate_command_name(
+    tmp_path: Path,
+) -> None:
+    """Issue #10103 AC11."""
+    alpha_md = _skill_md(
+        tmp_path,
+        "alpha",
+        "commands:\n  - name: shared-cmd\n    run: [echo, hi]\n",
+    )
+    beta_md = _skill_md(
+        tmp_path,
+        "beta",
+        "commands:\n  - name: shared-cmd\n    run: [echo, bye]\n",
+    )
+    alpha = build_meta(
+        {
+            "name": "alpha",
+            "description": "desc",
+            "commands": [{"name": "shared-cmd", "run": ["echo", "hi"]}],
+        },
+        alpha_md,
+    )
+    beta = build_meta(
+        {
+            "name": "beta",
+            "description": "desc",
+            "commands": [{"name": "shared-cmd", "run": ["echo", "bye"]}],
+        },
+        beta_md,
+    )
+    findings = lint_skill_set({"alpha": alpha, "beta": beta})
+    assert findings == [
+        (
+            beta_md.resolve(),
+            "V19: commands[0].name 'shared-cmd' "
+            "duplicates command declared in skill 'alpha'",
+        )
+    ]
+
+
 def test_lint_skill_set_skips_empty_producer(tmp_path: Path) -> None:
     """Issue #10030 AC3."""
     alpha_md = _skill_md(

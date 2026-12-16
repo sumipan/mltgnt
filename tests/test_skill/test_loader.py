@@ -12,7 +12,7 @@ from pathlib import Path
 import pytest
 
 from mltgnt.skill.loader import discover, load
-from mltgnt.skill.models import SkillMeta
+from mltgnt.skill.models import SkillCommand, SkillMeta
 
 
 # --- helpers ---
@@ -634,6 +634,114 @@ class TestSkillMetaTriggers:
                 'name: test\ndescription: desc\ntriggers: "not a list"\n',
                 tmp_path,
             )
+
+
+class TestCommandsFrontmatter:
+    """Issue #10078 W4: SKILL.md commands frontmatter (Issue #10103)."""
+
+    def test_build_meta_reads_commands_and_defaults_empty(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "chat-log"
+        skill_dir.mkdir()
+        script = skill_dir / "scripts" / "chat_log.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("# stub\n", encoding="utf-8")
+        content = """\
+---
+name: chat-log
+description: chat log skill
+side_effects:
+  writes: []
+commands:
+  - name: chat-log
+    run: [python3, scripts/chat_log.py]
+---
+
+body
+"""
+        _write_skill(tmp_path, "chat-log/SKILL.md", content)
+        meta = discover([tmp_path])["chat-log"]
+        assert meta.commands == [
+            SkillCommand(
+                name="chat-log",
+                run=("python3", "scripts/chat_log.py"),
+                subcommands=(),
+            )
+        ]
+        _write_skill(tmp_path, "plain/SKILL.md", FULL_SKILL_MD.replace("review", "plain"))
+        assert discover([tmp_path])["plain"].commands == []
+
+    def test_build_meta_reads_subcommands(self, tmp_path: Path) -> None:
+        skill_dir = tmp_path / "win-tidy"
+        skill_dir.mkdir()
+        script = skill_dir / "scripts" / "tidy.py"
+        script.parent.mkdir(parents=True, exist_ok=True)
+        script.write_text("# stub\n", encoding="utf-8")
+        content = """\
+---
+name: win-tidy
+description: tidy
+side_effects:
+  writes: []
+commands:
+  - name: win-tidy
+    run: [python3, scripts/tidy.py]
+    subcommands: [plan, undo]
+---
+
+body
+"""
+        _write_skill(tmp_path, "win-tidy/SKILL.md", content)
+        meta = discover([tmp_path])["win-tidy"]
+        assert meta.commands[0].subcommands == ("plan", "undo")
+
+    @pytest.mark.parametrize(
+        "yaml_extra,match",
+        [
+            ("commands: {}\n", "list"),
+            (
+                "commands:\n  - name: chat-log\n    run: []\n",
+                "non-empty",
+            ),
+            (
+                'commands:\n  - name: chat-log\n    run: "python3 x.py"\n',
+                "non-empty",
+            ),
+            (
+                'commands:\n  - name: chat-log\n    run: [python3, ""]\n',
+                "non-empty",
+            ),
+            (
+                "commands:\n  - name: Chat-Log\n    run: [echo, hi]\n",
+                "name",
+            ),
+            (
+                "commands:\n  - name: chat-log\n    run: [echo, hi]\n"
+                "  - name: chat-log\n    run: [echo, bye]\n",
+                "duplicate",
+            ),
+            (
+                "commands:\n  - name: chat-log\n    run: [echo, hi]\n    extra: 1\n",
+                "unknown",
+            ),
+            (
+                "commands:\n  - name: chat-log\n    run: [echo, hi]\n"
+                "    subcommands: []\n",
+                "subcommands",
+            ),
+        ],
+    )
+    def test_build_meta_rejects_invalid_commands(
+        self, tmp_path: Path, yaml_extra: str, match: str
+    ) -> None:
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.loader import build_meta
+
+        content = f"---\nname: bad\ndescription: d\n{yaml_extra}---\nbody\n"
+        skill_path = tmp_path / "SKILL.md"
+        skill_path.write_text(content, encoding="utf-8")
+        md = md_read("SKILL.md", repo_root=tmp_path)
+        with pytest.raises(ValueError, match=match):
+            build_meta(md.frontmatter, skill_path)
 
 
 class TestSkillMetaRequires:

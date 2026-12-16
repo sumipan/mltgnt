@@ -1,5 +1,5 @@
 """
-mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V18).
+mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V19).
 
 Design: Issue #1383 U3, Issue #1832 (V10–V12), Issue #1828 V13, Issue #2066 (V14),
 Issue #9183 (scripts/ detection ignores __pycache__ and dotfiles only)
@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
+from mltgnt.skill.declarations import is_path_like_arg
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.signals import PIPELINE_STATUS, is_name_shape
 
@@ -175,7 +176,7 @@ def lint_skill_meta(fm: dict, path: Path) -> list[str]:
 
 
 def lint_skill_set(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str]]:
-    """V18: each consumes[].producer must name a skill present in *metas*."""
+    """V18–V19: cross-skill checks on a loaded skill set."""
     findings: list[tuple[Path, str]] = []
     for meta in metas.values():
         for i, item in enumerate(meta.consumes):
@@ -190,4 +191,33 @@ def lint_skill_set(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str]]:
                         "is not a skill in this tree",
                     )
                 )
+
+    command_owners: dict[str, str] = {}
+    for skill_name, meta in metas.items():
+        skill_dir = meta.path.parent
+        for i, cmd in enumerate(meta.commands):
+            for arg_index, arg in enumerate(cmd.run):
+                if not is_path_like_arg(arg, index=arg_index):
+                    continue
+                resolved = Path(arg) if Path(arg).is_absolute() else skill_dir / arg
+                if not resolved.is_file():
+                    findings.append(
+                        (
+                            meta.path,
+                            f"V19: commands[{i}].run path {arg!r} "
+                            "does not exist under the skill directory",
+                        )
+                    )
+            owner = command_owners.get(cmd.name)
+            if owner is not None and owner != skill_name:
+                findings.append(
+                    (
+                        meta.path,
+                        f"V19: commands[{i}].name '{cmd.name}' "
+                        f"duplicates command declared in skill '{owner}'",
+                    )
+                )
+            elif owner is None:
+                command_owners[cmd.name] = skill_name
+
     return findings
