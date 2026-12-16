@@ -459,9 +459,9 @@ def run_reflect_action(
     if procedure_notes_lines:
         parts.append("procedure notes: " + "; ".join(procedure_notes_lines))
     summary = ", ".join(parts)
-    if procedure_note_detail_lines:
-        summary = summary + "\n" + "\n".join(procedure_note_detail_lines)
     if not job_ok:
         detail = "; ".join(failed_lines) if failed_lines else summary
         return Outcome.failed("REFLECT_FAILED", detail)
+    if procedure_note_detail_lines:
+        summary = summary + "\n" + "\n".join(procedure_note_detail_lines)
     return Outcome.ok(summary)

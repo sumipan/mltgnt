@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- scheduler: include procedure note bodies in the reflect success summary (sumipan/nexus#10153)
+
 ## v0.154.1
 
 ### Added
