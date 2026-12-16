@@ -34,8 +34,56 @@ def _skill_with_commands(
     return {name: meta}
 
 
+_FILE_OP_DEFAULT_TOOLS = frozenset(
+    {
+        "Read",
+        "Edit",
+        "Write",
+        "Glob",
+        "Grep",
+        "LS",
+        "Skill",
+        "Bash(ls:*)",
+        "Bash(cat:*)",
+        "Bash(head:*)",
+        "Bash(tail:*)",
+        "Bash(wc:*)",
+        "Bash(find:*)",
+        "Bash(grep:*)",
+        "Bash(date:*)",
+        "Bash(mkdir:*)",
+        "Bash(touch:*)",
+        "Bash(cp:*)",
+        "Bash(mv:*)",
+        "Bash(rm:*)",
+        "Bash(rmdir:*)",
+        "Bash(git:*)",
+    }
+)
+
+
 class TestPersonaPermission:
     """Issue #10104 AC12–AC15."""
+
+    def test_default_allowed_tools_are_file_ops_only(self) -> None:
+        """Issue #10114 AC1."""
+        allowed = tuple(persona_permission("claude", {}, None).allowed_tools)
+        assert frozenset(allowed) == _FILE_OP_DEFAULT_TOOLS
+        assert len(allowed) == 22
+
+    def test_declared_bare_command_is_allowed_only_when_declared(
+        self, tmp_path: Path
+    ) -> None:
+        """Issue #10114 AC2."""
+        skills = _skill_with_commands(
+            tmp_path,
+            "example",
+            [{"name": "example-cmd", "run": ["example-cmd"]}],
+        )
+        with_persona = persona_permission("claude", skills, persona_skills=["example"])
+        without_persona = persona_permission("claude", skills, persona_skills=[])
+        assert "Bash(example-cmd:*)" in with_persona.allowed_tools
+        assert "Bash(example-cmd:*)" not in without_persona.allowed_tools
 
     def test_includes_default_file_tools_and_disallows_risky_tools(
         self, tmp_path: Path
