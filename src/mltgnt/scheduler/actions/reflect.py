@@ -267,6 +267,7 @@ def run_reflect_action(
     truncated_lines: list[str] = []
     over_budget_lines: list[str] = []
     procedure_notes_lines: list[str] = []
+    procedure_note_detail_lines: list[str] = []
     job_ok = True
 
     for stem in targets:
@@ -421,6 +422,11 @@ def run_reflect_action(
             over_budget_lines.append(f"{stem}: {mb_after} bytes")
         if outcome == "applied" and applied_procedure_notes:
             procedure_notes_lines.append(f"{stem}: {len(applied_procedure_notes)}")
+            for note in applied_procedure_notes:
+                normalized = (
+                    note.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+                )
+                procedure_note_detail_lines.append(f"- {stem}: {normalized}")
 
         append_reflect_audit(
             audit_path,
@@ -456,4 +462,6 @@ def run_reflect_action(
     if not job_ok:
         detail = "; ".join(failed_lines) if failed_lines else summary
         return Outcome.failed("REFLECT_FAILED", detail)
+    if procedure_note_detail_lines:
+        summary = summary + "\n" + "\n".join(procedure_note_detail_lines)
     return Outcome.ok(summary)
