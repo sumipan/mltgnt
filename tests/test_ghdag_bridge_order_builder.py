@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import uuid
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from mltgnt.bridges.ghdag_bridge import DagStep, run_dag, run_job
 from tests.ghdag_bridge_helpers import _WAIT, _task_result
@@ -35,25 +35,23 @@ def _latest_order_body(jobs_dir: Path) -> str:
     return orders[-1].read_text(encoding="utf-8")
 
 
+class _MarkerOrderBuilder:
+    def __init__(self, marker: str) -> None:
+        self._marker = marker
+
+    def build_order(self, template: str, context: object = None, **kwargs: object) -> str:
+        return f"{self._marker}\n{template}"
+
+
+_MARKER = "ORDER_BUILDER_MARKER"
+
+
 class TestRunJobOrderBuilder:
     def test_custom_order_builder_is_passed_to_pipeline_api(self, tmp_path):
-        """Passing order_builder injects it into TaskQueue."""
-        from ghdag.pipeline import TaskQueue
-
+        """Passing order_builder writes templated order content via the builder."""
         jobs_dir = _make_jobs_dir(tmp_path)
-        custom_builder = MagicMock(name="custom_builder")
-        custom_builder.build_order.return_value = "## Order\ntest prompt"
-        captured: list = []
-        original_init = TaskQueue.__init__
-
-        def capture_init(self_api, *args, **kwargs):
-            captured.append(kwargs.get("order_builder"))
-            original_init(self_api, *args, **kwargs)
-
-        with (
-            patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=_task_result("result")),
-        ):
+        custom_builder = _MarkerOrderBuilder(_MARKER)
+        with patch(_WAIT, return_value=_task_result("result")):
             run_job(
                 prompt="prompt",
                 engine="cursor",
@@ -65,8 +63,9 @@ class TestRunJobOrderBuilder:
                 order_builder=custom_builder,
             )
 
-        assert len(captured) == 1
-        assert captured[0] is custom_builder
+        body = _latest_order_body(jobs_dir)
+        assert _MARKER in body
+        assert "prompt" in body
 
     def test_order_is_written_verbatim_by_default(self, tmp_path):
         """Issue #9901 AC1: dollar names in the order are not substituted by default."""
@@ -88,23 +87,10 @@ class TestRunJobOrderBuilder:
 
 class TestRunDagOrderBuilder:
     def test_custom_order_builder_is_passed_to_pipeline_api(self, tmp_path):
-        """Passing order_builder injects it into TaskQueue."""
-        from ghdag.pipeline import TaskQueue
-
+        """Passing order_builder writes templated order content via the builder."""
         jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
-        custom_builder = MagicMock(name="custom_builder")
-        custom_builder.build_order.return_value = "## Order\ntest prompt"
-        captured: list = []
-        original_init = TaskQueue.__init__
-
-        def capture_init(self_api, *args, **kwargs):
-            captured.append(kwargs.get("order_builder"))
-            original_init(self_api, *args, **kwargs)
-
-        with (
-            patch.object(TaskQueue, "__init__", capture_init),
-            patch(_WAIT, return_value=_task_result("result")),
-        ):
+        custom_builder = _MarkerOrderBuilder(_MARKER)
+        with patch(_WAIT, return_value=_task_result("result")):
             run_dag(
                 steps=[DagStep(id="s1", prompt="P1", engine="cursor")],
                 timeout=5.0,
@@ -114,5 +100,6 @@ class TestRunDagOrderBuilder:
                 order_builder=custom_builder,
             )
 
-        assert len(captured) == 1
-        assert captured[0] is custom_builder
+        body = _latest_order_body(jobs_dir)
+        assert _MARKER in body
+        assert "P1" in body

@@ -6,36 +6,54 @@ Design: Issue #124 §8 AC-3, Issue #1384 U5
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from ghdag.llm import LLMResult
 
-from mltgnt.routing.agentic_discover import DiscoverResult
 from mltgnt.skill.matcher import match, match_pipeline, match_triggers_only, split_pipe_segments
 from mltgnt.skill.models import SkillMeta
 
 
-def _mock_agentic_unresolved():
-    """Patch that forces AgenticSkillDiscoverer to unresolved."""
-    patcher = patch("mltgnt.skill.matcher.AgenticSkillDiscoverer")
-    mock_cls = patcher.start()
-    mock_discoverer = MagicMock()
-    mock_discoverer.discover.return_value = DiscoverResult(kind="unresolved")
-    mock_cls.return_value = mock_discoverer
-    return patcher, mock_cls, mock_discoverer
+
+_DISCOVER_PROMPT_MARKER = "picks the single skill"
 
 
+def _fake_result(body: str = "none", *, ok: bool = True, stderr: str = "") -> LLMResult:
+    return LLMResult(
+        body=body,
+        stdout=body,
+        stderr=stderr,
+        returncode=0 if ok else 1,
+    )
 
-def _capture_llm_call(return_value=None):
+
+def _is_discover_prompt(prompt: str) -> bool:
+    return _DISCOVER_PROMPT_MARKER in prompt
+
+
+def _llm_unresolved_then(body: str = "none"):
+    def _fake(prompt: str, **kwargs):
+        if _is_discover_prompt(prompt):
+            return _fake_result("UNRESOLVED")
+        return _fake_result(body)
+
+    return _fake
+
+
+def _capture_llm_call(return_value: LLMResult | None = None):
     if return_value is None:
-        return_value = MagicMock(ok=True, stdout="none")
+        return_value = _fake_result("none")
     captured: list[dict] = []
 
-    def _fake(*args, **kwargs):
+    def _fake(prompt: str, **kwargs):
         captured.append(kwargs)
+        if _is_discover_prompt(prompt):
+            return _fake_result("UNRESOLVED")
         return return_value
 
     return captured, _fake
+
 
 
 def _meta(name: str, triggers: list[str] | None = None) -> SkillMeta:
@@ -82,17 +100,13 @@ class TestMatch:
     @pytest.mark.asyncio
     async def test_plain_message(self) -> None:
         """AC-3-4: plain message → triggers/LLM fallback (LLM mocked)"""
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                result = await match("plain message", SKILLS, persona_skills=None)
-                assert result.decisive is None
-                assert result.rationale == "none"
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            result = await match("plain message", SKILLS, persona_skills=None)
+            assert result.decisive is None
+            assert result.rationale == "none"
 
     @pytest.mark.asyncio
     async def test_no_arguments(self) -> None:
@@ -129,34 +143,24 @@ class TestMatch:
     @pytest.mark.asyncio
     async def test_literal_multiple_hits_falls_through(self) -> None:
         """AC1: multiple literal hits → fall back to triggers/LLM"""
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                result = await match("both review and edit", SKILLS, persona_skills=None)
-                assert result.decisive is None
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            result = await match("both review and edit", SKILLS, persona_skills=None)
+            assert result.decisive is None
 
 
 class TestMatcherModel:
     @pytest.mark.asyncio
     async def test_model_passed_to_llm(self) -> None:
         """model arg is passed through to the llm_call LLM call"""
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            captured, fake = _capture_llm_call()
-            with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
-                await match("hello", SKILLS, model="custom-model", engine="claude")
-            assert captured[-1]["model"] == "custom-model"
-        finally:
-            agentic_patcher.stop()
+        captured, fake = _capture_llm_call()
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
+            await match("hello", SKILLS, model="custom-model", engine="claude")
+        assert captured[-1]["model"] == "custom-model"
 
 
-def _fake_result(body: str = "none", ok: bool = True) -> MagicMock:
-    return MagicMock(ok=ok, body=body, stderr="")
 
 
 class TestMatcherEngine:
@@ -174,14 +178,10 @@ class TestMatcherEngine:
     }
 
     async def _llm_stage_kwargs(self, **match_kwargs) -> dict:
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            captured, fake = _capture_llm_call(_fake_result("none"))
-            with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
-                await match("hello", SKILLS, **match_kwargs)
-            return captured[-1]
-        finally:
-            agentic_patcher.stop()
+        captured, fake = _capture_llm_call(_fake_result("none"))
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
+            await match("hello", SKILLS, **match_kwargs)
+        return captured[-1]
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize(
@@ -228,31 +228,25 @@ class TestMatcherEngine:
     @pytest.mark.parametrize("engine", [None, ""])
     async def test_no_engine_skips_llm_stages(self, engine: str | None) -> None:
         """Issue #8358: no engine skips AgenticSkillDiscoverer and llm_call."""
-        with (
-            patch("mltgnt.skill.matcher.llm_call") as mock_llm,
-            patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls,
-        ):
+        def _fail_llm(*_a, **_k):
+            raise AssertionError("llm_call must not run when engine is empty")
+
+        with patch("mltgnt.skill.matcher.llm_call", new=_fail_llm):
             result = await match("plain greeting", SKILLS, engine=engine)
         assert result.decisive is None
         assert result.rationale == "none"
-        mock_llm.assert_not_called()
-        mock_cls.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_claude_engine_defers_model_to_engine(self) -> None:
         """Issue #8358: engine=claude with model=None does not inject a matcher model."""
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            captured, fake = _capture_llm_call(_fake_result("none"))
-            with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
-                await match("hello", SKILLS, engine="claude", model=None)
-            assert captured[-1] == {
+        captured, fake = _capture_llm_call(_fake_result("none"))
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=fake):
+            await match("hello", SKILLS, engine="claude", model=None)
+        assert captured[-1] == {
                 "engine": "claude",
                 "model": None,
                 "timeout": 30,
             }
-        finally:
-            agentic_patcher.stop()
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("engine", ["cursor", "codex"])
@@ -291,23 +285,26 @@ class TestMatcherEngine:
     ) -> None:
         skills = {"review": _meta("review"), "edit2": _meta("edit2", triggers=["trig-edit"])}
         kwargs = {} if engine is None else {"engine": engine}
-        with patch("mltgnt.skill.matcher.llm_call") as mock:
+        def _fail_llm(*_a, **_k):
+            raise AssertionError("llm_call must not run for deterministic match input")
+
+        with patch("mltgnt.skill.matcher.llm_call", new=_fail_llm):
             result = await match(user_input, skills, **kwargs)
         assert result.decisive is not None
-        mock.assert_not_called()
 
     @pytest.mark.asyncio
     async def test_match_pipeline_passes_engine(self) -> None:
-        no_match = MagicMock()
         engines: list[str | None] = []
 
-        async def _record_match(*_a, **kwargs):
+        def _tracking_llm(prompt: str, **kwargs):
             engines.append(kwargs.get("engine"))
-            return no_match
+            return _fake_result("none")
 
-        with patch("mltgnt.skill.matcher.match", new=_record_match):
-            results = await match_pipeline("/a x | plain text", SKILLS, engine="codex")
-        assert results == [no_match, no_match]
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=_tracking_llm):
+            results = await match_pipeline("/review x | hello world", SKILLS, engine="codex")
+        assert len(results) == 2
+        assert results[0].decisive is not None
+        assert results[0].decisive.name == "review"
         assert engines == ["codex", "codex"]
 
 
@@ -362,68 +359,67 @@ class TestAgenticDiscover:
     @pytest.mark.asyncio
     async def test_agentic_selected(self) -> None:
         calendar_meta = self.CALENDAR_SKILLS["calendar"]
-        with patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls:
-            mock_discoverer = MagicMock()
-            mock_discoverer.discover.return_value = DiscoverResult(
-                kind="selected", skill=calendar_meta
-            )
-            mock_cls.return_value = mock_discoverer
+
+        def _fake(prompt: str, **kwargs):
+            if _is_discover_prompt(prompt):
+                return _fake_result("SELECTED\ncalendar")
+            return _fake_result("none")
+
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=_fake):
             result = await match(
                 "tell me the schedule",
                 self.CALENDAR_SKILLS,
                 persona_skills=None,
                 engine="claude",
             )
-            assert result.decisive == calendar_meta
-            assert result.rationale == "agentic:calendar"
+        assert result.decisive == calendar_meta
+        assert result.rationale == "agentic:calendar"
 
     @pytest.mark.asyncio
     async def test_agentic_ambiguous(self) -> None:
         cal = self.CALENDAR_SKILLS["calendar"]
-        journal = self.CALENDAR_SKILLS["journal"]
-        with patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls:
-            mock_discoverer = MagicMock()
-            mock_discoverer.discover.return_value = DiscoverResult(
-                kind="ambiguous",
-                candidates=[(cal, 0.8), (journal, 0.6)],
-            )
-            mock_cls.return_value = mock_discoverer
+
+        def _fake(prompt: str, **kwargs):
+            if _is_discover_prompt(prompt):
+                return _fake_result("NEED_MORE\nrefined query")
+            return _fake_result("none")
+
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=_fake):
             result = await match(
                 "tell me the schedule",
                 self.CALENDAR_SKILLS,
                 persona_skills=None,
                 engine="claude",
             )
-            assert result.decisive == cal
-            assert result.rationale == "agentic-ambiguous:calendar"
+        assert result.decisive == cal
+        assert result.rationale == "agentic-ambiguous:calendar"
 
     @pytest.mark.asyncio
     async def test_agentic_unresolved_falls_to_llm(self) -> None:
         review_meta = SKILLS["review"]
-        with patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls, patch(
-            "mltgnt.skill.matcher.llm_call",
-            side_effect=lambda *a, **k: _fake_result("review"),
-        ):
-            mock_discoverer = MagicMock()
-            mock_discoverer.discover.return_value = DiscoverResult(kind="unresolved")
-            mock_cls.return_value = mock_discoverer
+
+        def _fake(prompt: str, **kwargs):
+            if _is_discover_prompt(prompt):
+                return _fake_result("UNRESOLVED")
+            return _fake_result("review")
+
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=_fake):
             result = await match(
                 "look this over for me", SKILLS, persona_skills=None, engine="claude"
             )
-            assert result.decisive == review_meta
-            assert result.rationale == "llm:review"
+        assert result.decisive == review_meta
+        assert result.rationale == "llm:review"
 
     @pytest.mark.asyncio
     async def test_agentic_exception_falls_to_llm(self) -> None:
-        with patch("mltgnt.skill.matcher.AgenticSkillDiscoverer") as mock_cls, patch(
-            "mltgnt.skill.matcher.llm_call",
-            side_effect=lambda *a, **k: _fake_result("none"),
-        ):
-            mock_discoverer = MagicMock()
-            mock_discoverer.discover.side_effect = RuntimeError("LLM down")
-            mock_cls.return_value = mock_discoverer
+        def _fake(prompt: str, **kwargs):
+            if _is_discover_prompt(prompt):
+                raise RuntimeError("LLM down")
+            return _fake_result("none")
+
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=_fake):
             result = await match("hello", SKILLS, persona_skills=None, engine="claude")
-            assert result.rationale == "none"
+        assert result.rationale == "none"
 
 
 class TestSplitPipeSegments:
@@ -515,17 +511,13 @@ class TestHybridSkillMatching:
 
     @pytest.mark.asyncio
     async def test_plain_message_without_match_returns_none(self):
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                result = await match("plain message", HYBRID_SKILLS, persona_skills=None)
-                assert result.decisive is None
-                assert result.rationale == "none"
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            result = await match("plain message", HYBRID_SKILLS, persona_skills=None)
+            assert result.decisive is None
+            assert result.rationale == "none"
 
     @pytest.mark.asyncio
     async def test_trigger_substring_selects_skill(self):
@@ -535,31 +527,23 @@ class TestHybridSkillMatching:
 
     @pytest.mark.asyncio
     async def test_trigger_miss_yields_no_decisive_match(self):
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                skills = {"persona": _meta("persona", triggers=["make a character profile"])}
-                result = await match("what is the weather today?", skills, persona_skills=None)
-                assert result.decisive is None
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            skills = {"persona": _meta("persona", triggers=["make a character profile"])}
+            result = await match("what is the weather today?", skills, persona_skills=None)
+            assert result.decisive is None
 
     @pytest.mark.asyncio
     async def test_trigger_hit_blocked_by_persona_filter(self):
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                skills = {"persona": _meta("persona", triggers=["make a character profile"])}
-                result = await match("I want to make a character profile", skills, persona_skills=["review"])
-                assert result.decisive is None
-        finally:
-            agentic_patcher.stop()
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            skills = {"persona": _meta("persona", triggers=["make a character profile"])}
+            result = await match("I want to make a character profile", skills, persona_skills=["review"])
+            assert result.decisive is None
 
     @pytest.mark.asyncio
     async def test_multiple_trigger_hits_pick_first_skill(self):
@@ -573,37 +557,29 @@ class TestHybridSkillMatching:
     @pytest.mark.asyncio
     async def test_llm_stage_can_select_registered_skill(self):
         skills = {"review": _meta("review", triggers=[])}
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("review"),
-            ):
-                result = await match(
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("review"),
+        ):
+            result = await match(
                     "look this over for me",
                     skills,
                     persona_skills=None,
                     engine="claude",
                 )
-                assert result.decisive and result.decisive.name == "review"
-                assert result.rationale == "llm:review"
-        finally:
-            agentic_patcher.stop()
+            assert result.decisive and result.decisive.name == "review"
+            assert result.rationale == "llm:review"
 
     @pytest.mark.asyncio
     async def test_llm_stage_none_keeps_no_match(self):
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                result = await match(
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            result = await match(
                     "good morning", HYBRID_TRIGGER_SKILLS, persona_skills=None, engine="claude"
                 )
-                assert result.decisive is None
-        finally:
-            agentic_patcher.stop()
+            assert result.decisive is None
 
     @pytest.mark.asyncio
     async def test_slash_beats_trigger_on_same_input(self):
@@ -650,13 +626,11 @@ class TestLlmReplyParsing:
     )
     async def test_llm_reply_with_wrapping_selects_skill(self, llm_body: str) -> None:
         skills = {"review": _meta("review", triggers=[])}
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result(llm_body),
-            ):
-                result = await match(
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then(llm_body),
+        ):
+            result = await match(
                     "look this over",
                     skills,
                     persona_skills=None,
@@ -665,19 +639,15 @@ class TestLlmReplyParsing:
             assert result.decisive is not None
             assert result.decisive.name == "review"
             assert result.rationale == "llm:review"
-        finally:
-            agentic_patcher.stop()
 
     @pytest.mark.asyncio
     async def test_llm_unreadable_reply_has_distinct_rationale(self) -> None:
         skills = {"review": _meta("review", triggers=[])}
-        agentic_patcher, _, _ = _mock_agentic_unresolved()
-        try:
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("none"),
-            ):
-                none_result = await match(
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("none"),
+        ):
+            none_result = await match(
                     "ambiguous request",
                     skills,
                     persona_skills=None,
@@ -686,11 +656,11 @@ class TestLlmReplyParsing:
             assert none_result.decisive is None
             assert none_result.rationale == "none"
 
-            with patch(
-                "mltgnt.skill.matcher.llm_call",
-                side_effect=lambda *a, **k: _fake_result("I cannot decide"),
-            ):
-                unreadable = await match(
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("I cannot decide"),
+        ):
+            unreadable = await match(
                     "ambiguous request",
                     skills,
                     persona_skills=None,
@@ -698,6 +668,4 @@ class TestLlmReplyParsing:
                 )
             assert unreadable.decisive is None
             assert unreadable.rationale == "llm:unreadable"
-        finally:
-            agentic_patcher.stop()
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 import shlex
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
 from pathlib import Path
@@ -464,13 +464,17 @@ def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
         "enable_fanout": True,
     })
 
-    with patch(_RUN_JOB, return_value=(Outcome.ok("fanout Normal response without"), None)), \
-         patch(_RUN_JOB_DAG) as mock_dag:
+    def _fail_run_dag(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("run_dag must not be called")
+
+    with (
+        patch(_RUN_JOB, return_value=(Outcome.ok("fanout Normal response without"), None)),
+        patch(_RUN_JOB_DAG, new=_fail_run_dag),
+    ):
         ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
     assert msg == "fanout Normal response without"
-    mock_dag.assert_not_called()
 
 
 def test_execute_action_declaration_context_reaches_declaration_input(
@@ -550,12 +554,16 @@ def test_fanout_disabled_does_not_call_run_dag(tmp_path: Path) -> None:
 
     from tests.scheduler.actions.skill_helpers import _FANOUT_RESPONSE
 
-    with patch(_RUN_JOB, return_value=(Outcome.ok(_FANOUT_RESPONSE), None)), \
-         patch(_RUN_JOB_DAG) as mock_dag:
+    def _fail_run_dag(*_args: object, **_kwargs: object) -> object:
+        raise AssertionError("run_dag must not be called")
+
+    with (
+        patch(_RUN_JOB, return_value=(Outcome.ok(_FANOUT_RESPONSE), None)),
+        patch(_RUN_JOB_DAG, new=_fail_run_dag),
+    ):
         ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
-    mock_dag.assert_not_called()
 
 
 def test_llm_skill_accepts_pipeline_status_rejected_without_repair(

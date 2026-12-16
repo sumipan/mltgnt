@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import logging
-from unittest.mock import MagicMock
 
 
 from mltgnt.routing.triage import (
@@ -53,20 +52,20 @@ def test_extract_triage_section_v2_wins_over_v1():
 
 
 def test_prepare_profile_empty_string_returns_none():
-    mock_logger = MagicMock()
-    assert prepare_profile_for_triage("", mock_logger) is None
+    triage_logger = logging.getLogger("tests.routing_triage.empty")
+    assert prepare_profile_for_triage("", triage_logger) is None
 
 
 def test_prepare_profile_none_returns_none():
-    mock_logger = MagicMock()
-    assert prepare_profile_for_triage(None, mock_logger) is None
+    triage_logger = logging.getLogger("tests.routing_triage.none")
+    assert prepare_profile_for_triage(None, triage_logger) is None
 
 
 def test_prepare_profile_truncates_long_text():
     """TRIAGE_PROFILE_MAX_CHARS Strings over the limit are truncated with a suffix."""
-    mock_logger = MagicMock()
+    triage_logger = logging.getLogger("tests.routing_triage.truncate")
     long_text = "a" * (TRIAGE_PROFILE_MAX_CHARS + 100)
-    result = prepare_profile_for_triage(long_text, mock_logger)
+    result = prepare_profile_for_triage(long_text, triage_logger)
     assert result is not None
     assert len(result) > TRIAGE_PROFILE_MAX_CHARS  # including truncation suffix
     assert "truncated" in result
@@ -74,8 +73,8 @@ def test_prepare_profile_truncates_long_text():
 
 def test_prepare_profile_short_text_not_truncated():
     """TRIAGE_PROFILE_MAX_CHARS You can check the string within the same time."""
-    mock_logger = MagicMock()
+    triage_logger = logging.getLogger("tests.routing_triage.short")
     text = "Short text"
-    result = prepare_profile_for_triage(text, mock_logger)
+    result = prepare_profile_for_triage(text, triage_logger)
     assert result is not None
     assert "truncated" not in result

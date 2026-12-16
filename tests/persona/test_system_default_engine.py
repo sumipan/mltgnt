@@ -4,9 +4,10 @@ from __future__ import annotations
 import logging
 import textwrap
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 import pytest
+from ghdag.llm import LLMResult
 
 from mltgnt.persona.schema import SYSTEM_DEFAULT_ENGINE, system_default_engine
 
@@ -38,13 +39,8 @@ def persona_dir(tmp_path: Path) -> Path:
     return d
 
 
-def _llm_result(body: str = "ok") -> MagicMock:
-    r = MagicMock()
-    r.success = True
-    r.body = body
-    r.stderr = ""
-    r.returncode = 0
-    return r
+def _llm_result(body: str = "ok") -> LLMResult:
+    return LLMResult(body=body, stdout=body, stderr="", returncode=0)
 
 
 # ---------------------------------------------------------------------------
@@ -102,9 +98,15 @@ def test_runner_uses_env_default(
     from mltgnt.persona.runner import run_persona_prompt
 
     monkeypatch.setenv(ENV, engine)
-    with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_llm_result()) as mock_call:
+    captured: list[dict] = []
+
+    def fake_call(*_args, **kwargs):
+        captured.append(kwargs)
+        return _llm_result()
+
+    with patch("mltgnt.bridges.llm_adapter.call_llm", side_effect=fake_call):
         run_persona_prompt("persona-noengine", "hi", persona_dir=persona_dir)
-    assert mock_call.call_args.kwargs["engine"] == engine
+    assert captured[-1]["engine"] == engine
 
 
 @pytest.mark.parametrize("value", ["foo", "Cursor"])
@@ -114,10 +116,13 @@ def test_runner_invalid_env_propagates(
     from mltgnt.persona.runner import run_persona_prompt
 
     monkeypatch.setenv(ENV, value)
-    with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_llm_result()) as mock_call:
+
+    def _fail_call(*_args, **_kwargs):
+        raise AssertionError("call_llm must not run when env engine is invalid")
+
+    with patch("mltgnt.bridges.llm_adapter.call_llm", new=_fail_call):
         with pytest.raises(ValueError, match=repr(value)):
             run_persona_prompt("persona-noengine", "hi", persona_dir=persona_dir)
-    mock_call.assert_not_called()
 
 
 @pytest.mark.parametrize("value", ["claude", "foo"])
@@ -127,6 +132,12 @@ def test_runner_explicit_engine_wins(
     from mltgnt.persona.runner import run_persona_prompt
 
     monkeypatch.setenv(ENV, value)
-    with patch("mltgnt.bridges.llm_adapter.call_llm", return_value=_llm_result()) as mock_call:
+    captured: list[dict] = []
+
+    def fake_call(*_args, **kwargs):
+        captured.append(kwargs)
+        return _llm_result()
+
+    with patch("mltgnt.bridges.llm_adapter.call_llm", side_effect=fake_call):
         run_persona_prompt("persona-cursor", "hi", persona_dir=persona_dir)
-    assert mock_call.call_args.kwargs["engine"] == "cursor"
+    assert captured[-1]["engine"] == "cursor"
