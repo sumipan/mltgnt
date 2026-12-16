@@ -245,3 +245,31 @@ def test_description_first_sentence_escaped(tmp_path: Path) -> None:
     md = render_markdown(entries)
     assert "Pipe \\| here\u3002" in md
     assert "\\|" in md.splitlines()[2]
+
+
+def test_description_period_before_fullstop_wins(tmp_path: Path) -> None:
+    """The earliest sentence separator ends the first sentence."""
+    env = _git_env()
+    repo = _init_repo(tmp_path, env)
+    _write_skill(
+        repo,
+        "skills/p/SKILL.md",
+        skill_name="skill-p",
+        description="First. Second。Third",
+    )
+    _commit_all(repo, env, "add p")
+    entries = build_catalog(repo, "skills")
+    assert entries[0].description == "First."
+
+
+def test_message_mentioning_paths_and_markers_is_parsed(tmp_path: Path) -> None:
+    """Commit bodies that look like paths or delimiters do not confuse parsing."""
+    env = _git_env()
+    repo = _init_repo(tmp_path, env)
+    _write_skill(repo, "skills/q/SKILL.md", skill_name="skill-q")
+    _commit_all(repo, env, "add q\n\n>>> note\nskills/r/SKILL.md comes later\n")
+    _write_skill(repo, "skills/r/SKILL.md", skill_name="skill-r")
+    _commit_all(repo, env, "add r\n\nRefs: #7\n")
+    entries = build_catalog(repo, "skills", issue_repo="o/r")
+    assert _entry_issue(entries, "q") is None
+    assert _entry_issue(entries, "r") == IssueRef(repo="o/r", number=7)
