@@ -4,8 +4,6 @@ from __future__ import annotations
 import threading
 from datetime import date
 from pathlib import Path
-from unittest.mock import MagicMock
-
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.outcome import Outcome
@@ -58,15 +56,21 @@ def _skill_job(**overrides) -> ScheduleJob:
     return ScheduleJob.from_dict(defaults)
 
 
-def _make_slack_mock() -> MagicMock:
-    slack = MagicMock()
-    slack.post_message = MagicMock()
-    return slack
+class _RecordingSlack:
+    def __init__(self) -> None:
+        self.posts: list[tuple[str, str, dict]] = []
+
+    def post_message(self, text: str, channel: str = "", **kwargs) -> bool:
+        self.posts.append((text, channel, kwargs))
+        return True
+
+    def post(self, text: str, channel: str = "", **kwargs) -> bool:
+        return self.post_message(text, channel=channel, **kwargs)
 
 
 def test_post_resolver_does_not_overwrite_skill_text(tmp_path: Path) -> None:
     """AC-4: _post() Home resolver Home text does not override the skill generation text."""
-    slack = _make_slack_mock()
+    slack = _RecordingSlack()
     job = _skill_job(notify="slack_secretary", persona="persona-a")
 
     def resolver(persona_name: str, repo_root: Path) -> tuple[dict, str]:
@@ -81,22 +85,15 @@ def test_post_resolver_does_not_overwrite_skill_text(tmp_path: Path) -> None:
     )
     sch.reload_jobs()
 
-    posts: list[tuple[str, dict]] = []
-
-    def _record_post(text: str, channel: str, **kwargs) -> bool:
-        posts.append((text, kwargs))
-        return True
-
-    slack.post_message.side_effect = _record_post
     sch._post(job, "skill generation text")
 
-    assert posts[-1][0] == "skill generation text"
-    assert posts[-1][1].get("icon_emoji") == ":robot:"
+    assert slack.posts[-1][0] == "skill generation text"
+    assert slack.posts[-1][2].get("icon_emoji") == ":robot:"
 
 
 def test_post_empty_text_uses_resolver_fallback(tmp_path: Path) -> None:
     """AC-5: text empty resolver Home text Use fallback when applying."""
-    slack = _make_slack_mock()
+    slack = _RecordingSlack()
     job = _skill_job(notify="slack_secretary", persona="persona-a")
 
     def resolver(persona_name: str, repo_root: Path) -> tuple[dict, str]:
@@ -111,21 +108,14 @@ def test_post_empty_text_uses_resolver_fallback(tmp_path: Path) -> None:
     )
     sch.reload_jobs()
 
-    posts: list[tuple[str, dict]] = []
-
-    def _record_post(text: str, channel: str, **kwargs) -> bool:
-        posts.append((text, kwargs))
-        return True
-
-    slack.post_message.side_effect = _record_post
     sch._post(job, "")
 
-    assert posts[-1][0] == "fallback Text"
+    assert slack.posts[-1][0] == "fallback Text"
 
 
 def test_post_resolver_exception_uses_default_kwargs(tmp_path: Path) -> None:
     """AC-6: resolver when an exception is sent default_slack_post_kwargs Use text not changed."""
-    slack = _make_slack_mock()
+    slack = _RecordingSlack()
     job = _skill_job(notify="slack_secretary", persona="persona-a")
 
     def resolver(persona_name: str, repo_root: Path) -> tuple[dict, str]:
@@ -144,22 +134,15 @@ def test_post_resolver_exception_uses_default_kwargs(tmp_path: Path) -> None:
     )
     sch.reload_jobs()
 
-    posts: list[tuple[str, dict]] = []
-
-    def _record_post(text: str, channel: str, **kwargs) -> bool:
-        posts.append((text, kwargs))
-        return True
-
-    slack.post_message.side_effect = _record_post
     sch._post(job, "Original text")
 
-    assert posts[-1][0] == "Original text"
-    assert posts[-1][1].get("icon_emoji") == ":default:"
+    assert slack.posts[-1][0] == "Original text"
+    assert slack.posts[-1][2].get("icon_emoji") == ":default:"
 
 
 def test_spawn_job_failure_posts_schedule_prefix(tmp_path: Path) -> None:
     """AC-3."""
-    slack = _make_slack_mock()
+    slack = _RecordingSlack()
     job = ScheduleJob.from_dict(
         {
             "id": "fail_job",
@@ -181,6 +164,5 @@ def test_spawn_job_failure_posts_schedule_prefix(tmp_path: Path) -> None:
     finished = threading.Event()
     sch._spawn_job(job, date(2026, 5, 1), on_finish=finished.set)
     assert finished.wait()
-    assert slack.post_message.call_count >= 1
-    text = slack.post_message.call_args[0][0]
-    assert text.startswith("[schedule] Job failed")
+    assert len(slack.posts) >= 1
+    assert slack.posts[0][0].startswith("[schedule] Job failed")

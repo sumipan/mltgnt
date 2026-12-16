@@ -1,7 +1,6 @@
 import os
 import signal
 import threading
-from unittest.mock import MagicMock
 
 import pytest
 
@@ -13,24 +12,35 @@ from mltgnt.daemon._pidlock import PidLock
 # Helpers
 # ---------------------------------------------------------------------------
 
-class MockComponent:
-    def __init__(self, name: str, start_side_effect=None, stop_side_effect=None):
+class RecordingComponent:
+    def __init__(
+        self,
+        name: str,
+        events: list[str],
+        *,
+        start_side_effect=None,
+        stop_side_effect=None,
+    ):
         self._name = name
-        self.mock = MagicMock()
-        if start_side_effect:
-            self.mock.start.side_effect = start_side_effect
-        if stop_side_effect:
-            self.mock.stop.side_effect = stop_side_effect
+        self._events = events
+        self._start_side_effect = start_side_effect
+        self._stop_side_effect = stop_side_effect
 
     @property
     def name(self) -> str:
         return self._name
 
     def start(self) -> None:
-        self.mock.start()
+        if self._start_side_effect is not None:
+            self._start_side_effect()
+        else:
+            self._events.append(f"{self._name}.start")
 
     def stop(self) -> None:
-        self.mock.stop()
+        if self._stop_side_effect is not None:
+            self._stop_side_effect()
+        else:
+            self._events.append(f"{self._name}.stop")
 
 
 # ---------------------------------------------------------------------------
@@ -85,16 +95,16 @@ def _run_and_stop(runner: DaemonRunner, started: threading.Event) -> None:
 
 def test_runner_start_stop_order(tmp_path):
     pid_file = tmp_path / "daemon.pid"
-    comp_a = MockComponent("a")
-    comp_b = MockComponent("b")
+    call_order: list[str] = []
+    comp_a = RecordingComponent("a", call_order)
+    comp_b = RecordingComponent("b", call_order)
 
     runner = DaemonRunner(pid_file=pid_file, components=[comp_a, comp_b])
-    call_order = []
     started = threading.Event()
-    comp_a.mock.start.side_effect = lambda: call_order.append("a.start")
-    comp_b.mock.start.side_effect = lambda: (call_order.append("b.start"), started.set())
-    comp_a.mock.stop.side_effect = lambda: call_order.append("a.stop")
-    comp_b.mock.stop.side_effect = lambda: call_order.append("b.stop")
+    comp_a._start_side_effect = lambda: call_order.append("a.start")
+    comp_b._start_side_effect = lambda: (call_order.append("b.start"), started.set())
+    comp_a._stop_side_effect = lambda: call_order.append("a.stop")
+    comp_b._stop_side_effect = lambda: call_order.append("b.stop")
 
     _run_and_stop(runner, started)
 
@@ -104,8 +114,9 @@ def test_runner_start_stop_order(tmp_path):
 def test_runner_sigterm(tmp_path):
     """SIGTERM stops each started daemon component (visible effect: stop on the component)."""
     pid_file = tmp_path / "daemon.pid"
+    events: list[str] = []
     started = threading.Event()
-    comp = MockComponent("c", start_side_effect=started.set)
+    comp = RecordingComponent("c", events, start_side_effect=started.set)
 
     runner = DaemonRunner(pid_file=pid_file, components=[comp])
 
@@ -121,40 +132,49 @@ def test_runner_sigterm(tmp_path):
     t_signal.join()
 
     assert not t_run.is_alive()
-    comp.mock.stop.assert_called_once()
+    assert events.count("c.stop") == 1
     assert not pid_file.exists()
 
 
 def test_runner_component_start_failure(tmp_path):
     """After a start failure, started components are stopped (visible effect: stop on comp_a)."""
     pid_file = tmp_path / "daemon.pid"
-    comp_a = MockComponent("a")
-    comp_b = MockComponent("b", start_side_effect=RuntimeError("boom"))
+    events: list[str] = []
+    comp_a = RecordingComponent("a", events)
+    def _start_boom() -> None:
+        raise RuntimeError("boom")
+
+    comp_b = RecordingComponent("b", events, start_side_effect=_start_boom)
 
     runner = DaemonRunner(pid_file=pid_file, components=[comp_a, comp_b])
 
     with pytest.raises(RuntimeError, match="boom"):
         runner.run()
 
-    comp_a.mock.start.assert_called_once()
-    comp_a.mock.stop.assert_called_once()
-    comp_b.mock.stop.assert_not_called()
+    assert events.count("a.start") == 1
+    assert events.count("a.stop") == 1
+    assert "b.stop" not in events
     assert not pid_file.exists()
 
 
 def test_runner_stop_exception_does_not_prevent_others(tmp_path):
     pid_file = tmp_path / "daemon.pid"
-    comp_a = MockComponent("a", stop_side_effect=RuntimeError("stop error"))
+    events: list[str] = []
     started = threading.Event()
-    comp_b = MockComponent("b", start_side_effect=started.set)
+    def _stop_error() -> None:
+        raise RuntimeError("stop error")
+
+    comp_a = RecordingComponent("a", events, stop_side_effect=_stop_error)
+    comp_b = RecordingComponent("b", events, start_side_effect=started.set)
 
     runner = DaemonRunner(pid_file=pid_file, components=[comp_a, comp_b])
     _run_and_stop(runner, started)
 
-    comp_b.mock.stop.assert_called_once()
+    assert events.count("b.stop") == 1
     assert not pid_file.exists()
 
 
 def test_daemon_component_protocol():
-    comp = MockComponent("x")
+    events: list[str] = []
+    comp = RecordingComponent("x", events)
     assert isinstance(comp, DaemonComponent)
