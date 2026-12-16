@@ -211,36 +211,6 @@ def _first_added_commits(
                 continue
             found[folder] = (commit_hash.strip(), subject, body)
     return found
-    for chunk in out.split(">>>"):
-        chunk = chunk.strip()
-        if not chunk:
-            continue
-        lines = chunk.splitlines()
-        if len(lines) < 2:
-            continue
-        commit_hash, subject = lines[0], lines[1]
-        body_lines: list[str] = []
-        file_lines: list[str] = []
-        for line in lines[2:]:
-            stripped = line.strip()
-            if not stripped:
-                if not file_lines:
-                    body_lines.append(line)
-                continue
-            if _skill_folder_from_path(skills_dir, stripped):
-                file_lines.append(stripped)
-            elif not file_lines:
-                body_lines.append(line)
-        body = "\n".join(body_lines)
-        for path in file_lines:
-            path = path.strip()
-            if not path:
-                continue
-            folder = _skill_folder_from_path(skills_dir, path)
-            if folder is None or folder not in folders or folder in found:
-                continue
-            found[folder] = (commit_hash, subject, body)
-    return found
 
 
 def _last_updated_dates(
