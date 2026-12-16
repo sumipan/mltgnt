@@ -17,9 +17,7 @@ def test_schema_show_skill_frontmatter_matches_bundled_file(capsys) -> None:
     assert exc.value.code == 0
     out = capsys.readouterr().out
     shown = json.loads(out)
-    bundled = json.loads(
-        files("mltgnt.schemas").joinpath("skill-frontmatter.schema.json").read_text(encoding="utf-8")
-    )
+    bundled = json.loads(files("mltgnt.schemas").joinpath("skill-frontmatter.schema.json").read_text(encoding="utf-8"))
     assert shown == bundled
 
 

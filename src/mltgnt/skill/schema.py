@@ -12,7 +12,7 @@ from typing import Any
 from mltgnt.exceptions import ConfigError
 
 _SUPPORTED_TYPES = frozenset({"object", "array", "string", "boolean", "null"})
-_SCHEMA_ANNOTATIONS =frozenset({"$schema", "$id", "title", "description", "default"})
+_SCHEMA_ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "default"})
 _SCHEMA_KEYWORDS = frozenset(
     {
         "type",
@@ -179,7 +179,7 @@ def _validate_value(
 
     if "enum" in schema:
         enum_vals = schema["enum"]
-        if isinstance(enum_vals, list) and value not in enum_vals:
+        if isinstance(enum_vals, list) and not any(_json_equal(value, v) for v in enum_vals):
             findings.append(
                 Finding(
                     code="SCHEMA",
@@ -190,7 +190,7 @@ def _validate_value(
                 )
             )
 
-    if "const" in schema and value != schema["const"]:
+    if "const" in schema and not _json_equal(value, schema["const"]):
         findings.append(
             Finding(
                 code="SCHEMA",
@@ -336,7 +336,19 @@ def _validate_array(
 
 
 def _json_equal(a: object, b: object) -> bool:
-    return json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+    """JSON Schema equality: bool is distinct from numbers; works for non-JSON values (e.g. YAML dates)."""
+    if isinstance(a, bool) or isinstance(b, bool):
+        return type(a) is type(b) and a == b
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(_json_equal(a[k], b[k]) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(_json_equal(x, y) for x, y in zip(a, b))
+    if isinstance(a, (dict, list)) or isinstance(b, (dict, list)):
+        return False
+    try:
+        return bool(a == b)
+    except Exception:
+        return False
 
 
 def _instance_valid(value: object, schema: dict[str, Any], root: dict[str, Any]) -> bool:

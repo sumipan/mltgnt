@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+import datetime
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -64,9 +65,7 @@ def test_skill_io_v1_requires_produces() -> None:
 
 def test_status_marker_pattern_violation_path() -> None:
     """Issue #10132 AC5."""
-    findings = validate_frontmatter(
-        {"description": "x", "produces": {"status_markers": ["accepted"]}}
-    )
+    findings = validate_frontmatter({"description": "x", "produces": {"status_markers": ["accepted"]}})
     assert len(findings) == 1
     f = findings[0]
     assert f.severity == "error"
@@ -75,9 +74,7 @@ def test_status_marker_pattern_violation_path() -> None:
 
 def test_declaration_name_must_not_be_pipeline_status() -> None:
     """Issue #10132 AC6."""
-    findings = validate_frontmatter(
-        {"description": "x", "declarations": [{"name": "PIPELINE_STATUS"}]}
-    )
+    findings = validate_frontmatter({"description": "x", "declarations": [{"name": "PIPELINE_STATUS"}]})
     assert len(findings) == 1
     f = findings[0]
     assert f.severity == "error"
@@ -86,17 +83,18 @@ def test_declaration_name_must_not_be_pipeline_status() -> None:
 
 def test_declaration_approval_true_requires_run() -> None:
     """Issue #10132 AC7."""
-    bare = validate_frontmatter(
-        {"description": "x", "declarations": [{"name": "DO", "approval": True}]}
-    )
+    bare = validate_frontmatter({"description": "x", "declarations": [{"name": "DO", "approval": True}]})
     assert len(bare) == 1
     assert bare[0].path == "declarations/0"
-    assert validate_frontmatter(
-        {
-            "description": "x",
-            "declarations": [{"name": "DO", "approval": True, "run": ["a"]}],
-        }
-    ) == []
+    assert (
+        validate_frontmatter(
+            {
+                "description": "x",
+                "declarations": [{"name": "DO", "approval": True, "run": ["a"]}],
+            }
+        )
+        == []
+    )
 
 
 def test_command_name_pattern_violation_path() -> None:
@@ -153,3 +151,15 @@ def test_unsupported_schema_type_raises_config_error() -> None:
     schema["properties"]["name"]["type"] = "integer"
     with pytest.raises(ConfigError, match="integer"):
         _validate_schema_definition(schema)
+
+
+@pytest.mark.parametrize(
+    "fm",
+    [
+        {"description": "x", "declarations": [{"name": "DO", "approval": 1}]},
+        {"description": "x", "requires": [datetime.date(2026, 1, 1), datetime.date(2026, 1, 1)]},
+    ],
+)
+def test_strict_equality_matches_jsonschema_reference(fm: dict) -> None:
+    """const/enum/uniqueItems use JSON equality (1 is not true) and do not crash on YAML dates."""
+    assert _paths(validate_frontmatter(fm)) == _jsonschema_paths(fm)
