@@ -219,3 +219,124 @@ def test_skill_config_set_and_get(restore_skill_config):
     config = SkillConfig(passthrough_env=("DATA_ROOT",))
     set_skill_config(config)
     assert get_skill_config() is config
+
+
+# ---------------------------------------------------------------------------
+# HostRoots (Issue #10102)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def restore_host_roots(monkeypatch):
+    import mltgnt.config as config_module
+
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+    yield
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+
+
+def _valid_host_roots(tmp_path: Path):
+    from mltgnt.config import HostRoots
+
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    return HostRoots(notes=notes, host=host)
+
+
+@pytest.mark.parametrize(
+    ("notes_rel", "host_rel"),
+    [
+        pytest.param("missing-notes", "host", id="notes-missing"),
+        pytest.param("notes", "missing-host", id="host-missing"),
+        pytest.param("notes.txt", "host", id="notes-not-directory"),
+        pytest.param("notes", "host.txt", id="host-not-directory"),
+    ],
+)
+def test_host_roots_rejects_missing_or_non_directory(
+    tmp_path: Path, notes_rel: str, host_rel: str, restore_host_roots
+):
+    """Issue #10102 AC1."""
+    from mltgnt.config import HostRoots
+    from mltgnt.exceptions import ConfigError
+
+    (tmp_path / "host").mkdir()
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes.txt").write_text("x")
+    (tmp_path / "host.txt").write_text("x")
+
+    with pytest.raises(ConfigError) as exc_info:
+        HostRoots(notes=tmp_path / notes_rel, host=tmp_path / host_rel)
+    assert exc_info.value.code == "HOST_ROOTS_INVALID"
+
+
+def test_host_roots_rejects_same_resolved_path(tmp_path: Path, restore_host_roots):
+    """Issue #10102 AC1: symlinked roots resolving to the same directory."""
+    from mltgnt.config import HostRoots
+    from mltgnt.exceptions import ConfigError
+
+    target = tmp_path / "same"
+    target.mkdir()
+    link = tmp_path / "alias"
+    link.symlink_to(target, target_is_directory=True)
+
+    with pytest.raises(ConfigError) as exc_info:
+        HostRoots(notes=target, host=link)
+    assert exc_info.value.code == "HOST_ROOTS_INVALID"
+
+
+def test_host_roots_rejects_host_nested_inside_notes(
+    tmp_path: Path, restore_host_roots
+):
+    """Issue #10102 AC1."""
+    from mltgnt.config import HostRoots
+    from mltgnt.exceptions import ConfigError
+
+    notes = tmp_path / "notes"
+    host = notes / "nested" / "host"
+    notes.mkdir()
+    host.mkdir(parents=True)
+
+    with pytest.raises(ConfigError) as exc_info:
+        HostRoots(notes=notes, host=host)
+    assert exc_info.value.code == "HOST_ROOTS_INVALID"
+
+
+def test_host_roots_rejects_notes_nested_inside_host(
+    tmp_path: Path, restore_host_roots
+):
+    """Issue #10102 AC1."""
+    from mltgnt.config import HostRoots
+    from mltgnt.exceptions import ConfigError
+
+    host = tmp_path / "host"
+    notes = host / "nested" / "notes"
+    host.mkdir()
+    notes.mkdir(parents=True)
+
+    with pytest.raises(ConfigError) as exc_info:
+        HostRoots(notes=notes, host=host)
+    assert exc_info.value.code == "HOST_ROOTS_INVALID"
+
+
+def test_set_host_roots_idempotent_and_rejects_conflicting_second_set(
+    tmp_path: Path, restore_host_roots
+):
+    """Issue #10102 AC2."""
+    from mltgnt.config import HostRoots, get_host_roots, set_host_roots
+    from mltgnt.exceptions import ConfigError
+
+    first = _valid_host_roots(tmp_path)
+    other_host = tmp_path / "other-host"
+    other_host.mkdir()
+    second = HostRoots(notes=first.notes, host=other_host)
+
+    set_host_roots(first)
+    set_host_roots(first)
+    assert get_host_roots() is first
+
+    with pytest.raises(ConfigError) as exc_info:
+        set_host_roots(second)
+    assert exc_info.value.code == "HOST_ROOTS_ALREADY_SET"
+    assert get_host_roots() is first
