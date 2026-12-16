@@ -32,6 +32,17 @@ def _size(lines: list[str]) -> int:
     return len("\n".join(lines).encode("utf-8"))
 
 
+def mandatory_bytes(entries: Iterable[SemanticEntry]) -> int:
+    """UTF-8 size of mandatory-kind lines (same formatting as ``render_core``)."""
+    lines = [
+        _line(e) for e in entries
+        if e.status == "active" and e.kind in MANDATORY_KINDS
+    ]
+    if not lines:
+        return 0
+    return len("\n".join(lines).encode("utf-8"))
+
+
 def render_core(
     entries: Iterable[SemanticEntry],
     *,

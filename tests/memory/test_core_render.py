@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone, UTC
 
 import pytest
 
-from mltgnt.memory.core_render import render_core
+from mltgnt.memory.core_render import mandatory_bytes, render_core
 from mltgnt.memory.semantic import SemanticEntry
 
 JST = timezone(timedelta(hours=9))
@@ -67,6 +67,20 @@ def test_mandatory_over_budget_is_not_truncated_and_warns(caplog: pytest.LogCapt
     assert out.count("[caveat]") == 5
     assert "dropped" not in out
     assert any("not truncated" in r.getMessage() for r in caplog.records)
+
+
+def test_mandatory_bytes_matches_render_core_mandatory_lines() -> None:
+    """Issue #10147 AC7: mandatory_bytes counts only active caveat/commitment lines."""
+    active_caveat = _e(1, "caveat", "watch the gap")
+    active_commit = _e(2, "commitment", "reply daily")
+    active_fact = _e(3, "fact", "lives nearby")
+    closed_caveat = _e(4, "caveat", "old rule", status="superseded")
+    entries = [active_caveat, active_commit, active_fact, closed_caveat]
+    rendered = render_core(entries)
+    mandatory_only = "\n".join(
+        line for line in rendered.splitlines()[1:] if not line.startswith("- [fact]")
+    )
+    assert mandatory_bytes(entries) == len(mandatory_only.encode("utf-8"))
 
 
 def test_newest_is_decided_by_instant_across_offsets() -> None:
