@@ -67,8 +67,8 @@ class TestPersonaPermission:
 
     def test_default_allowed_tools_are_file_ops_only(self) -> None:
         """Issue #10114 AC1."""
-        allowed = frozenset(persona_permission("claude", {}, None).allowed_tools)
-        assert allowed == _FILE_OP_DEFAULT_TOOLS
+        allowed = tuple(persona_permission("claude", {}, None).allowed_tools)
+        assert frozenset(allowed) == _FILE_OP_DEFAULT_TOOLS
         assert len(allowed) == 22
 
     def test_declared_bare_command_is_allowed_only_when_declared(
