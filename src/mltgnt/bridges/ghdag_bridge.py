@@ -328,6 +328,17 @@ def _failed_detail_from_task(tr) -> str:
     return "\n".join(p for p in parts if p)
 
 
+def _step_config_optional_cwd(engine: str) -> dict[str, str]:
+    if engine == "shell":
+        return {}
+    from mltgnt.config import get_host_roots
+
+    roots = get_host_roots()
+    if roots is None:
+        return {}
+    return {"cwd": str(roots.notes.resolve())}
+
+
 def run_job_with_reply(
     prompt: str,
     engine: str,
@@ -359,15 +370,18 @@ def run_job_with_reply(
 
     base_context: dict[str, str] = {"workflow_name": "scheduler"}
 
+    step_fields = {
+        "id": "skill",
+        "template": prompt,
+        "engine": engine,
+        "model": model or "",
+        "permission": permission,
+    }
+    step_fields.update(_step_config_optional_cwd(engine))
+
     exec_lines = api.enqueue(
         [
-            StepConfig(
-                id="skill",
-                template=prompt,
-                engine=engine,
-                model=model or "",
-                permission=permission,
-            )
+            StepConfig(**step_fields)
         ],
         base_context=base_context,
         idempotency_key=idempotency_key,

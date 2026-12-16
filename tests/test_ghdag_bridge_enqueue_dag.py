@@ -41,6 +41,48 @@ def _capture_enqueue(submitted_ids: list[str], contexts: list[dict] | None = Non
     return capture
 
 
+@pytest.fixture
+def restore_host_roots(monkeypatch):
+    import mltgnt.config as config_module
+
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+    yield
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+
+
+def test_run_dag_sets_each_step_exec_cwd_to_notes_with_host_roots(
+    tmp_path, restore_host_roots
+):
+    """Issue #10102 AC4."""
+    from mltgnt.config import HostRoots, set_host_roots
+
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    set_host_roots(HostRoots(notes=notes, host=host))
+
+    jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
+    with patch(_WAIT, return_value=_task_result("")):
+        run_dag(
+            steps=_two_steps(),
+            timeout=5.0,
+            idempotency_key=f"dag:cwd:{uuid.uuid4()}",
+            jobs_dir=jobs_dir,
+            exec_done_dir=done_dir,
+        )
+
+    records = [
+        json.loads(ln)
+        for ln in (jobs_dir / "exec.jsonl").read_text().splitlines()
+        if ln.strip()
+    ]
+    assert len(records) == 2
+    expected = str(notes.resolve())
+    for record in records:
+        assert record.get("cwd") == expected
+
+
 def test_run_dag_without_permission_uses_text_only(tmp_path):
     """Issue #9187 AC1: omitted permission applies claude text_only preset on DAG steps."""
     jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)

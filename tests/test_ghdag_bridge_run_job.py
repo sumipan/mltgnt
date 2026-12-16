@@ -1,6 +1,7 @@
 """run_job tests using ghdag wait_result (Issue #9705)."""
 from __future__ import annotations
 
+import inspect
 import json
 import uuid
 from pathlib import Path
@@ -8,9 +9,9 @@ from unittest.mock import patch
 
 import pytest
 
-from mltgnt.bridges.ghdag_bridge import run_job
+from mltgnt.bridges.ghdag_bridge import run_dag, run_job, run_job_with_reply
 from mltgnt.skill.outcome import Outcome
-from tests.ghdag_bridge_helpers import _make_jobs_dir
+from tests.ghdag_bridge_helpers import _WAIT, _make_jobs_dir, _task_result
 
 
 def _write_done_marker(done_dir: Path, step_uuid: str, exit_code: int) -> None:
@@ -266,3 +267,131 @@ def test_run_job_success_leaves_non_pipeline_status_lines(tmp_path: Path) -> Non
             jobs_dir / "done",
         )
     assert outcome == Outcome.ok("done\nTASK_STATUS: DONE")
+
+
+@pytest.fixture
+def restore_host_roots(monkeypatch):
+    import mltgnt.config as config_module
+
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+    yield
+    monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
+
+
+def _enqueue_recording_api(exec_line: str, captured_steps: list):
+    class _Api:
+        def check_idempotency(self, idempotency_key: str) -> bool:
+            return True
+
+        def enqueue(self, step_list, *args, **kwargs):
+            captured_steps.extend(step_list)
+            return [exec_line]
+
+    return _Api()
+
+
+def test_run_job_sets_llm_exec_cwd_to_resolved_notes_with_host_roots(
+    tmp_path: Path, restore_host_roots
+) -> None:
+    """Issue #10102 AC3."""
+    from mltgnt.config import HostRoots, set_host_roots
+
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    set_host_roots(HostRoots(notes=notes, host=host))
+
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(jobs_dir, body="skill body")
+    captured: list = []
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_enqueue_recording_api(exec_line, captured),
+    ):
+        run_job(
+            "prompt",
+            "claude",
+            "claude-sonnet-4-6",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+
+    assert len(captured) == 1
+    assert captured[0].cwd == str(notes.resolve())
+
+
+def test_run_job_shell_omits_exec_cwd_even_with_host_roots(
+    tmp_path: Path, restore_host_roots
+) -> None:
+    """Issue #10102 AC3."""
+    from mltgnt.config import HostRoots, set_host_roots
+
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    set_host_roots(HostRoots(notes=notes, host=host))
+
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(jobs_dir, body="")
+    captured: list = []
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_enqueue_recording_api(exec_line, captured),
+    ):
+        run_job(
+            "true",
+            "shell",
+            "bash",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+
+    assert len(captured) == 1
+    assert captured[0].cwd is None
+
+
+def test_run_job_without_host_roots_omits_exec_cwd_and_uses_text_only(
+    tmp_path: Path, restore_host_roots
+) -> None:
+    """Issue #10102 AC5."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir()
+    with patch(_WAIT, return_value=_task_result("skill body")):
+        run_job(
+            "prompt",
+            "claude",
+            "claude-sonnet-4-6",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    record = json.loads(lines[0])
+    assert "cwd" not in record
+    assert "--dangerously-skip-permissions" not in record["command"]
+    assert "--permission-mode default" in record["command"]
+    annotations = record.get("annotations") or {}
+    assert annotations.get("safe_default_preset") == "text_only"
+
+
+@pytest.mark.parametrize(
+    "callable_",
+    [run_job, run_job_with_reply, run_dag],
+)
+def test_job_entrypoints_do_not_accept_cwd_or_root_arguments(callable_):
+    """Issue #10102 AC6."""
+    names = set(inspect.signature(callable_).parameters)
+    assert "cwd" not in names
+    rootish = {name for name in names if "root" in name.casefold()}
+    assert rootish == set()
