@@ -11,7 +11,8 @@ from typing import Any
 
 from mltgnt.exceptions import ConfigError
 
-_SCHEMA_ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "default"})
+_SUPPORTED_TYPES = frozenset({"object", "array", "string", "boolean", "null"})
+_SCHEMA_ANNOTATIONS =frozenset({"$schema", "$id", "title", "description", "default"})
 _SCHEMA_KEYWORDS = frozenset(
     {
         "type",
@@ -54,6 +55,13 @@ def _check_schema_keyword(key: str, value: object) -> None:
         raise ConfigError(f"unsupported schema keyword: {key}")
     if key == "$ref" and (not isinstance(value, str) or not value.startswith("#/$defs/")):
         raise ConfigError(f"unsupported $ref form: {value!r}")
+    if key == "type":
+        names = value if isinstance(value, list) else [value]
+        for name in names:
+            if name not in _SUPPORTED_TYPES:
+                raise ConfigError(f"unsupported schema type: {name!r}")
+    if key == "additionalProperties" and value is not False:
+        raise ConfigError(f"unsupported additionalProperties form: {value!r} (only false)")
 
 
 def _validate_schema_definition(node: object, *, in_property_map: bool = False) -> None:
@@ -73,7 +81,7 @@ def _validate_schema_definition(node: object, *, in_property_map: bool = False) 
             elif key == "allOf" and isinstance(val, list):
                 for sub in val:
                     _validate_schema_definition(sub, in_property_map=False)
-            elif key in ("items", "not", "if", "then") and isinstance(val, dict) or key == "additionalProperties" and isinstance(val, dict):
+            elif key in ("items", "not", "if", "then") and isinstance(val, dict):
                 _validate_schema_definition(val, in_property_map=False)
     elif isinstance(node, list):
         for item in node:
