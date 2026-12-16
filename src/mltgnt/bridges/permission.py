@@ -3,8 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 
-from ghdag.core.engine_spec import ENGINE_SPECS
-from ghdag.llm import Permission, supports_capability
+from ghdag.llm import ENGINE_SPECS, Permission, supports_capability
 
 from mltgnt.config import get_host_roots
 from mltgnt.exceptions import MltgntError
