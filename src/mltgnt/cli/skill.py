@@ -10,6 +10,7 @@ from pathlib import Path
 from mltgnt.bridges.ghdag_bridge import strip_reply_block
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.exceptions import ConfigError
+from mltgnt.skill._fence import check_fence
 from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.loader import build_meta, iter_skill_files
@@ -56,6 +57,27 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     )
     explain_parser.set_defaults(handler=_explain)
 
+    fence_parser = skill_sub.add_parser(
+        "fence",
+        help="Check host code for unlisted skill name references",
+    )
+    fence_parser.add_argument(
+        "skills_dir",
+        help="Root directory of the skills tree",
+    )
+    fence_parser.add_argument(
+        "--ledger",
+        required=True,
+        help="Ledger file listing allowed (path, skill) pairs",
+    )
+    fence_parser.add_argument(
+        "--code",
+        action="append",
+        required=True,
+        help="Host code file or directory to scan (repeatable)",
+    )
+    fence_parser.set_defaults(handler=_fence)
+
 
 def execute(args: argparse.Namespace) -> int:
     return int(args.handler(args))
@@ -101,6 +123,19 @@ def _lint(args: argparse.Namespace) -> int:
         issues += 1
 
     return 1 if issues else 0
+
+
+def _fence(args: argparse.Namespace) -> int:
+    lines = check_fence(
+        Path(args.skills_dir),
+        Path(args.ledger),
+        [Path(p) for p in args.code],
+        ledger_ref=args.ledger,
+        code_refs=list(args.code),
+    )
+    for line in lines:
+        print(line)
+    return 1 if lines else 0
 
 
 def _explain(args: argparse.Namespace) -> int:
