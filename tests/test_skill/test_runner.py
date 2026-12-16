@@ -115,7 +115,7 @@ class TestRunVariableSubstitution:
         skill = _make_skill("persona=$PERSONA")
         result = run(skill, persona, "", _make_chat_input())
         sys_content = result.chat_input.messages[0]["content"]
-        assert "Test persona" in sys_content
+        assert "persona=persona-a" in sys_content
 
     def test_skill_dir_substitution(self, persona: Persona) -> None:
         """AC-4-4: $SKILL_DIR → parent directory of SKILL.md"""

@@ -9,6 +9,7 @@ import pytest
 from pathlib import Path
 
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
+from mltgnt.scheduler.fanout import fanout_prompt_suffix
 from mltgnt.skill.models import Declaration, SkillMeta
 from mltgnt.skill.outcome import Outcome
 
@@ -557,13 +558,20 @@ def test_fanout_disabled_does_not_call_run_dag(tmp_path: Path) -> None:
     def _fail_run_dag(*_args: object, **_kwargs: object) -> object:
         raise AssertionError("run_dag must not be called")
 
+    captured: list[dict] = []
+
+    def _fake_run_job(**kwargs: object) -> tuple[Outcome, None]:
+        captured.append(kwargs)
+        return Outcome.ok(_FANOUT_RESPONSE), None
+
     with (
-        patch(_RUN_JOB, return_value=(Outcome.ok(_FANOUT_RESPONSE), None)),
+        patch(_RUN_JOB, side_effect=_fake_run_job),
         patch(_RUN_JOB_DAG, new=_fail_run_dag),
     ):
         ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True
+    assert fanout_prompt_suffix(None) not in captured[-1]["prompt"]
 
 
 def test_llm_skill_accepts_pipeline_status_rejected_without_repair(
