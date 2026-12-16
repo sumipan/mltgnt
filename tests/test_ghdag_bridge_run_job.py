@@ -278,82 +278,58 @@ def restore_host_roots(monkeypatch):
     monkeypatch.setattr(config_module, "_host_roots", None, raising=False)
 
 
-def _enqueue_recording_api(exec_line: str, captured_steps: list):
-    class _Api:
-        def check_idempotency(self, idempotency_key: str) -> bool:
-            return True
+def _set_tmp_host_roots(tmp_path: Path) -> Path:
+    from mltgnt.config import HostRoots, set_host_roots
 
-        def enqueue(self, step_list, *args, **kwargs):
-            captured_steps.extend(step_list)
-            return [exec_line]
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    set_host_roots(HostRoots(notes=notes, host=host))
+    return notes
 
-    return _Api()
+
+def _run_job_and_read_exec_record(
+    tmp_path: Path, prompt: str, engine: str, model: str
+) -> dict:
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    with patch(_WAIT, return_value=_task_result("skill body")):
+        run_job(
+            prompt,
+            engine,
+            model,
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    assert len(lines) == 1
+    return json.loads(lines[0])
 
 
 def test_run_job_sets_llm_exec_cwd_to_resolved_notes_with_host_roots(
     tmp_path: Path, restore_host_roots
 ) -> None:
     """Issue #10102 AC3."""
-    from mltgnt.config import HostRoots, set_host_roots
-
-    notes = tmp_path / "notes"
-    host = tmp_path / "host"
-    notes.mkdir()
-    host.mkdir()
-    set_host_roots(HostRoots(notes=notes, host=host))
-
-    jobs_dir = _make_jobs_dir(tmp_path)
-    exec_line = _setup_success(jobs_dir, body="skill body")
-    captured: list = []
-    with patch(
-        "ghdag.pipeline.TaskQueue",
-        return_value=_enqueue_recording_api(exec_line, captured),
-    ):
-        run_job(
-            "prompt",
-            "claude",
-            "claude-sonnet-4-6",
-            30.0,
-            f"idem-{uuid.uuid4()}",
-            jobs_dir,
-            jobs_dir / "done",
-        )
-
-    assert len(captured) == 1
-    assert captured[0].cwd == str(notes.resolve())
+    notes = _set_tmp_host_roots(tmp_path)
+    record = _run_job_and_read_exec_record(
+        tmp_path, "prompt", "claude", "claude-sonnet-4-6"
+    )
+    assert record.get("cwd") == str(notes.resolve())
 
 
 def test_run_job_shell_omits_exec_cwd_even_with_host_roots(
     tmp_path: Path, restore_host_roots
 ) -> None:
     """Issue #10102 AC3."""
-    from mltgnt.config import HostRoots, set_host_roots
-
-    notes = tmp_path / "notes"
-    host = tmp_path / "host"
-    notes.mkdir()
-    host.mkdir()
-    set_host_roots(HostRoots(notes=notes, host=host))
-
-    jobs_dir = _make_jobs_dir(tmp_path)
-    exec_line = _setup_success(jobs_dir, body="")
-    captured: list = []
-    with patch(
-        "ghdag.pipeline.TaskQueue",
-        return_value=_enqueue_recording_api(exec_line, captured),
-    ):
-        run_job(
-            "true",
-            "shell",
-            "bash",
-            30.0,
-            f"idem-{uuid.uuid4()}",
-            jobs_dir,
-            jobs_dir / "done",
-        )
-
-    assert len(captured) == 1
-    assert captured[0].cwd is None
+    _set_tmp_host_roots(tmp_path)
+    record = _run_job_and_read_exec_record(tmp_path, "true", "shell", "bash")
+    assert "cwd" not in record
 
 
 def test_run_job_without_host_roots_omits_exec_cwd_and_uses_text_only(
