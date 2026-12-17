@@ -84,6 +84,7 @@ class PersonaScheduler(BaseRunner):
         state_keep_days: int = 30,
         declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
         declaration_receivers: dict[str, Callable[[ScheduleJob, DeclaredLine], None]] | None = None,
+        patrol_inbox_dir: Path | None = None,
     ) -> None:
         if state_dir is not None:
             resolved_state_dir = state_dir
@@ -150,6 +151,7 @@ class PersonaScheduler(BaseRunner):
         self._append_memory_fn = append_memory_fn
         self._declaration_context = declaration_context
         self._declaration_receivers = dict(declaration_receivers or {})
+        self._patrol_inbox_dir = patrol_inbox_dir
         self._actions: dict[str, ActionFn] = dict(actions or {})
 
         from mltgnt.skill import discover
@@ -242,6 +244,7 @@ class PersonaScheduler(BaseRunner):
                     default_tz=self._default_tz,
                     declaration_context=self._declaration_context,
                 ),
+                inbox_dir=self._patrol_inbox_dir,
             )
 
         self.register_action("patrol", _patrol_action)

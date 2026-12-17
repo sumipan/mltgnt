@@ -995,3 +995,103 @@ def test_chain_every_run_not_fired_when_upstream_emits_pipeline_skipped(
 
     assert upstream_finished.wait()
     assert capture_runs == []
+
+
+def test_patrol_inbox_dir_connects_inbound_hook_to_patrol_action(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #10199 AC6."""
+    from mltgnt.media._core.reply_recorder import record_thread_replies
+    from mltgnt.media.slack import inbound as slack_inbound
+    from mltgnt.patrol.rules import PostTargetSnapshot, QuietConfig
+    from mltgnt.patrol.state import load_state, record_post
+    from mltgnt.skill.models import SkillMeta
+
+    tz = ZoneInfo("Asia/Tokyo")
+    fixed_now = datetime(2026, 12, 8, 6, 0, tzinfo=tz)
+
+    class _FixedDatetime(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed_now if tz is None else fixed_now.astimezone(tz)
+
+    monkeypatch.setattr("mltgnt.scheduler.actions.patrol.datetime", _FixedDatetime)
+
+    state_dir = tmp_path / "state"
+    inbox = tmp_path / "inbox"
+    thread = "100.0"
+    record_post(
+        state_dir,
+        "patrol",
+        space="C1",
+        post_id=thread,
+        thread_id=thread,
+        posted_at=fixed_now,
+        targets=(PostTargetSnapshot("t:1", "sig1"),),
+        urgent_only=False,
+        config=QuietConfig.defaults(),
+        now=fixed_now,
+    )
+    record_thread_replies(inbox)(
+        slack_inbound.to_media_event(
+            {
+                "type": "message",
+                "channel": "C1",
+                "user": "U1",
+                "text": "seen",
+                "ts": f"{fixed_now.timestamp() + 1:.6f}",
+                "thread_ts": thread,
+            }
+        )
+    )
+    job = ScheduleJob.from_dict(
+        {
+            "id": "patrol",
+            "mode": "interval",
+            "interval_minutes": 10,
+            "action": "patrol",
+            "notify": "slack_custom",
+            "slack_channel": "C1",
+            "action_args": {
+                "observe_skill": "observe",
+                "speak_skill": "speak",
+                "quiet": {
+                    "active_hours": [7, 23],
+                    "speak_windows": ["00:00"],
+                    "speak_window_minutes": 1440,
+                },
+            },
+        },
+        default_timezone="Asia/Tokyo",
+    )
+    registry = {
+        "observe": SkillMeta(
+            name="observe",
+            description="",
+            argument_hint="",
+            model=None,
+            path=Path("."),
+            run=("python",),
+        ),
+        "speak": SkillMeta(
+            name="speak",
+            description="",
+            argument_hint="",
+            model=None,
+            path=Path("."),
+        ),
+    }
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=state_dir,
+        jobs=[job],
+        repo_root=tmp_path,
+        notify_channel_resolver=lambda _j: "C1",
+        patrol_inbox_dir=inbox,
+    )
+    sch._skill_registry = registry
+
+    result = sch.execute_action(job)
+    assert result.outcome == "ok"
+    st = load_state(state_dir, "patrol", fixed_now)
+    assert {a.target_id for a in st.acks.acks} == {"t:1"}
