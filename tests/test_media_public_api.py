@@ -17,6 +17,7 @@ MEDIA_PUBLIC_NAMES: tuple[str, ...] = (
     "extract_final_assistant_text",
     "id_map",
     "is_cancel_request",
+    "record_thread_replies",
     "sanitize_result_body",
     "strip_leading_paragraphs",
 )
@@ -29,6 +30,7 @@ _CORE_SOURCES: tuple[tuple[str, str, str], ...] = (
     ("MediaConfig", "mltgnt.media._core.config", "MediaConfig"),
     ("MediaEvent", "mltgnt.media._core.types", "MediaEvent"),
     ("is_cancel_request", "mltgnt.config.language", "is_cancel_request"),
+    ("record_thread_replies", "mltgnt.media._core.reply_recorder", "record_thread_replies"),
     (
         "dedupe_trailing_repeated_block",
         "mltgnt.media._core.sanitizer",

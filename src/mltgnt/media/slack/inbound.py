@@ -64,6 +64,7 @@ def to_media_event(
     raw_text = text_override if text_override is not None else str(event.get("text") or "")
     text = strip_mentions(raw_text) if strip_bot_mentions else raw_text.strip()
     message_id = id_map.to_message_id(channel, ts) if channel and ts else ""
+    from_bot = bool(event.get("bot_id")) or event.get("subtype") == "bot_message"
     return MediaEvent(
         space_id=channel,
         conversation_id=id_map.to_conversation_id(channel, thread_ts) if channel and thread_ts else "",
@@ -72,4 +73,5 @@ def to_media_event(
         text=text,
         attachments=files_to_attachments(event.get("files")),
         raw=event,
+        from_bot=from_bot,
     )
