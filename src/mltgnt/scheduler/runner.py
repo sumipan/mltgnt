@@ -37,6 +37,7 @@ if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig, SchedulerConfig
     from mltgnt.interfaces.media import MediaClient
     from mltgnt.interfaces.turn import TurnHandler
+    from mltgnt.skill.models import SkillMeta
 
 def _legacy_post_id(result: Any) -> str | None:
     """Extract a message id from a legacy ``post_message`` return value."""
@@ -154,8 +155,7 @@ class PersonaScheduler(BaseRunner):
         self._patrol_inbox_dir = patrol_inbox_dir
         self._actions: dict[str, ActionFn] = dict(actions or {})
 
-        from mltgnt.skill import discover
-        self._skill_registry = discover(paths=[self.repo_root / "skills"])
+        self._skill_registry = self._discover_skills()
 
         self.register_action(
             "skill",
@@ -252,6 +252,11 @@ class PersonaScheduler(BaseRunner):
     def register_action(self, name: str, fn: "ActionFn") -> None:
         self._actions[name] = fn
 
+    def _discover_skills(self) -> dict[str, "SkillMeta"]:
+        from mltgnt.skill import discover
+
+        return discover(paths=[self.repo_root / "skills"])
+
     def _load_jobs(self) -> list[ScheduleJob]:
         if self._jobs_override is not None:
             return [j for j in self._jobs_override if j.enabled]
@@ -280,7 +285,11 @@ class PersonaScheduler(BaseRunner):
                 cycled.append(jid)
         return cycled
 
-    def _missing_declaration_receivers(self, jobs: list[ScheduleJob]) -> list[str]:
+    def _missing_declaration_receivers(
+        self,
+        jobs: list[ScheduleJob],
+        registry: dict[str, "SkillMeta"],
+    ) -> list[str]:
         reasons: list[str] = []
         for job in jobs:
             if job.action != "skill":
@@ -288,7 +297,7 @@ class PersonaScheduler(BaseRunner):
             skill_name = job.action_args.get("skill")
             if not skill_name or not isinstance(skill_name, str):
                 continue
-            meta = self._skill_registry.get(skill_name)
+            meta = registry.get(skill_name)
             if meta is None:
                 continue
             for decl in meta.declarations:
@@ -318,10 +327,12 @@ class PersonaScheduler(BaseRunner):
                     cycled,
                 )
                 jobs = [j for j in jobs if j.id not in cycled]
-            missing = self._missing_declaration_receivers(jobs)
+            registry = self._discover_skills()
+            missing = self._missing_declaration_receivers(jobs, registry)
             if missing:
                 _log.error("declaration receivers missing: %s", "; ".join(missing))
                 return
+            self._skill_registry = registry
             self._jobs = jobs
 
     def notify_channel(self, job: ScheduleJob) -> str:
@@ -966,7 +977,8 @@ class PersonaScheduler(BaseRunner):
         except ConfigError:
             startup_jobs = None
         if startup_jobs is not None:
-            missing = self._missing_declaration_receivers(startup_jobs)
+            registry = self._discover_skills()
+            missing = self._missing_declaration_receivers(startup_jobs, registry)
             if missing:
                 raise DeclarationError(missing)
         self._stop.clear()
