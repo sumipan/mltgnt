@@ -334,6 +334,7 @@ def test_finish_turn_moves_unreadable_entry_aside_with_warning(
     ]
     assert len(warnings) == 1
     assert bad_name in warnings[0]
+    assert str(rejected_dir) in warnings[0]
 
 
 def test_finish_turn_moves_old_name_entry_aside(queue_root: Path) -> None:

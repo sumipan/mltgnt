@@ -164,7 +164,11 @@ class AgentRunner:
             raw = self._llm_call(llm_prompt, tool_result=tool_result)
             if raw is None:
                 parse_feedback = None
-                self._logger.warning(
+                none_level = (
+                    logging.DEBUG if attempt < max_retries else logging.ERROR
+                )
+                self._logger.log(
+                    none_level,
                     "llm_call returned None at iteration %d (attempt %d)",
                     iteration,
                     attempt,
@@ -178,12 +182,17 @@ class AgentRunner:
             if data is None:
                 assert parse_code is not None
                 parse_feedback = _parse_error_paragraph(parse_code)
-                self._logger.warning(
-                    "failed to parse JSON response (%s) at iteration %d (attempt %d): %r",
+                parse_level = (
+                    logging.DEBUG if attempt < max_retries else logging.ERROR
+                )
+                self._logger.log(
+                    parse_level,
+                    "failed to parse JSON response (%s) at iteration %d "
+                    "(attempt %d), raw_len=%d",
                     parse_code,
                     iteration,
                     attempt,
-                    raw,
+                    len(raw),
                 )
                 if attempt < max_retries:
                     time.sleep(self._backoff_delay(attempt))
@@ -202,7 +211,9 @@ class AgentRunner:
         try:
             return self._tool_executor(tool_name, args), None
         except Exception as exc:
-            self._logger.error("tool_executor raised for tool %r: %s", tool_name, exc)
+            self._logger.exception(
+                "tool_executor raised for tool %r: %s", tool_name, exc
+            )
             return "", exc
 
     def _apply_plan_update(self, data: dict) -> None:
@@ -216,7 +227,7 @@ class AgentRunner:
             try:
                 self._step_hook(entry)
             except Exception as hook_exc:
-                self._logger.warning("step_hook raised: %s", hook_exc)
+                self._logger.warning("step_hook raised; fix the step_hook callback: %s", hook_exc)
 
     def _make_trace_entry(self, data: dict, result: str) -> dict:
         entry: dict = {"tool": data["tool"], "args": data["args"], "result": result}
@@ -247,7 +258,11 @@ class AgentRunner:
             try:
                 self._audit_writer(tool_name, args, executed_result)
             except Exception as audit_exc:
-                self._logger.warning("audit_writer raised: %s", audit_exc)
+                self._logger.warning(
+                    "audit_writer raised; fix the audit_writer callback. "
+                    "Audit record for this call is missing: %s",
+                    audit_exc,
+                )
 
         result_str = executed_result
         if self._evaluator is not None:
@@ -366,7 +381,8 @@ class AgentRunner:
 
             if self._max_reflexions is not None and reflexion_count > self._max_reflexions:
                 self._logger.warning(
-                    "max_reflexions (%d) exceeded at iteration %d",
+                    "max_reflexions (%d) exceeded at iteration %d; "
+                    "raise max_reflexions or review the evaluator",
                     self._max_reflexions,
                     i,
                 )
@@ -386,7 +402,7 @@ class AgentRunner:
                         f"[REFLEXION] {fb}" for fb in feedbacks
                     )
 
-        self._logger.warning(
+        self._logger.error(
             "max_iterations (%d) reached without terminal tool", effective_max
         )
         return None

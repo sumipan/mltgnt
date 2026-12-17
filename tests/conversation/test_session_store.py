@@ -93,11 +93,17 @@ def test_load_turns_skips_unreadable_lines_with_warning(isolated_store, caplog) 
     assert len(turns) == 2
     assert turns[0]["content"] == "a"
     assert turns[1]["content"] == "c"
-    assert any(
-        "skipped" in rec.message and "lines [2]" in rec.getMessage()
+    warnings = [
+        rec
         for rec in caplog.records
         if rec.name == "mltgnt.conversation.session_store"
-    )
+        and rec.levelname == "WARNING"
+    ]
+    assert len(warnings) == 1
+    msg = warnings[0].getMessage()
+    assert str(path) in msg
+    assert "lines [2]" in msg
+    assert "repair or remove" in msg
 
 
 def test_public_api_exports():

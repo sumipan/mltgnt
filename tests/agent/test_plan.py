@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import logging
 
 import pytest
 
@@ -104,6 +105,24 @@ def test_apply_ignores_invalid_entries():
     ])
     assert plan.items[0].status == "pending"
     assert plan.items[1].status == "done"
+
+
+def test_apply_invalid_entries_log_debug_not_warning(caplog):
+    """Issue #10208 AC3: invalid plan_update entries log DEBUG, not WARNING."""
+    plan = _plan()
+    updates = [
+        {"id": "zzz", "status": "done"},
+        {"id": "a", "status": "finished"},
+        "not a dict",
+        {"id": "b", "status": "done"},
+    ]
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.agent.plan"):
+        plan.apply(updates)
+    assert plan.items[0].status == "pending"
+    assert plan.items[1].status == "done"
+    plan_records = [r for r in caplog.records if r.name == "mltgnt.agent.plan"]
+    assert not any(r.levelno >= logging.WARNING for r in plan_records)
+    assert sum(1 for r in plan_records if r.levelno == logging.DEBUG) >= 1
 
 
 def test_apply_non_list_is_noop():

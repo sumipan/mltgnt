@@ -51,7 +51,7 @@ def _validate_tool_entry(item: dict) -> dict | None:
     if not isinstance(item["args"], dict):
         return None
     if "thought" not in item:
-        _logger.warning("thought key missing in LLM response; proceeding without thought")
+        _logger.debug("thought key missing in LLM response; proceeding without thought")
     return item
 
 

@@ -104,7 +104,11 @@ def compact(entries: dict[str, tuple[str, str]]) -> None:
             os.close(fd)
         os.replace(tmp, path)
     except OSError:
-        _log.warning("[thread_persona_store] compaction failed", exc_info=True)
+        _log.warning(
+            "[thread_persona_store] compaction failed for %s; check write access and permissions",
+            _store_path(),
+            exc_info=True,
+        )
 
 
 def load() -> dict[str, str]:
@@ -118,7 +122,11 @@ def load() -> dict[str, str]:
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError:
-        _log.warning("[thread_persona_store] load failed", exc_info=True)
+        _log.warning(
+            "[thread_persona_store] load failed for %s; check read access and permissions",
+            _store_path(),
+            exc_info=True,
+        )
         return {}
 
     for line_no, line in enumerate(raw.splitlines(), start=1):
@@ -128,14 +136,24 @@ def load() -> dict[str, str]:
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
-            _log.warning("[thread_persona_store] invalid JSON at line %d", line_no)
+            _log.warning(
+                "[thread_persona_store] invalid JSON at line %d in %s; "
+                "repair or remove the line",
+                line_no,
+                _store_path(),
+            )
             continue
 
         key = entry.get("key")
         persona = entry.get("persona")
         ts = entry.get("ts")
         if not isinstance(key, str) or not isinstance(persona, str) or not isinstance(ts, str):
-            _log.warning("[thread_persona_store] invalid entry at line %d", line_no)
+            _log.warning(
+                "[thread_persona_store] invalid entry at line %d in %s; "
+                "repair or remove the line",
+                line_no,
+                _store_path(),
+            )
             continue
         if is_expired(ts):
             continue
@@ -155,7 +173,10 @@ def set_persona(conversation_id: str, persona: str) -> None:
         try:
             cb(key, persona)
         except Exception:
-            _log.warning("[thread_persona_store] on_set callback failed", exc_info=True)
+            _log.warning(
+                "[thread_persona_store] on_set callback failed; fix the on_set callback",
+                exc_info=True,
+            )
 
     ts = datetime.now(UTC).isoformat()
     entry = {"key": key, "persona": persona, "ts": ts}
@@ -167,4 +188,4 @@ def set_persona(conversation_id: str, persona: str) -> None:
             with path.open("a", encoding="utf-8") as f:
                 f.write(json.dumps(entry, ensure_ascii=False) + "\n")
         except OSError:
-            _log.warning("[thread_persona_store] append failed: key=%s", key, exc_info=True)
+            _log.exception("[thread_persona_store] append failed: key=%s", key)

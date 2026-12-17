@@ -1,6 +1,7 @@
 """PersonaTurnHandler — standard one-turn flow (#7434)."""
 from __future__ import annotations
 
+import logging
 import re
 import textwrap
 from datetime import UTC, datetime, timedelta
@@ -581,6 +582,37 @@ def test_missing_memory_dir_is_created_and_read(tmp_path: Path) -> None:
     assert mem_dir.is_dir()
     entries = parse_jsonl(mem_dir / "episodes.jsonl")
     assert len(entries) == 2
+
+
+def test_episode_append_false_logs_error(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #10208 AC4: episode append returning False logs ERROR once."""
+    from mltgnt.agent import persona_turn as persona_turn_module
+
+    def append_returns_false(*_args, **_kwargs) -> bool:
+        return False
+
+    monkeypatch.setattr(
+        persona_turn_module, "append_turn_episodes", append_returns_false
+    )
+
+    def enqueue(_prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        return True, "assistant reply"
+
+    handler = _handler(tmp_path, enqueue=enqueue)
+    with caplog.at_level(logging.ERROR, logger="mltgnt.agent.persona_turn"):
+        handler.handle(TurnInput(conversation_id="C1:1.0", text="user text"))
+
+    errors = [
+        r
+        for r in caplog.records
+        if "[persona_turn] episode append" in r.message
+    ]
+    assert len(errors) == 1
+    assert errors[0].levelname == "ERROR"
 
 
 def test_memory_context_error_runs_without_memory(

@@ -178,8 +178,10 @@ def compact(
     entries_snapshot, unreadable = _read_entries(path)
     if unreadable:
         _log.warning(
-            "session_compact: skipping compaction for %s: unreadable lines %s",
+            "session_compact: skipping compaction for %s in %s: unreadable lines %s; "
+            "repair or remove the line(s)",
             conversation_id,
+            path,
             unreadable,
         )
         turn_entries = [t for t in entries_snapshot if t.get("kind") == _KIND_TURN]
@@ -245,9 +247,10 @@ def compact(
                 turns_current, unreadable_now = _read_entries(path)
                 if unreadable_now:
                     _log.warning(
-                        "session_compact: skipping compaction for %s: "
-                        "unreadable lines %s",
+                        "session_compact: skipping compaction for %s in %s: "
+                        "unreadable lines %s; repair or remove the line(s)",
                         conversation_id,
+                        path,
                         unreadable_now,
                     )
                     return _no_op_compaction(turn_entries)
