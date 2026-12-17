@@ -26,6 +26,7 @@ from mltgnt.patrol.rules import (
 )
 from mltgnt.patrol.state import (
     PatrolPosts,
+    ack_inbox_replies,
     expire_approvals,
     load_approvals,
     load_state,
@@ -382,6 +383,7 @@ def run_patrol_action(
     space_for_job: Callable[[ScheduleJob], str],
     run_approved: Callable[[ScheduleJob, DeclaredLine, str], DeclarationResult],
     now: datetime | None = None,
+    inbox_dir: Path | None = None,
 ) -> Outcome:
     resolved_now = now or datetime.now(ZoneInfo(job.timezone or default_tz))
     tz = resolved_now.tzinfo
@@ -417,6 +419,9 @@ def run_patrol_action(
     speak_permission: str = job.action_args.get(
         "permission", _DEFAULT_SPEAK_PERMISSION
     )
+
+    if inbox_dir is not None:
+        ack_inbox_replies(state_dir, job.id, inbox_dir, resolved_now)
 
     _run_approved_proposals(
         job,
