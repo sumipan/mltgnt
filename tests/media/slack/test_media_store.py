@@ -84,11 +84,11 @@ def test_oversized_uses_largest_thumbnail_and_logs_selection(
             )
         ],
     }
-    with caplog.at_level(logging.INFO):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.media.slack.media_store"):
         result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert len(result.saved) == 1
     assert fetch.calls == [("https://files.example.test/F1_1024.png", {})]
-    assert any("thumb_1024" in r.message for r in caplog.records if r.levelno == logging.INFO)
+    assert any("thumb_1024" in r.message for r in caplog.records if r.levelno == logging.DEBUG)
 
 
 def test_oversized_without_thumbnail_returns_skipped_metadata(
@@ -108,7 +108,7 @@ def test_oversized_without_thumbnail_returns_skipped_metadata(
             )
         ],
     }
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.media.slack.media_store"):
         result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
     assert result.saved == ()
     assert len(result.skipped) == 1
@@ -122,7 +122,7 @@ def test_oversized_without_thumbnail_returns_skipped_metadata(
     )
     assert fetch.calls == []
     assert not list(tmp_path.rglob("*"))
-    assert any("no thumbnail" in r.message for r in caplog.records)
+    assert any("no thumbnail" in r.message for r in caplog.records if r.levelno == logging.DEBUG)
 
 
 def test_missing_download_url_returns_no_url(tmp_path: Path) -> None:
@@ -140,15 +140,25 @@ def test_missing_download_url_returns_no_url(tmp_path: Path) -> None:
     assert fetch.calls == []
 
 
-def test_fetch_exception_returns_download_failed(tmp_path: Path) -> None:
-    """#8357 AC3."""
+def test_fetch_exception_returns_download_failed(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#8357 AC3; #10216 AC1."""
     url = "https://files.example.test/F4"
     fetch = FakeFetch(fail={url})
     event = {"channel": "C1", "ts": _TS, "files": [_file("F4")]}
-    result = media_store.save_images(event, dest_root=tmp_path, tz=UTC, fetch=fetch)
+    caplog.set_level(logging.ERROR, logger="mltgnt.media.slack.media_store")
+    result = media_store.save_images(
+        event, dest_root=tmp_path, tz=UTC, token="xoxb-secret", fetch=fetch
+    )
     assert result.saved == ()
     assert len(result.skipped) == 1
     assert result.skipped[0].reason == "download_failed"
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR]
+    assert len(errors) == 1
+    joined = " ".join(r.message for r in caplog.records)
+    assert "xoxb" not in joined
+    assert url not in joined
 
 
 def test_write_oserror_returns_write_failed(tmp_path: Path) -> None:
@@ -168,7 +178,7 @@ def test_downloaded_data_over_limit_returns_oversized(
     """#8357 AC5."""
     fetch = FakeFetch(data=b"x" * (_MAX_BYTES + 1))
     event = {"channel": "C1", "ts": _TS, "files": [_file("F1", size=1)]}
-    with caplog.at_level(logging.WARNING):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.media.slack.media_store"):
         result = media_store.save_images(
             event, dest_root=tmp_path, tz=UTC, fetch=fetch, max_bytes=_MAX_BYTES
         )
@@ -176,7 +186,11 @@ def test_downloaded_data_over_limit_returns_oversized(
     assert len(result.skipped) == 1
     assert result.skipped[0].reason == "oversized"
     assert not list(tmp_path.rglob("*"))
-    assert any("downloaded data over limit" in r.message for r in caplog.records)
+    assert any(
+        "downloaded data over limit" in r.message
+        for r in caplog.records
+        if r.levelno == logging.DEBUG
+    )
 
 
 def test_oversized_thumbnail_is_saved_as_downscaled(tmp_path: Path) -> None:

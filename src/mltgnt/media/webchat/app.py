@@ -310,7 +310,7 @@ def create_app(
             try:
                 subscription_store.upsert(body)
             except OSError as exc:
-                _log.warning("[webchat] push subscription upsert failed: %s", exc)
+                _log.error("[webchat] push subscription upsert failed: %s", exc)
                 raise HTTPException(status_code=503, detail="store unavailable") from exc
             return Response(status_code=204)
 
@@ -329,7 +329,7 @@ def create_app(
             try:
                 subscription_store.delete(endpoint)
             except OSError as exc:
-                _log.warning("[webchat] push subscription delete failed: %s", exc)
+                _log.error("[webchat] push subscription delete failed: %s", exc)
                 raise HTTPException(status_code=503, detail="store unavailable") from exc
             return Response(status_code=204)
 
@@ -373,7 +373,7 @@ def create_app(
             status = 413 if len(data) > files.max_bytes else 415 if data else 422
             raise HTTPException(status_code=status, detail=str(exc)) from exc
         except OSError as exc:
-            _log.warning("[webchat] file save failed: %s", exc)
+            _log.error("[webchat] file save failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc
 
     @app.get("/files/{day}/{name}")
@@ -409,7 +409,7 @@ def create_app(
                 message_id=message_id, author=event.author, text=event.text, thread_ts=thread_ts, files=entries
             )
         except OSError as exc:
-            _log.warning("[webchat] store append failed: %s", exc)
+            _log.error("[webchat] store append failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc
         background.add_task(_run_event, bridge, event)
         return {"message_id": message_id, "thread_ts": thread_ts, "conversation_id": event.conversation_id}
@@ -429,7 +429,7 @@ def create_app(
         try:
             row = channel_store.set_bookmark(message_id, bookmarked)
         except OSError as exc:
-            _log.warning("[webchat] bookmark failed: %s", exc)
+            _log.error("[webchat] bookmark failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc
         if row is None:
             raise HTTPException(status_code=404, detail="unknown or non-root message_id")
