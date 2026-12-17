@@ -309,6 +309,72 @@ def test_load_jobs_invalid_yaml_raises_config_error(tmp_path: Path) -> None:
         sch._load_jobs()
 
 
+def test_reload_jobs_cycle_logs_error(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#10217 AC2: cyclic depends_on logs ERROR with job ids."""
+    job_a = ScheduleJob.from_dict({
+        "id": "job_a_cycle",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "action": "noop",
+        "notify": "silent",
+        "depends_on": ["job_b_cycle"],
+    })
+    job_b = ScheduleJob.from_dict({
+        "id": "job_b_cycle",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "action": "noop",
+        "notify": "silent",
+        "depends_on": ["job_a_cycle"],
+    })
+    sch = PersonaScheduler(
+        slack=None, state_dir=tmp_path / "state", jobs=[job_a, job_b]
+    )
+
+    with caplog.at_level("ERROR", logger="mltgnt.scheduler.runner"):
+        sch.reload_jobs()
+
+    errors = [
+        r
+        for r in caplog.records
+        if r.levelname == "ERROR" and r.name == "mltgnt.scheduler.runner"
+    ]
+    assert len(errors) == 1
+    msg = errors[0].getMessage()
+    assert "job_a_cycle" in msg or "job_b_cycle" in msg
+    assert "depends_on" in msg
+
+
+def test_post_without_slack_logs_job_id_not_text(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#10217 AC3: slack=None notify skips without logging post body."""
+    job = ScheduleJob.from_dict({
+        "id": "notify_no_slack",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "action": "noop",
+        "notify": "slack_secretary",
+    })
+    sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
+    sch.reload_jobs()
+
+    with caplog.at_level("WARNING", logger="mltgnt.scheduler.runner"):
+        result = sch._post_with_id(job, "secret body")
+
+    assert result is None
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelname == "WARNING" and r.name == "mltgnt.scheduler.runner"
+    ]
+    assert len(warnings) == 1
+    assert "notify_no_slack" in warnings[0].getMessage()
+    assert not any("secret body" in r.getMessage() for r in caplog.records)
+
+
 def test_reload_jobs_keeps_previous_jobs_on_config_error(tmp_path: Path) -> None:
     """reload_jobs Home YAML Existing when damaged jobs keep."""
     good_yaml = tmp_path / "schedule.yaml"
@@ -450,13 +516,13 @@ def test_chain_every_run_collision_logs_and_writes_no_state(
     finished = threading.Event()
     d = date(2026, 4, 17)
 
-    with caplog.at_level("WARNING", logger="mltgnt.scheduler.runner"):
+    with caplog.at_level("ERROR", logger="mltgnt.scheduler.runner"):
         sch._spawn_job(upstream, d, on_finish=finished.set)
         assert finished.wait()
 
     assert called == []
     assert any(
-        "act_down" in r.getMessage() and r.levelname == "WARNING" for r in caplog.records
+        "act_down" in r.getMessage() and r.levelname == "ERROR" for r in caplog.records
     )
     assert not sch.paths.skipped_path("act_down", d).exists()
     assert not sch.paths.failed_path("act_down", d).exists()
