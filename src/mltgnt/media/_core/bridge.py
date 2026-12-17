@@ -9,8 +9,13 @@ whoever detects job completion calls ``deliver_result``. Messages queued meanwhi
 from __future__ import annotations
 
 import logging
+import os
+import threading
+import time
 from collections.abc import Mapping, Sequence
+from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.conversation import session_store, thread_queue
@@ -42,8 +47,13 @@ class MediaBridge:
     ) -> None:
         self._client = client
         self._handler = handler
+        self._config = config
         self._hooks = hooks if hooks is not None else HookRegistry()
         self._pending = PendingStore.from_config(config, prefix=pending_prefix)
+        self._recovery_thread = threading.Thread(
+            target=self._recover_in_flight, name="media-bridge-recovery", daemon=True
+        )
+        self._recovery_thread.start()
 
     def handle_event(self, event: MediaEvent) -> TurnResult | None:
         """Result of this event's turn; None when stopped by a hook, queued, rejected or failed."""
@@ -133,52 +143,161 @@ class MediaBridge:
 
     def _run_turn(self, space: str, turn: TurnInput, message_ids: Sequence[str]) -> TurnResult | None:
         """One handler call. Only a successfully delegated task leaves the conversation running."""
+        from mltgnt.bridges import ghdag_bridge
+
         session_store.append_turn(turn.conversation_id, "user", turn.text)
         turn = self._hooks.run_before_dispatch(turn)
-        try:
-            result = self._handler.handle(turn)
-        except Exception:
-            _log.exception("[bridge] handler failed conversation_id=%s", turn.conversation_id)
-            self._set_status(message_ids, Status.FAILED)
-            return None
-        self._apply_reaction(message_ids, result.reaction)
         thread = id_map.resolve(turn.conversation_id)[1]
-        if result.kind == "task":
-            if not result.task_ref:
+        turn_uid = f"turn-{uuid4().hex}"
+        in_flight: dict[str, Any] = {
+            "state": "in_flight",
+            "space": space,
+            "thread": thread,
+            "conversation_id": turn.conversation_id,
+            "message_ids": list(message_ids),
+            "persona_id": turn.persona_id,
+            "pid": os.getpid(),
+        }
+        self._pending.save(turn_uid, in_flight)
+
+        def on_enqueued(task: ghdag_bridge.EnqueuedTask) -> None:
+            record = self._pending.load(turn_uid)
+            if record is None:
+                return
+            updated = dict(record)
+            updated["task"] = {
+                "uuid": task.uuid,
+                "jobs_dir": str(task.jobs_dir),
+                "exec_done_dir": str(task.exec_done_dir),
+                "deadline": task.deadline,
+            }
+            self._pending.save(turn_uid, updated)
+
+        try:
+            with ghdag_bridge.task_listener(on_enqueued):
+                try:
+                    result = self._handler.handle(turn)
+                except Exception:
+                    _log.exception(
+                        "[bridge] handler failed conversation_id=%s", turn.conversation_id
+                    )
+                    self._set_status(message_ids, Status.FAILED)
+                    return None
+            self._apply_reaction(message_ids, result.reaction)
+            if result.kind == "task":
+                if not result.task_ref:
+                    _log.error(
+                        "[bridge] task result without task_ref conversation_id=%s",
+                        turn.conversation_id,
+                    )
+                    self._set_status(message_ids, Status.FAILED)
+                    return result
+                pending_record: dict[str, Any] = {
+                    "state": "running",
+                    "space": space,
+                    "thread": thread,
+                    "conversation_id": turn.conversation_id,
+                    "message_ids": list(message_ids),
+                    "persona_id": turn.persona_id,
+                }
+                if result.post_options is not None:
+                    pending_record["post_options"] = result.post_options
+                self._pending.save(result.task_ref, pending_record)
+                self._set_status(message_ids, Status.WORKING)
+                return result
+            reply_text = strip_leading_source_marker(result.text)
+            try:
+                posted = self._post(reply_text, space, thread, result.post_options)
+            except ValueError:
                 _log.error(
-                    "[bridge] task result without task_ref conversation_id=%s",
-                    turn.conversation_id,
+                    "[bridge] reply post rejected conversation_id=%s", turn.conversation_id
                 )
                 self._set_status(message_ids, Status.FAILED)
                 return result
-            pending_record: dict[str, Any] = {
-                "state": "running",
-                "space": space,
-                "thread": thread,
-                "conversation_id": turn.conversation_id,
-                "message_ids": list(message_ids),
-                "persona_id": turn.persona_id,
-            }
-            if result.post_options is not None:
-                pending_record["post_options"] = result.post_options
-            self._pending.save(result.task_ref, pending_record)
-            self._set_status(message_ids, Status.WORKING)
+            if posted:
+                session_store.append_turn(
+                    turn.conversation_id, "assistant", reply_text, turn.persona_id
+                )
+                self._set_status(message_ids, Status.DONE)
+            else:
+                _log.error(
+                    "[bridge] reply post failed conversation_id=%s", turn.conversation_id
+                )
+                self._set_status(message_ids, Status.FAILED)
+            self._hooks.run_after_post(result, posted)
             return result
-        reply_text = strip_leading_source_marker(result.text)
+        finally:
+            self._pending.delete(turn_uid)
+
+    def _recover_in_flight(self) -> None:
+        """Resume or close turns that were in flight when a previous daemon died."""
+        from mltgnt.bridges import ghdag_bridge
+
+        language = self._config.language
+        my_pid = os.getpid()
+        for uid, record in self._pending.items():
+            if record.get("state") != "in_flight":
+                continue
+            pid = record.get("pid")
+            if pid == my_pid:
+                continue
+            if isinstance(pid, int) and self._process_alive(pid):
+                continue
+            claimed = self._pending.consume(uid)
+            if claimed is None:
+                continue
+            space = str(claimed.get("space") or "")
+            thread = claimed.get("thread") or None
+            conversation_id = str(claimed.get("conversation_id") or "")
+            message_ids = [str(m) for m in claimed.get("message_ids") or [] if m]
+            task_info = claimed.get("task")
+            recovered = False
+            if isinstance(task_info, dict):
+                task_uuid = task_info.get("uuid")
+                jobs_dir_raw = task_info.get("jobs_dir")
+                exec_done_raw = task_info.get("exec_done_dir")
+                deadline = task_info.get("deadline")
+                if (
+                    isinstance(task_uuid, str)
+                    and isinstance(jobs_dir_raw, str)
+                    and isinstance(exec_done_raw, str)
+                    and isinstance(deadline, (int, float))
+                ):
+                    remaining = float(deadline) - time.time()
+                    outcome = ghdag_bridge.wait_job(
+                        task_uuid,
+                        Path(jobs_dir_raw),
+                        Path(exec_done_raw),
+                        timeout=remaining,
+                    )
+                    if outcome.outcome == "ok":
+                        running_record: dict[str, Any] = {
+                            "state": "running",
+                            "space": space,
+                            "thread": thread,
+                            "conversation_id": conversation_id,
+                            "message_ids": message_ids,
+                            "persona_id": claimed.get("persona_id"),
+                        }
+                        if claimed.get("post_options") is not None:
+                            running_record["post_options"] = claimed["post_options"]
+                        self._pending.save(task_uuid, running_record)
+                        self.deliver_result(task_uuid, outcome.body)
+                        recovered = True
+            if not recovered:
+                self._post(language.turn_interrupted_text, space, thread, None)
+                self._set_status(message_ids, Status.FAILED)
+                self.release(space, conversation_id)
+
+    @staticmethod
+    def _process_alive(pid: int) -> bool:
         try:
-            posted = self._post(reply_text, space, thread, result.post_options)
-        except ValueError:
-            _log.error("[bridge] reply post rejected conversation_id=%s", turn.conversation_id)
-            self._set_status(message_ids, Status.FAILED)
-            return result
-        if posted:
-            session_store.append_turn(turn.conversation_id, "assistant", reply_text, turn.persona_id)
-            self._set_status(message_ids, Status.DONE)
-        else:
-            _log.error("[bridge] reply post failed conversation_id=%s", turn.conversation_id)
-            self._set_status(message_ids, Status.FAILED)
-        self._hooks.run_after_post(result, posted)
-        return result
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        except PermissionError:
+            return True
+        return True
 
     def release(self, space: str, conversation_id: str) -> None:
         """Release a stuck conversation after the bridge process restarts.
