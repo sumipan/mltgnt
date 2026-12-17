@@ -356,7 +356,8 @@ def test_post_without_slack_logs_job_id_not_text(
         "mode": "scheduled",
         "every_day_at": "10:00",
         "action": "noop",
-        "notify": "slack_secretary",
+        "notify": "slack_custom",
+        "slack_channel": "C000",
     })
     sch = PersonaScheduler(slack=None, state_dir=tmp_path / "state", jobs=[job])
     sch.reload_jobs()
