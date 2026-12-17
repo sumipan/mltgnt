@@ -295,7 +295,7 @@ class PushWorker:
                     if endpoint:
                         self._subscriptions.delete(endpoint)
                     continue
-                _log.debug(
+                _log.error(
                     "[webchat push] send failed endpoint=%s exc=%s",
                     subscription.get("endpoint"),
                     type(exc).__name__,
