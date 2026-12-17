@@ -37,10 +37,18 @@ def _commit_now(path: Path, message: str) -> None:
     try:
         result = commit([path], message)
     except Exception as exc:  # noqa: BLE001 — memory writes must not fail on commit errors
-        _log.warning("memory commit failed for %s: %s", path, exc)
+        _log.warning(
+            "memory commit failed for %s: %s; fix git access or commit manually",
+            path,
+            exc,
+        )
         return
     if result.committed and not result.pushed and (result.reason or "").startswith("push failed"):
-        _log.warning("memory commit push failed for %s: %s", path, result.reason)
+        _log.warning(
+            "memory commit push failed for %s: %s; fix remote access or push manually",
+            path,
+            result.reason,
+        )
 
 
 def _fire(key: str, entry: _Pending) -> None:

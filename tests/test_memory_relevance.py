@@ -370,7 +370,7 @@ def test_suf_tc7_llm_raises_returns_initial(tmp_path: Path, caplog) -> None:
     def raising_llm(_prompt: str) -> str:
         raise RuntimeError("LLM error")
 
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory"):
         result = read_memory_with_sufficiency_check(
             config,
             "persona",

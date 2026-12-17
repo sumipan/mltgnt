@@ -187,13 +187,13 @@ class MemoryToolExecutor:
                 return _dumps(self._forget(args))
             return _dumps({"ok": False, "reason": "unknown_tool"})
         except Exception as exc:  # noqa: BLE001 — tool executors must not raise
-            _log.warning("memory tool %s failed: %s", tool_name, exc)
+            _log.error("memory tool %s failed: %s", tool_name, exc)
             return _dumps({"ok": False, "reason": "error", "detail": str(exc)})
 
     # -- remember ---------------------------------------------------------
 
     def _reject(self, reason: str, kind: str, subject: str) -> dict[str, Any]:
-        _log.warning("memory remember rejected: reason=%s kind=%s subject=%s", reason, kind, subject)
+        _log.debug("memory remember rejected: reason=%s kind=%s subject=%s", reason, kind, subject)
         return {"ok": False, "reason": reason}
 
     def _remember(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -306,6 +306,9 @@ class MigrationGuardedMemoryToolExecutor(MemoryToolExecutor):
         if tool_name == "remember":
             flat = self._legacy_flat_path
             if flat is not None and flat.exists() and not self._persona_dir.is_dir():
-                _log.warning("memory remember rejected: reason=not_migrated")
+                _log.warning(
+                    "memory remember rejected: reason=not_migrated; "
+                    "migrate semantic memory under the persona directory",
+                )
                 return '{"ok": false, "reason": "not_migrated"}'
         return super().__call__(tool_name, tool_args)

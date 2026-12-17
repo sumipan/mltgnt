@@ -72,7 +72,11 @@ class HookRegistry:
             if isinstance(replaced, TurnInput):
                 turn = replaced
             else:
-                _log.warning("[hooks] before_dispatch %r returned %s; ignored", fn, type(replaced).__name__)
+                _log.warning(
+                    "[hooks] before_dispatch %r returned %s; ignored — return TurnInput",
+                    fn,
+                    type(replaced).__name__,
+                )
         return turn
 
     def run_after_post(self, result: TurnResult, message_id: str | None) -> None:

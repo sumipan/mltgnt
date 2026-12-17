@@ -59,8 +59,10 @@ def render_core(
     size = _size(lines)
     if size > max_bytes:
         _log.warning(
-            "render_core: caveat/commitment alone take %d bytes (max_bytes=%d); not truncated",
-            size, max_bytes,
+            "render_core: caveat/commitment alone take %d bytes (max_bytes=%d); "
+            "not truncated — reduce mandatory entries or raise max_bytes",
+            size,
+            max_bytes,
         )
     for kind in OPTIONAL_KINDS:
         for entry in _newest_first(active, kind):

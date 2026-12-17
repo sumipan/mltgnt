@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from mltgnt.memory.reflection import (
+    MAX_ADDS,
     ReflectionAdd,
     ReflectionParseError,
     ReflectionResult,
@@ -41,14 +42,17 @@ def test_parse_reflection_rejects_malformed(text: str) -> None:
         parse_reflection(text)
 
 
-def test_apply_truncates_adds_to_max(tmp_path: Path) -> None:
+def test_apply_truncates_adds_to_max(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Issue #10207 AC8."""
     store = _store(tmp_path)
     adds = tuple(ReflectionAdd(kind="fact", content=f"fact {i}", subject="user") for i in range(7))
-    report = apply_reflection(store, ReflectionResult(reflection="", add=adds), run_id="r1", ts=TS)
+    with caplog.at_level(logging.WARNING, logger="mltgnt.memory.reflection"):
+        report = apply_reflection(store, ReflectionResult(reflection="", add=adds), run_id="r1", ts=TS)
     assert len(report.added) == 5
     assert report.truncated == 2
     assert [e.content for e in store.active()] == [f"fact {i}" for i in range(5)]
     assert all(e.source == "reflection:r1" for e in store.active())
+    assert any("reduce" in r.getMessage().lower() and str(MAX_ADDS) in r.getMessage() for r in caplog.records)
 
 
 def test_apply_validates_and_dedupes(tmp_path: Path) -> None:
@@ -96,7 +100,7 @@ def test_apply_supersede_and_reflection(tmp_path: Path, caplog: pytest.LogCaptur
         add=(ReflectionAdd(kind="fact", content="lives in lyon", subject="user"),),
         supersede=(old.id, gone.id, "m_missing"),
     )
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory.reflection"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory.reflection"):
         report = apply_reflection(store, result, run_id="r2", ts=TS)
     assert report.superseded == [old.id]
     assert report.ignored_supersede == [gone.id, "m_missing"]

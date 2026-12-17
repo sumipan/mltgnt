@@ -61,12 +61,15 @@ def test_newest_facts_win_under_budget() -> None:
 
 
 def test_mandatory_over_budget_is_not_truncated_and_warns(caplog: pytest.LogCaptureFixture) -> None:
+    """Issue #10207 AC6."""
     entries = [_e(i, "caveat", "c" * 100) for i in range(1, 6)] + [_e(9, "fact", "dropped")]
     with caplog.at_level(logging.WARNING, logger="mltgnt.memory.core_render"):
         out = render_core(entries, max_bytes=200)
     assert out.count("[caveat]") == 5
     assert "dropped" not in out
-    assert any("not truncated" in r.getMessage() for r in caplog.records)
+    warnings = [r.getMessage() for r in caplog.records]
+    assert any("not truncated" in msg for msg in warnings)
+    assert any("max_bytes" in msg for msg in warnings)
 
 
 def test_mandatory_bytes_matches_render_core_mandatory_lines() -> None:

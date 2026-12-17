@@ -84,7 +84,7 @@ def score_entries(
                 if scored:
                     return sorted(scored, key=lambda x: x.score, reverse=True)
         except Exception as exc:
-            _log.warning(
+            _log.debug(
                 "score_entries: Chroma query failed, fallback to TF-IDF: %s", exc
             )
 
