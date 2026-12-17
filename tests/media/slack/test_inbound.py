@@ -52,6 +52,36 @@ def test_files_to_attachments_edge_cases() -> None:
     assert inbound.files_to_attachments(None) == ()
 
 
+def test_to_media_event_marks_bot_messages() -> None:
+    """Issue #10179: bot_id or bot_message subtype sets from_bot."""
+    bot_id_event = {
+        "type": "message",
+        "channel": "C1",
+        "bot_id": "B99",
+        "text": "automated",
+        "ts": "9.9",
+    }
+    assert inbound.to_media_event(bot_id_event).from_bot is True
+
+    subtype_event = {
+        "type": "message",
+        "subtype": "bot_message",
+        "channel": "C1",
+        "text": "automated",
+        "ts": "9.8",
+    }
+    assert inbound.to_media_event(subtype_event).from_bot is True
+
+    user_event = {
+        "type": "message",
+        "channel": "C1",
+        "user": "U1",
+        "text": "human",
+        "ts": "9.7",
+    }
+    assert inbound.to_media_event(user_event).from_bot is False
+
+
 def test_strip_mentions_and_thread_ts() -> None:
     assert inbound.strip_mentions("<@U1><@U2> go") == "go"
     assert inbound.strip_mentions("") == ""

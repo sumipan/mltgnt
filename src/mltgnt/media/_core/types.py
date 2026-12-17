@@ -21,3 +21,4 @@ class MediaEvent:
     text: str
     attachments: tuple[Attachment, ...] = ()
     raw: Any = None
+    from_bot: bool = False
