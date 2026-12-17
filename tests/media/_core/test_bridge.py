@@ -6,7 +6,6 @@ import json
 import os
 import subprocess
 import sys
-import time
 import uuid
 from pathlib import Path
 from unittest.mock import patch
@@ -116,8 +115,7 @@ def _roles(cid: str = CID) -> list[tuple[str, str]]:
 
 
 def _wait_recovery(bridge: MediaBridge) -> None:
-    bridge._recovery_thread.join(timeout=10)
-    assert not bridge._recovery_thread.is_alive()
+    bridge._recovery_thread.join()
 
 
 def _dead_child_pid() -> int:
@@ -206,7 +204,8 @@ def test_recovery_posts_finished_task_result(tmp_path: Path) -> None:
                 "uuid": task_uuid,
                 "jobs_dir": str(jobs_dir),
                 "exec_done_dir": str(jobs_dir / "done"),
-                "deadline": time.time() + 3600,
+                # The result already exists, so the wait returns at once; no clock needed.
+                "deadline": float("inf"),
             },
         },
     )
