@@ -310,6 +310,11 @@ class PersonaScheduler(BaseRunner):
                     )
         return reasons
 
+    def missing_declaration_receivers(self) -> list[str]:
+        jobs = self._load_jobs()
+        registry = self._discover_skills()
+        return self._missing_declaration_receivers(jobs, registry)
+
     def reload_jobs(self) -> None:
         with self._jobs_lock:
             try:
@@ -973,14 +978,11 @@ class PersonaScheduler(BaseRunner):
         if self._thread and self._thread.is_alive():
             return
         try:
-            startup_jobs = self._load_jobs()
+            missing = self.missing_declaration_receivers()
         except ConfigError:
-            startup_jobs = None
-        if startup_jobs is not None:
-            registry = self._discover_skills()
-            missing = self._missing_declaration_receivers(startup_jobs, registry)
-            if missing:
-                raise DeclarationError(missing)
+            missing = []
+        if missing:
+            raise DeclarationError(missing)
         self._stop.clear()
         self._clear_stale_running()
 
