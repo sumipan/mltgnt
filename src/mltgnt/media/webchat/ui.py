@@ -145,6 +145,7 @@ INDEX_HTML = r"""<!doctype html>
   .thread-summary .last { color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .actions { display: none; position: absolute; top: -14px; right: 20px; background: var(--bg); border: 1px solid var(--border); border-radius: 6px; padding: 2px; z-index: 3; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3); }
   .msg:hover .actions { display: flex; }
+  .msg.actions-open .actions { display: flex; }
   .actions button { width: 32px; height: 32px; border-radius: 4px; display: inline-flex; align-items: center; justify-content: center; color: var(--muted); }
   .actions button:hover { background: var(--bg-hover); color: var(--text-strong); }
   .save.on, .save.on:hover { color: #e01e5a; }
@@ -957,6 +958,20 @@ INDEX_HTML = r"""<!doctype html>
     });
   }
 
+  function showActions(el) {
+    var open = document.querySelectorAll(".msg.actions-open");
+    for (var i = 0; i < open.length; i++) {
+      if (open[i] !== el) { open[i].classList.remove("actions-open"); }
+    }
+    if (el) { el.classList.add("actions-open"); }
+  }
+
+  if (touch) {
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest(".msg")) { showActions(null); }
+    });
+  }
+
   function render(row, container) {
     var id = container.id + "-m-" + row.message_id;
     var el = document.getElementById(id);
@@ -966,13 +981,10 @@ INDEX_HTML = r"""<!doctype html>
       el = document.createElement("div");
       el.id = id;
       el.className = "msg";
-      var messageId = row.message_id;
       el.addEventListener("click", function (e) {
-        if (!touch || container !== log) { return; }
-        var current = rowsById[messageId];
-        if (!current || current.thread_ts) { return; }
+        if (!touch) { return; }
         if (e.target.closest("a, img, button")) { return; }
-        openThread(messageId);
+        showActions(el);
       });
       parent.appendChild(el);
       created = true;
