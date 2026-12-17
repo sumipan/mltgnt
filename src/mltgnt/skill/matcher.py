@@ -155,16 +155,19 @@ async def _match_by_llm(
             timeout=30,
         )
         if not result.ok:
-            _log.warning("LLM intent classification error: %s", result.stderr)
+            _log.error(
+                "LLM intent classification failed, no skill matched: %s",
+                result.stderr,
+            )
             return (None, make_rationale(MatchKind.NONE))
         body = str(result.body or "")
-    except Exception as e:
-        _log.warning("LLM intent classification error: %s", e)
+    except Exception:
+        _log.exception("LLM intent classification failed, no skill matched")
         return (None, make_rationale(MatchKind.NONE))
 
     lines = reply_lines(body)
     if not lines:
-        _log.warning(
+        _log.debug(
             "LLM intent classification: unreadable reply (prefix): %.200s",
             body,
         )
@@ -176,7 +179,7 @@ async def _match_by_llm(
     if answer in filtered:
         return (filtered[answer], make_rationale(MatchKind.LLM, answer))
 
-    _log.warning(
+    _log.debug(
         "LLM intent classification: unreadable reply (prefix): %.200s",
         body,
     )
@@ -300,7 +303,11 @@ async def match(
         discoverer = AgenticSkillDiscoverer(llm_call=_llm_for_discover, max_iterations=3)
         discover_result = discoverer.discover(user_input, skills, persona_skills=persona_skills)
     except Exception:
-        _log.warning("AgenticSkillDiscoverer failed, falling back to LLM", exc_info=True)
+        _log.warning(
+            "AgenticSkillDiscoverer failed, falling back to LLM match "
+            "(see the traceback to fix the discoverer or its engine)",
+            exc_info=True,
+        )
         discover_result = DiscoverResult(kind="unresolved")
 
     if discover_result.kind == "selected" and discover_result.skill is not None:

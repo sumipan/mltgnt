@@ -193,7 +193,7 @@ def discover(
     for base in paths:
         base = Path(base)
         if not base.exists():
-            _log.warning("Path does not exist: %s", base)
+            _log.debug("Path does not exist (no skills loaded from it): %s", base)
             continue
 
         for skill_file in iter_skill_files(base, entry_file):
@@ -201,7 +201,12 @@ def discover(
                 md = md_read(str(skill_file.relative_to(base)), repo_root=base)
                 meta = build_meta(md.frontmatter, skill_file)
             except Exception as e:
-                _log.warning("Parse error (skip): %s: %s", skill_file, e)
+                _log.error(
+                    "Parse error (skill not loaded): %s: %s "
+                    "(fix the SKILL.md frontmatter)",
+                    skill_file,
+                    e,
+                )
                 continue
 
             errors = lint_skill_meta(md.frontmatter, skill_file)
@@ -217,7 +222,12 @@ def discover(
             ]
             if unresolved_errors:
                 for err in unresolved_errors:
-                    _log.warning("skill lint failed: %s: %s", skill_file, err)
+                    _log.error(
+                        "skill lint failed: %s: %s "
+                        "(fix SKILL.md; the skill is not loaded)",
+                        skill_file,
+                        err,
+                    )
                 if diagnostics_dir is not None:
                     _write_unresolved_diagnosis(
                         diagnostics_dir,
@@ -232,11 +242,16 @@ def discover(
                 _clear_unresolved_diagnosis(diagnostics_dir, meta.name)
 
             for err in errors:
-                _log.warning("skill lint warning: %s: %s", skill_file, err)
+                _log.warning(
+                    "skill lint warning: %s: %s (fix SKILL.md to clear it)",
+                    skill_file,
+                    err,
+                )
 
             if meta.name in result:
                 _log.warning(
-                    "Duplicate skill name (first wins): '%s' (%s vs %s)",
+                    "Duplicate skill name (first wins): '%s' (%s vs %s); "
+                    "rename one of them",
                     meta.name,
                     result[meta.name].path,
                     meta.path,
