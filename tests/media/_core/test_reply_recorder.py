@@ -3,10 +3,8 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC
-from pathlib import Path
-
 from datetime import datetime
+from pathlib import Path
 
 from mltgnt.media._core.reply_recorder import record_thread_replies
 from mltgnt.media._core.types import MediaEvent
