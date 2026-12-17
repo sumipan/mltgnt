@@ -45,10 +45,19 @@ def _row_to_reply(row: Mapping[str, object]) -> PatrolReply | None:
         text = str(row["text"])
         at = datetime.fromisoformat(str(row["at"]))
     except (KeyError, TypeError, ValueError):
-        _log.warning("[patrol replies] skip broken row: %r", row)
+        keys = ", ".join(sorted(str(k) for k in row)) if isinstance(row, dict) else "?"
+        _log.warning(
+            "[patrol replies] skip broken row (keys: %s); "
+            "fix or delete the inbox line",
+            keys,
+        )
         return None
     if at.tzinfo is None:
-        _log.warning("[patrol replies] skip naive timestamp in row: %r", row)
+        _log.warning(
+            "[patrol replies] skip naive timestamp in row (keys: %s); "
+            "add a timezone to `at`",
+            ", ".join(sorted(str(k) for k in row)),
+        )
         return None
     return PatrolReply(space=space, thread=thread, text=text, at=at)
 
@@ -103,7 +112,11 @@ def read_replies(
                 try:
                     row = json.loads(raw)
                 except ValueError:
-                    _log.warning("[patrol replies] skip broken line in %s", path)
+                    _log.warning(
+                        "[patrol replies] skip broken line in %s; "
+                        "fix or delete the line in that file",
+                        path,
+                    )
                     continue
                 if isinstance(row, dict):
                     parsed = _row_to_reply(row)

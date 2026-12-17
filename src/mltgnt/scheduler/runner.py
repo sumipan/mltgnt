@@ -306,11 +306,17 @@ class PersonaScheduler(BaseRunner):
             try:
                 jobs = self._load_jobs()
             except ConfigError as e:
-                _log.error("%s", e)
+                _log.error(
+                    "schedule reload failed: %s; continuing with previous jobs",
+                    e,
+                )
                 return
             cycled = self._detect_cycles(jobs)
             if cycled:
-                _log.warning("Cycle detected. Disabling: %s", cycled)
+                _log.error(
+                    "job dependency cycle; fix depends_on. Disabling: %s",
+                    cycled,
+                )
                 jobs = [j for j in jobs if j.id not in cycled]
             missing = self._missing_declaration_receivers(jobs)
             if missing:
@@ -377,7 +383,11 @@ class PersonaScheduler(BaseRunner):
                 dedupe_key=f"{dedupe_base}:assistant",
             )
         except Exception as e:
-            _log.warning("Memory record failed %s: %s", job.id, e)
+            _log.warning(
+                "Memory record failed %s: %s; fix host append_memory write",
+                job.id,
+                e,
+            )
 
 
     def _post_with_id(
@@ -389,7 +399,11 @@ class PersonaScheduler(BaseRunner):
         if not self._should_notify_slack(job):
             return None
         if self.slack is None:
-            _log.warning("Slack not initialized; skip notify: %s", text)
+            _log.warning(
+                "Slack not initialized; skip notify for job %s; "
+                "pass Slack or set notify: silent",
+                job.id,
+            )
             return None
         if job.persona and self._persona_post_kwargs_resolver is not None:
             try:
@@ -399,7 +413,11 @@ class PersonaScheduler(BaseRunner):
                 if not text and resolved_text:
                     text = resolved_text
             except Exception as e:
-                _log.warning("Persona load failed %s: %s", job.persona, e)
+                _log.warning(
+                    "Persona load failed %s: %s; fix the persona file",
+                    job.persona,
+                    e,
+                )
                 post_kwargs = (
                     self._default_slack_post_kwargs()
                     if self._default_slack_post_kwargs
@@ -595,13 +613,23 @@ class PersonaScheduler(BaseRunner):
             )
             atomic_write_text(self.paths.running_path(job_id), payload)
         except OSError as exc:
-            _log.warning("failed to write running file for %s: %s", job_id, exc)
+            _log.warning(
+                "failed to write running file for %s: %s; "
+                "check state directory permissions",
+                job_id,
+                exc,
+            )
 
     def _remove_running(self, job_id: str) -> None:
         try:
             self.paths.running_path(job_id).unlink(missing_ok=True)
         except OSError as exc:
-            _log.warning("failed to remove running file for %s: %s", job_id, exc)
+            _log.warning(
+                "failed to remove running file for %s: %s; "
+                "check state directory permissions",
+                job_id,
+                exc,
+            )
 
     def _clear_stale_running(self) -> None:
         running_dir = self.paths.running_dir
@@ -621,7 +649,12 @@ class PersonaScheduler(BaseRunner):
             try:
                 path.unlink(missing_ok=True)
             except OSError as exc:
-                _log.warning("failed to remove stale running file %s: %s", path, exc)
+                _log.warning(
+                    "failed to remove stale running file %s: %s; "
+                    "check state directory permissions",
+                    path,
+                    exc,
+                )
 
     def _spawn_job(
         self,
@@ -741,9 +774,10 @@ class PersonaScheduler(BaseRunner):
         with self._run_lock:
             if job.id in self._running:
                 if upstream_output is not None:
-                    _log.warning(
+                    _log.error(
                         "chain_every_run dropped: %s is still running; "
-                        "upstream output discarded (%d chars)",
+                        "upstream output discarded (%d chars); "
+                        "lengthen upstream interval or shorten downstream",
                         job.id,
                         len(upstream_output),
                     )
@@ -774,7 +808,10 @@ class PersonaScheduler(BaseRunner):
             try:
                 removed = self.paths.prune(tick_date, self._state_keep_days)
             except Exception as exc:
-                _log.warning("state prune failed: %s", exc)
+                _log.warning(
+                    "state prune failed: %s; check state directory permissions",
+                    exc,
+                )
             else:
                 if removed:
                     _log.info("state prune removed %d file(s)", removed)

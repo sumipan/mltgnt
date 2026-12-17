@@ -20,7 +20,11 @@ def load_schedule_jobs(
     default_timezone: str = _DEFAULT_TIMEZONE,
 ) -> list[ScheduleJob]:
     if not yaml_path.is_file():
-        logger.warning("schedule file not found: %s", yaml_path)
+        logger.warning(
+            "schedule file not found: %s; "
+            "create the file or fix the path passed to the scheduler",
+            yaml_path,
+        )
         return []
     data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
     if data is None:
