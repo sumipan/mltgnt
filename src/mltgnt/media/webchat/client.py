@@ -153,7 +153,7 @@ class WebChatClient:
                 extra=append_extra or None,
             )
         except OSError as exc:
-            _log.error("webchat client: post failed space=%s: %s", space, exc)
+            _log.warning("webchat client: post failed space=%s: %s", space, exc)
             return None
         return id_map.to_message_id(channel.space_id, message_id)
 

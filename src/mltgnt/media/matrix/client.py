@@ -180,7 +180,7 @@ class MatrixClient:
             return None
         event_id = resp.json.get("event_id")
         if not isinstance(event_id, str) or not event_id:
-            _log.error("matrix client: send missing event_id room=%s", room_id)
+            _log.warning("matrix client: send missing event_id room=%s", room_id)
             return None
         thread_id = None
         relates = payload.get("m.relates_to")

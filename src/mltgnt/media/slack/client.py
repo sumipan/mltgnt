@@ -112,7 +112,7 @@ class SlackClient:
             try:
                 resp = self._web.chat_postMessage(**kwargs)
             except Exception as exc:
-                _log.error("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
+                _log.warning("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
                 return id_map.to_message_id(space, first_ts) if first_ts else None
             if first_ts is None:
                 ts = resp.get("ts") if resp is not None else None
