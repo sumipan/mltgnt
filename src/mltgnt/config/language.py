@@ -69,6 +69,9 @@ class LanguagePack:
         'Reply "OK {approval_id}" in this thread to run this, '
         'or "cancel {approval_id}" to skip it.'
     )
+    turn_interrupted_text: str = (
+        "This reply was interrupted by a restart. Please send your message again."
+    )
 
 
 _EN_WORK_REQUEST_MARKERS: tuple[str, ...] = (

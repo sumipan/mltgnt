@@ -9,7 +9,13 @@ from unittest.mock import patch
 
 import pytest
 
-from mltgnt.bridges.ghdag_bridge import run_dag, run_job, run_job_with_reply
+from mltgnt.bridges.ghdag_bridge import (
+    EnqueuedTask,
+    run_dag,
+    run_job,
+    run_job_with_reply,
+    task_listener,
+)
 from mltgnt.skill.outcome import Outcome
 from tests.ghdag_bridge_helpers import _WAIT, _make_jobs_dir, _task_result
 
@@ -359,6 +365,66 @@ def test_run_job_without_host_roots_omits_exec_cwd_and_uses_text_only(
     assert "--permission-mode default" in record["command"]
     annotations = record.get("annotations") or {}
     assert annotations.get("safe_default_preset") == "text_only"
+
+
+def test_run_job_notifies_task_listener_with_uuid(tmp_path: Path) -> None:
+    """Issue #10250 AC2."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(jobs_dir, body="skill body")
+    seen: list[EnqueuedTask] = []
+
+    def capture(task: EnqueuedTask) -> None:
+        seen.append(task)
+
+    with (
+        patch(
+            "ghdag.pipeline.TaskQueue",
+            return_value=_fake_api_enqueue(exec_line),
+        ),
+        task_listener(capture),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+    assert outcome == Outcome.ok("skill body")
+    assert len(seen) == 1
+    assert seen[0].uuid in exec_line
+    assert seen[0].jobs_dir == jobs_dir
+    assert seen[0].exec_done_dir == jobs_dir / "done"
+
+
+def test_run_job_without_listener_does_not_notify(tmp_path: Path) -> None:
+    """Issue #10250 AC3."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(jobs_dir, body="skill body")
+    calls: list[EnqueuedTask] = []
+
+    def capture(task: EnqueuedTask) -> None:
+        calls.append(task)
+
+    with task_listener(capture):
+        pass
+    with patch(
+        "ghdag.pipeline.TaskQueue",
+        return_value=_fake_api_enqueue(exec_line),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            jobs_dir / "done",
+        )
+    assert outcome == Outcome.ok("skill body")
+    assert calls == []
 
 
 @pytest.mark.parametrize(

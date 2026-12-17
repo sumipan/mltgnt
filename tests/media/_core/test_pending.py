@@ -70,3 +70,13 @@ def test_consume_corrupt_returns_none(tmp_path: Path) -> None:
     (tmp_path / "pending-u1.json").write_text("{broken", encoding="utf-8")
     assert store.consume("u1") is None
     assert list(tmp_path.iterdir()) == []
+
+
+def test_items_lists_records_and_skips_unreadable(tmp_path: Path) -> None:
+    """Issue #10250 AC8."""
+    store = PendingStore(tmp_path, prefix="pending-")
+    store.save("a", {"v": 1})
+    store.save("b", {"v": 2})
+    (tmp_path / "pending-bad.json").write_text("{broken", encoding="utf-8")
+    (tmp_path / "other-u.json").write_text('{"v": 9}', encoding="utf-8")
+    assert sorted(store.items()) == [("a", {"v": 1}), ("b", {"v": 2})]
