@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import subprocess
 from pathlib import Path
@@ -260,6 +261,35 @@ def test_description_period_before_fullstop_wins(tmp_path: Path) -> None:
     _commit_all(repo, env, "add p")
     entries = build_catalog(repo, "skills")
     assert entries[0].description == "First."
+
+
+def test_invalid_frontmatter_warning_says_how_to_fix(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10218 AC7."""
+    env = _git_env()
+    repo = _init_repo(tmp_path, env)
+    path = repo / "skills/bad/SKILL.md"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        "---\n"
+        "name: bad-skill\n"
+        "description: [unclosed\n"
+        "---\n\n",
+        encoding="utf-8",
+    )
+    _commit_all(repo, env, "add broken skill frontmatter")
+    with caplog.at_level(logging.WARNING, logger="mltgnt.skill.catalog"):
+        entries = build_catalog(repo, "skills")
+    assert not any(e.name == "bad-skill" for e in entries)
+    warnings = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.WARNING
+        and "invalid SKILL.md frontmatter" in r.message
+        and "fix the YAML block" in r.message
+    ]
+    assert len(warnings) == 1
 
 
 def test_message_mentioning_paths_and_markers_is_parsed(tmp_path: Path) -> None:
