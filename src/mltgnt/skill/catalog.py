@@ -334,15 +334,28 @@ def build_catalog(
         try:
             content = _git(repo, "show", f"{rev}:{skill_md_path}")
         except MltgntError as exc:
-            _log.warning("skip %s: cannot read SKILL.md: %s", rel_path, exc)
+            _log.warning(
+                "skip %s: cannot read SKILL.md: %s "
+                "(commit SKILL.md at this revision or remove the folder)",
+                rel_path,
+                exc,
+            )
             continue
         meta, _body = _split_yaml_frontmatter(content)
         if meta is None:
-            _log.warning("skip %s: invalid SKILL.md frontmatter", rel_path)
+            _log.warning(
+                "skip %s: invalid SKILL.md frontmatter "
+                "(fix the YAML block between the leading '---' lines)",
+                rel_path,
+            )
             continue
         raw_name = meta.get("name")
         if not isinstance(raw_name, str) or not raw_name.strip():
-            _log.warning("skip %s: missing name in frontmatter", rel_path)
+            _log.warning(
+                "skip %s: missing name in frontmatter "
+                "(add a non-empty 'name:' to SKILL.md)",
+                rel_path,
+            )
             continue
         raw_desc = meta.get("description")
         description = (
