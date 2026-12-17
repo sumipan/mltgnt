@@ -74,7 +74,7 @@ def test_tc3_insufficient_skill():
 
 
 def test_tc4_insufficient_missing_lines(caplog):
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._sufficiency"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._sufficiency"):
         result = judge_sufficiency("question", "info", _llm("INSUFFICIENT\nMEMORY"))
     assert result.sufficient is True
     assert result.action is None
@@ -87,7 +87,7 @@ def test_tc4_insufficient_missing_lines(caplog):
 
 
 def test_tc5_empty_response(caplog):
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._sufficiency"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._sufficiency"):
         result = judge_sufficiency("question", "info", _llm(""))
     assert result.sufficient is True
     assert result.action is None
@@ -100,7 +100,7 @@ def test_tc5_empty_response(caplog):
 
 def test_tc6_unknown_source(caplog):
     response = "INSUFFICIENT\nWEB\nsearch query"
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._sufficiency"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._sufficiency"):
         result = judge_sufficiency("question", "info", _llm(response))
     assert result.sufficient is True
     assert result.action is None
@@ -112,7 +112,7 @@ def test_tc6_unknown_source(caplog):
 
 
 def test_tc7_unexpected_format(caplog):
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._sufficiency"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._sufficiency"):
         result = judge_sufficiency("question", "info", _llm("MAYBE"))
     assert result.sufficient is True
     assert result.action is None
@@ -195,7 +195,7 @@ def test_judge_for_discover_unresolved():
 
 
 def test_judge_for_discover_parse_error(caplog):
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._sufficiency"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._sufficiency"):
         result = judge_for_discover(
             "question",
             "candidate info",
