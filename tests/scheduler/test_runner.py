@@ -634,6 +634,60 @@ def test_start_background_raises_when_runless_declaration_has_no_receiver(
     assert sch._thread is None
 
 
+def test_missing_declaration_receivers_lists_runless_declaration_without_receiver(
+    tmp_path: Path,
+) -> None:
+    """Issue #10261 AC1."""
+    skill_name = "later-skill"
+    _write_decl_skill_without_receiver(tmp_path, skill_name)
+    job = _scheduled_skill_job(skill_name)
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    missing = sch.missing_declaration_receivers()
+    assert len(missing) == 1
+    assert "LATER" in missing[0]
+    assert job.id in missing[0]
+    assert sch._thread is None
+
+
+def test_missing_declaration_receivers_empty_when_receivers_registered(
+    tmp_path: Path,
+) -> None:
+    """Issue #10261 AC2."""
+    skill_name = "later-skill"
+    _write_decl_skill_without_receiver(tmp_path, skill_name)
+    job = _scheduled_skill_job(skill_name)
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+        declaration_receivers={"LATER": lambda _j, _line: None},
+    )
+    assert sch.missing_declaration_receivers() == []
+
+
+def test_missing_declaration_receivers_raises_config_error_on_broken_yaml(
+    tmp_path: Path,
+) -> None:
+    """Issue #10261 AC3."""
+    from mltgnt.exceptions import ConfigError
+
+    bad_yaml = tmp_path / "schedule.yaml"
+    bad_yaml.write_text(":\n  bad: [\n", encoding="utf-8")
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        yaml_path=bad_yaml,
+    )
+    with pytest.raises(ConfigError):
+        sch.missing_declaration_receivers()
+
+
 def test_spawn_job_posts_declaration_failed_when_receiver_raises(
     tmp_path: Path,
 ) -> None:
