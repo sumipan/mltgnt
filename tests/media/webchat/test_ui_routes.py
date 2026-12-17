@@ -97,6 +97,16 @@ def test_index_html_uses_channel_api_and_channel_list() -> None:
 
 
 
+def _js_function_body(name: str) -> str:
+    """Extract a top-level ``function <name>(`` body from ``INDEX_HTML``."""
+    marker = f"  function {name}("
+    start = INDEX_HTML.index(marker)
+    end = INDEX_HTML.find("\n  function ", start + len(marker))
+    if end == -1:
+        raise AssertionError(f"no following function after {name!r}")
+    return INDEX_HTML[start:end]
+
+
 def _narrow_screen_css_block() -> str:
     """Extract the ``@media (max-width: 760px)`` rule block from ``INDEX_HTML``."""
     marker = "@media (max-width: 760px) {"
@@ -154,3 +164,32 @@ def test_index_html_prefers_row_display() -> None:
         "rowName(row)",
     ):
         assert token in INDEX_HTML
+
+
+def test_index_html_message_tap_does_not_open_thread() -> None:
+    """Issue #10257 AC1."""
+    render_body = _js_function_body("render")
+    assert "openThread" not in render_body
+    fill_body = _js_function_body("fillMessage")
+    assert "openThread(row.message_id)" in fill_body
+    summary_body = _js_function_body("renderThreadSummary")
+    assert "openThread(row.message_id)" in summary_body
+
+
+def test_index_html_message_tap_shows_actions_bar() -> None:
+    """Issue #10257 AC2."""
+    assert ".msg.actions-open .actions { display: flex; }" in INDEX_HTML
+    show_body = _js_function_body("showActions")
+    assert '.querySelectorAll(".msg.actions-open")' in show_body
+    assert '"actions-open"' in show_body
+    render_body = _js_function_body("render")
+    assert "showActions(el)" in render_body
+    assert 'closest("a, img, button")' in render_body
+    assert "if (touch)" in INDEX_HTML
+    assert 'closest(".msg")' in INDEX_HTML
+    assert "showActions(null)" in INDEX_HTML
+
+
+def test_index_html_keeps_hover_actions_css() -> None:
+    """Issue #10257 AC3."""
+    assert ".msg:hover .actions { display: flex; }" in INDEX_HTML
