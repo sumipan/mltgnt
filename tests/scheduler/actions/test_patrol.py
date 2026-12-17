@@ -92,6 +92,7 @@ def _run_with_mocks(
     now: datetime | None = None,
     job: ScheduleJob | None = None,
     skill_registry: dict[str, SkillMeta] | None = None,
+    inbox_dir: Path | None = None,
 ) -> tuple[bool, str]:
     audit_path = tmp_path / "jobs" / "audit.jsonl"
     registry = skill_registry or {
@@ -118,6 +119,7 @@ def _run_with_mocks(
         space_for_job=lambda _j: "room-a",
         run_approved=run_approved or _noop_run_approved,
         now=now or datetime(2026, 12, 8, 14, 0, tzinfo=TZ),
+        inbox_dir=inbox_dir,
     )
     return result
 
@@ -1836,3 +1838,234 @@ def test_patrol_keeps_bare_post_id_as_thread_id(tmp_path: Path) -> None:
     rec = state.posts.posts[-1]
     assert rec.post_id == "post-1"
     assert rec.thread_id == "post-1"
+
+
+def _seed_room_a_post_on_thread(
+    tmp_path: Path,
+    *,
+    space: str,
+    thread_id: str,
+    now: datetime,
+    job_id: str = "patrol",
+) -> Path:
+    from mltgnt.patrol.rules import PostTargetSnapshot, QuietConfig
+    from mltgnt.patrol.state import record_post
+
+    record_post(
+        tmp_path / "state",
+        job_id,
+        space=space,
+        post_id=thread_id,
+        thread_id=thread_id,
+        posted_at=now,
+        targets=(PostTargetSnapshot("t:1", "sig1"),),
+        urgent_only=False,
+        config=QuietConfig.defaults(),
+        now=now,
+    )
+    return tmp_path / "state"
+
+
+def _patrol_outside_active_hours() -> datetime:
+    return datetime(2026, 12, 8, 6, 0, tzinfo=TZ)
+
+
+def test_patrol_applies_slack_inbox_thread_reply_as_same_day_ack(
+    tmp_path: Path,
+) -> None:
+    """Issue #10199 AC1."""
+    from mltgnt.media._core.reply_recorder import record_thread_replies
+    from mltgnt.media.slack import inbound as slack_inbound
+
+    thread = "100.0"
+    now = _patrol_outside_active_hours()
+    _seed_room_a_post_on_thread(tmp_path, space="C1", thread_id=thread, now=now)
+    reply_ts = f"{now.timestamp() + 1:.6f}"
+    inbox = tmp_path / "inbox"
+    record_thread_replies(inbox)(
+        slack_inbound.to_media_event(
+            {
+                "type": "message",
+                "channel": "C1",
+                "user": "U1",
+                "text": "seen",
+                "ts": reply_ts,
+                "thread_ts": thread,
+            }
+        )
+    )
+
+    def run_skill(job):
+        raise AssertionError(f"skill_runner called for {job.action_args}")
+
+    ok, _ = _unpack_patrol(
+        _run_with_mocks(
+            tmp_path,
+            skill_runner=run_skill,
+            inbox_dir=inbox,
+            now=now,
+            skill_registry={
+                "observe": _meta("observe", run=("python",)),
+                "speak": _meta("speak"),
+            },
+        )
+    )
+    assert ok
+    st = load_state(tmp_path / "state", "patrol", now)
+    assert {a.target_id for a in st.acks.acks} == {"t:1"}
+
+
+def test_patrol_applies_webchat_inbox_thread_reply_as_same_day_ack(
+    tmp_path: Path,
+) -> None:
+    """Issue #10199 AC1."""
+    from mltgnt.media._core.reply_recorder import record_thread_replies
+    from mltgnt.media._core.types import MediaEvent
+
+    thread = "msg-root"
+    now = _patrol_outside_active_hours()
+    _seed_room_a_post_on_thread(
+        tmp_path, space="room1", thread_id=thread, now=now
+    )
+    inbox = tmp_path / "inbox"
+    record_thread_replies(inbox)(
+        MediaEvent(
+            space_id="room1",
+            conversation_id="room1:msg-root",
+            message_id="room1:msg-2",
+            author="user",
+            text="ack",
+            raw={
+                "text": "ack",
+                "thread_ts": thread,
+                "ts": f"{now.timestamp() + 1:.6f}",
+            },
+        )
+    )
+
+    job = replace(_patrol_job(), slack_channel="room1")
+
+    def space_for_room1(_j):
+        return "room1"
+
+    audit_path = tmp_path / "jobs" / "audit.jsonl"
+    registry = {
+        "observe": _meta("observe", run=("python",)),
+        "speak": _meta("speak"),
+    }
+    result = run_patrol_action(
+        job,
+        skill_runner=lambda _job: (_ for _ in ()).throw(
+            AssertionError("skill_runner called")
+        ),
+        post=lambda *_a, **_k: "post-1",
+        record_memory=None,
+        state_dir=tmp_path / "state",
+        audit_path=audit_path,
+        skill_registry=registry,
+        default_tz="Asia/Tokyo",
+        space_for_job=space_for_room1,
+        run_approved=_noop_run_approved,
+        now=now,
+        inbox_dir=inbox,
+    )
+    assert result.outcome == "ok"
+    st = load_state(tmp_path / "state", "patrol", now)
+    assert {a.target_id for a in st.acks.acks} == {"t:1"}
+
+
+@pytest.mark.parametrize(
+    ("reply_text", "expected_status"),
+    [
+        ("ok ID-msg-1", "done"),
+        ("cancel ID-msg-1", "rejected"),
+    ],
+)
+def test_patrol_inbox_reply_changes_pending_proposal_status(
+    tmp_path: Path,
+    reply_text: str,
+    expected_status: str,
+) -> None:
+    """Issue #10199 AC3."""
+    from mltgnt.media._core.reply_recorder import record_thread_replies
+    from mltgnt.media._core.types import MediaEvent
+    from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
+    from mltgnt.patrol.state import record_approval
+
+    now = _patrol_outside_active_hours()
+    thread = "msg-1"
+    _seed_room_a_post_on_thread(
+        tmp_path, space="room1", thread_id=thread, now=now
+    )
+    record_approval(
+        tmp_path / "state",
+        "patrol",
+        PatrolApproval(
+            approval_id="ID-msg-1",
+            post_id=thread,
+            thread_id=thread,
+            space="room1",
+            skill="speak",
+            declaration="RUN_IT",
+            payload="x",
+            targets=(PostTargetSnapshot("t:1", "sig1"),),
+            created_at=now,
+            expires_at=now.replace(hour=23),
+            status="pending",
+        ),
+        now,
+    )
+    inbox = tmp_path / "inbox"
+    record_thread_replies(inbox)(
+        MediaEvent(
+            space_id="room1",
+            conversation_id="room1:msg-1",
+            message_id="room1:msg-2",
+            author="user",
+            text=reply_text,
+            raw={
+                "text": reply_text,
+                "thread_ts": thread,
+                "ts": f"{now.timestamp() + 1:.6f}",
+            },
+        )
+    )
+    job = replace(_patrol_job(), slack_channel="room1")
+    result = run_patrol_action(
+        job,
+        skill_runner=lambda _job: (_ for _ in ()).throw(
+            AssertionError("skill_runner called")
+        ),
+        post=lambda *_a, **_k: "post-x",
+        record_memory=None,
+        state_dir=tmp_path / "state",
+        audit_path=tmp_path / "jobs" / "audit.jsonl",
+        skill_registry={
+            "observe": _meta("observe", run=("python",)),
+            "speak": _speak_with_approval(),
+        },
+        default_tz="Asia/Tokyo",
+        space_for_job=lambda _j: "room1",
+        run_approved=_noop_run_approved,
+        now=now,
+        inbox_dir=inbox,
+    )
+    assert result.outcome == "ok"
+    assert load_approvals(tmp_path / "state", "patrol", now)[0].status == expected_status
+
+
+def test_patrol_without_inbox_dir_leaves_inbox_offsets_file_absent(
+    tmp_path: Path,
+) -> None:
+    """Issue #10199."""
+    now = _patrol_outside_active_hours()
+
+    def run_skill(job):
+        raise AssertionError("skill_runner should not run outside active hours")
+
+    ok, _ = _unpack_patrol(
+        _run_with_mocks(tmp_path, skill_runner=run_skill, now=now, inbox_dir=None)
+    )
+    assert ok
+    offsets = tmp_path / "state" / "patrol" / "patrol" / "inbox-offsets.json"
+    assert not offsets.is_file()

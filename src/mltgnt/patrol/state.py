@@ -6,7 +6,7 @@ import json
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
 
@@ -27,6 +27,7 @@ from mltgnt.patrol.rules import (
     QuietConfig,
     compute_ack_until,
 )
+from mltgnt.patrol.replies import read_replies
 from mltgnt.scheduler.state import atomic_write_text
 
 
@@ -494,6 +495,62 @@ def _pick_replied_approval(
 class AckReplyResult:
     target_ids: frozenset[str]
     approval_id: str | None
+
+
+def _load_inbox_offsets(path: Path) -> dict[str, int]:
+    data = _read_json(path)
+    if not isinstance(data, dict):
+        return {}
+    out: dict[str, int] = {}
+    for key, val in data.items():
+        if isinstance(key, str) and isinstance(val, int) and not isinstance(val, bool):
+            out[key] = val
+    return out
+
+
+def _write_inbox_offsets(job_dir: Path, offsets: dict[str, int]) -> None:
+    atomic_write_text(
+        job_dir / "inbox-offsets.json",
+        json.dumps(offsets, ensure_ascii=False, indent=2) + "\n",
+    )
+
+
+def ack_inbox_replies(
+    state_dir: Path,
+    job_id: str,
+    inbox_dir: Path,
+    now: datetime,
+) -> tuple[AckReplyResult, ...]:
+    """Drain new inbox replies and apply same-day acks and approval updates."""
+    if not inbox_dir.is_dir():
+        return ()
+    day = _local_day(now)
+    job_dir = _job_state_dir(state_dir, job_id)
+    since = day - timedelta(days=1)
+    with _exclusive_lock(job_dir):
+        offsets_path = job_dir / "inbox-offsets.json"
+        replies, new_offsets = read_replies(
+            inbox_dir,
+            _load_inbox_offsets(offsets_path),
+            since=since,
+        )
+        _write_inbox_offsets(job_dir, new_offsets)
+    results: list[AckReplyResult] = []
+    for reply in replies:
+        reply_day = reply.at.astimezone(now.tzinfo).date()
+        if reply_day != day:
+            continue
+        results.append(
+            ack_reply_result(
+                state_dir,
+                job_id,
+                reply.space,
+                reply.thread,
+                now,
+                text=reply.text,
+            )
+        )
+    return tuple(results)
 
 
 def ack_reply_result(
