@@ -153,7 +153,7 @@ class PushSubscriptionStore:
                 try:
                     row = json.loads(line)
                 except ValueError:
-                    _log.warning("[webchat push] skip broken subscription line")
+                    _log.debug("[webchat push] skip broken subscription line")
                     continue
                 if not isinstance(row, dict):
                     continue
@@ -295,7 +295,7 @@ class PushWorker:
                     if endpoint:
                         self._subscriptions.delete(endpoint)
                     continue
-                _log.warning(
+                _log.debug(
                     "[webchat push] send failed endpoint=%s exc=%s",
                     subscription.get("endpoint"),
                     type(exc).__name__,
