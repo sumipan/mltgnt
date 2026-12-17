@@ -11,8 +11,10 @@ import pytest
 from mltgnt.exceptions import MltgntError
 from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot, QuietConfig
 from mltgnt.patrol import ack_reply_result
+from mltgnt.patrol.replies import append_reply
 from mltgnt.patrol.state import (
     PatrolStateError,
+    ack_inbox_replies,
     ack_reply,
     expire_approvals,
     load_approvals,
@@ -733,3 +735,70 @@ def test_thread_id_round_trip(tmp_path: Path) -> None:
     (post,) = load_state(state_dir, job_id, t1).posts.posts
     assert (post.post_id, post.thread_id) == ("reply-1", "root")
     assert load_approvals(state_dir, job_id, t1) == (written,)
+
+
+def test_ack_inbox_replies_second_call_returns_empty(tmp_path: Path) -> None:
+    """Issue #10199."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    inbox = tmp_path / "inbox"
+    cfg = QuietConfig.defaults()
+    now = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id="msg-1",
+        thread_id="msg-1",
+        posted_at=now,
+        targets=(PostTargetSnapshot("t:1", "s1"),),
+        urgent_only=False,
+        config=cfg,
+        now=now,
+    )
+    from mltgnt.patrol.replies import PatrolReply
+
+    append_reply(
+        inbox,
+        PatrolReply(space="room-a", thread="msg-1", text="thanks", at=now),
+    )
+
+    first = ack_inbox_replies(state_dir, job_id, inbox, now)
+    second = ack_inbox_replies(state_dir, job_id, inbox, now)
+
+    assert len(first) == 1
+    assert first[0].target_ids == frozenset({"t:1"})
+    assert second == ()
+
+
+def test_ack_inbox_replies_skips_replies_before_now_day(tmp_path: Path) -> None:
+    """Issue #10199."""
+    state_dir = tmp_path / "state"
+    job_id = "patrol_job"
+    inbox = tmp_path / "inbox"
+    cfg = QuietConfig.defaults()
+    today = datetime(2026, 12, 8, 14, 0, tzinfo=TZ)
+    yesterday = today - timedelta(days=1)
+    record_post(
+        state_dir,
+        job_id,
+        space="room-a",
+        post_id="msg-1",
+        thread_id="msg-1",
+        posted_at=today,
+        targets=(PostTargetSnapshot("t:1", "s1"),),
+        urgent_only=False,
+        config=cfg,
+        now=today,
+    )
+    from mltgnt.patrol.replies import PatrolReply
+
+    append_reply(
+        inbox,
+        PatrolReply(space="room-a", thread="msg-1", text="thanks", at=yesterday),
+    )
+
+    results = ack_inbox_replies(state_dir, job_id, inbox, today)
+
+    assert results == ()
+    assert load_state(state_dir, job_id, today).acks.acks == ()
