@@ -90,7 +90,10 @@ class UrllibMatrixTransport:
     ) -> MatrixResponse:
         token = self._environ.get(self._config.access_token_env, "")
         if not token:
-            _log.warning("matrix transport: missing access token env %s", self._config.access_token_env)
+            _log.warning(
+                "matrix transport: missing access token env %s; set that environment variable",
+                self._config.access_token_env,
+            )
             return MatrixResponse(0, None)
         url = self._config.homeserver_url + path
         if query:
@@ -129,7 +132,7 @@ class UrllibMatrixTransport:
                     pass
             return MatrixResponse(exc.code, parsed, data=raw)
         except OSError as exc:
-            _log.warning("matrix transport: request failed: %s", exc)
+            _log.error("matrix transport: request failed: %s", exc)
             return MatrixResponse(0, None)
 
 
@@ -154,11 +157,11 @@ class MatrixClient:
         try:
             space, native_id = id_map.resolve_message_id(message_id)
         except ValueError:
-            _log.warning("matrix client: invalid message_id %s", message_id)
+            _log.debug("matrix client: invalid message_id %s", message_id)
             return None
         room_id = self._config.room_for_space(space)
         if room_id is None:
-            _log.warning("matrix client: unknown space for message_id %s", message_id)
+            _log.debug("matrix client: unknown space for message_id %s", message_id)
             return None
         return room_id, native_id
 
@@ -205,10 +208,10 @@ class MatrixClient:
             self._sleep(delay)
             resp = self._transport.request(method, path, query=query, body=body, content_type=content_type)
             if resp.status == 429:
-                _log.warning("matrix client: rate limited twice on %s", path)
+                _log.error("matrix client: rate limited twice on %s", path)
                 return None
         if resp.status < 200 or resp.status >= 300:
-            _log.warning("matrix client: %s %s -> %s", method, path, resp.status)
+            _log.error("matrix client: %s %s -> %s", method, path, resp.status)
             return None
         return resp
 
@@ -307,7 +310,7 @@ class MatrixClient:
         try:
             data = file_path.read_bytes()
         except OSError as exc:
-            _log.warning("matrix client: upload read failed: %s", exc)
+            _log.error("matrix client: upload read failed: %s", exc)
             return False
         if len(data) > self._config.max_upload_bytes:
             return False

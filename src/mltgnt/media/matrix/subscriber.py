@@ -105,7 +105,7 @@ class MatrixSubscriber:
                 raise ValueError("encrypted_notified must be a list of strings")
             return batch, list(notified)
         except (OSError, json.JSONDecodeError, ValueError) as exc:
-            _log.warning("matrix subscriber: corrupt sync state: %s", exc)
+            _log.debug("matrix subscriber: corrupt sync state: %s", exc)
             return None, []
 
     def _save_state(self, next_batch: str | None, encrypted_notified: list[str]) -> None:
@@ -121,7 +121,10 @@ class MatrixSubscriber:
                 os.fsync(handle.fileno())
             os.replace(tmp_name, target)
         except OSError as exc:
-            _log.warning("matrix subscriber: failed to save sync state: %s", exc)
+            _log.warning(
+                "matrix subscriber: failed to save sync state: %s; check state_dir permissions",
+                exc,
+            )
             try:
                 os.unlink(tmp_name)
             except OSError:
@@ -160,7 +163,7 @@ class MatrixSubscriber:
         try:
             dest.write_bytes(raw)
         except OSError as exc:
-            _log.warning("matrix subscriber: file write failed: %s", exc)
+            _log.error("matrix subscriber: file write failed: %s", exc)
             return None
         mimetype = info.get("mimetype")
         ct = mimetype if isinstance(mimetype, str) else None
@@ -234,12 +237,12 @@ class MatrixSubscriber:
         timeout_sec = self._config.poll_timeout_ms / 1000.0 + 30.0
         resp = self._transport.request("GET", "/_matrix/client/v3/sync", query=query, timeout_sec=timeout_sec)
         if resp.status != 200 or resp.json is None:
-            _log.warning("matrix subscriber: sync failed status=%s", resp.status)
+            _log.debug("matrix subscriber: sync failed status=%s", resp.status)
             return None
         body = resp.json
         new_batch = body.get("next_batch")
         if not isinstance(new_batch, str):
-            _log.warning("matrix subscriber: sync response without next_batch")
+            _log.debug("matrix subscriber: sync response without next_batch")
             return None
         delivered = 0
         rooms = body.get("rooms")

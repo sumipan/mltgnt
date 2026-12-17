@@ -23,6 +23,10 @@ __all__ = ["WebChatClient"]
 
 _log = logging.getLogger(__name__)
 
+_EXTRA_AUTHOR_HINT = '; pass extra["author"] as a non-empty string'
+_EXTRA_DISPLAY_HINT = '; pass extra["display"] as {"name": str, "icon_url": "https://..."}'
+_UNKNOWN_SPACE_HINT = "; use a configured channel space or add the channel to WebChatMediaConfig.channels"
+
 
 def _author_from_extra(extra: Mapping[str, Any] | None, default: str) -> str:
     if extra is None or "author" not in extra:
@@ -30,7 +34,7 @@ def _author_from_extra(extra: Mapping[str, Any] | None, default: str) -> str:
     raw = extra["author"]
     if isinstance(raw, str) and raw.strip():
         return raw
-    _log.warning("webchat client: ignoring invalid extra author=%r", raw)
+    _log.warning("webchat client: ignoring invalid extra author=%r%s", raw, _EXTRA_AUTHOR_HINT)
     return default
 
 
@@ -39,19 +43,27 @@ def _display_from_extra(extra: Mapping[str, Any] | None) -> dict[str, str] | Non
         return None
     raw = extra["display"]
     if not isinstance(raw, Mapping):
-        _log.warning("webchat client: ignoring invalid extra display=%r", raw)
+        _log.warning(
+            "webchat client: ignoring invalid extra display=%r%s", raw, _EXTRA_DISPLAY_HINT
+        )
         return None
     try:
         display = HubDisplay.from_mapping({k: raw[k] for k in ("name", "icon_url") if k in raw})
     except ValueError:
-        _log.warning("webchat client: ignoring invalid extra display=%r", raw)
+        _log.warning(
+            "webchat client: ignoring invalid extra display=%r%s", raw, _EXTRA_DISPLAY_HINT
+        )
         return None
     if display is None:
-        _log.warning("webchat client: ignoring empty extra display=%r", raw)
+        _log.warning(
+            "webchat client: ignoring empty extra display=%r%s", raw, _EXTRA_DISPLAY_HINT
+        )
         return None
     mapping = display.to_mapping()
     if not mapping:
-        _log.warning("webchat client: ignoring empty extra display=%r", raw)
+        _log.warning(
+            "webchat client: ignoring empty extra display=%r%s", raw, _EXTRA_DISPLAY_HINT
+        )
         return None
     return mapping
 
@@ -103,11 +115,11 @@ class WebChatClient:
         try:
             space, native_id = id_map.resolve_message_id(message_id)
         except ValueError:
-            _log.warning("webchat client: invalid message_id %s", message_id)
+            _log.debug("webchat client: invalid message_id %s", message_id)
             return None
         store = self.store_for(space)
         if store is None:
-            _log.warning("webchat client: unknown space in message_id %s", message_id)
+            _log.debug("webchat client: unknown space in message_id %s", message_id)
             return None
         return store, native_id
 
@@ -121,7 +133,7 @@ class WebChatClient:
     ) -> str | None:
         channel = self._channel_for_space(space)
         if channel is None:
-            _log.warning("webchat client: unknown space=%s", space)
+            _log.warning("webchat client: unknown space=%s%s", space, _UNKNOWN_SPACE_HINT)
             return None
         store = self._stores_by_space[channel.space_id]
         message_id = uuid.uuid4().hex
@@ -155,7 +167,7 @@ class WebChatClient:
         """Post the image at ``path`` as a message with no text. False for non-images or on failure."""
         channel = self._channel_for_space(space)
         if channel is None:
-            _log.warning("webchat client: unknown space=%s", space)
+            _log.warning("webchat client: unknown space=%s%s", space, _UNKNOWN_SPACE_HINT)
             return False
         store = self._stores_by_space[channel.space_id]
         try:
@@ -168,7 +180,7 @@ class WebChatClient:
                 files=[entry],
             )
         except (OSError, ValueError) as exc:
-            _log.warning("webchat client: upload failed space=%s path=%s: %s", space, path, exc)
+            _log.error("webchat client: upload failed space=%s path=%s: %s", space, path, exc)
             return False
         return True
 
@@ -180,10 +192,10 @@ class WebChatClient:
         try:
             row = store.add_reaction(native_id, name)
         except (OSError, ValueError) as exc:
-            _log.warning("webchat client: reaction failed message_id=%s: %s", message_id, exc)
+            _log.error("webchat client: reaction failed message_id=%s: %s", message_id, exc)
             return False
         if row is None:
-            _log.warning("webchat client: unknown message_id=%s for reaction", message_id)
+            _log.debug("webchat client: unknown message_id=%s for reaction", message_id)
             return False
         return True
 
@@ -195,9 +207,9 @@ class WebChatClient:
         try:
             row = store.revise(native_id, kind, **changes)
         except (OSError, ValueError) as exc:
-            _log.warning("webchat client: %s failed message_id=%s: %s", kind, message_id, exc)
+            _log.error("webchat client: %s failed message_id=%s: %s", kind, message_id, exc)
             return False
         if row is None:
-            _log.warning("webchat client: unknown message_id=%s", message_id)
+            _log.debug("webchat client: unknown message_id=%s", message_id)
             return False
         return True
