@@ -91,13 +91,13 @@ def _assert_rejected(
 ) -> None:
     before = _lines(ex)
     caplog.clear()
-    with caplog.at_level(logging.WARNING, logger=_LOGGER):
+    with caplog.at_level(logging.DEBUG, logger=_LOGGER):
         res = _call(ex, "remember", args)
     assert res == {"ok": False, "reason": reason}
     assert _lines(ex) == before
-    warnings = [r for r in caplog.records if r.name == _LOGGER and r.levelno == logging.WARNING]
-    assert len(warnings) == 1
-    assert reason in warnings[0].getMessage()
+    debug_logs = [r for r in caplog.records if r.name == _LOGGER and r.levelno == logging.DEBUG]
+    assert len(debug_logs) == 1
+    assert reason in debug_logs[0].getMessage()
 
 
 def test_gate_per_turn_limit_and_reset(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
@@ -116,10 +116,12 @@ def test_gate_too_long(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None
 
 
 def test_gate_secret(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Issue #10207 AC7."""
     ex = _executor(tmp_path, MemoryGate(secret_check=lambda text: "token=" in text))
     _assert_rejected(ex, caplog, {"content": "token=abc123", "kind": "fact", "subject": "user"}, "secret")
-    warning_text = caplog.records[-1].getMessage()
-    assert "abc123" not in warning_text
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
+    debug_text = caplog.records[-1].getMessage()
+    assert "abc123" not in debug_text
 
 
 def test_gate_duplicate(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:

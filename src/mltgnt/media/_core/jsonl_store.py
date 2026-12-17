@@ -213,7 +213,10 @@ class JsonlMessageStore:
                 try:
                     row = json.loads(raw)
                 except ValueError:
-                    _log.warning("[jsonl store] skip broken line in %s", path)
+                    _log.warning(
+                        "[jsonl store] skip broken line in %s; remove or repair the file",
+                        path,
+                    )
                     continue
                 if isinstance(row, dict):
                     out.append((offset, row))

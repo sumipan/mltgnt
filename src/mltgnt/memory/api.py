@@ -89,8 +89,11 @@ def persona_memory_lock(
                 if age > config.lock_stale_threshold_sec:
                     lock_path.unlink(missing_ok=True)
                     _log.warning(
-                        "Removed stale lock %s (age=%.0fs, threshold=%.0fs)",
-                        lock_path, age, config.lock_stale_threshold_sec,
+                        "Removed stale lock %s (age=%.0fs, threshold=%.0fs); "
+                        "investigate stuck writers if this repeats",
+                        lock_path,
+                        age,
+                        config.lock_stale_threshold_sec,
                     )
         except OSError:
             pass
@@ -193,7 +196,7 @@ def _sync_chroma_entry(
         ).strip()
         upsert_entry(collection, _chroma_entry_id(entry), text)
     except Exception as exc:
-        _log.warning(
+        _log.debug(
             "append_memory_entry: Chroma upsert failed (JSONL write succeeded): %s",
             exc,
         )

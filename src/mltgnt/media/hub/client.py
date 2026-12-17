@@ -93,7 +93,10 @@ class UrllibTransport:
         self.last_error = None
         token = self._token()
         if not token:
-            _log.warning("hub transport: missing token env %s", self._config.token_env)
+            _log.warning(
+                "hub transport: missing token env %s; configure the variable",
+                self._config.token_env,
+            )
             self.last_error = "transport"
             return None
         url = f"{self._config.hub_url}{path}"
@@ -109,17 +112,25 @@ class UrllibTransport:
         except urllib.error.HTTPError as exc:
             reason = self._http_error_reason(exc)
             self.last_error = f"http:{exc.code}:{reason}"
-            log = _log.debug if method == "PATCH" and exc.code == 403 else _log.warning
-            log(
-                "hub transport: %s %s failed: HTTP %s reason=%s",
-                method,
-                path,
-                exc.code,
-                reason,
-            )
+            if method == "PATCH" and exc.code == 403:
+                _log.debug(
+                    "hub transport: %s %s failed: HTTP %s reason=%s",
+                    method,
+                    path,
+                    exc.code,
+                    reason,
+                )
+            else:
+                _log.error(
+                    "hub transport: %s %s failed: HTTP %s reason=%s",
+                    method,
+                    path,
+                    exc.code,
+                    reason,
+                )
             return None
         except (urllib.error.URLError, TimeoutError, OSError) as exc:
-            _log.warning("hub transport: %s %s failed: %s", method, path, exc)
+            _log.error("hub transport: %s %s failed: %s", method, path, exc)
             self.last_error = "transport"
             return None
         if not raw:
@@ -127,7 +138,11 @@ class UrllibTransport:
         try:
             parsed = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError) as exc:
-            _log.warning("hub transport: invalid JSON from %s: %s", path, exc)
+            _log.warning(
+                "hub transport: invalid JSON from %s: %s; check hub response format",
+                path,
+                exc,
+            )
             self.last_error = "transport"
             return None
         return resp.status, parsed
@@ -197,17 +212,29 @@ class UrllibTransport:
         messages: list[HubMessage] = []
         for row in raw_messages:
             if not isinstance(row, dict):
-                _log.warning("hub transport: skipping non-object row in poll")
+                _log.warning(
+                    "hub transport: skipping non-object row in poll; repair hub store data"
+                )
                 continue
             try:
                 messages.append(HubMessage.from_row(row))
             except ValueError as exc:
-                _log.warning("hub transport: invalid poll row: %s", exc)
+                _log.warning(
+                    "hub transport: invalid poll row: %s; repair hub store data",
+                    exc,
+                )
         if payload.get("reset") is True:
-            _log.warning("hub transport: cursor reset on poll room=%s", room)
+            _log.warning(
+                "hub transport: cursor reset on poll room=%s; re-sync from a fresh cursor",
+                room,
+            )
         missed = payload.get("missed")
         if isinstance(missed, int) and missed > 0:
-            _log.warning("hub transport: missed %s messages on poll room=%s", missed, room)
+            _log.warning(
+                "hub transport: missed %s messages on poll room=%s; widen poll limit or backlog",
+                missed,
+                room,
+            )
         return messages, cursor
 
     def guard_context(
@@ -260,7 +287,7 @@ class HubClient:
         try:
             space, native_id = id_map.resolve_message_id(message_id)
         except ValueError:
-            _log.warning("hub client: invalid message_id %s", message_id)
+            _log.debug("hub client: invalid message_id %s", message_id)
             return None
         room = self._room_for_space(space)
         if room is None:
@@ -270,11 +297,11 @@ class HubClient:
     def _room_for_space(self, space: str) -> str | None:
         prefix = self._config.space_prefix
         if not space.startswith(prefix):
-            _log.warning("hub client: space %s does not start with prefix %s", space, prefix)
+            _log.debug("hub client: space %s does not start with prefix %s", space, prefix)
             return None
         room = space[len(prefix) :]
         if room not in self._config.rooms:
-            _log.warning("hub client: unknown room %s for space %s", room, space)
+            _log.debug("hub client: unknown room %s for space %s", room, space)
             return None
         return room
 
@@ -317,13 +344,16 @@ class HubClient:
         try:
             to_addr, hop, origin_id = self._parse_extra(extra)
         except ValueError as exc:
-            _log.warning("hub client: invalid extra: %s", exc)
+            _log.debug("hub client: invalid extra: %s", exc)
             self.last_error = "input"
             return None
         try:
             filtered = self._config.outbound_filter(text) if self._config.outbound_filter is not None else text
         except Exception as exc:
-            _log.warning("hub client: outbound_filter failed: %s", exc)
+            _log.warning(
+                "hub client: outbound_filter failed: %s; fix the outbound_filter hook",
+                exc,
+            )
             self.last_error = "filter"
             return None
         if filtered is None:
@@ -351,11 +381,11 @@ class HubClient:
         try:
             ctx = self._transport.guard_context(room, thread)
         except Exception as exc:
-            _log.warning("hub client: guard_context failed room=%s: %s", room, exc)
+            _log.error("hub client: guard_context failed room=%s: %s", room, exc)
             self.last_error = "transport"
             return None
         if ctx is None:
-            _log.warning("hub client: guard_context unavailable room=%s", room)
+            _log.error("hub client: guard_context unavailable room=%s", room)
             self.last_error = self._transport_failure_reason()
             return None
         thread_rows, room_today_count = ctx
@@ -367,13 +397,13 @@ class HubClient:
             config=self._config.guard,
         )
         if not verdict.ok:
-            _log.warning("hub client: guard rejected post room=%s reason=%s", room, verdict.reason)
+            _log.debug("hub client: guard rejected post room=%s reason=%s", room, verdict.reason)
             self.last_error = f"guard:{verdict.reason}"
             return None
         try:
             sent_id = self._transport.send(message)
         except Exception as exc:
-            _log.warning("hub client: send failed room=%s: %s", room, exc)
+            _log.error("hub client: send failed room=%s: %s", room, exc)
             self.last_error = "transport"
             return None
         if sent_id is None:
@@ -392,7 +422,7 @@ class HubClient:
         try:
             ok = self._transport.revise(room, native_id, kind="update", text=text)
         except Exception as exc:
-            _log.warning("hub client: update failed message_id=%s: %s", message_id, exc)
+            _log.error("hub client: update failed message_id=%s: %s", message_id, exc)
             self.last_error = "transport"
             return False
         if not ok:
@@ -410,7 +440,7 @@ class HubClient:
         try:
             ok = self._transport.revise(room, native_id, kind="status", status=status)
         except Exception as exc:
-            _log.warning("hub client: set_status failed message_id=%s: %s", message_id, exc)
+            _log.error("hub client: set_status failed message_id=%s: %s", message_id, exc)
             self.last_error = "transport"
             return False
         if not ok:

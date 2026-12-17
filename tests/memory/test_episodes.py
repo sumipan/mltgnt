@@ -141,10 +141,11 @@ def test_append_turn_episodes_stores_tool_trace_separately(tmp_path: Path) -> No
 
 
 def test_append_turn_episodes_returns_false_on_lock_timeout(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """Issue #10207 AC5."""
     config = MemoryConfig(chat_dir=tmp_path, chat_memory_dir=tmp_path / "memory", lock_timeout_sec=0.01)
     (tmp_path / "memory" / "p").mkdir(parents=True)
     with persona_memory_lock(config, "p"):
-        with caplog.at_level(logging.WARNING, logger="mltgnt.memory.episodes"):
+        with caplog.at_level(logging.ERROR, logger="mltgnt.memory.episodes"):
             ok = append_turn_episodes(
                 config,
                 "p",
@@ -158,6 +159,7 @@ def test_append_turn_episodes_returns_false_on_lock_timeout(tmp_path: Path, capl
             )
         assert not ok
     assert not (tmp_path / "memory" / "p" / "episodes.jsonl").exists()
+    assert len([r for r in caplog.records if r.levelno == logging.ERROR]) == 1
 
 
 def test_append_turn_episodes_retry_completes_partial_pair(tmp_path: Path) -> None:
