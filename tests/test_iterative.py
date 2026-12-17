@@ -234,7 +234,7 @@ def test_tc8_llm_exception_fallback(tmp_path: Path, caplog) -> None:
     def failing_llm(_prompt: str) -> str:
         raise RuntimeError("LLM API error")
 
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._iterative"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._iterative"):
         result = read_memory_iterative(
             config,
             "persona",

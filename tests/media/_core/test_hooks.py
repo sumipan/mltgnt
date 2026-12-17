@@ -74,11 +74,13 @@ def test_before_dispatch_chains_replacements() -> None:
 
 
 def test_before_dispatch_keeps_turn_on_non_turn_return(caplog: pytest.LogCaptureFixture) -> None:
+    """Issue #10207 AC2."""
     hooks = HookRegistry()
     hooks.before_dispatch(lambda t: None)  # type: ignore[arg-type,return-value]
     with caplog.at_level(logging.WARNING):
         assert hooks.run_before_dispatch(TURN) is TURN
     assert "before_dispatch" in caplog.text
+    assert "return TurnInput" in caplog.text
 
 
 def test_exceptions_are_logged_and_later_hooks_still_run(caplog: pytest.LogCaptureFixture) -> None:

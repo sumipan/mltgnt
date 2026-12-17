@@ -404,6 +404,7 @@ def test_patch_403_logs_debug_not_warning(tmp_path: Path, caplog: pytest.LogCapt
     with patch("urllib.request.urlopen", side_effect=http_error):
         assert transport.revise("r1", "m1", kind="status", status=Status.DONE) is False
     assert transport.last_error.startswith("http:403:")
+    assert [r for r in caplog.records if r.levelname == "DEBUG" and "HTTP 403" in r.getMessage()]
     assert not [r for r in caplog.records if r.levelname == "WARNING"]
 
 

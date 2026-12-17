@@ -33,7 +33,7 @@ def get_collection(
         client = chromadb.PersistentClient(path=str(persist_dir))
         return client.get_or_create_collection(name=persona_stem)
     except Exception as exc:
-        _log.warning("get_collection: Chroma init failed, fallback to TF-IDF: %s", exc)
+        _log.debug("get_collection: Chroma init failed, fallback to TF-IDF: %s", exc)
         return None
 
 

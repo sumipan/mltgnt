@@ -186,16 +186,23 @@ def test_deliver_result_twice_posts_once(tmp_path: Path) -> None:
     assert len(web.calls_of("chat_postMessage")) == 1
 
 
-def test_deliver_result_keeps_pending_when_post_fails(tmp_path: Path) -> None:
+def test_deliver_result_keeps_pending_when_post_fails(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10207 AC1."""
     web = FakeWebClient(errors={"chat_postMessage": FakeSlackApiError("channel_not_found")})
     delivered: list[str] = []
     hooks = HookRegistry()
     hooks.on_result(lambda uid, body: delivered.append(uid))
     bridge, _web = _bridge(tmp_path, RecordingHandler(TurnResult(kind="task", task_ref=UID)), web, hooks)
     bridge.handle_event(_event())
-    assert bridge.deliver_result(UID, "body") is None
+    with caplog.at_level("ERROR", logger="mltgnt.media._core.bridge"):
+        assert bridge.deliver_result(UID, "body") is None
     assert PendingStore(tmp_path / "p").load(UID) is not None
     assert delivered == []
+    errors = [r for r in caplog.records if r.levelname == "ERROR"]
+    assert len(errors) == 1
+    assert "body" not in caplog.text
 
 
 def test_task_without_ref_fails(tmp_path: Path) -> None:

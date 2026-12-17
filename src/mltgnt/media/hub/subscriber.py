@@ -85,7 +85,12 @@ class HubSubscriber:
                 raise ValueError("recent_ids must be a list of strings")
             recent_ids = recent[-_RECENT_ID_CAP:]
         except (OSError, json.JSONDecodeError, ValueError) as exc:
-            _log.warning("hub subscriber: corrupt cursor for room=%s: %s", room, exc)
+            _log.warning(
+                "hub subscriber: corrupt cursor for room=%s: %s; remove or repair %s",
+                room,
+                exc,
+                path,
+            )
             corrupt = path.with_suffix(path.suffix + ".corrupt")
             try:
                 path.replace(corrupt)
@@ -108,7 +113,11 @@ class HubSubscriber:
                 os.fsync(handle.fileno())
             os.replace(tmp_name, target)
         except OSError as exc:
-            _log.warning("hub subscriber: failed to save cursor room=%s: %s", room, exc)
+            _log.warning(
+                "hub subscriber: failed to save cursor room=%s: %s; check cursor_dir permissions",
+                room,
+                exc,
+            )
             try:
                 os.unlink(tmp_name)
             except OSError:
