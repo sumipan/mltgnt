@@ -58,7 +58,7 @@ def extract(
             if legacy is not None:
                 return sections[legacy]
         logger.warning(
-            "Persona '%s': light/basic-info sections not found. Falling back to full body.",
+            "Persona '%s': no light section found; add a ## Light section or fix weight_map",
             name,
         )
         return body[:500]

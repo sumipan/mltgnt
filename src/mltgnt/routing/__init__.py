@@ -53,7 +53,7 @@ def load_channel_persona_map(
     try:
         personas = persona_loader()
     except Exception as e:
-        _log.error("load_channel_persona_map: persona_loader failed: %s", e)
+        _log.debug("load_channel_persona_map: persona_loader failed: %s", e)
         raise DependencyError(f"persona_loader failed: {e}") from e
 
     for persona in personas:
@@ -81,7 +81,10 @@ def load_channel_persona_map(
                     nickname=nickname,
                 ))
         except Exception as e:
-            _log.warning("load_channel_persona_map: skip persona: %s", e)
+            _log.warning(
+                "load_channel_persona_map: skip persona; fix persona frontmatter: %s",
+                e,
+            )
 
     # Duplicate primary check
     for ch, entries in result.items():

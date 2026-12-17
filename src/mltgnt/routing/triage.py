@@ -6,6 +6,7 @@ Moved from persona/triage.py (Issue #911).
 
 from __future__ import annotations
 
+import logging
 import re
 
 from mltgnt.config.language import LanguagePack, get_language_pack
@@ -60,7 +61,9 @@ def prepare_profile_for_triage(profile_content: str | None, logger) -> str | Non
             text[:TRIAGE_PROFILE_MAX_CHARS].rstrip() + "\n…(truncated. Place a summary under `## Triage` for stability)"
         )
         truncated = 1
-    logger.info(
+    profile_level = logging.WARNING if truncated else logging.DEBUG
+    logger.log(
+        profile_level,
         "[slack-triage] triage_profile source=%s original_chars=%d embedded_chars=%d truncated=%d",
         source,
         orig_len,

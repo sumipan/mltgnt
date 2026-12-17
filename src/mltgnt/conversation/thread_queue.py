@@ -204,8 +204,10 @@ def running_conversations() -> list[str]:
             result.append(conversation_id_from_storage_key(child.name))
         except ValueError:
             _log.warning(
-                "thread_queue skipping unreadable queue directory name=%s",
+                "thread_queue skipping unreadable queue directory name=%s under %s; "
+                "remove or rename the directory",
                 child.name,
+                queue_dir,
             )
     return result
 
@@ -328,7 +330,7 @@ def admit(
         state = _read_state(thread_key)
 
         if is_stale(state, cfg["stale_after_sec"]):
-            _log.warning(
+            _log.info(
                 "thread_queue stale reset thread_key=%s started_at=%s",
                 thread_key,
                 state.get("started_at"),
@@ -415,9 +417,10 @@ def _clear_inbox(thread_key: str, read: list[Path], rejected: list[Path]) -> Non
     for path in rejected:
         os.replace(path, rejected_dir / path.name)
     _log.warning(
-        "thread_queue inbox rejected thread_key=%s count=%d first=%s",
+        "thread_queue inbox rejected thread_key=%s count=%d moved to %s first=%s",
         thread_key,
         len(rejected),
+        rejected_dir,
         first_name,
     )
 
