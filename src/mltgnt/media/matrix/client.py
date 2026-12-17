@@ -208,7 +208,7 @@ class MatrixClient:
             self._sleep(delay)
             resp = self._transport.request(method, path, query=query, body=body, content_type=content_type)
             if resp.status == 429:
-                _log.debug("matrix client: rate limited twice on %s", path)
+                _log.error("matrix client: rate limited twice on %s", path)
                 return None
         if resp.status < 200 or resp.status >= 300:
             _log.error("matrix client: %s %s -> %s", method, path, resp.status)
@@ -310,7 +310,7 @@ class MatrixClient:
         try:
             data = file_path.read_bytes()
         except OSError as exc:
-            _log.debug("matrix client: upload read failed: %s", exc)
+            _log.error("matrix client: upload read failed: %s", exc)
             return False
         if len(data) > self._config.max_upload_bytes:
             return False
