@@ -89,7 +89,8 @@ class Persona:
             key = (self.name, tuple(unknown))
             if key not in _warned_unknown_sections:
                 logger.warning(
-                    "[persona] %r: sections not in weight_map %s — embedding all sections",
+                    "[persona] %r: sections not in weight_map %s; "
+                    "fix section names or add entries to weight_map",
                     self.name,
                     unknown,
                 )
@@ -164,7 +165,7 @@ def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
     aliases = config.section_aliases if config else get_language_pack().persona_section_aliases
     sections = _parse_sections(body, section_aliases=aliases)
 
-    logger.info(
+    logger.debug(
         "[persona] loaded %r (sections: %s, fm_keys: %s)",
         fm.name,
         list(sections.keys()),

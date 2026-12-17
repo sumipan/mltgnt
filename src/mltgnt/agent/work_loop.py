@@ -286,7 +286,7 @@ def _emit_event(
     try:
         events_sink(event)
     except Exception as exc:
-        _logger.warning("events_sink raised: %s", exc)
+        _logger.warning("events_sink raised; fix the events_sink callback: %s", exc)
 
 
 def _blocked_outcome(

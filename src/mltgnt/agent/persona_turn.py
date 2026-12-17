@@ -64,7 +64,7 @@ def _default_persona_enqueue(
     if job_outcome.outcome == "skipped":
         return True, ""
     if job_outcome.detail:
-        _log.warning(
+        _log.error(
             "[persona_turn] job failed code=%s detail=%s",
             job_outcome.code,
             job_outcome.detail,
@@ -489,14 +489,13 @@ class PersonaTurnHandler:
                 peer=turn.author_id,
             )
         except Exception:
-            _log.warning(
+            _log.exception(
                 "[persona_turn] episode append failed persona=%s",
                 persona_stem,
-                exc_info=True,
             )
             return
         if not ok:
-            _log.warning(
+            _log.error(
                 "[persona_turn] episode append returned false persona=%s",
                 persona_stem,
             )

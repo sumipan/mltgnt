@@ -35,20 +35,20 @@ class Plan:
     def apply(self, updates: object) -> None:
         """Apply ``[{"id", "status", "note"?}, ...]``; invalid entries are skipped."""
         if not isinstance(updates, list):
-            _logger.warning("plan_update is not a list; ignored: %r", updates)
+            _logger.debug("plan_update is not a list; ignored: %r", updates)
             return
         by_id = {item.id: item for item in self.items}
         for update in updates:
             if not isinstance(update, dict):
-                _logger.warning("plan_update entry is not an object; skipped: %r", update)
+                _logger.debug("plan_update entry is not an object; skipped: %r", update)
                 continue
             item = by_id.get(update.get("id"))  # type: ignore[arg-type]
             if item is None:
-                _logger.warning("plan_update has unknown id; skipped: %r", update)
+                _logger.debug("plan_update has unknown id; skipped: %r", update)
                 continue
             status = update.get("status")
             if status not in _VALID_STATUSES:
-                _logger.warning("plan_update has invalid status; skipped: %r", update)
+                _logger.debug("plan_update has invalid status; skipped: %r", update)
                 continue
             item.status = status
             if "note" in update:
@@ -56,7 +56,7 @@ class Plan:
                 if isinstance(note, str):
                     item.note = note
                 else:
-                    _logger.warning("plan_update note is not a string; ignored: %r", update)
+                    _logger.debug("plan_update note is not a string; ignored: %r", update)
 
     def progress(self) -> tuple[int, int]:
         """Return ``(done count, total count)``."""

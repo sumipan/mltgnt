@@ -115,7 +115,8 @@ def run_preflight(
             triage_profile_content = light_profile
     except Exception:
         _logger.warning(
-            "[dispatch] failed to load light profile for triage persona=%s",
+            "[dispatch] failed to load light profile for triage persona=%s; "
+            "check the persona source file",
             effective_persona,
             exc_info=True,
         )

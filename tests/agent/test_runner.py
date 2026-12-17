@@ -126,10 +126,12 @@ def test_retry_after_none_uses_original_prompt():
     assert prompts[2] == "base prompt"
 
 
-def test_parse_failure_warning_includes_code(caplog):
-    """AC6 (#9189): final parse failure returns None and logs the reason code."""
+def test_parse_failure_logs_debug_then_error(caplog):
+    """Issue #10208 AC1: parse failure logs DEBUG then ERROR without raw body."""
+    secret = "no json here"
+
     def llm_call(prompt: str, *, tool_result: str | None = None) -> str | None:
-        return "no json here"
+        return secret
 
     runner = AgentRunner(
         llm_call=llm_call,
@@ -137,14 +139,19 @@ def test_parse_failure_warning_includes_code(caplog):
         terminal_tools=frozenset({"done"}),
         retry_config=RetryConfig(max_retries=1, base_delay_s=0.0, max_delay_s=0.0),
     )
-    with caplog.at_level("WARNING", logger="mltgnt"):
+    with caplog.at_level("DEBUG", logger="mltgnt"):
         assert runner.run("base prompt") is None
-    messages = [
-        r.getMessage() for r in caplog.records
-        if r.name.startswith("mltgnt") and "failed to parse JSON response" in r.getMessage()
+    parse_records = [
+        r
+        for r in caplog.records
+        if r.name.startswith("mltgnt")
+        and "failed to parse JSON response" in r.getMessage()
     ]
-    assert len(messages) == 2
-    assert all("(no_json)" in m for m in messages)
+    assert len(parse_records) == 2
+    assert parse_records[0].levelname == "DEBUG"
+    assert parse_records[1].levelname == "ERROR"
+    assert all("(no_json)" in r.getMessage() for r in parse_records)
+    assert all(secret not in r.getMessage() for r in caplog.records)
 
 
 def test_missing_tool_key():

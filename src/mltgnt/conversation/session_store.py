@@ -204,7 +204,8 @@ def load_turns(conversation_id: str) -> list[dict]:
     entries, unreadable = _read_entries(path)
     if unreadable:
         _log.warning(
-            "session_store: skipped %d unreadable line(s) in %s: lines %s",
+            "session_store: skipped %d unreadable line(s) in %s at lines %s; "
+            "repair or remove the line(s)",
             len(unreadable),
             path,
             unreadable,
