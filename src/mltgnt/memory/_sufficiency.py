@@ -101,7 +101,7 @@ def judge_sufficiency(
 
     lines = reply_lines(response)
     if not lines:
-        _log.warning("judge_sufficiency: empty response, treating as SUFFICIENT")
+        _log.debug("judge_sufficiency: empty response, treating as SUFFICIENT")
         return SufficiencyResult(sufficient=True, action=None, reason="parse_error")
 
     verdict_index: int | None = None
@@ -119,7 +119,7 @@ def judge_sufficiency(
 
     if verdict_index is None or verdict_token is None:
         first = lines[0]
-        _log.warning(
+        _log.debug(
             "judge_sufficiency: unexpected response format '%s', treating as SUFFICIENT",
             first,
         )
@@ -130,7 +130,7 @@ def judge_sufficiency(
 
     after = verdict_index + 1
     if len(lines) < after + 2:
-        _log.warning(
+        _log.debug(
             "judge_sufficiency: INSUFFICIENT response missing source/query lines, "
             "treating as SUFFICIENT"
         )
@@ -143,7 +143,7 @@ def judge_sufficiency(
     elif source_raw == SKILL_TOKEN:
         source = "skill"
     else:
-        _log.warning(
+        _log.debug(
             "judge_sufficiency: unknown source '%s', treating as SUFFICIENT",
             source_raw,
         )
@@ -199,14 +199,14 @@ def judge_for_discover(
 
     lines = [line.strip() for line in response.strip().splitlines()]
     if not lines:
-        _log.warning("judge_for_discover: empty response, treating as UNRESOLVED")
+        _log.debug("judge_for_discover: empty response, treating as UNRESOLVED")
         return DiscoverVerdict(kind="unresolved", reason="parse_error")
 
     first = lines[0]
 
     if first == SELECTED_TOKEN:
         if len(lines) < 2 or not lines[1]:
-            _log.warning(
+            _log.debug(
                 "judge_for_discover: SELECTED response missing skill name, "
                 "treating as UNRESOLVED"
             )
@@ -215,7 +215,7 @@ def judge_for_discover(
 
     if first == NEED_MORE_TOKEN:
         if len(lines) < 2 or not lines[1]:
-            _log.warning(
+            _log.debug(
                 "judge_for_discover: NEED_MORE response missing query, "
                 "treating as UNRESOLVED"
             )
@@ -225,7 +225,7 @@ def judge_for_discover(
     if first == UNRESOLVED_TOKEN:
         return DiscoverVerdict(kind="unresolved", reason="no_match")
 
-    _log.warning(
+    _log.debug(
         "judge_for_discover: unexpected response format '%s', treating as UNRESOLVED",
         first,
     )

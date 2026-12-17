@@ -437,7 +437,7 @@ def create_app(
 
     @app.exception_handler(OSError)
     async def store_os_error(_request: Request, exc: OSError) -> JSONResponse:
-        _log.warning("[hub] store operation failed: %s", exc)
+        _log.error("[hub] store operation failed: %s", exc)
         return JSONResponse(status_code=503, content={"detail": "store unavailable"})
 
     def _auth_host(request: Request) -> str:
@@ -520,7 +520,7 @@ def create_app(
                 extra=row_extra,
             )
         except OSError as exc:
-            _log.warning("[hub] store append failed: %s", exc)
+            _log.error("[hub] store append failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc
         purge_expired_daily_files(
             config.store_dir / room,
@@ -564,7 +564,7 @@ def create_app(
         try:
             row = store.revise(message_id, revision.kind, **changes)
         except OSError as exc:
-            _log.warning("[hub] store revise failed: %s", exc)
+            _log.error("[hub] store revise failed: %s", exc)
             raise HTTPException(status_code=503, detail="store unavailable") from exc
         if row is None:
             raise HTTPException(status_code=404, detail="unknown message id")

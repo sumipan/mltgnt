@@ -89,11 +89,11 @@ class MediaBridge:
         try:
             posted = self._post(posted_body, space, thread, extra)
         except ValueError:
-            _log.warning("[bridge] result post rejected uid=%s", uid)
+            _log.error("[bridge] result post rejected uid=%s", uid)
             self._pending.save(uid, pending)
             return None
         if not posted:
-            _log.warning("[bridge] result post failed uid=%s", uid)
+            _log.error("[bridge] result post failed uid=%s", uid)
             self._pending.save(uid, pending)
             return None
         self._set_status(message_ids, Status.DONE)
@@ -129,7 +129,7 @@ class MediaBridge:
             return
         target = message_ids[-1]
         if not self._client.react(target, reaction):
-            _log.warning("[bridge] reaction failed message_id=%s name=%s", target, reaction)
+            _log.debug("[bridge] reaction failed message_id=%s name=%s", target, reaction)
 
     def _run_turn(self, space: str, turn: TurnInput, message_ids: Sequence[str]) -> TurnResult | None:
         """One handler call. Only a successfully delegated task leaves the conversation running."""
@@ -145,7 +145,10 @@ class MediaBridge:
         thread = id_map.resolve(turn.conversation_id)[1]
         if result.kind == "task":
             if not result.task_ref:
-                _log.warning("[bridge] task result without task_ref conversation_id=%s", turn.conversation_id)
+                _log.error(
+                    "[bridge] task result without task_ref conversation_id=%s",
+                    turn.conversation_id,
+                )
                 self._set_status(message_ids, Status.FAILED)
                 return result
             pending_record: dict[str, Any] = {
@@ -165,14 +168,14 @@ class MediaBridge:
         try:
             posted = self._post(reply_text, space, thread, result.post_options)
         except ValueError:
-            _log.warning("[bridge] reply post rejected conversation_id=%s", turn.conversation_id)
+            _log.error("[bridge] reply post rejected conversation_id=%s", turn.conversation_id)
             self._set_status(message_ids, Status.FAILED)
             return result
         if posted:
             session_store.append_turn(turn.conversation_id, "assistant", reply_text, turn.persona_id)
             self._set_status(message_ids, Status.DONE)
         else:
-            _log.warning("[bridge] reply post failed conversation_id=%s", turn.conversation_id)
+            _log.error("[bridge] reply post failed conversation_id=%s", turn.conversation_id)
             self._set_status(message_ids, Status.FAILED)
         self._hooks.run_after_post(result, posted)
         return result

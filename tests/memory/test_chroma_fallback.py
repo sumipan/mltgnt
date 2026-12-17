@@ -62,25 +62,27 @@ def test_get_collection_init_failure_returns_none(
     fake_chromadb.PersistentClient = _failing_client
     monkeypatch.setitem(sys.modules, "chromadb", fake_chromadb)
 
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._chroma"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._chroma"):
         from mltgnt.memory._chroma import get_collection
 
         result = get_collection(tmp_path, "persona")
 
     assert result is None
     assert any("Chroma init failed" in r.message for r in caplog.records)
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
 def test_score_entries_chroma_query_failure_falls_back_to_tfidf(caplog) -> None:
-    """On Chroma query exception, fall back to TF-IDF."""
+    """Issue #10207 AC4: Chroma query exception falls back to TF-IDF at DEBUG."""
     collection = _FailingCollection(query_error="query failed")
     entries = ["Python decorators", "weather talk"]
 
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory._scoring"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory._scoring"):
         scored = score_entries("Python", entries, chroma_collection=collection)
 
     assert len(scored) == 2
     assert any("Chroma query failed" in r.message for r in caplog.records)
+    assert not [r for r in caplog.records if r.levelno == logging.WARNING]
 
 
 def test_append_memory_entry_chroma_upsert_failure_still_writes_jsonl(
@@ -98,7 +100,7 @@ def test_append_memory_entry_chroma_upsert_failure_still_writes_jsonl(
     fake_chromadb.PersistentClient = lambda *_a, **_k: client
     monkeypatch.setitem(sys.modules, "chromadb", fake_chromadb)
 
-    with caplog.at_level(logging.WARNING, logger="mltgnt.memory.api"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.memory.api"):
         ok = append_memory_entry(
             config,
             "persona",

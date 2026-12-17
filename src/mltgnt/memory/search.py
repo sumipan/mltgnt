@@ -92,7 +92,7 @@ def read_memory_by_relevance(
         scored = score_entries(query, entry_texts, chroma_collection=chroma_collection)
         top_texts = [s.text for s in scored[:max_entries]]
     except Exception as e:
-        _log.warning(
+        _log.debug(
             "read_memory_by_relevance: tfidf scoring error, fallback to tail text: %s", e
         )
         return read_memory_tail_text(
@@ -138,7 +138,7 @@ def read_memory_with_sufficiency_check(
             config, persona_stem, query, max_entries=max_entries
         )
     except Exception as e:
-        _log.warning(
+        _log.debug(
             "read_memory_with_sufficiency_check: initial search error, fallback: %s", e
         )
         return read_memory_tail_text(
@@ -170,12 +170,14 @@ def read_memory_with_sufficiency_check(
                     merged.sort(key=lambda e: e.score, reverse=True)
                     top_scored = merged[:max_entries]
                 except Exception as e2:
-                    _log.warning(
-                        "read_memory_with_sufficiency_check: re-search error, using initial: %s", e2
+                    _log.debug(
+                        "read_memory_with_sufficiency_check: re-search error, using initial: %s",
+                        e2,
                     )
         except Exception as e:
-            _log.warning(
-                "read_memory_with_sufficiency_check: sufficiency check error, using initial results: %s", e
+            _log.debug(
+                "read_memory_with_sufficiency_check: sufficiency check error, using initial results: %s",
+                e,
             )
 
     prefs_entries: list[MemoryEntry] = [

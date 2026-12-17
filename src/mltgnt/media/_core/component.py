@@ -92,7 +92,11 @@ class MediaBridgeComponent:
             if self._stop_event.is_set():
                 return
             if attempt >= len(self._backoff_sec):
-                _log.warning("[MediaBridgeComponent] giving up after %d restarts", attempt)
+                _log.warning(
+                    "[MediaBridgeComponent] giving up after %d restarts; "
+                    "fix the bridge error and restart the host",
+                    attempt,
+                )
                 return
             delay = self._backoff_sec[attempt]
             attempt += 1

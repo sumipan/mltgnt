@@ -52,7 +52,7 @@ def append_turn_episodes(
 
     with persona_memory_lock(config, persona_stem, timeout_sec=lock_timeout_sec) as ok:
         if not ok:
-            _log.warning("append_turn_episodes: lock timeout persona=%s", persona_stem)
+            _log.error("append_turn_episodes: lock timeout persona=%s", persona_stem)
             return False
         user_ok = append_memory_entry(
             config,
@@ -82,7 +82,7 @@ def append_turn_episodes(
             ref=ref,
         )
         if not (user_ok and assistant_ok):
-            _log.warning(
+            _log.error(
                 "append_turn_episodes: append failed persona=%s user_ok=%s assistant_ok=%s",
                 persona_stem,
                 user_ok,

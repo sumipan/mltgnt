@@ -62,7 +62,7 @@ class IterativeRetriever:
             try:
                 result = judge_sufficiency(query, collected_text, self._llm_call)
             except Exception as e:
-                _log.warning(
+                _log.debug(
                     "IterativeRetriever: LLM call failed, returning collected results: %s", e
                 )
                 break

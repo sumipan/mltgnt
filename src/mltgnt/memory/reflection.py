@@ -178,7 +178,10 @@ def apply_reflection(
             report.superseded.append(entry_id)
             active_ids.discard(entry_id)
         else:
-            _log.warning("apply_reflection: ignoring supersede of missing/inactive id %s", entry_id)
+            _log.debug(
+                "apply_reflection: ignoring supersede of missing/inactive id %s",
+                entry_id,
+            )
             report.ignored_supersede.append(entry_id)
 
     adds, reflection_copies = _partition_adds(result.add)
@@ -186,7 +189,11 @@ def apply_reflection(
         report.rejected.append((add.content, "reflection_in_add"))
     if len(adds) > MAX_ADDS:
         report.truncated = len(adds) - MAX_ADDS
-        _log.warning("apply_reflection: truncating %d adds to %d", len(adds), MAX_ADDS)
+        _log.warning(
+            "apply_reflection: reduce adds to %d (dropping %d extras)",
+            MAX_ADDS,
+            len(adds) - MAX_ADDS,
+        )
         adds = adds[:MAX_ADDS]
     for add in adds:
         probe = SemanticEntry(id="", ts=ts, kind=add.kind, content=add.content, subject=add.subject, source=source)
