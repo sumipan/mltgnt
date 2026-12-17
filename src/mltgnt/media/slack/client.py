@@ -76,7 +76,7 @@ class SlackClient:
         try:
             return id_map.resolve_message_id(message_id)
         except ValueError:
-            _log.warning("slack client: invalid message_id %s", message_id)
+            _log.debug("slack client: invalid message_id %s", message_id)
             return None
 
     def post(
@@ -112,12 +112,12 @@ class SlackClient:
             try:
                 resp = self._web.chat_postMessage(**kwargs)
             except Exception as exc:
-                _log.warning("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
+                _log.error("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
                 return id_map.to_message_id(space, first_ts) if first_ts else None
             if first_ts is None:
                 ts = resp.get("ts") if resp is not None else None
                 if not isinstance(ts, str) or not ts.strip():
-                    _log.warning("slack client: chat_postMessage returned no ts channel=%s", space)
+                    _log.error("slack client: chat_postMessage returned no ts channel=%s", space)
                     return None
                 first_ts = ts
         if first_ts is None:
@@ -139,7 +139,7 @@ class SlackClient:
         try:
             self._web.chat_update(channel=channel, ts=ts, text=markdown_to_mrkdwn(text), **validated)
         except Exception as exc:
-            _log.warning("slack client: chat_update failed channel=%s ts=%s: %s", channel, ts, _api_error(exc))
+            _log.error("slack client: chat_update failed channel=%s ts=%s: %s", channel, ts, _api_error(exc))
             return False
         return True
 
@@ -158,7 +158,7 @@ class SlackClient:
             error = _api_error(exc)
             if error == "already_reacted":
                 return True
-            _log.warning("slack client: reactions_add %s failed channel=%s ts=%s: %s", name, channel, ts, error)
+            _log.error("slack client: reactions_add %s failed channel=%s ts=%s: %s", name, channel, ts, error)
             return False
         return True
 
@@ -182,7 +182,7 @@ class SlackClient:
         try:
             self._web.files_upload_v2(**kwargs)
         except Exception as exc:
-            _log.warning(
+            _log.error(
                 "slack client: files_upload_v2 failed channel=%s: %s",
                 space,
                 _api_error(exc),
@@ -224,7 +224,7 @@ class SlackClient:
             error = _api_error(exc)
             if error == "already_reacted":
                 return True
-            _log.warning(
+            _log.error(
                 "slack client: reactions_add %s failed channel=%s ts=%s: %s",
                 name,
                 channel,

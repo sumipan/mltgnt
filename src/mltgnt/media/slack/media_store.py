@@ -105,16 +105,16 @@ def _download_url_for_file(
     if size <= max_bytes:
         url = f.get("url_private_download") or f.get("url_private")
         if not url:
-            log.warning("media_store: no download URL for file id=%s", file_id)
+            log.debug("media_store: no download URL for file id=%s", file_id)
             return None, False
         return str(url), False
 
     for key in _THUMB_URL_KEYS:
         thumb_url = f.get(key)
         if thumb_url:
-            log.info("media_store: oversized file id=%s size=%d; using %s", file_id, size, key)
+            log.debug("media_store: oversized file id=%s size=%d; using %s", file_id, size, key)
             return str(thumb_url), True
-    log.warning(
+    log.debug(
         "media_store: skip oversized file id=%s size=%d (max=%d); no thumbnail",
         file_id,
         size,
@@ -167,7 +167,7 @@ def save_images(
         file_id = str(f.get("id") or "UNKNOWN")
         mimetype = str(f.get("mimetype") or "")
         if not mimetype.startswith("image/"):
-            log.info("media_store: skip non-image file id=%s mimetype=%s", file_id, mimetype)
+            log.debug("media_store: skip non-image file id=%s mimetype=%s", file_id, mimetype)
             continue
         size = int(f.get("size") or 0)
         url, used_thumbnail = _download_url_for_file(
@@ -184,7 +184,7 @@ def save_images(
             skipped.append(_skipped_media(f, "download_failed"))
             continue
         if len(data) > max_bytes:
-            log.warning(
+            log.debug(
                 "media_store: skip downloaded data over limit id=%s len=%d (max=%d)",
                 file_id,
                 len(data),
@@ -219,7 +219,7 @@ def save_images(
                 downscaled=used_thumbnail,
             )
         )
-        log.info("media_store: saved id=%s -> %s", file_id, path)
+        log.debug("media_store: saved id=%s -> %s", file_id, path)
     return SaveImagesResult(saved=tuple(saved), skipped=tuple(skipped))
 
 

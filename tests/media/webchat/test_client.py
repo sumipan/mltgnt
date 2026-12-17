@@ -164,7 +164,10 @@ def test_post_extra_invalid_display_is_dropped_with_warning(
     row = client.store.latest(_native(message_id))
     assert row is not None
     assert "display" not in row
-    assert len([r for r in caplog.records if r.levelname == "WARNING"]) == 1
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    assert "display" in warnings[0].message
+    assert "icon_url" in warnings[0].message
 
 
 def test_post_extra_display_drops_unknown_keys(tmp_path: Path) -> None:
