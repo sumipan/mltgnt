@@ -96,3 +96,25 @@ def test_malformed_ids_are_ignored(tmp_path: Path) -> None:
 
     assert hook(broken) is False
     assert list(inbox.glob("*.jsonl")) == []
+
+
+def test_webchat_thread_reply_without_ts_is_recorded(tmp_path: Path) -> None:
+    inbox = tmp_path / "inbox"
+    hook = record_thread_replies(inbox)
+    reply = MediaEvent(
+        space_id="room1",
+        conversation_id="room1:msg-root",
+        message_id="room1:msg-2",
+        author="user",
+        text="ack",
+        raw={"text": "ack", "thread_ts": "msg-root"},
+    )
+
+    assert hook(reply) is False
+
+    files = list(inbox.glob("*.jsonl"))
+    assert len(files) == 1
+    row = json.loads(files[0].read_text(encoding="utf-8").splitlines()[0])
+    assert row["space"] == "room1"
+    assert row["thread"] == "msg-root"
+    assert datetime.fromisoformat(row["at"]).tzinfo is not None

@@ -16,16 +16,16 @@ __all__ = ["record_thread_replies"]
 
 
 def _at_from_raw(raw: Any) -> datetime | None:
+    """Slack ``ts`` (epoch seconds) when present; other media fall back to now."""
     if not isinstance(raw, Mapping):
         return None
     ts = raw.get("ts")
     if ts is None:
         return None
     try:
-        seconds = float(str(ts))
-    except ValueError:
+        return datetime.fromtimestamp(float(str(ts)), tz=UTC)
+    except (ValueError, OverflowError, OSError):
         return None
-    return datetime.fromtimestamp(seconds, tz=UTC)
 
 
 def _is_thread_reply(event: MediaEvent) -> bool:
@@ -47,9 +47,7 @@ def record_thread_replies(inbox_dir: Path) -> OnInbound:
     def hook(event: MediaEvent) -> bool:
         if event.from_bot or not _is_thread_reply(event):
             return False
-        at = _at_from_raw(event.raw)
-        if at is None:
-            return False
+        at = _at_from_raw(event.raw) or datetime.now(UTC)
         try:
             space, thread = id_map.resolve(event.conversation_id)
         except ValueError:
