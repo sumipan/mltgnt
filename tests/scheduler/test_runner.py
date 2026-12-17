@@ -618,15 +618,9 @@ def test_start_background_raises_when_runless_declaration_has_no_receiver(
 ) -> None:
     """Issue #9705 AC16."""
     from mltgnt.skill.declarations import DeclarationError
-    from mltgnt.skill.models import Declaration
 
     skill_name = "later-skill"
-    meta = _skill_meta_with_markers(
-        tmp_path,
-        skill_name,
-        ["ACCEPTED"],
-        declarations=[Declaration(name="LATER", run=(), payload="text")],
-    )
+    _write_decl_skill_without_receiver(tmp_path, skill_name)
     job = _scheduled_skill_job(skill_name)
     sch = PersonaScheduler(
         slack=None,
@@ -634,7 +628,6 @@ def test_start_background_raises_when_runless_declaration_has_no_receiver(
         jobs=[job],
         repo_root=tmp_path,
     )
-    sch._skill_registry = {skill_name: meta}
     with pytest.raises(DeclarationError) as exc:
         sch.start_background()
     assert "LATER" in "\n".join(exc.value.reasons)
@@ -832,8 +825,10 @@ def _script_skill_meta(
     skill_dir = tmp_path / "skills" / name
     skill_dir.mkdir(parents=True, exist_ok=True)
     skill_file = skill_dir / "SKILL.md"
+    markers = ", ".join(status_markers)
     skill_file.write_text(
-        f"---\nname: {name}\ndescription: t\nskill_io: v1\n---\n\nbody",
+        f"---\nname: {name}\ndescription: t\nskill_io: v1\n"
+        f"run: [\"true\"]\nproduces:\n  status_markers: [{markers}]\n---\n\nbody",
         encoding="utf-8",
     )
     return SkillMeta(
@@ -857,7 +852,7 @@ def test_scheduled_script_skill_pipeline_skipped_skips_post_memory_and_dep(
     from mltgnt.skill.outcome import Outcome
 
     skill_name = "script-skip"
-    meta = _script_skill_meta(tmp_path, skill_name, ["DONE"])
+    _script_skill_meta(tmp_path, skill_name, ["DONE"])
     (tmp_path / "jobs" / "done").mkdir(parents=True, exist_ok=True)
     upstream = ScheduleJob.from_dict(
         {
@@ -896,7 +891,6 @@ def test_scheduled_script_skill_pipeline_skipped_skips_post_memory_and_dep(
         repo_root=tmp_path,
         append_memory_fn=append_memory_fn,
     )
-    sch._skill_registry = {skill_name: meta}
     sch.reload_jobs()
     run_job = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
     finished = threading.Event()
@@ -1095,3 +1089,120 @@ def test_patrol_inbox_dir_connects_inbound_hook_to_patrol_action(
     assert result.outcome == "ok"
     st = load_state(state_dir, "patrol", fixed_now)
     assert {a.target_id for a in st.acks.acks} == {"t:1"}
+
+
+def _write_run_skill(repo_root: Path, name: str) -> None:
+    skill_dir = repo_root / "skills" / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        f'---\nname: {name}\ndescription: test\nrun: ["true"]\n---\n\nbody\n',
+        encoding="utf-8",
+    )
+
+
+def _write_decl_skill_without_receiver(repo_root: Path, name: str) -> None:
+    skill_dir = repo_root / "skills" / name
+    skill_dir.mkdir(parents=True, exist_ok=True)
+    (skill_dir / "SKILL.md").write_text(
+        f"""---
+name: {name}
+description: test
+run: ["true"]
+declarations:
+  - name: LATER
+    payload: text
+---
+
+body
+""",
+        encoding="utf-8",
+    )
+
+
+def _yaml_skill_job(job_id: str, skill_name: str) -> str:
+    return f"""  - id: {job_id}
+    enabled: true
+    mode: scheduled
+    every_day_at: '09:00'
+    action: skill
+    notify: silent
+    action_args:
+      skill: {skill_name}
+"""
+
+
+def test_reload_jobs_rediscovers_skills_added_after_start(tmp_path: Path) -> None:
+    """Issue #10233 AC1."""
+    yaml_path = tmp_path / "schedule.yaml"
+    yaml_path.write_text("jobs: []\n", encoding="utf-8")
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        yaml_path=yaml_path,
+        repo_root=tmp_path,
+    )
+
+    _write_run_skill(tmp_path, "late-skill")
+    yaml_path.write_text(
+        "jobs:\n" + _yaml_skill_job("late_job", "late-skill"),
+        encoding="utf-8",
+    )
+    sch.reload_jobs()
+
+    assert "late-skill" in sch._skill_registry
+    assert [j.id for j in sch._jobs] == ["late_job"]
+
+
+def test_reload_jobs_keeps_old_skills_when_declaration_receiver_missing(
+    tmp_path: Path,
+) -> None:
+    """Issue #10233 AC2."""
+    yaml_path = tmp_path / "schedule.yaml"
+    _write_run_skill(tmp_path, "old-skill")
+    yaml_path.write_text(
+        "jobs:\n" + _yaml_skill_job("old_job", "old-skill"),
+        encoding="utf-8",
+    )
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        yaml_path=yaml_path,
+        repo_root=tmp_path,
+    )
+    sch.reload_jobs()
+
+    _write_decl_skill_without_receiver(tmp_path, "decl-skill")
+    yaml_path.write_text(
+        "jobs:\n"
+        + _yaml_skill_job("old_job", "old-skill")
+        + _yaml_skill_job("decl_job", "decl-skill"),
+        encoding="utf-8",
+    )
+    sch.reload_jobs()
+
+    assert "decl-skill" not in sch._skill_registry
+    assert [j.id for j in sch._jobs] == ["old_job"]
+
+
+def test_reload_jobs_keeps_old_skills_on_yaml_error(tmp_path: Path) -> None:
+    """Issue #10233 AC3."""
+    yaml_path = tmp_path / "schedule.yaml"
+    _write_run_skill(tmp_path, "old-skill")
+    yaml_path.write_text(
+        "jobs:\n" + _yaml_skill_job("old_job", "old-skill"),
+        encoding="utf-8",
+    )
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        yaml_path=yaml_path,
+        repo_root=tmp_path,
+    )
+    sch.reload_jobs()
+
+    _write_run_skill(tmp_path, "new-skill")
+    yaml_path.write_text("jobs:\n  - id: [:\n", encoding="utf-8")
+    sch.reload_jobs()
+
+    assert "new-skill" not in sch._skill_registry
+    assert [j.id for j in sch._jobs] == ["old_job"]
