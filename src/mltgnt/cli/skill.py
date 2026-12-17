@@ -11,6 +11,7 @@ from mltgnt.bridges.ghdag_bridge import strip_reply_block
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.skill._fence import check_fence
+from mltgnt.skill._import_fence import check_import_fence
 from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.catalog import build_catalog, render_markdown
@@ -78,6 +79,32 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="Host code file or directory to scan (repeatable)",
     )
     fence_parser.set_defaults(handler=_fence)
+
+    import_fence_parser = skill_sub.add_parser(
+        "import-fence",
+        help="Check skill scripts for unlisted host package imports",
+    )
+    import_fence_parser.add_argument(
+        "skills_dir",
+        help="Root directory of the skills tree",
+    )
+    import_fence_parser.add_argument(
+        "--tools",
+        required=True,
+        help="Ledger of tool modules skill scripts may import",
+    )
+    import_fence_parser.add_argument(
+        "--ledger",
+        required=True,
+        help="Ledger of allowed (skill, module) violations",
+    )
+    import_fence_parser.add_argument(
+        "--package",
+        action="append",
+        required=True,
+        help="Top-level host package names to track (repeatable)",
+    )
+    import_fence_parser.set_defaults(handler=_import_fence)
 
     catalog_parser = skill_sub.add_parser(
         "catalog",
@@ -203,6 +230,20 @@ def _fence(args: argparse.Namespace) -> int:
         [Path(p) for p in args.code],
         ledger_ref=args.ledger,
         code_refs=list(args.code),
+    )
+    for line in lines:
+        print(line)
+    return 1 if lines else 0
+
+
+def _import_fence(args: argparse.Namespace) -> int:
+    lines = check_import_fence(
+        Path(args.skills_dir),
+        Path(args.tools),
+        Path(args.ledger),
+        list(args.package),
+        tools_ref=args.tools,
+        ledger_ref=args.ledger,
     )
     for line in lines:
         print(line)
