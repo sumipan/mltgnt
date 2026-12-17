@@ -1920,7 +1920,7 @@ def test_patrol_applies_webchat_inbox_thread_reply_as_same_day_ack(
 ) -> None:
     """Issue #10199 AC1."""
     from mltgnt.media._core.reply_recorder import record_thread_replies
-    from mltgnt.media._core.types import MediaEvent
+    from mltgnt.media.webchat import inbound as webchat_inbound
 
     thread = "msg-root"
     now = _patrol_outside_active_hours()
@@ -1929,17 +1929,14 @@ def test_patrol_applies_webchat_inbox_thread_reply_as_same_day_ack(
     )
     inbox = tmp_path / "inbox"
     record_thread_replies(inbox)(
-        MediaEvent(
-            space_id="room1",
-            conversation_id="room1:msg-root",
-            message_id="room1:msg-2",
-            author="user",
-            text="ack",
-            raw={
+        webchat_inbound.to_media_event(
+            {
                 "text": "ack",
                 "thread_ts": thread,
                 "ts": f"{now.timestamp() + 1:.6f}",
             },
+            space_id="room1",
+            message_id="msg-2",
         )
     )
 
@@ -1988,7 +1985,7 @@ def test_patrol_inbox_reply_changes_pending_proposal_status(
 ) -> None:
     """Issue #10199 AC3."""
     from mltgnt.media._core.reply_recorder import record_thread_replies
-    from mltgnt.media._core.types import MediaEvent
+    from mltgnt.media.webchat import inbound as webchat_inbound
     from mltgnt.patrol.rules import PatrolApproval, PostTargetSnapshot
     from mltgnt.patrol.state import record_approval
 
@@ -2017,17 +2014,14 @@ def test_patrol_inbox_reply_changes_pending_proposal_status(
     )
     inbox = tmp_path / "inbox"
     record_thread_replies(inbox)(
-        MediaEvent(
-            space_id="room1",
-            conversation_id="room1:msg-1",
-            message_id="room1:msg-2",
-            author="user",
-            text=reply_text,
-            raw={
+        webchat_inbound.to_media_event(
+            {
                 "text": reply_text,
                 "thread_ts": thread,
                 "ts": f"{now.timestamp() + 1:.6f}",
             },
+            space_id="room1",
+            message_id="msg-2",
         )
     )
     job = replace(_patrol_job(), slack_channel="room1")
