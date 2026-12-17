@@ -76,3 +76,20 @@ class PendingStore:
         except FileNotFoundError:
             pass
         return data if isinstance(data, dict) else None
+
+    def items(self) -> list[tuple[str, dict[str, Any]]]:
+        """Return ``(uid, metadata)`` for each readable ``<prefix>*.json`` record."""
+        if not self._store_dir.is_dir():
+            return []
+        out: list[tuple[str, dict[str, Any]]] = []
+        prefix_len = len(self._prefix)
+        suffix = ".json"
+        for path in sorted(self._store_dir.glob(f"{self._prefix}*.json")):
+            name = path.name
+            if not name.startswith(self._prefix) or not name.endswith(suffix):
+                continue
+            uid = name[prefix_len : -len(suffix)]
+            data = self.load(uid)
+            if data is not None:
+                out.append((uid, data))
+        return out

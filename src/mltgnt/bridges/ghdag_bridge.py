@@ -5,10 +5,14 @@ a structured ``Outcome`` interface (``run_job`` / ``run_dag``).
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
 import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -20,7 +24,33 @@ from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import SkillMatchResult, SkillMeta
 from mltgnt.skill.outcome import Outcome
 
+_log = logging.getLogger(__name__)
+
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+
+_task_listener_callback: ContextVar[Callable[["EnqueuedTask"], None] | None] = ContextVar(
+    "_task_listener_callback", default=None
+)
+
+
+@dataclass(frozen=True)
+class EnqueuedTask:
+    """Metadata for a task just enqueued by ``run_job_with_reply``."""
+
+    uuid: str
+    jobs_dir: Path
+    exec_done_dir: Path
+    deadline: float
+
+
+@contextmanager
+def task_listener(callback: Callable[[EnqueuedTask], None]) -> Iterator[None]:
+    """While active, ``run_job_with_reply`` notifies ``callback`` after enqueue."""
+    token = _task_listener_callback.set(callback)
+    try:
+        yield
+    finally:
+        _task_listener_callback.reset(token)
 
 
 @dataclass
@@ -339,6 +369,44 @@ def _step_config_optional_cwd(engine: str) -> dict[str, str]:
     return {"cwd": str(roots.notes.resolve())}
 
 
+def _wait_job_with_reply(
+    step_uuid: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    timeout: float,
+) -> tuple[Outcome, Any | None]:
+    """Wait for ``step_uuid`` and map ghdag task result to Outcome (+ reply when present)."""
+    from ghdag.pipeline import wait_result
+
+    try:
+        tr = wait_result(exec_done_dir, jobs_dir, step_uuid, timeout=timeout)
+    except TimeoutError:
+        return (
+            Outcome.failed(
+                "TIMEOUT",
+                _timeout_message(timeout, exec_done_dir, step_uuid),
+            ),
+            None,
+        )
+
+    if tr.outcome == "success":
+        return Outcome.ok(tr.body), tr.reply
+
+    code = _task_outcome_to_code(tr.outcome, tr.reply)
+    return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply
+
+
+def wait_job(
+    uuid: str,
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    timeout: float,
+) -> Outcome:
+    """Wait for an enqueued task; same Outcome mapping as ``run_job`` (incl. status lines)."""
+    outcome, _reply = _wait_job_with_reply(uuid, jobs_dir, exec_done_dir, timeout)
+    return _apply_status_lines(outcome)
+
+
 def run_job_with_reply(
     prompt: str,
     engine: str,
@@ -355,7 +423,7 @@ def run_job_with_reply(
     task_timeout_sec: float | None = None,
 ) -> tuple[Outcome, Any | None]:
     """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
-    from ghdag.pipeline import TaskQueue, wait_result
+    from ghdag.pipeline import TaskQueue
     from ghdag.workflow import StepConfig
 
     api = TaskQueue(
@@ -410,22 +478,21 @@ def run_job_with_reply(
         return Outcome.failed("OTHER", f"UUID not found in exec_line: {skill_line!r}"), None
     step_uuid = m.group(0)
 
-    try:
-        tr = wait_result(exec_done_dir, jobs_dir, step_uuid, timeout=timeout)
-    except TimeoutError:
-        return (
-            Outcome.failed(
-                "TIMEOUT",
-                _timeout_message(timeout, exec_done_dir, step_uuid),
-            ),
-            None,
-        )
+    listener = _task_listener_callback.get()
+    if listener is not None:
+        try:
+            listener(
+                EnqueuedTask(
+                    uuid=step_uuid,
+                    jobs_dir=jobs_dir,
+                    exec_done_dir=exec_done_dir,
+                    deadline=time.time() + timeout,
+                )
+            )
+        except Exception:
+            _log.exception("[ghdag_bridge] task_listener callback failed uuid=%s", step_uuid)
 
-    if tr.outcome == "success":
-        return Outcome.ok(tr.body), tr.reply
-
-    code = _task_outcome_to_code(tr.outcome, tr.reply)
-    return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply
+    return _wait_job_with_reply(step_uuid, jobs_dir, exec_done_dir, timeout)
 
 
 def run_job(

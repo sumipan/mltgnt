@@ -2,10 +2,18 @@
 
 from __future__ import annotations
 
+import json
+import os
+import subprocess
+import sys
+import uuid
 from pathlib import Path
+from unittest.mock import patch
 
 import pytest
 
+from mltgnt.bridges.ghdag_bridge import run_job
+from mltgnt.config.language import EN
 from mltgnt.conversation import session_store, thread_queue
 from mltgnt.interfaces.turn import HistoryMessage, TurnHandler, TurnInput, TurnResult
 from mltgnt.media._core.bridge import MediaBridge
@@ -16,6 +24,7 @@ from mltgnt.media.slack.client import SlackClient
 from mltgnt.media.slack.config import SlackMediaConfig
 from mltgnt.media.slack.inbound import to_media_event
 from tests.media.slack.fakes import FakeSlackApiError, FakeWebClient
+from tests.test_ghdag_bridge_run_job import _fake_api_enqueue, _make_jobs_dir, _setup_success
 
 UID = "11111111-1111-1111-1111-111111111111"
 CID = "C1:100.0"
@@ -103,6 +112,151 @@ def _reactions(web: FakeWebClient, ts: str) -> list[str]:
 
 def _roles(cid: str = CID) -> list[tuple[str, str]]:
     return [(t["role"], t["content"]) for t in session_store.load_turns(cid)]
+
+
+def _wait_recovery(bridge: MediaBridge) -> None:
+    bridge._recovery_thread.join()
+
+
+def _dead_child_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+def test_in_flight_record_exists_during_handle_and_removed_after_reply(
+    tmp_path: Path,
+) -> None:
+    """Issue #10250 AC1."""
+    store = PendingStore(tmp_path / "p")
+
+    def during_handle() -> None:
+        items = store.items()
+        assert len(items) == 1
+        _uid, record = items[0]
+        assert record["state"] == "in_flight"
+        assert record["space"] == "C1"
+        assert record["thread"] == "100.0"
+        assert record["conversation_id"] == CID
+        assert record["message_ids"] == ["C1:100.0"]
+        assert isinstance(record["pid"], int)
+
+    handler = RecordingHandler(
+        TurnResult(kind="reply", text="pong"),
+        on_handle=during_handle,
+    )
+    bridge, _web = _bridge(tmp_path, handler)
+    _wait_recovery(bridge)
+    bridge.handle_event(_event())
+    assert store.items() == []
+
+
+def test_in_flight_uuid_recorded_from_run_job(tmp_path: Path) -> None:
+    """Issue #10250 AC4."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(jobs_dir, body="body")
+    step_uuid = json.loads(exec_line)["uuid"]
+    store = PendingStore(tmp_path / "p")
+
+    class RunJobInTurn(RecordingHandler):
+        def handle(self, turn: TurnInput) -> TurnResult:
+            with patch(
+                "ghdag.pipeline.TaskQueue",
+                return_value=_fake_api_enqueue(exec_line),
+            ):
+                run_job(
+                    "prompt",
+                    "cursor",
+                    "auto",
+                    30.0,
+                    f"idem-{uuid.uuid4()}",
+                    jobs_dir,
+                    jobs_dir / "done",
+                )
+            for _uid, record in store.items():
+                if record.get("state") == "in_flight":
+                    task = record.get("task") or {}
+                    assert task.get("uuid") == step_uuid
+            return TurnResult(kind="reply", text="pong")
+
+    bridge, _web = _bridge(tmp_path, RunJobInTurn())
+    _wait_recovery(bridge)
+    bridge.handle_event(_event())
+
+
+def test_recovery_posts_finished_task_result(tmp_path: Path) -> None:
+    """Issue #10250 AC5."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    exec_line = _setup_success(jobs_dir, body="pong")
+    task_uuid = json.loads(exec_line)["uuid"]
+    store = PendingStore(tmp_path / "p")
+    store.save(
+        "turn-dead",
+        {
+            "state": "in_flight",
+            "space": "C1",
+            "thread": "100.0",
+            "conversation_id": CID,
+            "message_ids": ["C1:100.0"],
+            "persona_id": None,
+            "pid": _dead_child_pid(),
+            "task": {
+                "uuid": task_uuid,
+                "jobs_dir": str(jobs_dir),
+                "exec_done_dir": str(jobs_dir / "done"),
+                # The result already exists, so the wait returns at once; no clock needed.
+                "deadline": float("inf"),
+            },
+        },
+    )
+    bridge, web = _bridge(tmp_path, RecordingHandler())
+    _wait_recovery(bridge)
+    assert [post["text"] for post in web.calls_of("chat_postMessage")] == ["pong"]
+    assert store.items() == []
+
+
+def test_recovery_posts_interrupted_line_without_task(tmp_path: Path) -> None:
+    """Issue #10250 AC6."""
+    store = PendingStore(tmp_path / "p")
+    store.save(
+        "turn-dead",
+        {
+            "state": "in_flight",
+            "space": "C1",
+            "thread": "100.0",
+            "conversation_id": CID,
+            "message_ids": ["C1:100.0"],
+            "persona_id": None,
+            "pid": _dead_child_pid(),
+        },
+    )
+    bridge, web = _bridge(tmp_path, RecordingHandler())
+    _wait_recovery(bridge)
+    assert [post["text"] for post in web.calls_of("chat_postMessage")] == [
+        EN.turn_interrupted_text
+    ]
+    assert store.items() == []
+
+
+def test_recovery_skips_record_of_live_process(tmp_path: Path) -> None:
+    """Issue #10250 AC7."""
+    store = PendingStore(tmp_path / "p")
+    store.save(
+        "turn-live",
+        {
+            "state": "in_flight",
+            "space": "C1",
+            "thread": "100.0",
+            "conversation_id": CID,
+            "message_ids": ["C1:100.0"],
+            "persona_id": None,
+            "pid": os.getpid(),
+        },
+    )
+    bridge, web = _bridge(tmp_path, RecordingHandler())
+    _wait_recovery(bridge)
+    assert web.calls_of("chat_postMessage") == []
+    assert store.load("turn-live") is not None
 
 
 def test_reply_strips_source_marker_before_post_and_session_store(tmp_path: Path) -> None:
