@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, datetime, UTC
 from pathlib import Path
+
+import pytest
 
 from mltgnt.patrol.replies import PatrolReply, append_reply, drop_before, read_replies
 
@@ -43,6 +46,28 @@ def test_read_replies_stops_before_incomplete_line(tmp_path: Path) -> None:
     rows, offsets = read_replies(inbox, {}, DAY)
     assert len(rows) == 1
     assert offsets[path.name] == len((complete + "\n").encode("utf-8"))
+
+
+def test_read_replies_broken_row_warning_omits_text(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """#10217 AC4: skip unreadable inbox row without logging reply text."""
+    inbox = tmp_path / "inbox"
+    inbox.mkdir(parents=True)
+    path = inbox / "2026-03-01.jsonl"
+    path.write_text(
+        '{"space": "s", "thread": "t", "text": "private reply"}\n',
+        encoding="utf-8",
+    )
+
+    with caplog.at_level(logging.WARNING, logger="mltgnt.patrol.replies"):
+        rows, _ = read_replies(inbox, {}, DAY)
+
+    assert rows == []
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1
+    msg = warnings[0].getMessage()
+    assert "private reply" not in msg
 
 
 def test_drop_before_removes_only_older_day_files(tmp_path: Path) -> None:

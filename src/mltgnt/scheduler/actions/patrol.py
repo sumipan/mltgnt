@@ -654,7 +654,8 @@ def run_patrol_action(
             _, thread_id = id_map.resolve_message_id(post_id)
         except ValueError:
             _log.warning(
-                "patrol: post returned message id without space separator job=%s post_id=%s",
+                "patrol: post succeeded but message id lacks space separator "
+                "(expected '<space>:<message>'); job=%s post_id=%s",
                 job.id,
                 post_id,
             )
