@@ -62,6 +62,7 @@ def test_extract_light_warning_logged(caplog: pytest.LogCaptureFixture) -> None:
     with caplog.at_level(logging.WARNING, logger="mltgnt.persona.extractor"):
         extract(sections={}, mode="light", body=body, name="my_persona")
     assert "my_persona" in caplog.text
+    assert "light" in caplog.text.lower()
 
 
 def test_extract_heavy_heavy_section() -> None:

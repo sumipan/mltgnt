@@ -67,10 +67,9 @@ def append_entry(
         with index_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError:
-        _log.warning(
+        _log.exception(
             "[thread_index] append_entry failed: conversation_id=%s",
             conversation_id,
-            exc_info=True,
         )
 
 

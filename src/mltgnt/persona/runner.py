@@ -59,12 +59,16 @@ def run_persona_prompt(
     try:
         result = call_llm(formatted, engine=engine, model=model, timeout=timeout)
     except Exception as e:
-        logger.warning("[persona.runner] persona=%r exception: %s", persona_name, e)
+        logger.exception("[persona.runner] persona=%r exception: %s", persona_name, e)
         content = f"(exec failed: {e})"
     else:
         if not result.ok:
             stderr = (result.stderr or "").strip()
-            logger.warning("[persona.runner] persona=%r ok=False stderr=%s", persona_name, stderr[:200])
+            logger.error(
+                "[persona.runner] persona=%r ok=False stderr=%s",
+                persona_name,
+                stderr[:200],
+            )
             content = f"(error: {stderr[:200]})" if stderr else "(error)"
         else:
             content = (result.body or "").strip()

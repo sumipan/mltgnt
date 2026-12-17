@@ -31,12 +31,16 @@ def test_parse_without_thought_still_succeeds():
     assert "thought" not in result
 
 
-def test_parse_without_thought_logs_warning(caplog):
+def test_parse_without_thought_logs_debug(caplog):
+    """Issue #10208 AC2: missing thought logs DEBUG only."""
     raw = '{"tool": "search", "args": {"query": "test"}}'
-    with caplog.at_level(logging.WARNING, logger="mltgnt.agent._parse"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.agent._parse"):
         result = _parse_json_response(raw)
     assert result is not None
-    assert any("thought" in msg.lower() for msg in caplog.messages)
+    thought_records = [r for r in caplog.records if "thought" in r.message.lower()]
+    assert len(thought_records) == 1
+    assert thought_records[0].levelname == "DEBUG"
+    assert not any(r.levelno >= logging.WARNING for r in caplog.records)
 
 
 def test_parse_thought_in_codeblock():
@@ -98,7 +102,7 @@ def test_trace_thought_absent_when_missing(caplog):
         '{"tool": "search", "args": {"query": "q"}}',
         '{"tool": "done", "args": {}}',
     ]
-    with caplog.at_level(logging.WARNING, logger="mltgnt.agent._parse"):
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.agent._parse"):
         runner = _make_runner(responses, ["Result"])
         result = runner.run("test")
     assert result is not None
