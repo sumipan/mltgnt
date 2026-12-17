@@ -125,12 +125,58 @@ class TestDiscover:
         skills = discover([tmp_path])
         assert skills == {}
 
-    def test_nonexistent_path(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
-        """AC-2-3: missing path → {} + warning"""
-        with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
-            skills = discover([tmp_path / "nonexistent"])
+    def test_nonexistent_path_logs_debug_only(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Issue #10218 AC3."""
+        with caplog.at_level(logging.DEBUG, logger="mltgnt.skill.loader"):
+            skills = discover([tmp_path / "missing"])
         assert skills == {}
-        assert any("Path does not exist" in r.message for r in caplog.records)
+        debug_lines = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.DEBUG and "Path does not exist" in r.message
+        ]
+        assert len(debug_lines) == 1
+        assert not any(r.levelno >= logging.WARNING for r in caplog.records)
+
+    def test_parse_error_logs_error_and_skips(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Issue #10218 AC1."""
+        _write_skill(tmp_path, "broken/SKILL.md", INVALID_YAML_MD)
+        with caplog.at_level(logging.DEBUG, logger="mltgnt.skill.loader"):
+            skills = discover([tmp_path])
+        assert skills == {}
+        errors = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.ERROR
+            and "Parse error" in r.message
+            and "fix the SKILL.md frontmatter" in r.message
+        ]
+        assert len(errors) == 1
+
+    def test_duplicate_name_warning_says_rename(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Issue #10218 AC4."""
+        dir_a = tmp_path / "a"
+        dir_b = tmp_path / "b"
+        dir_a.mkdir()
+        dir_b.mkdir()
+        _write_skill(dir_a, "review/SKILL.md", FULL_SKILL_MD)
+        _write_skill(dir_b, "review/SKILL.md", FULL_SKILL_MD)
+        with caplog.at_level(logging.WARNING, logger="mltgnt.skill.loader"):
+            discover([dir_a, dir_b])
+        dupes = [
+            r
+            for r in caplog.records
+            if r.levelno == logging.WARNING
+            and "Duplicate" in r.message
+            and "rename one of them" in r.message
+        ]
+        assert len(dupes) == 1
 
     def test_duplicate_name_first_wins(self, tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
         """AC-2-4: same skill name on multiple paths → first wins"""
@@ -332,6 +378,31 @@ body
 
 
 class TestDiscoverLintIntegration:
+    def test_lint_failure_logs_error(
+        self, tmp_path: Path, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Issue #10218 AC2."""
+        skill_dir = tmp_path / "bad-markers"
+        skill_dir.mkdir()
+        (skill_dir / "SKILL.md").write_text(
+            "---\n"
+            "name: bad-markers\n"
+            "description: desc\n"
+            "produces:\n"
+            "  status_markers:\n"
+            "    - 'REJECTED:'\n"
+            "---\n\n",
+            encoding="utf-8",
+        )
+        with caplog.at_level(logging.DEBUG, logger="mltgnt.skill.loader"):
+            skills = discover([tmp_path])
+        assert skills == {}
+        failed = [
+            r for r in caplog.records if "skill lint failed" in r.message
+        ]
+        assert failed
+        assert all(r.levelno == logging.ERROR for r in failed)
+
     def test_v4_fail_excluded_from_discover(
         self, tmp_path: Path, caplog: pytest.LogCaptureFixture
     ) -> None:

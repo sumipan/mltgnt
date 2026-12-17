@@ -5,6 +5,7 @@ Design: Issue #124 §8 AC-3, Issue #1384 U5
 """
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from unittest.mock import patch
 
@@ -619,6 +620,76 @@ class TestHybridSkillMatching:
 
         skills = {"persona": _meta("persona", triggers=["make a character profile"])}
         assert _match_by_triggers("what is the weather today?", skills, None) is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failure_mode", ["ok_false", "runtime_error"])
+async def test_llm_classification_failure_logs_error(
+    failure_mode: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10218 AC5."""
+    skills = {"review": _meta("review", triggers=[])}
+
+    def _fake(prompt: str, **kwargs):
+        if _is_discover_prompt(prompt):
+            return _fake_result("UNRESOLVED")
+        if failure_mode == "ok_false":
+            return _fake_result("", ok=False, stderr="engine rejected")
+        raise RuntimeError("boom")
+
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.skill.matcher"):
+        with patch("mltgnt.skill.matcher.llm_call", side_effect=_fake):
+            result = await match(
+                "look this over",
+                skills,
+                persona_skills=None,
+                engine="claude",
+            )
+    assert result.decisive is None
+    errors = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.ERROR
+        and "LLM intent classification failed" in r.message
+    ]
+    assert len(errors) == 1
+    if failure_mode == "runtime_error":
+        assert errors[0].exc_info is not None
+
+
+@pytest.mark.asyncio
+async def test_unreadable_llm_reply_logs_debug_not_warning(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Issue #10218 AC6."""
+    skills = {"review": _meta("review", triggers=[])}
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.skill.matcher"):
+        with patch(
+            "mltgnt.skill.matcher.llm_call",
+            side_effect=_llm_unresolved_then("I cannot decide"),
+        ):
+            result = await match(
+                "ambiguous request",
+                skills,
+                persona_skills=None,
+                engine="claude",
+            )
+    assert result.decisive is None
+    assert result.rationale == "llm:unreadable"
+    unreadable_hi = [
+        r
+        for r in caplog.records
+        if r.levelno >= logging.WARNING
+        and "LLM intent classification: unreadable reply" in r.message
+    ]
+    assert unreadable_hi == []
+    debug_lines = [
+        r
+        for r in caplog.records
+        if r.levelno == logging.DEBUG
+        and "LLM intent classification: unreadable reply" in r.message
+    ]
+    assert len(debug_lines) == 1
 
 
 class TestLlmReplyParsing:
