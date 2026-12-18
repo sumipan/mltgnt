@@ -1156,9 +1156,7 @@ def test_user_text_with_dollar_names_reaches_order_unchanged(tmp_path: Path) -> 
     """Issue #9901 AC4: user message dollar names are not template-substituted."""
     from unittest.mock import patch
 
-    from ghdag.pipeline import TaskResult
-
-    from tests.ghdag_bridge_helpers import _WAIT
+    from tests.ghdag_bridge_helpers import _WAIT, _task_result
 
     _persona_dir(tmp_path)
     jobs = tmp_path / "jobs"
@@ -1167,16 +1165,7 @@ def test_user_text_with_dollar_names_reaches_order_unchanged(tmp_path: Path) -> 
         resolve_persona=lambda _turn: "persona-a",
         instruction="Reply.",
     )
-    wait_result = TaskResult(
-        outcome="success",
-        done="",
-        body="ok",
-        final_body="ok",
-        reply=None,
-        output_tail="",
-        stderr_path=None,
-    )
-    with patch(_WAIT, return_value=wait_result):
+    with patch(_WAIT, return_value=_task_result("ok")):
         handler.handle(
             TurnInput(conversation_id="C1:1.0", text="see $result_filename")
         )
