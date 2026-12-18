@@ -106,6 +106,43 @@ def test_load_turns_skips_unreadable_lines_with_warning(isolated_store, caplog) 
     assert "repair or remove" in msg
 
 
+def test_turn_session_round_trip_per_combo(isolated_store) -> None:
+    """Issue #10309 AC13."""
+    from datetime import UTC, datetime
+
+    from mltgnt.conversation import session_store as ss
+
+    started = datetime(2026, 1, 2, 3, 4, tzinfo=UTC)
+    cid = "C-turn:1.0"
+    rec_a = ss.TurnSessionRecord(
+        task_uuid="uuid-a",
+        started_at=started,
+        last_used_at=started,
+        turns=1,
+        fixed_hash="fa",
+        memory_hash="ma",
+    )
+    rec_b = ss.TurnSessionRecord(
+        task_uuid="uuid-b",
+        started_at=started,
+        last_used_at=started,
+        turns=2,
+        fixed_hash="fb",
+        memory_hash="mb",
+    )
+    ss.save_turn_session(cid, "persona-a", "claude", "m1", rec_a)
+    ss.save_turn_session(cid, "persona-a", "cursor", "auto", rec_b)
+    assert ss.load_turn_session(cid, "persona-a", "claude", "m1") == rec_a
+    assert ss.load_turn_session(cid, "persona-a", "cursor", "auto") == rec_b
+
+    broken_path = ss._turn_session_path(cid, "persona-a", "claude", "m1")
+    broken_path.write_text("{broken", encoding="utf-8")
+    assert ss.load_turn_session(cid, "persona-a", "claude", "m1") is None
+
+    ss.drop_turn_session(cid, "persona-a", "claude", "m1")
+    assert ss.load_turn_session(cid, "persona-a", "claude", "m1") is None
+
+
 def test_public_api_exports():
     import mltgnt.conversation as conversation
 

@@ -15,8 +15,15 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
-from mltgnt.bridges.ghdag_bridge import Permission
+from mltgnt.agent import turn_session
+from mltgnt.bridges.ghdag_bridge import Permission, ResumeRun
 from mltgnt.bridges import ghdag_bridge
+from mltgnt.conversation.session_store import (
+    TurnSessionRecord,
+    drop_turn_session,
+    load_turn_session,
+    save_turn_session,
+)
 from mltgnt.bridges.permission import assemble_job_permission_if_roots
 from mltgnt.config import MemoryConfig, get_host_roots
 from mltgnt.exceptions import MltgntError
@@ -128,6 +135,9 @@ class PersonaTurnConfig:
     core_heading: str | None = None
     thread_tail_heading: str | None = None
     recent_heading: str | None = None
+    session_mode: Literal["fresh", "resume"] = "fresh"
+    session_idle_max_sec: int = 3300
+    session_turns_max: int = 8
 
 
 class PersonaTurnHandler:
@@ -191,6 +201,11 @@ class PersonaTurnHandler:
             if early is not None:
                 return early
 
+        if self._config.session_mode == "resume":
+            return self._handle_resume(turn)
+        return self._handle_fresh(turn)
+
+    def _handle_fresh(self, turn: TurnInput) -> TurnResult:
         space_id, thread_key = self._resolve_space_ids(turn)
         persona_ref = self._resolve_persona(turn)
         if isinstance(persona_ref, Path):
@@ -282,6 +297,343 @@ class PersonaTurnHandler:
             mem_dir=mem_dir,
         )
         return result
+
+    def _handle_resume(self, turn: TurnInput) -> TurnResult:
+        space_id, thread_key = self._resolve_space_ids(turn)
+        persona_ref = self._resolve_persona(turn)
+        if isinstance(persona_ref, Path):
+            persona = load_persona_path(persona_ref)
+            enqueue_persona_dir = persona_ref.parent
+        else:
+            persona = load_persona(persona_ref, persona_dir=self._config.persona_dir)
+            enqueue_persona_dir = self._config.persona_dir
+
+        mem_dir = self._resolve_turn_memory_dir(persona.name)
+        memory_context = self._build_memory_context(
+            persona.name,
+            space_id,
+            thread_key,
+            turn,
+            mem_dir=mem_dir,
+        )
+        now = self._now()
+        engine = persona.fm.engine or system_default_engine()
+        model = persona.fm.model or None
+        persona_key = turn.persona_id or persona.name
+        fh = turn_session.fixed_hash(persona.body, self._instruction)
+        mem_hash = turn_session.text_hash(memory_context)
+        record = load_turn_session(
+            turn.conversation_id, persona.name, engine, model
+        )
+        decision = turn_session.decide(
+            record,
+            now=now,
+            fixed_hash=fh,
+            history=turn.history,
+            persona_key=persona_key,
+            idle_max_sec=self._config.session_idle_max_sec,
+            turns_max=self._config.session_turns_max,
+        )
+        log_reason: turn_session.SwitchReason = decision.reason
+        resume_from = decision.resume_from
+
+        if resume_from is None:
+            prompt = self._build_prompt(persona, turn, memory_context)
+        else:
+            mem_for_prompt = (
+                memory_context
+                if record is None or mem_hash != record.memory_hash
+                else None
+            )
+            extra = ""
+            if self._extend_prompt is not None:
+                extra = self._extend_prompt(turn)
+            prompt = turn_session.build_resume_prompt(
+                now_text=format_timestamp(now),
+                memory_context=mem_for_prompt,
+                new_history=decision.new_history,
+                history_max_chars=_HISTORY_MAX_CHARS,
+                turn_text=turn.text,
+                extra=extra,
+            )
+
+        turn_id = uuid4().hex
+        did_fresh_retry = False
+        try:
+            ok, content, run = self._run_llm_resume(
+                prompt,
+                engine,
+                model,
+                turn,
+                turn_id,
+                persona,
+                enqueue_persona_dir=enqueue_persona_dir,
+                suffix="",
+                resume_from=resume_from,
+            )
+        except MltgntError as exc:
+            if resume_from is None:
+                drop_turn_session(
+                    turn.conversation_id, persona.name, engine, model
+                )
+            return self._resume_error_result(turn, exc.code)
+
+        if (
+            resume_from is not None
+            and run.resume_error in ("RESUME_UNAVAILABLE", "RESUME_FAILED")
+        ):
+            drop_turn_session(turn.conversation_id, persona.name, engine, model)
+            prompt = self._build_prompt(persona, turn, memory_context)
+            resume_from = None
+            did_fresh_retry = True
+            log_reason = "resume_failed"
+            try:
+                ok, content, run = self._run_llm_resume(
+                    prompt,
+                    engine,
+                    model,
+                    turn,
+                    turn_id,
+                    persona,
+                    enqueue_persona_dir=enqueue_persona_dir,
+                    suffix=":fresh",
+                    resume_from=None,
+                )
+            except MltgntError as exc:
+                drop_turn_session(
+                    turn.conversation_id, persona.name, engine, model
+                )
+                return self._resume_error_result(turn, exc.code)
+
+        successful_prompt = prompt
+        successful_resume_from = resume_from
+
+        if not ok:
+            if resume_from is None:
+                drop_turn_session(
+                    turn.conversation_id, persona.name, engine, model
+                )
+            return self._resume_job_error(turn, content)
+
+        self._resume_save_ledger(
+            turn,
+            persona,
+            engine,
+            model,
+            record,
+            run,
+            now,
+            fh,
+            mem_hash,
+            resumed=bool(run.resumed and not did_fresh_retry),
+            fresh_session=resume_from is None or did_fresh_retry,
+        )
+
+        result = self._normalize_postprocess(self._call_postprocess(turn, content))
+        rewrites_done = 0
+
+        while isinstance(result, RewriteRequest):
+            rewrite_request = result
+            if rewrites_done >= self._config.max_rewrites:
+                result = self._rewrite_fallback(rewrite_request)
+                break
+            rewrites_done += 1
+            rewrite_prompt = successful_prompt + rewrite_request.addendum
+            try:
+                ok, content, run = self._run_llm_resume(
+                    rewrite_prompt,
+                    engine,
+                    model,
+                    turn,
+                    turn_id,
+                    persona,
+                    enqueue_persona_dir=enqueue_persona_dir,
+                    suffix=f":r{rewrites_done}",
+                    resume_from=successful_resume_from,
+                )
+            except MltgntError:
+                result = self._rewrite_fallback(rewrite_request)
+                break
+            if not ok:
+                result = self._rewrite_fallback(rewrite_request)
+                break
+            if run.task_uuid is not None:
+                self._resume_update_task_uuid(
+                    turn, persona, engine, model, run.task_uuid, now
+                )
+            if rewrite_request.then is not None:
+                out = rewrite_request.then(turn, content)
+            else:
+                out = self._call_postprocess(turn, content)
+            result = self._normalize_postprocess(out)
+
+        turns_logged = self._resume_logged_turns(
+            turn, persona, engine, model, record, run, did_fresh_retry
+        )
+        _log.info(
+            "[persona_turn] session resumed=%s reason=%s task=%s turns=%d",
+            run.resumed and not did_fresh_retry,
+            log_reason,
+            run.task_uuid,
+            turns_logged,
+        )
+
+        message_id = self._message_id(turn, turn_id)
+        self._record_episode(
+            persona.name,
+            turn,
+            result,
+            space_id,
+            thread_key,
+            message_id,
+            mem_dir=mem_dir,
+        )
+        return result
+
+    def _resume_error_result(self, turn: TurnInput, code: str) -> TurnResult:
+        if self._on_error is not None:
+            err_out = self._on_error(turn, code)
+            if err_out is not None:
+                return err_out
+        return TurnResult(kind="reply", text=f"(error: {code})")
+
+    def _resume_job_error(self, turn: TurnInput, content: str) -> TurnResult:
+        if run_err := content:
+            if self._on_error is not None:
+                err_out = self._on_error(turn, run_err)
+                if err_out is not None:
+                    return err_out
+            return TurnResult(kind="reply", text=f"(error: {run_err})")
+        return TurnResult(kind="reply", text="(error: FAILED)")
+
+    def _resume_save_ledger(
+        self,
+        turn: TurnInput,
+        persona,
+        engine: str,
+        model: str | None,
+        record: TurnSessionRecord | None,
+        run: ResumeRun,
+        now: datetime,
+        fixed_hash_value: str,
+        memory_hash: str,
+        *,
+        resumed: bool,
+        fresh_session: bool,
+    ) -> None:
+        if run.task_uuid is None:
+            _log.warning(
+                "[persona_turn] session ledger skipped: no task uuid persona=%s",
+                persona.name,
+            )
+            return
+        if fresh_session or record is None or not resumed:
+            save_turn_session(
+                turn.conversation_id,
+                persona.name,
+                engine,
+                model,
+                TurnSessionRecord(
+                    task_uuid=run.task_uuid,
+                    started_at=now,
+                    last_used_at=now,
+                    turns=1,
+                    fixed_hash=fixed_hash_value,
+                    memory_hash=memory_hash,
+                ),
+            )
+            return
+        assert record is not None
+        save_turn_session(
+            turn.conversation_id,
+            persona.name,
+            engine,
+            model,
+            TurnSessionRecord(
+                task_uuid=run.task_uuid,
+                started_at=record.started_at,
+                last_used_at=now,
+                turns=record.turns + 1,
+                fixed_hash=record.fixed_hash,
+                memory_hash=memory_hash,
+            ),
+        )
+
+    def _resume_update_task_uuid(
+        self,
+        turn: TurnInput,
+        persona,
+        engine: str,
+        model: str | None,
+        task_uuid: str,
+        now: datetime,
+    ) -> None:
+        record = load_turn_session(
+            turn.conversation_id, persona.name, engine, model
+        )
+        if record is None:
+            return
+        save_turn_session(
+            turn.conversation_id,
+            persona.name,
+            engine,
+            model,
+            TurnSessionRecord(
+                task_uuid=task_uuid,
+                started_at=record.started_at,
+                last_used_at=record.last_used_at,
+                turns=record.turns,
+                fixed_hash=record.fixed_hash,
+                memory_hash=record.memory_hash,
+            ),
+        )
+
+    def _resume_logged_turns(
+        self,
+        turn: TurnInput,
+        persona,
+        engine: str,
+        model: str | None,
+        prior: TurnSessionRecord | None,
+        run: ResumeRun,
+        did_fresh_retry: bool,
+    ) -> int:
+        if did_fresh_retry or prior is None or not run.resumed:
+            return 1
+        updated = load_turn_session(
+            turn.conversation_id, persona.name, engine, model
+        )
+        return updated.turns if updated is not None else prior.turns + 1
+
+    def _run_llm_resume(
+        self,
+        prompt: str,
+        engine: str,
+        model: str | None,
+        turn: TurnInput,
+        turn_id: str,
+        persona,
+        *,
+        enqueue_persona_dir: Path,
+        suffix: str,
+        resume_from: str | None,
+    ) -> tuple[bool, str, ResumeRun]:
+        key = f"turn:{turn.conversation_id}:{turn_id}{suffix}"
+        permission = self._job_permission(persona, engine)
+        with ghdag_bridge.resume_context(resume_from) as run:
+            ok, content = self._enqueue(
+                prompt,
+                engine,
+                model,
+                self._config.timeout_sec,
+                key,
+                self._config.jobs_dir,
+                self._config.exec_done_dir,
+                persona_name=persona.name,
+                persona_dir=enqueue_persona_dir,
+                permission=permission,
+            )
+        return ok, content, run
 
     def _resolve_space_ids(self, turn: TurnInput) -> tuple[str, str]:
         if self._resolve_space is not None:

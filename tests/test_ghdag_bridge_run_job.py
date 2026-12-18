@@ -11,6 +11,7 @@ import pytest
 
 from mltgnt.bridges.ghdag_bridge import (
     EnqueuedTask,
+    resume_context,
     run_dag,
     run_job,
     run_job_with_reply,
@@ -467,6 +468,50 @@ def test_run_job_without_listener_does_not_notify(tmp_path: Path) -> None:
         )
     assert outcome == Outcome.ok("skill body")
     assert calls == []
+
+
+def test_resume_context_passes_resume_and_reads_result(tmp_path: Path) -> None:
+    """Issue #10309 AC14."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    captured: list[object] = []
+
+    class _Api:
+        def check_idempotency(self, _key: str) -> bool:
+            return True
+
+        def enqueue(self, steps, **_kwargs):  # noqa: ANN001
+            captured.extend(steps)
+            step_uuid = str(uuid.uuid4())
+            return [json.dumps({"uuid": step_uuid, "result_path": "x"})]
+
+    wait_result = _task_result(
+        "",
+        outcome="failed",
+        done="RESUME_UNAVAILABLE:missing_session",
+        resumed=False,
+    )
+    with (
+        patch("ghdag.pipeline.TaskQueue", return_value=_Api()),
+        patch(_WAIT, return_value=wait_result),
+    ):
+        with resume_context("task-a") as run:
+            run_job_with_reply(
+                "prompt",
+                "cursor",
+                "auto",
+                30.0,
+                f"idem-{uuid.uuid4()}",
+                jobs_dir,
+                done_dir,
+            )
+            assert len(captured) == 1
+            step = captured[0]
+            assert step.resume_from_task == "task-a"
+            assert step.resume_required is True
+            assert run.resume_error == "RESUME_UNAVAILABLE"
+            assert run.task_uuid is not None
 
 
 @pytest.mark.parametrize(
