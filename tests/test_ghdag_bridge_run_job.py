@@ -66,6 +66,48 @@ def _fake_api_enqueue(exec_line: str):
     return _Api()
 
 
+def test_run_job_success_uses_final_body(tmp_path: Path) -> None:
+    """Issue #10279."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    with patch(
+        _WAIT,
+        return_value=_task_result(
+            "progress\n\nanswer",
+            final_body="answer",
+        ),
+    ):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+    assert outcome == Outcome.ok("answer")
+
+
+def test_run_job_success_keeps_body_when_final_body_matches(tmp_path: Path) -> None:
+    """Issue #10279."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    with patch(_WAIT, return_value=_task_result("answer")):
+        outcome = run_job(
+            "prompt",
+            "cursor",
+            "auto",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+    assert outcome == Outcome.ok("answer")
+
+
 def test_run_job_success_strips_reply_block(tmp_path: Path) -> None:
     """Issue #9705 AC4."""
     jobs_dir = _make_jobs_dir(tmp_path)
