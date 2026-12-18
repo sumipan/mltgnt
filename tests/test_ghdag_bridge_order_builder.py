@@ -11,7 +11,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from mltgnt.bridges.ghdag_bridge import DagStep, run_dag, run_job
-from tests.ghdag_bridge_helpers import _WAIT, _task_result
+from tests.ghdag_bridge_helpers import FINAL_RESPONSE_ORDER_SUFFIX, _WAIT, _task_result
 
 
 def _make_jobs_dir(tmp: Path) -> Path:
@@ -82,7 +82,88 @@ class TestRunJobOrderBuilder:
                 exec_done_dir=jobs_dir / "done",
             )
 
-        assert _latest_order_body(jobs_dir) == order
+        assert _latest_order_body(jobs_dir) == order + FINAL_RESPONSE_ORDER_SUFFIX
+
+    def test_llm_order_ends_with_final_response_rule(self, tmp_path):
+        """Issue #10279."""
+        jobs_dir = _make_jobs_dir(tmp_path)
+        prompt = "Do the task"
+        with patch(_WAIT, return_value=_task_result("")):
+            run_job(
+                prompt=prompt,
+                engine="cursor",
+                model="auto",
+                timeout=5.0,
+                idempotency_key=f"test:{uuid.uuid4()}",
+                jobs_dir=jobs_dir,
+                exec_done_dir=jobs_dir / "done",
+            )
+
+        body = _latest_order_body(jobs_dir)
+        assert body == prompt + FINAL_RESPONSE_ORDER_SUFFIX
+        assert body.count("## Final response") == 1
+        assert body.endswith(
+            "After using tools, do not end with only a verification note."
+        )
+        assert (
+            "Write the complete user-facing response in your final assistant message."
+            in body
+        )
+        assert (
+            "Earlier assistant messages are not delivered to the user." in body
+        )
+
+    def test_shell_order_is_unchanged(self, tmp_path):
+        """Issue #10279."""
+        jobs_dir = _make_jobs_dir(tmp_path)
+        prompt = "printf ok"
+        with patch(_WAIT, return_value=_task_result("")):
+            run_job(
+                prompt=prompt,
+                engine="shell",
+                model="bash",
+                timeout=5.0,
+                idempotency_key=f"test:{uuid.uuid4()}",
+                jobs_dir=jobs_dir,
+                exec_done_dir=jobs_dir / "done",
+            )
+
+        assert _latest_order_body(jobs_dir) == prompt
+        assert "## Final response" not in _latest_order_body(jobs_dir)
+
+
+def test_dag_dependent_order_appends_final_response_after_upstream(tmp_path):
+    """Issue #10279."""
+    jobs_dir, done_dir = _make_jobs_dir_dag(tmp_path)
+    steps = [
+        DagStep(id="a", prompt="P_a", engine="cursor"),
+        DagStep(id="b", prompt="use $a_result", engine="cursor", depends=["a"]),
+    ]
+    results_iter = iter(
+        [
+            _task_result("A-OUT\nPIPELINE_STATUS: ACCEPTED\n"),
+            _task_result("summary"),
+        ]
+    )
+    with patch(_WAIT, side_effect=lambda *a, **k: next(results_iter)):
+        run_dag(
+            steps=steps,
+            timeout=5.0,
+            idempotency_key=f"dag:upstream:{uuid.uuid4()}",
+            jobs_dir=jobs_dir,
+            exec_done_dir=done_dir,
+        )
+
+    bodies = sorted(
+        jobs_dir.glob("*-order-*.md"),
+        key=lambda path: path.stat().st_mtime,
+    )
+    assert len(bodies) == 2
+    dependent_body = bodies[1].read_text(encoding="utf-8")
+    assert dependent_body == (
+        "use $a_result\n\n## Upstream output (a)\n\nA-OUT\nPIPELINE_STATUS: ACCEPTED"
+        + FINAL_RESPONSE_ORDER_SUFFIX
+    )
 
 
 class TestRunDagOrderBuilder:

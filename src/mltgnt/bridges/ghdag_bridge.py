@@ -294,6 +294,34 @@ def typecheck_dag(
                 raise SkillIOTypeError(msg)
 
 
+_FINAL_RESPONSE_RULE_SUFFIX = (
+    "\n\n## Final response\n\n"
+    "Write the complete user-facing response in your final assistant message. "
+    "Earlier assistant messages are not delivered to the user. "
+    "After using tools, do not end with only a verification note."
+)
+
+
+def _with_final_response_rule(prompt: str, engine: str) -> str:
+    if engine == "shell":
+        return prompt
+    return prompt + _FINAL_RESPONSE_RULE_SUFFIX
+
+
+class _FinalResponseRuleOrderBuilder:
+    """Delegate to an inner builder after appending the final-response rule once."""
+
+    def __init__(self, inner: OrderBuilder, engine: str) -> None:
+        self._inner = inner
+        self._engine = engine
+
+    def build_order(self, step_id: str, context: dict[str, str]) -> str:
+        return self._inner.build_order(
+            _with_final_response_rule(step_id, self._engine),
+            context,
+        )
+
+
 class _VerbatimOrderBuilder:
     """Return the template string unchanged (no ``string.Template`` pass)."""
 
@@ -390,7 +418,7 @@ def _wait_job_with_reply(
         )
 
     if tr.outcome == "success":
-        return Outcome.ok(tr.body), tr.reply
+        return Outcome.ok(tr.final_body), tr.reply
 
     code = _task_outcome_to_code(tr.outcome, tr.reply)
     return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply
@@ -426,10 +454,11 @@ def run_job_with_reply(
     from ghdag.pipeline import TaskQueue
     from ghdag.workflow import StepConfig
 
+    inner_builder = order_builder or _VerbatimOrderBuilder()
     api = TaskQueue(
         state_dir=jobs_dir / ".pipeline-state",
         exec_jsonl_path=jobs_dir / "exec.jsonl",
-        order_builder=order_builder or _VerbatimOrderBuilder(),
+        order_builder=_FinalResponseRuleOrderBuilder(inner_builder, engine),
         queue_dir=str(jobs_dir),
     )
 
