@@ -11,7 +11,12 @@ from ghdag.pipeline import TaskQueue
 
 from mltgnt.bridges.ghdag_bridge import DagStep, run_dag
 from mltgnt.skill.outcome import Outcome
-from tests.ghdag_bridge_helpers import _WAIT, _make_jobs_dir_dag, _task_result
+from tests.ghdag_bridge_helpers import (
+    FINAL_RESPONSE_ORDER_SUFFIX,
+    _WAIT,
+    _make_jobs_dir_dag,
+    _task_result,
+)
 
 
 def _two_steps() -> list[DagStep]:
@@ -285,6 +290,7 @@ def test_upstream_output_is_appended_to_dependent_order(tmp_path):
     assert len(_order_bodies(jobs_dir)) == 2
     assert _order_bodies(jobs_dir)[1] == (
         "use $a_result\n\n## Upstream output (a)\n\nA-OUT\nPIPELINE_STATUS: ACCEPTED"
+        + FINAL_RESPONSE_ORDER_SUFFIX
     )
 
 
