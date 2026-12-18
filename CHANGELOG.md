@@ -2,6 +2,45 @@
 
 ## Unreleased
 
+## v0.154.3
+
+### Added
+
+- skill: add mltgnt skill import-fence command
+- patrol: add reply inbox and thread reply recorder hook
+- patrol: drain inbox replies during scheduled patrol runs
+- scheduler: expose missing_declaration_receivers on PersonaScheduler
+- ghdag_bridge: use TaskResult.final_body for success outcomes
+- skill: allow hosts to suppress requires skip notifications
+- memory: cap history and cross-thread recent text by char budget
+
+### Changed
+
+- logging: align media and memory logs with OSS LG rules (#10207)
+
+### Fixed
+
+- address CP2 review findings (#10198)
+- address CP2 review findings (#10199)
+- address CP2 review findings (#10207)
+- repair: align caplog levels with DEBUG memory logging (#10207)
+- logging: align agent/conversation/persona/routing logs with LG1–LG8
+- address CP2 review findings (#10208)
+- logging: align matrix/slack/webchat media logs with LG1–LG8 (#10216)
+- address CP2 review findings (#10216)
+- scheduler: align patrol and scheduler log levels with LG1-LG6
+- logging: align skill catalog, loader, and matcher logs with LG1–LG8
+- address CP2 review findings (#10217)
+- repair: log media client post failures at WARNING so bridge owns ERROR (#10216)
+- scheduler: rediscover skills on reload_jobs
+- media: recover in-flight turns after daemon restart
+- address CP2 review findings (#10250)
+- webchat: show actions bar on touch tap instead of opening thread
+- address CP2 review findings (#10279)
+- webchat: validate VAPID keys in push_enabled (#10298)
+- repair: pass final_body in dollar-names order mock TaskResult (#10307)
+- address CP2 review findings (#10307)
+
 ## v0.154.2
 
 ### Changed
