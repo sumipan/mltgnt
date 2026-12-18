@@ -501,12 +501,11 @@ def run_job_with_reply(
     base_context: dict[str, str] = {"workflow_name": "scheduler"}
 
     resume_run = current_resume_run()
-    resume_kwargs: dict[str, object] = {}
+    resume_from_task: str | None = None
+    resume_required = False
     if resume_run is not None and resume_run.from_task:
-        resume_kwargs = {
-            "resume_from_task": resume_run.from_task,
-            "resume_required": True,
-        }
+        resume_from_task = resume_run.from_task
+        resume_required = True
 
     optional_cwd = _step_config_optional_cwd(engine)
     if optional_cwd:
@@ -517,7 +516,8 @@ def run_job_with_reply(
             model=model or "",
             permission=permission,
             cwd=optional_cwd["cwd"],
-            **resume_kwargs,
+            resume_from_task=resume_from_task,
+            resume_required=resume_required,
         )
     else:
         skill_step = StepConfig(
@@ -526,7 +526,8 @@ def run_job_with_reply(
             engine=engine,
             model=model or "",
             permission=permission,
-            **resume_kwargs,
+            resume_from_task=resume_from_task,
+            resume_required=resume_required,
         )
 
     exec_lines = api.enqueue(
