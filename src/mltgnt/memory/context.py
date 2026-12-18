@@ -1,6 +1,8 @@
 """mltgnt.memory.context — deterministic memory context assembly."""
 from __future__ import annotations
 
+from collections.abc import Sequence
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
@@ -16,6 +18,10 @@ from mltgnt.memory.core_render import render_core
 from mltgnt.memory.semantic import SemanticStore
 
 __all__: list[str] = []
+
+ENTRY_MAX_CHARS = 1200
+TRUNCATED_MARK = "…[truncated]"
+_RECENT_MAX_CHARS = 2000
 
 _DEFAULT_CORE_HEADING = "## Memory (core)"
 _DEFAULT_THREAD_TAIL_HEADING = "## Recent turns in this thread"
@@ -51,6 +57,29 @@ def thread_tail_text(
     if not entries:
         return ""
     return assemble_entries_text(entries[-max_entries:]).strip()
+
+
+def fit_newest(texts: Sequence[str], *, total_max_chars: int) -> list[str]:
+    """Keep the newest texts whose truncated lengths fit within ``total_max_chars``.
+
+    Input and output are oldest-first. Callers map output back with
+    ``items[-len(out):]``.
+    """
+    if not texts:
+        return []
+    fitted_rev: list[str] = []
+    total = 0
+    for raw in reversed(texts):
+        if len(raw) > ENTRY_MAX_CHARS:
+            piece = raw[:ENTRY_MAX_CHARS] + TRUNCATED_MARK
+        else:
+            piece = raw
+        length = len(piece)
+        if total + length > total_max_chars:
+            break
+        fitted_rev.append(piece)
+        total += length
+    return list(reversed(fitted_rev))
 
 
 def _cap_entries_per_thread(
@@ -108,7 +137,16 @@ def recent_episodes_text(
     selected = _cap_entries_per_thread(selected, per_thread_entries)
     if not selected:
         return ""
-    return assemble_entries_text(selected[-max_entries:]).strip()
+    tail = selected[-max_entries:]
+    fitted = fit_newest(
+        [e.content for e in tail],
+        total_max_chars=_RECENT_MAX_CHARS,
+    )
+    if not fitted:
+        return ""
+    kept = tail[-len(fitted) :]
+    trimmed = [replace(e, content=t) for e, t in zip(kept, fitted, strict=True)]
+    return assemble_entries_text(trimmed).strip()
 
 
 def _resolve_heading(
