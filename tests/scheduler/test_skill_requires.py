@@ -119,6 +119,51 @@ def test_scheduled_skill_with_unmet_requires_is_skipped_and_notified(
     assert not sch.paths.failed_path(job.id, d).is_file()
 
 
+def test_scheduled_skill_with_unmet_requires_skips_silently_when_message_is_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #10302: None skip message skips without Slack post."""
+    _write_run_skill(tmp_path, "skill-unmet", ["cap-a", "cap-b"])
+    set_skill_config(
+        SkillConfig(
+            provided_capabilities=lambda: frozenset({"cap-a"}),
+            requires_skip_message=lambda _n, _m: None,
+        )
+    )
+    post_calls: list[str] = []
+
+    class FakeSlack:
+        def post(self, text, channel, thread_ts=None, extra=None):
+            post_calls.append(text)
+            return "msg-id"
+
+    monkeypatch.setattr(
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        _fake_enqueue(tmp_path),
+    )
+
+    sch = PersonaScheduler(
+        FakeSlack(),
+        state_dir=tmp_path / "state",
+        jobs=[_skill_job("skill-unmet")],
+        repo_root=tmp_path,
+        notify_channel_resolver=lambda _job: "C1",
+    )
+    sch.reload_jobs()
+    d = date(2026, 7, 21)
+    finished = threading.Event()
+    sch._spawn_job(sch._jobs[0], d, on_finish=finished.set)
+    assert finished.wait()
+
+    job = sch._jobs[0]
+    assert not (tmp_path / "skills" / "skill-unmet" / "ran.marker").is_file()
+    assert not (tmp_path / "jobs" / "enqueued.marker").is_file()
+    assert post_calls == []
+    assert sch.paths.skipped_path(job.id, d).is_file()
+    assert not sch.paths.done_path(job.id, d).is_file()
+    assert not sch.paths.failed_path(job.id, d).is_file()
+
+
 def test_scheduled_skill_with_met_or_no_requires_runs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
