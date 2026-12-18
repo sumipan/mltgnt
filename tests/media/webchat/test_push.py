@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import sys
 import threading
 import types
@@ -14,6 +15,7 @@ import pytest
 
 pytest.importorskip("fastapi")
 pytest.importorskip("httpx")
+pytest.importorskip("py_vapid")
 
 from fastapi.testclient import TestClient  # noqa: E402
 
@@ -25,6 +27,7 @@ from mltgnt.media.webchat.push import (  # noqa: E402
     push_enabled,
     validate_delete_body,
     validate_subscription,
+    vapid_key_error,
 )
 from mltgnt.media.webchat.store import WebChatStore  # noqa: E402
 
@@ -44,6 +47,24 @@ class FakeClock:
         return self.now
 
 
+def _vapid_pair() -> tuple[str, str]:
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from py_vapid import Vapid
+    from py_vapid.utils import b64urlencode
+
+    vapid = Vapid()
+    vapid.generate_keys()
+    private_bytes = vapid.private_key.private_numbers().private_value.to_bytes(32, "big")
+    private_b64 = b64urlencode(private_bytes)
+    public_b64 = b64urlencode(
+        vapid.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    )
+    return private_b64, public_b64
+
+
+_MODULE_VAPID_PRIVATE, _MODULE_VAPID_PUBLIC = _vapid_pair()
+
+
 def _base_config(tmp_path: Path, push: WebPushConfig | None = None, **kwargs: Any) -> WebChatMediaConfig:
     return WebChatMediaConfig(
         state_dir=tmp_path / "s",
@@ -58,8 +79,8 @@ def _base_config(tmp_path: Path, push: WebPushConfig | None = None, **kwargs: An
 def _enabled_push(**kwargs: Any) -> WebPushConfig:
     return WebPushConfig(
         enabled=True,
-        vapid_public_key="BPublicKeyExample",
-        vapid_private_key="private-key-material",
+        vapid_public_key=_MODULE_VAPID_PUBLIC,
+        vapid_private_key=_MODULE_VAPID_PRIVATE,
         vapid_subject="mailto:ops@example.com",
         **kwargs,
     )
@@ -137,7 +158,7 @@ def test_push_api_when_enabled(tmp_path: Path, enable_pywebpush: None) -> None:
     config = _base_config(tmp_path, push=_enabled_push())
     client = TestClient(create_app(config, _Bridge()))
     assert client.get("/config").json()["push_enabled"] is True
-    assert client.get("/push/vapid-public-key").json() == {"public_key": "BPublicKeyExample"}
+    assert client.get("/push/vapid-public-key").json() == {"public_key": _MODULE_VAPID_PUBLIC}
 
     sub = {
         "endpoint": "https://push.example/sub/1",
@@ -488,6 +509,85 @@ def test_worker_notifies_with_the_row_channel_slug(tmp_path: Path) -> None:
 def test_push_disabled_when_pywebpush_missing(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "pywebpush", None)
     assert push_enabled(_base_config(tmp_path, push=_enabled_push())) is False
+
+
+def test_vapid_key_error_accepts_generated_pair(tmp_path: Path, enable_pywebpush: None) -> None:
+    """Issue #10298 AC1."""
+    private_key, public_key = _vapid_pair()
+    push = WebPushConfig(
+        enabled=True,
+        vapid_private_key=private_key,
+        vapid_public_key=public_key,
+        vapid_subject="mailto:ops@example.com",
+    )
+    assert vapid_key_error(push) is None
+    assert push_enabled(_base_config(tmp_path, push=push)) is True
+
+
+def test_vapid_key_error_rejects_private_key_with_extra_char(
+    tmp_path: Path, enable_pywebpush: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10298 AC2."""
+    private_key, public_key = _vapid_pair()
+    bad_private = private_key + "x"
+    push = WebPushConfig(
+        enabled=True,
+        vapid_private_key=bad_private,
+        vapid_public_key=public_key,
+        vapid_subject="mailto:ops@example.com",
+    )
+    reason = vapid_key_error(push)
+    assert isinstance(reason, str)
+    assert private_key not in reason
+    assert bad_private not in reason
+    with caplog.at_level(logging.ERROR):
+        assert push_enabled(_base_config(tmp_path, push=push)) is False
+    matching = [r for r in caplog.records if "[webchat push] disabled: invalid VAPID key" in r.message]
+    assert len(matching) == 1
+    assert bad_private not in matching[0].message
+    assert private_key not in matching[0].message
+
+
+def test_vapid_key_error_rejects_mismatched_public_key(tmp_path: Path, enable_pywebpush: None) -> None:
+    """Issue #10298 AC3."""
+    private_key, _public_key = _vapid_pair()
+    _other_private, other_public = _vapid_pair()
+    push = WebPushConfig(
+        enabled=True,
+        vapid_private_key=private_key,
+        vapid_public_key=other_public,
+        vapid_subject="mailto:ops@example.com",
+    )
+    assert vapid_key_error(push) is not None
+    assert push_enabled(_base_config(tmp_path, push=push)) is False
+
+
+def test_maybe_notify_logs_exception_text(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10298 AC4."""
+    store = WebChatStore(tmp_path / "w")
+    subs = PushSubscriptionStore(tmp_path / "subs")
+    subs.upsert({"endpoint": "https://push.example/a", "keys": {"p256dh": "a", "auth": "b"}})
+    worker = PushWorker(
+        [("general", store)],
+        subs,
+        _enabled_push(),
+        display_names={},
+        stop_event=threading.Event(),
+        send=lambda _sub, _payload: (_ for _ in ()).throw(ValueError("boom")),
+        poll_interval_sec=0.01,
+    )
+    with caplog.at_level(logging.ERROR):
+        worker._maybe_notify(
+            {"kind": "message", "author": "bot", "message_id": "m", "thread_ts": None},
+            "general",
+        )
+    assert any(
+        "exc=ValueError" in r.message and "boom" in r.message
+        for r in caplog.records
+        if r.levelname == "ERROR"
+    )
 
 
 def test_poll_notifies_last_minute_message_once_across_midnight(tmp_path: Path) -> None:
