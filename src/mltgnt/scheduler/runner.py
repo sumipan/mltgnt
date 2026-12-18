@@ -702,10 +702,11 @@ class PersonaScheduler(BaseRunner):
                                 if marks_state:
                                     self._mark_skipped(job, d)
                                 _log.info("skip (requires): %s", job.id)
-                                self._post(
-                                    job,
-                                    requires_skip_message(skill_name, missing),
+                                skip_text = requires_skip_message(
+                                    skill_name, missing
                                 )
+                                if skip_text is not None:
+                                    self._post(job, skip_text)
                                 return
                 action_result = self.execute_action(job_run)
                 if isinstance(action_result, Outcome):
