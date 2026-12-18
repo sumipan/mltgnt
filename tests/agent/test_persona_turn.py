@@ -18,7 +18,7 @@ from mltgnt.agent.persona_turn import (
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
 from mltgnt.memory import MemoryEntry, MemoryRef, entry_to_json, parse_jsonl
-from mltgnt.memory.context import recent_episodes_text
+from mltgnt.memory.context import TRUNCATED_MARK, recent_episodes_text
 from mltgnt.memory.turn_records import direct_dedupe_base
 
 PERSONA_CONTENT = textwrap.dedent("""\
@@ -147,6 +147,117 @@ def _handler(
         enqueue=enqueue,
         now=clock,
     )
+
+
+def _history_text(index: int, *, width: int = 1000) -> str:
+    tag = f"H{index:02d}"
+    pad = width - len(tag)
+    assert pad >= 0
+    return tag + ("x" * pad)
+
+
+def test_history_fits_newest_within_total_chars(tmp_path: Path) -> None:
+    """Issue #10307 AC1."""
+    prompts: list[str] = []
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    history = tuple(
+        HistoryMessage(role="user" if i % 2 == 0 else "assistant", text=_history_text(i))
+        for i in range(20)
+    )
+    handler = _handler(tmp_path, enqueue=enqueue, history_turns=20, memory_dir=False)
+    handler.handle(
+        TurnInput(conversation_id="C1:1.0", text="current", history=history),
+    )
+    prompt = prompts[0]
+    for i in range(14):
+        assert _history_text(i) not in prompt
+    for i in range(14, 20):
+        assert _history_text(i) in prompt
+    assert prompt.index(_history_text(14)) < prompt.index(_history_text(19))
+
+
+def test_history_entry_over_limit_is_truncated_with_mark(tmp_path: Path) -> None:
+    """Issue #10307 AC2."""
+    prompts: list[str] = []
+    body = "y" * 5000
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    handler = _handler(tmp_path, enqueue=enqueue, memory_dir=False)
+    handler.handle(
+        TurnInput(
+            conversation_id="C1:1.0",
+            text="current",
+            history=(HistoryMessage(role="user", text=body),),
+        ),
+    )
+    prompt = prompts[0]
+    truncated = "y" * 1200 + TRUNCATED_MARK
+    assert truncated in prompt
+    assert body[1200:] not in prompt
+
+
+def test_long_newest_entry_counts_after_truncation(tmp_path: Path) -> None:
+    """Issue #10307 AC3."""
+    prompts: list[str] = []
+    newest = "z" * 10_000
+    prior = [_history_text(i) for i in range(3)]
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    history = tuple(
+        [HistoryMessage(role="user", text=t) for t in prior]
+        + [HistoryMessage(role="assistant", text=newest)]
+    )
+    handler = _handler(tmp_path, enqueue=enqueue, memory_dir=False)
+    handler.handle(
+        TurnInput(conversation_id="C1:1.0", text="current", history=history),
+    )
+    prompt = prompts[0]
+    for t in prior:
+        assert t in prompt
+    assert "z" * 1200 + TRUNCATED_MARK in prompt
+    assert "z" * 1201 not in prompt
+
+
+def test_turn_text_and_core_not_truncated(tmp_path: Path) -> None:
+    """Issue #10307 AC5."""
+    import json
+
+    mem = _memory_dir(tmp_path)
+    entry = {
+        "id": "m_2026-11-19_0001",
+        "ts": "2026-11-19T00:00:00+00:00",
+        "kind": "caveat",
+        "content": "core-fact-unchanged",
+        "subject": "test",
+        "source": "test",
+        "status": "active",
+    }
+    _mark_store(mem.parent)
+    (mem / "semantic.jsonl").write_text(json.dumps(entry) + "\n", encoding="utf-8")
+    turn_body = "T" * 10_000
+    prompts: list[str] = []
+
+    def enqueue(prompt: str, *_args, **_kwargs) -> tuple[bool, str]:
+        prompts.append(prompt)
+        return True, "ok"
+
+    handler = _handler(tmp_path, enqueue=enqueue, core_heading="## CORE")
+    handler.handle(TurnInput(conversation_id="C1:1.0", text=turn_body))
+
+    prompt = prompts[0]
+    assert turn_body in prompt
+    assert "## CORE" in prompt
+    assert "core-fact-unchanged" in prompt
 
 
 def test_handle_builds_prompt_in_order_and_returns_reply(tmp_path: Path) -> None:
