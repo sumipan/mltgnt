@@ -15,7 +15,7 @@ dependencies = [
     "PyYAML>=6.0",
     "scikit-learn>=1.0",
     "numpy>=1.21",
-    "ghdag>=0.164.2",
+    "ghdag>=0.164.3",
 ]
 
 [project.optional-dependencies]
