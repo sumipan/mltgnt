@@ -39,6 +39,7 @@ def _task_result(
     output_tail: str = "",
     stderr_path: str | None = None,
     final_body: str | None = None,
+    resumed: bool = False,
 ) -> TaskResult:
     """Build the ``TaskResult`` that a patched ``wait_result`` returns."""
     return TaskResult(
@@ -49,4 +50,5 @@ def _task_result(
         reply=None,
         output_tail=output_tail,
         stderr_path=stderr_path,
+        resumed=resumed,
     )

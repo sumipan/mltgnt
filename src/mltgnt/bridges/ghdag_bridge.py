@@ -32,6 +32,8 @@ _task_listener_callback: ContextVar[Callable[["EnqueuedTask"], None] | None] = C
     "_task_listener_callback", default=None
 )
 
+_resume_run_var: ContextVar["ResumeRun | None"] = ContextVar("_resume_run_var", default=None)
+
 
 @dataclass(frozen=True)
 class EnqueuedTask:
@@ -51,6 +53,36 @@ def task_listener(callback: Callable[[EnqueuedTask], None]) -> Iterator[None]:
         yield
     finally:
         _task_listener_callback.reset(token)
+
+
+@dataclass
+class ResumeRun:
+    from_task: str | None
+    task_uuid: str | None = None
+    resumed: bool = False
+    resume_error: str | None = None
+
+
+def current_resume_run() -> ResumeRun | None:
+    return _resume_run_var.get()
+
+
+@contextmanager
+def resume_context(from_task: str | None) -> Iterator[ResumeRun]:
+    run = ResumeRun(from_task=from_task)
+    token = _resume_run_var.set(run)
+    try:
+        yield run
+    finally:
+        _resume_run_var.reset(token)
+
+
+def _resume_error_from_done(done: str) -> str | None:
+    if done.startswith("RESUME_UNAVAILABLE"):
+        return "RESUME_UNAVAILABLE"
+    if done.startswith("RESUME_FAILED"):
+        return "RESUME_FAILED"
+    return None
 
 
 @dataclass
@@ -402,7 +434,7 @@ def _wait_job_with_reply(
     jobs_dir: Path,
     exec_done_dir: Path,
     timeout: float,
-) -> tuple[Outcome, Any | None]:
+) -> tuple[Outcome, Any | None, Any | None]:
     """Wait for ``step_uuid`` and map ghdag task result to Outcome (+ reply when present)."""
     from ghdag.pipeline import wait_result
 
@@ -415,13 +447,14 @@ def _wait_job_with_reply(
                 _timeout_message(timeout, exec_done_dir, step_uuid),
             ),
             None,
+            None,
         )
 
     if tr.outcome == "success":
-        return Outcome.ok(tr.final_body), tr.reply
+        return Outcome.ok(tr.final_body), tr.reply, tr
 
     code = _task_outcome_to_code(tr.outcome, tr.reply)
-    return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply
+    return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply, tr
 
 
 def wait_job(
@@ -431,7 +464,7 @@ def wait_job(
     timeout: float,
 ) -> Outcome:
     """Wait for an enqueued task; same Outcome mapping as ``run_job`` (incl. status lines)."""
-    outcome, _reply = _wait_job_with_reply(uuid, jobs_dir, exec_done_dir, timeout)
+    outcome, _reply, _tr = _wait_job_with_reply(uuid, jobs_dir, exec_done_dir, timeout)
     return _apply_status_lines(outcome)
 
 
@@ -467,6 +500,13 @@ def run_job_with_reply(
 
     base_context: dict[str, str] = {"workflow_name": "scheduler"}
 
+    resume_run = current_resume_run()
+    resume_from_task: str | None = None
+    resume_required = False
+    if resume_run is not None and resume_run.from_task:
+        resume_from_task = resume_run.from_task
+        resume_required = True
+
     optional_cwd = _step_config_optional_cwd(engine)
     if optional_cwd:
         skill_step = StepConfig(
@@ -476,6 +516,8 @@ def run_job_with_reply(
             model=model or "",
             permission=permission,
             cwd=optional_cwd["cwd"],
+            resume_from_task=resume_from_task,
+            resume_required=resume_required,
         )
     else:
         skill_step = StepConfig(
@@ -484,6 +526,8 @@ def run_job_with_reply(
             engine=engine,
             model=model or "",
             permission=permission,
+            resume_from_task=resume_from_task,
+            resume_required=resume_required,
         )
 
     exec_lines = api.enqueue(
@@ -506,6 +550,8 @@ def run_job_with_reply(
     if not m:
         return Outcome.failed("OTHER", f"UUID not found in exec_line: {skill_line!r}"), None
     step_uuid = m.group(0)
+    if resume_run is not None:
+        resume_run.task_uuid = step_uuid
 
     listener = _task_listener_callback.get()
     if listener is not None:
@@ -521,7 +567,12 @@ def run_job_with_reply(
         except Exception:
             _log.exception("[ghdag_bridge] task_listener callback failed uuid=%s", step_uuid)
 
-    return _wait_job_with_reply(step_uuid, jobs_dir, exec_done_dir, timeout)
+    outcome, reply, tr = _wait_job_with_reply(step_uuid, jobs_dir, exec_done_dir, timeout)
+    if resume_run is not None and tr is not None:
+        resume_run.resumed = bool(getattr(tr, "resumed", False))
+        if tr.done:
+            resume_run.resume_error = _resume_error_from_done(tr.done.strip())
+    return outcome, reply
 
 
 def run_job(
