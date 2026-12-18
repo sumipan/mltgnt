@@ -82,10 +82,7 @@ class TestRunJobOrderBuilder:
                 exec_done_dir=jobs_dir / "done",
             )
 
-        body = _latest_order_body(jobs_dir)
-        assert body.startswith(order)
-        assert "$$5" in body
-        assert "${HOME}" in body
+        assert _latest_order_body(jobs_dir) == order + FINAL_RESPONSE_ORDER_SUFFIX
 
     def test_llm_order_ends_with_final_response_rule(self, tmp_path):
         """Issue #10279."""
@@ -103,7 +100,7 @@ class TestRunJobOrderBuilder:
             )
 
         body = _latest_order_body(jobs_dir)
-        assert body.startswith(prompt)
+        assert body == prompt + FINAL_RESPONSE_ORDER_SUFFIX
         assert body.count("## Final response") == 1
         assert body.endswith(
             "After using tools, do not end with only a verification note."
