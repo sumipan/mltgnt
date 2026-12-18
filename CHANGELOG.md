@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+## v0.154.4
+
+### Added
+
+- agent: resume persona turns across ghdag sessions (#10309)
+
+### Fixed
+
+- repair: pass resume fields explicitly to StepConfig for mypy (#10309)
+
 ## v0.154.3
 
 ### Added
