@@ -76,3 +76,9 @@ def test_requires_skip_message_default_and_override() -> None:
 
     set_skill_config(SkillConfig(requires_skip_message=custom))
     assert requires_skip_message("skill-s", ["cap-b"]) == "custom:skill-s:cap-b"
+
+
+def test_requires_skip_message_returns_none_from_host() -> None:
+    """Issue #10302: host formatter may return None to suppress posting."""
+    set_skill_config(SkillConfig(requires_skip_message=lambda _n, _m: None))
+    assert requires_skip_message("skill-s", ["cap-b"]) is None

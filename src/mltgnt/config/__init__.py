@@ -149,7 +149,8 @@ class SkillConfig:
     scheduled skill jobs. ``None`` disables the check.
 
     requires_skip_message: optional formatter for skip notifications; receives the
-    skill name and missing capability names in ``requires`` order.
+    skill name and missing capability names in ``requires`` order. Return ``None``
+    to post nothing; the skipped mark and the log line stay.
 
     capability_tools: maps capability names (as in ``requires``) to MCP tool names
     allowed when assembling persona permissions. Empty by default.
@@ -157,7 +158,7 @@ class SkillConfig:
 
     passthrough_env: tuple[str, ...] = ()
     provided_capabilities: Callable[[], Collection[str]] | None = None
-    requires_skip_message: Callable[[str, list[str]], str] | None = None
+    requires_skip_message: Callable[[str, list[str]], str | None] | None = None
     capability_tools: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
 
     def __post_init__(self) -> None:

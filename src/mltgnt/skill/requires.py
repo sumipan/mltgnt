@@ -58,7 +58,7 @@ def unmet_requires(meta: SkillMeta) -> list[str]:
     return missing.get(meta.name, [])
 
 
-def requires_skip_message(skill_name: str, missing: list[str]) -> str:
+def requires_skip_message(skill_name: str, missing: list[str]) -> str | None:
     """Format the notification text when a scheduled skill is skipped."""
     custom = get_skill_config().requires_skip_message
     if custom is not None:
