@@ -24,6 +24,7 @@ from mltgnt.skill import discover
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.memory import append_turn_episodes, build_memory_context
+from mltgnt.memory.context import fit_newest
 from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.api import memory_file_path
 from mltgnt.persona import load_persona
@@ -31,6 +32,8 @@ from mltgnt.persona.loader import load as load_persona_path
 from mltgnt.persona.schema import system_default_engine
 
 _log = logging.getLogger(__name__)
+
+_HISTORY_MAX_CHARS = 6000
 
 
 def _default_persona_enqueue(
@@ -419,9 +422,15 @@ class PersonaTurnHandler:
         if memory_context:
             parts.append(memory_context)
         if self._config.history_turns > 0 and turn.history:
+            msgs = turn.history[-self._config.history_turns :]
+            fitted = fit_newest(
+                [m.text for m in msgs],
+                total_max_chars=_HISTORY_MAX_CHARS,
+            )
+            kept = msgs[-len(fitted) :]
             lines = [
-                f"{msg.role}: {msg.text}"
-                for msg in turn.history[-self._config.history_turns :]
+                f"{msg.role}: {text}"
+                for msg, text in zip(kept, fitted, strict=True)
             ]
             if lines:
                 parts.append("\n".join(lines))

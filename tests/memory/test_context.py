@@ -9,7 +9,9 @@ from mltgnt.config.language import EN
 from mltgnt.memory import MemoryEntry, MemoryRef
 from mltgnt.memory._format import entry_to_json, write_store_marker
 from mltgnt.memory.context import (
+    TRUNCATED_MARK,
     build_memory_context,
+    fit_newest,
     recent_episodes_text,
     thread_tail_text,
 )
@@ -319,6 +321,38 @@ def test_build_memory_context_passes_recent_peer_and_per_thread(tmp_path: Path) 
     assert "alice-other-0" not in text
     assert "bob-other" not in text
     assert "current-thread" not in text
+
+
+def test_recent_episodes_text_fits_within_total_chars(tmp_path: Path) -> None:
+    """Issue #10307 AC4."""
+    path = tmp_path / "episodes.jsonl"
+
+    def body(i: int) -> str:
+        tag = f"R{i:02d}"
+        return tag + ("b" * (500 - len(tag)))
+
+    entries = [
+        _episode(
+            "S",
+            f"thread-{i}",
+            str(i),
+            body(i),
+            BASE + timedelta(minutes=i),
+        )
+        for i in range(10)
+    ]
+    _write_episodes(path, entries)
+    out = recent_episodes_text(
+        path, since=BASE - timedelta(hours=1), max_entries=12
+    )
+    assert [body(i) in out for i in range(10)] == [False] * 6 + [True] * 4
+
+
+def test_fit_newest_stops_at_first_overflow() -> None:
+    """Issue #10307 AC6."""
+    a, b, c = "a" * 1000, "b" * 3000, "c" * 1000
+    out = fit_newest([a, b, c], total_max_chars=2500)
+    assert out == [b[:1200] + TRUNCATED_MARK, c]
 
 
 def test_build_memory_context_empty_inputs_return_empty(tmp_path: Path) -> None:
