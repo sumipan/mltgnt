@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import binascii
 import json
 import logging
 import threading
@@ -39,6 +40,43 @@ def _pywebpush_available() -> bool:
     return True
 
 
+def _vapid_private_key_load_reason(exc: Exception, private_key: str) -> str:
+    exc_name = type(exc).__name__
+    raw = private_key.encode().replace(b"\n", b"")
+    from py_vapid.utils import b64urldecode
+
+    try:
+        decoded = b64urldecode(raw)
+    except (binascii.Error, ValueError):
+        return f"{exc_name}: private key does not load (not base64url)"
+    detail = f"base64url decodes to {len(decoded)} bytes; a raw P-256 key is 32 bytes"
+    return f"{exc_name}: private key does not load ({detail})"
+
+
+def vapid_key_error(push: WebPushConfig) -> str | None:
+    private_key = push.vapid_private_key
+    public_key = push.vapid_public_key
+    if not private_key:
+        return "vapid_private_key is empty"
+    if not public_key:
+        return "vapid_public_key is empty"
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+    from py_vapid import Vapid
+    from py_vapid.utils import b64urlencode
+
+    try:
+        vapid = Vapid.from_string(private_key)
+    except Exception as exc:
+        return _vapid_private_key_load_reason(exc, private_key)
+    derived = b64urlencode(
+        vapid.public_key.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)
+    ).rstrip("=")
+    configured = public_key.rstrip("=")
+    if derived != configured:
+        return "vapid_public_key does not match vapid_private_key"
+    return None
+
+
 def push_enabled(config: WebChatMediaConfig) -> bool:
     """True when push is configured and ``pywebpush`` can be imported."""
     push = config.push
@@ -49,7 +87,13 @@ def push_enabled(config: WebChatMediaConfig) -> bool:
     subject = push.vapid_subject
     if not (subject.startswith("mailto:") or subject.startswith("https://")):
         return False
-    return _pywebpush_available()
+    if not _pywebpush_available():
+        return False
+    reason = vapid_key_error(push)
+    if reason is not None:
+        _log.error("[webchat push] disabled: invalid VAPID key: %s", reason)
+        return False
+    return True
 
 
 def validate_subscription(body: Mapping[str, object]) -> dict[str, object]:
@@ -296,7 +340,8 @@ class PushWorker:
                         self._subscriptions.delete(endpoint)
                     continue
                 _log.error(
-                    "[webchat push] send failed endpoint=%s exc=%s",
+                    "[webchat push] send failed endpoint=%s exc=%s: %s",
                     subscription.get("endpoint"),
                     type(exc).__name__,
+                    str(exc)[:200],
                 )
