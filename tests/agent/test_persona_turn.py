@@ -10,10 +10,17 @@ from pathlib import Path
 import pytest
 from ghdag.llm import Permission
 
+from mltgnt.agent import turn_session
 from mltgnt.agent.persona_turn import (
     PersonaTurnConfig,
     PersonaTurnHandler,
     RewriteRequest,
+)
+from mltgnt.bridges import ghdag_bridge
+from mltgnt.conversation import session_store as conversation_session_store
+from mltgnt.conversation.session_store import (
+    TurnSessionRecord,
+    load_turn_session,
 )
 from mltgnt.config import MemoryConfig
 from mltgnt.interfaces.turn import HistoryMessage, TurnInput, TurnResult
@@ -1373,3 +1380,400 @@ def test_cursor_turn_without_explicit_permission_fails_before_enqueue(
 
     assert not called
     assert "PERMISSION_ENGINE_UNSUPPORTED" in result.text
+
+
+def _configure_resume_ledger(tmp_path: Path) -> Path:
+    ledger = tmp_path / "ledger"
+    ledger.mkdir(parents=True, exist_ok=True)
+    conversation_session_store.configure_paths(ledger_dir=ledger)
+    return ledger
+
+
+def _resume_enqueue_factory(
+    prompts: list[str],
+    keys: list[str],
+    *,
+    resumed: bool = False,
+    resume_error: str | None = None,
+    replies: list[str] | None = None,
+):
+    counter = {"n": 0}
+
+    def enqueue(
+        prompt: str,
+        _engine: str,
+        _model: str | None,
+        _timeout: float,
+        key: str,
+        *_args,
+        **_kwargs,
+    ) -> tuple[bool, str]:
+        prompts.append(prompt)
+        keys.append(key)
+        run = ghdag_bridge.current_resume_run()
+        assert run is not None
+        counter["n"] += 1
+        run.task_uuid = f"task-{counter['n']}"
+        run.resumed = resumed and counter["n"] == 1
+        if counter["n"] == 1:
+            run.resume_error = resume_error
+        else:
+            run.resume_error = None
+            run.resumed = resumed and resume_error is None
+        if replies is not None:
+            idx = min(counter["n"] - 1, len(replies) - 1)
+            return True, replies[idx]
+        return True, f"reply-{counter['n']}"
+
+    return enqueue
+
+
+def test_fresh_mode_prompt_and_job_unchanged(tmp_path: Path) -> None:
+    """Issue #10309 AC1."""
+    prompts: list[str] = []
+    keys: list[str] = []
+    resume_seen: list[object] = []
+
+    def enqueue(
+        prompt: str,
+        _engine: str,
+        _model: str | None,
+        _timeout: float,
+        key: str,
+        *_args,
+        **_kwargs,
+    ) -> tuple[bool, str]:
+        prompts.append(prompt)
+        keys.append(key)
+        resume_seen.append(ghdag_bridge.current_resume_run())
+        return True, "ok"
+
+    handler = _handler(tmp_path, enqueue=enqueue, instruction="Reply briefly.")
+    turn = TurnInput(conversation_id="C1:1.0", text="hello")
+    handler.handle(turn)
+
+    assert len(prompts) == 1
+    assert re.fullmatch(r"turn:C1:1\.0:[0-9a-f]{32}", keys[0])
+    assert "Reply briefly." in prompts[0]
+    assert resume_seen == [None]
+    ledger = tmp_path / "ledger"
+    if ledger.is_dir():
+        assert list(ledger.glob("*.turn-*.json")) == []
+
+
+def test_resume_first_turn_runs_full_prompt_and_records_task(tmp_path: Path) -> None:
+    """Issue #10309 AC2."""
+    _configure_resume_ledger(tmp_path)
+    prompts: list[str] = []
+    keys: list[str] = []
+    enqueue = _resume_enqueue_factory(prompts, keys)
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        session_mode="resume",
+        memory_dir=False,
+    )
+    handler.handle(TurnInput(conversation_id="C1:1.0", text="hello"))
+
+    assert "persona-a is a test persona" in prompts[0]
+    record = load_turn_session("C1:1.0", "persona-a", "claude", "claude-sonnet-4-6")
+    assert record is not None
+    assert record.task_uuid == "task-1"
+    assert record.turns == 1
+    assert ghdag_bridge.current_resume_run() is None
+
+
+def test_resume_second_turn_sends_short_prompt(tmp_path: Path) -> None:
+    """Issue #10309 AC3."""
+    from mltgnt.persona import load_persona
+
+    _configure_resume_ledger(tmp_path)
+    _persona_dir(tmp_path)
+    persona = load_persona("persona-a", persona_dir=tmp_path / "agents")
+    fh = turn_session.fixed_hash(persona.body, None)
+    now = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
+    conversation_session_store.save_turn_session(
+        "C1:1.0",
+        "persona-a",
+        "claude",
+        "claude-sonnet-4-6",
+        TurnSessionRecord(
+            task_uuid="task-old",
+            started_at=now - timedelta(minutes=30),
+            last_used_at=now - timedelta(minutes=10),
+            turns=1,
+            fixed_hash=fh,
+            memory_hash="same-mem",
+        ),
+    )
+    prompts: list[str] = []
+    keys: list[str] = []
+
+    def enqueue(
+        prompt: str,
+        _engine: str,
+        _model: str | None,
+        _timeout: float,
+        key: str,
+        *_args,
+        **_kwargs,
+    ) -> tuple[bool, str]:
+        prompts.append(prompt)
+        keys.append(key)
+        run = ghdag_bridge.current_resume_run()
+        assert run is not None
+        assert run.from_task == "task-old"
+        run.task_uuid = "task-new"
+        run.resumed = True
+        return True, "short-reply"
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        session_mode="resume",
+        memory_dir=False,
+        now=lambda: now,
+    )
+    turn = TurnInput(
+        conversation_id="C1:1.0",
+        text="follow up",
+        history=(
+            HistoryMessage(role="user", text="prior user"),
+            HistoryMessage(role="assistant", text="prior reply", persona_id="persona-a"),
+        ),
+    )
+    handler.handle(turn)
+
+    assert "persona-a is a test persona" not in prompts[0]
+    assert prompts[0].startswith("Current time:")
+    assert "follow up" in prompts[0]
+    record = load_turn_session("C1:1.0", "persona-a", "claude", "claude-sonnet-4-6")
+    assert record is not None
+    assert record.task_uuid == "task-new"
+    assert record.turns == 2
+
+
+def test_resume_failed_reruns_full_prompt_once(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10309 AC10."""
+    import logging
+
+    from mltgnt.persona import load_persona
+
+    caplog.set_level(logging.INFO, logger="mltgnt.agent.persona_turn")
+    _configure_resume_ledger(tmp_path)
+    persona = load_persona("persona-a", persona_dir=_persona_dir(tmp_path))
+    fh = turn_session.fixed_hash(persona.body, None)
+    now = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
+    conversation_session_store.save_turn_session(
+        "C1:1.0",
+        "persona-a",
+        "claude",
+        "claude-sonnet-4-6",
+        TurnSessionRecord(
+            task_uuid="task-old",
+            started_at=now - timedelta(minutes=30),
+            last_used_at=now - timedelta(minutes=5),
+            turns=2,
+            fixed_hash=fh,
+            memory_hash="mh",
+        ),
+    )
+    prompts: list[str] = []
+    keys: list[str] = []
+    enqueue = _resume_enqueue_factory(
+        prompts,
+        keys,
+        resume_error="RESUME_FAILED",
+        replies=["ignored", "fresh-reply"],
+    )
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        session_mode="resume",
+        memory_dir=False,
+        now=lambda: now,
+    )
+    turn = TurnInput(
+        conversation_id="C1:1.0",
+        text="retry me",
+        history=(
+            HistoryMessage(role="assistant", text="ok", persona_id="persona-a"),
+        ),
+    )
+    result = handler.handle(turn)
+
+    assert len(prompts) == 2
+    assert "persona-a is a test persona" in prompts[1]
+    assert keys[1].endswith(":fresh")
+    assert result.text == "fresh-reply"
+    record = load_turn_session("C1:1.0", "persona-a", "claude", "claude-sonnet-4-6")
+    assert record is not None
+    assert record.task_uuid == "task-2"
+    assert record.turns == 1
+    logs = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == "mltgnt.agent.persona_turn"
+    ]
+    assert any("reason=resume_failed" in line for line in logs)
+
+
+def test_resume_unavailable_runs_new_session_without_error(tmp_path: Path) -> None:
+    """Issue #10309 AC11."""
+    from mltgnt.persona import load_persona
+
+    _configure_resume_ledger(tmp_path)
+    persona = load_persona("persona-a", persona_dir=_persona_dir(tmp_path))
+    fh = turn_session.fixed_hash(persona.body, None)
+    now = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
+    conversation_session_store.save_turn_session(
+        "C1:1.0",
+        "persona-a",
+        "claude",
+        "claude-sonnet-4-6",
+        TurnSessionRecord(
+            task_uuid="task-old",
+            started_at=now - timedelta(minutes=30),
+            last_used_at=now - timedelta(minutes=5),
+            turns=1,
+            fixed_hash=fh,
+            memory_hash="mh",
+        ),
+    )
+    errors: list[str] = []
+
+    def on_error(_turn: TurnInput, code: str) -> TurnResult | None:
+        errors.append(code)
+        return None
+
+    prompts: list[str] = []
+    keys: list[str] = []
+    enqueue = _resume_enqueue_factory(
+        prompts,
+        keys,
+        resume_error="RESUME_UNAVAILABLE",
+        replies=["bad", "good"],
+    )
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        session_mode="resume",
+        memory_dir=False,
+        on_error=on_error,
+        now=lambda: now,
+    )
+    turn = TurnInput(
+        conversation_id="C1:1.0",
+        text="hello",
+        history=(
+            HistoryMessage(role="assistant", text="ok", persona_id="persona-a"),
+        ),
+    )
+    result = handler.handle(turn)
+
+    assert errors == []
+    assert result.text == "good"
+
+
+def test_memory_sent_only_when_changed(tmp_path: Path) -> None:
+    """Issue #10309 AC12."""
+    import json
+
+    from mltgnt.persona import load_persona
+
+    mem = _memory_dir(tmp_path)
+    _mark_store(mem.parent)
+    core_entry = {
+        "id": "m_core_stable",
+        "ts": "2026-11-19T00:00:00+00:00",
+        "kind": "caveat",
+        "content": "core-fact-stable",
+        "subject": "test",
+        "source": "test",
+        "status": "active",
+    }
+    (mem / "semantic.jsonl").write_text(json.dumps(core_entry) + "\n", encoding="utf-8")
+    now = datetime(2026, 11, 19, 12, 0, tzinfo=UTC)
+    _configure_resume_ledger(tmp_path)
+    persona = load_persona("persona-a", persona_dir=_persona_dir(tmp_path))
+    fh = turn_session.fixed_hash(persona.body, None)
+
+    handler_probe = _handler(
+        tmp_path,
+        enqueue=lambda *_a, **_k: (True, "x"),
+        session_mode="resume",
+        core_heading="## CORE",
+        now=lambda: now,
+    )
+    mem_ctx = handler_probe._build_memory_context(
+        "persona-a",
+        "C1",
+        "1.0",
+        TurnInput(conversation_id="C1:1.0", text="t"),
+        mem_dir=mem,
+    )
+    mem_hash = turn_session.text_hash(mem_ctx)
+
+    conversation_session_store.save_turn_session(
+        "C1:1.0",
+        "persona-a",
+        "claude",
+        "claude-sonnet-4-6",
+        TurnSessionRecord(
+            task_uuid="task-old",
+            started_at=now - timedelta(minutes=30),
+            last_used_at=now - timedelta(minutes=5),
+            turns=1,
+            fixed_hash=fh,
+            memory_hash=mem_hash,
+        ),
+    )
+    prompts: list[str] = []
+    keys: list[str] = []
+    enqueue = _resume_enqueue_factory(prompts, keys, resumed=True)
+
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        session_mode="resume",
+        core_heading="## CORE",
+        now=lambda: now,
+    )
+    handler.handle(
+        TurnInput(
+            conversation_id="C1:1.0",
+            text="hello",
+            history=(
+                HistoryMessage(role="assistant", text="ok", persona_id="persona-a"),
+            ),
+        )
+    )
+    assert "## CORE" not in prompts[0]
+
+    changed = dict(core_entry)
+    changed["id"] = "m_core_changed"
+    changed["content"] = "core-fact-changed"
+    (mem / "semantic.jsonl").write_text(json.dumps(changed) + "\n", encoding="utf-8")
+    prompts.clear()
+    enqueue = _resume_enqueue_factory(prompts, keys, resumed=True)
+    handler = _handler(
+        tmp_path,
+        enqueue=enqueue,
+        session_mode="resume",
+        core_heading="## CORE",
+        now=lambda: now,
+    )
+    handler.handle(
+        TurnInput(
+            conversation_id="C1:1.0",
+            text="hello again",
+            history=(
+                HistoryMessage(role="assistant", text="ok", persona_id="persona-a"),
+            ),
+        )
+    )
+    assert "## CORE" in prompts[0]

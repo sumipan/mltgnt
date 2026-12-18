@@ -7,8 +7,10 @@ Storage is injected via ConversationConfig.
 from __future__ import annotations
 
 import fcntl
+import hashlib
 import json
 import logging
+import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
@@ -52,6 +54,16 @@ class SessionRecord:
     parent_session_id: str | None = None
     is_compacted: bool = False
     summary_tokens: int | None = None
+
+
+@dataclass(frozen=True)
+class TurnSessionRecord:
+    task_uuid: str
+    started_at: datetime
+    last_used_at: datetime
+    turns: int
+    fixed_hash: str
+    memory_hash: str
 
 
 def configure(config: ConversationConfig) -> None:
@@ -211,6 +223,110 @@ def load_turns(conversation_id: str) -> list[dict]:
             unreadable,
         )
     return entries
+
+
+def _turn_session_suffix(persona: str, engine: str, model: str | None) -> str:
+    material = f"{persona}\0{engine}\0{model or ''}"
+    return hashlib.sha256(material.encode()).hexdigest()[:16]
+
+
+def _turn_session_path(
+    conversation_id: str,
+    persona: str,
+    engine: str,
+    model: str | None,
+) -> Path:
+    storage_key = id_map.storage_key(conversation_id)
+    suffix = _turn_session_suffix(persona, engine, model)
+    return _ledger_dir() / f"{storage_key}.turn-{suffix}.json"
+
+
+def _parse_turn_dt(raw: object) -> datetime | None:
+    if not isinstance(raw, str) or not raw:
+        return None
+    try:
+        parsed = datetime.fromisoformat(raw)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    return parsed
+
+
+def load_turn_session(
+    conversation_id: str,
+    persona: str,
+    engine: str,
+    model: str | None,
+) -> TurnSessionRecord | None:
+    path = _turn_session_path(conversation_id, persona, engine, model)
+    if not path.is_file():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    task_uuid = data.get("task_uuid")
+    turns = data.get("turns")
+    fixed_hash = data.get("fixed_hash")
+    memory_hash = data.get("memory_hash")
+    if not isinstance(task_uuid, str) or not task_uuid:
+        return None
+    if not isinstance(turns, int):
+        return None
+    if not isinstance(fixed_hash, str):
+        return None
+    if not isinstance(memory_hash, str):
+        return None
+    started_at = _parse_turn_dt(data.get("started_at"))
+    last_used_at = _parse_turn_dt(data.get("last_used_at"))
+    if started_at is None or last_used_at is None:
+        return None
+    return TurnSessionRecord(
+        task_uuid=task_uuid,
+        started_at=started_at,
+        last_used_at=last_used_at,
+        turns=turns,
+        fixed_hash=fixed_hash,
+        memory_hash=memory_hash,
+    )
+
+
+def save_turn_session(
+    conversation_id: str,
+    persona: str,
+    engine: str,
+    model: str | None,
+    record: TurnSessionRecord,
+) -> None:
+    path = _turn_session_path(conversation_id, persona, engine, model)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    payload = {
+        "task_uuid": record.task_uuid,
+        "started_at": record.started_at.isoformat(),
+        "last_used_at": record.last_used_at.isoformat(),
+        "turns": record.turns,
+        "fixed_hash": record.fixed_hash,
+        "memory_hash": record.memory_hash,
+    }
+    tmp = path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+    os.replace(tmp, path)
+
+
+def drop_turn_session(
+    conversation_id: str,
+    persona: str,
+    engine: str,
+    model: str | None,
+) -> None:
+    path = _turn_session_path(conversation_id, persona, engine, model)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        _log.warning("session_store: failed to drop turn session %s", path)
 
 
 def _resolve_created_at(data: dict, path: Path) -> datetime | None:
