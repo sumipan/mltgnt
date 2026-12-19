@@ -967,6 +967,7 @@ def run_skill(
             repo_root / "jobs" / "done",
             request_id=request_id,
             task_timeout_sec=task_timeout_sec,
+            env_passthrough=meta.env_passthrough,
         )
         if job_outcome.outcome != "ok":
             return job_outcome

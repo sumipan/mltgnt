@@ -871,3 +871,65 @@ body
         md = md_read(skill_path.name, repo_root=tmp_path)
         with pytest.raises(ValueError, match="requires"):
             build_meta(md.frontmatter, skill_path)
+
+
+class TestSkillMetaEnvPassthrough:
+    """SKILL.md env_passthrough frontmatter (Issue #10359)."""
+
+    def test_env_passthrough_is_loaded_for_script_skill(
+        self, tmp_path: Path
+    ) -> None:
+        content = """\
+---
+name: script-skill
+description: posts on a schedule
+run:
+  - python3
+  - scripts/run.py
+env_passthrough:
+  - EXAMPLE_TOKEN
+  - EXAMPLE_TOKEN
+---
+
+body
+"""
+        _write_skill(tmp_path, "script-skill/SKILL.md", content)
+        skill_file = load(discover([tmp_path])["script-skill"])
+        assert skill_file.meta.env_passthrough == ("EXAMPLE_TOKEN",)
+
+    def test_env_passthrough_rejected_without_run(self, tmp_path: Path) -> None:
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.loader import build_meta
+
+        skill_path = tmp_path / "SKILL.md"
+        skill_path.write_text(
+            "---\nname: bad\ndescription: d\n"
+            "env_passthrough:\n  - EXAMPLE_TOKEN\n---\nbody\n",
+            encoding="utf-8",
+        )
+        md = md_read(skill_path.name, repo_root=tmp_path)
+        with pytest.raises(ValueError, match="script-only skills"):
+            build_meta(md.frontmatter, skill_path)
+
+    @pytest.mark.parametrize(
+        "env_yaml",
+        [
+            "env_passthrough:\n  - EXAMPLE_*\n",
+            'env_passthrough:\n  - ""\n',
+            "env_passthrough: EXAMPLE_TOKEN\n",
+        ],
+    )
+    def test_env_passthrough_rejects_bad_names(
+        self, tmp_path: Path, env_yaml: str
+    ) -> None:
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.loader import build_meta
+
+        skill_path = tmp_path / "SKILL.md"
+        skill_path.write_text(
+            f"---\nname: bad\ndescription: d\nrun:\n  - echo\n  - ok\n{env_yaml}---\nbody\n",
+            encoding="utf-8",
+        )
+        md = md_read(skill_path.name, repo_root=tmp_path)
+        with pytest.raises(ValueError, match="env_passthrough"):
+            build_meta(md.frontmatter, skill_path)
