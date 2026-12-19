@@ -875,12 +875,7 @@ Environment variables and config dataclass fields are taken from `os.getenv` / `
 | `SLACK_BOT_TOKEN` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. The variable name comes from `SlackMediaConfig.bot_token_env`. If unset, `RuntimeError` is raised |
 | `SLACK_APP_TOKEN` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. The variable name comes from `SlackMediaConfig.app_token_env`. If unset, `RuntimeError` is raised |
 
-These variables are read by ghdag but change how mltgnt behaves:
-
-| Variable | Effect |
-|----------|--------|
-| `ENABLE_GIT` | `1`, `true`, or `yes` turns on git commits of memory files. Otherwise the ghdag sink does nothing |
-| `GHDAG_VCS_CONFIG` | Path to the ghdag VCS sink YAML. It must define the `memory` sink for memory commits to happen |
+Whether memory files are committed is determined by ghdag's git sink configuration, not by environment variables. Put the configuration in `.ghdag/vcs.yml` in the process's current working directory (or point `.ghdag/config.yml`'s `vcs` key at another file). ghdag does not search parent directories. If that file is missing, the sink does nothing (`get_sink` returns a `NullSink`). If the file exists but does not define `sinks.memory`, ghdag raises `ConfigError` (`VCS_CONFIG_INVALID`); mltgnt logs that as a warning and does not fail memory writes, so no commit is made. If you still use the old names: setting `GHDAG_VCS_CONFIG` stops any ghdag command with `ENV_MOVED`, and `ENABLE_GIT` is not read (setting it has no effect). See [ghdag project settings](https://github.com/sumipan/ghdag#project-settings-ghdag) and [VCS sink config (`vcs.yml`)](https://github.com/sumipan/ghdag#vcs-sink-config-vcsyml) for details.
 
 Memory appends and `dream.json` / `global.json` writes schedule a commit on the ghdag `memory` sink. Commits are debounced per path by `MemoryConfig.commit_debounce_sec` (`<= 0` commits immediately). Commit failures are logged and never raised. `mltgnt.memory._commit.flush_memory_commits()` commits pending paths right away, and it also runs at process exit.
 
