@@ -1,7 +1,11 @@
 """
-mltgnt.skill.requires — SKILL.md ``requires`` frontmatter and host capability checks.
+mltgnt.skill.requires — SKILL.md frontmatter parsing and pre-run host checks.
 
-Design: Issue #9034
+Parses ``requires``, ``env_passthrough``, and ``bin`` frontmatter; validates names;
+compares ``requires`` to ``SkillConfig.provided_capabilities``; and before each
+scheduled run checks that passthrough env vars are set and binaries are on ``PATH``.
+
+Design: Issue #9034 (requires), Issue #10333 (env_passthrough, bin).
 """
 from __future__ import annotations
 

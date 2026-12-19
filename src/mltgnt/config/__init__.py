@@ -151,8 +151,10 @@ class SkillConfig:
     ``env_passthrough`` and ``bin`` are still checked on each run.
 
     requires_skip_message: optional formatter for skip notifications; receives the
-    skill name and missing capability names in ``requires`` order. Return ``None``
-    to post nothing; the skipped mark and the log line stay.
+    skill name and a ``missing`` list that contains capability names in ``requires``
+    order, then ``env:<NAME>`` entries for unsatisfied ``env_passthrough``, then
+    ``bin:<NAME>`` entries for missing binaries. Return ``None`` to post nothing;
+    the skipped mark and the log line stay.
 
     capability_tools: maps capability names (as in ``requires``) to MCP tool names
     allowed when assembling persona permissions. Empty by default.
