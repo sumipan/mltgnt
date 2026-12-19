@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
+from typing import cast
 
 from mltgnt.skill.declarations import is_path_like_arg
 from mltgnt.skill.models import SkillMeta
@@ -173,7 +174,7 @@ def _findings_from_rule(rule: Rule, raw: list[tuple[str, str]]) -> list[Finding]
 def run_skill_rules(fm: dict, skill_md: Path) -> list[Finding]:
     findings: list[Finding] = []
     for rule in SKILL_RULES:
-        raw = rule.check(fm, skill_md)  # type: ignore[arg-type]
+        raw = cast(SkillCheck, rule.check)(fm, skill_md)
         findings.extend(_findings_from_rule(rule, raw))
     return findings
 
@@ -183,7 +184,7 @@ def run_set_rules(
 ) -> list[tuple[Path, Finding]]:
     findings: list[tuple[Path, Finding]] = []
     for rule in SET_RULES:
-        raw = rule.check(metas)  # type: ignore[arg-type]
+        raw = cast(SetCheck, rule.check)(metas)
         for skill_path, path, message in raw:
             findings.append(
                 (
