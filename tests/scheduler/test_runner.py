@@ -1260,3 +1260,127 @@ def test_reload_jobs_keeps_old_skills_on_yaml_error(tmp_path: Path) -> None:
 
     assert "new-skill" not in sch._skill_registry
     assert [j.id for j in sch._jobs] == ["old_job"]
+
+
+def test_every_week_on_single_string_fires_only_on_that_day(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #10342 AC1."""
+    job = ScheduleJob.from_dict({
+        "id": "weekly_mon",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "every_week_on": "monday",
+        "action": "noop",
+        "notify": "silent",
+    })
+    assert job.every_week_on == ("monday",)
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch.reload_jobs()
+    spawned: list[tuple[str, date]] = []
+
+    def capture_spawn(j: ScheduleJob, d: date, **kwargs: object) -> None:
+        spawned.append((j.id, d))
+
+    monkeypatch.setattr(sch, "_spawn_job", capture_spawn)
+
+    sch.tick(datetime(2026, 12, 14, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+    assert spawned == [("weekly_mon", date(2026, 12, 14))]
+
+    spawned.clear()
+    sch.tick(datetime(2026, 12, 15, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+    assert spawned == []
+
+
+_WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday"]
+
+
+def test_every_week_on_weekdays_scheduled_skips_weekend(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #10342 AC2."""
+    job = ScheduleJob.from_dict({
+        "id": "weekday_sched",
+        "mode": "scheduled",
+        "every_day_at": "10:00",
+        "every_week_on": _WEEKDAYS,
+        "action": "noop",
+        "notify": "silent",
+    })
+    sch = PersonaScheduler(
+        slack=None,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch.reload_jobs()
+    spawned: list[tuple[str, date]] = []
+
+    def capture_spawn(j: ScheduleJob, d: date, **kwargs: object) -> None:
+        spawned.append((j.id, d))
+
+    monkeypatch.setattr(sch, "_spawn_job", capture_spawn)
+
+    for day in range(14, 19):
+        spawned.clear()
+        sch.tick(datetime(2026, 12, day, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+        assert spawned == [("weekday_sched", date(2026, 12, day))]
+
+    for day in (19, 20):
+        spawned.clear()
+        sch.tick(datetime(2026, 12, day, 10, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+        assert spawned == []
+
+
+def test_every_week_on_weekdays_fuzzy_window_skips_weekend_without_missed(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #10342 AC3."""
+    job = ScheduleJob.from_dict({
+        "id": "weekday_fuzzy",
+        "mode": "fuzzy_window",
+        "window_start": "09:00",
+        "window_end": "11:00",
+        "fuzzy_method": "hash",
+        "on_window_missed": "notify",
+        "notify": "slack_custom",
+        "slack_channel": "C1",
+        "every_week_on": _WEEKDAYS,
+        "action": "noop",
+    })
+    slack = _FakeSlack()
+    sch = PersonaScheduler(
+        slack=slack,
+        state_dir=tmp_path / "state",
+        jobs=[job],
+        repo_root=tmp_path,
+    )
+    sch.reload_jobs()
+    spawned: list[tuple[str, date]] = []
+
+    def capture_spawn(j: ScheduleJob, d: date, **kwargs: object) -> None:
+        spawned.append((j.id, d))
+
+    monkeypatch.setattr(sch, "_spawn_job", capture_spawn)
+
+    monday = date(2026, 12, 14)
+    sch.tick(datetime(2026, 12, 14, 11, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+    assert spawned == [("weekday_fuzzy", monday)]
+
+    saturday = date(2026, 12, 19)
+    posts_before = len(slack.posts)
+    spawned.clear()
+    sch.tick(datetime(2026, 12, 19, 11, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+    sch.tick(datetime(2026, 12, 19, 12, 0, tzinfo=ZoneInfo("Asia/Tokyo")))
+    assert spawned == []
+    assert not sch.paths.missed_path(job.id, saturday).is_file()
+    assert not sch.paths.planned_path(job.id, saturday).is_file()
+    assert len(slack.posts) == posts_before

@@ -874,6 +874,9 @@ class PersonaScheduler(BaseRunner):
             d = local.date()
             now_min = _to_minutes_since_midnight(local.hour, local.minute)
 
+            if job.every_week_on and DAY_NAMES[d.weekday()] not in job.every_week_on:
+                continue
+
             if job.mode != "interval":
                 if self._is_done(job, d):
                     continue
@@ -886,10 +889,6 @@ class PersonaScheduler(BaseRunner):
                 th, tm = job.target_hhmm_scheduled()
                 if local.hour != th or local.minute != tm:
                     continue
-                if job.every_week_on:
-                    expected_weekday = DAY_NAMES.index(job.every_week_on)
-                    if local.weekday() != expected_weekday:
-                        continue
                 slot = (d, th, tm)
                 if self._scheduled_fired_slot.get(job.id) == slot:
                     continue
