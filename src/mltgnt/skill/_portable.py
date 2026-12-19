@@ -323,8 +323,8 @@ def _python_parent_mark(tree: ast.AST, script_depth: int) -> bool:
             if bad_subscript or levels > script_depth:
                 return True
         if isinstance(node, ast.Call) and _is_os_path_dirname(node.func):
-            levels = _os_dirname_depth(node)
-            if levels is not None and levels > script_depth:
+            dirname_levels = _os_dirname_depth(node)
+            if dirname_levels is not None and dirname_levels > script_depth:
                 return True
     return False
 
