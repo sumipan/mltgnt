@@ -33,6 +33,11 @@ from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_tex
 
 _log = logging.getLogger(__name__)
 
+
+def _writes_daily_marks(job: ScheduleJob) -> bool:
+    return job.mode != "interval" and not job.chain_every_run
+
+
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig, SchedulerConfig
     from mltgnt.interfaces.media import MediaClient
@@ -335,6 +340,27 @@ class PersonaScheduler(BaseRunner):
             )
         return reasons
 
+    def _never_firing_chains(self, jobs: list[ScheduleJob]) -> list[str]:
+        by_id = {j.id: j for j in jobs}
+        reasons: list[str] = []
+        for job in jobs:
+            if job.mode != "chained" or job.chain_every_run or job.every_day_at:
+                continue
+            for dep_id in job.depends_on:
+                dep = by_id.get(dep_id)
+                if dep is None or _writes_daily_marks(dep):
+                    continue
+                if dep.mode == "interval":
+                    dep_detail = "(mode: interval)"
+                else:
+                    dep_detail = "(chain_every_run: true)"
+                reasons.append(
+                    f"job {job.id!r} depends on {dep_id!r} {dep_detail}, "
+                    f"which writes no daily done mark, so {job.id!r} never fires; "
+                    f"add chain_every_run: true to {job.id!r}"
+                )
+        return reasons
+
     def missing_declaration_receivers(self) -> list[str]:
         jobs = self._load_jobs()
         registry = self._discover_skills()
@@ -357,6 +383,10 @@ class PersonaScheduler(BaseRunner):
                     cycled,
                 )
                 jobs = [j for j in jobs if j.id not in cycled]
+            never = self._never_firing_chains(jobs)
+            if never:
+                _log.error("chained jobs never fire: %s", "; ".join(never))
+                return
             registry = self._discover_skills()
             missing = self._missing_declaration_receivers(jobs, registry)
             if missing:
@@ -713,7 +743,7 @@ class PersonaScheduler(BaseRunner):
     ) -> None:
         # chain_every_run jobs behave like interval jobs for state marks:
         # they may run many times per day, so never write done/skipped/failed.
-        marks_state = job.mode != "interval" and not job.chain_every_run
+        marks_state = _writes_daily_marks(job)
         job_run = replace(job, upstream_output=upstream_output) if upstream_output is not None else job
 
         def runner() -> None:
@@ -1030,6 +1060,12 @@ class PersonaScheduler(BaseRunner):
                         "Set SkillConfig(provided_capabilities=...) to the "
                         "capability names your host provides."
                     ),
+                )
+            never = self._never_firing_chains(jobs)
+            if never:
+                raise ConfigError(
+                    "; ".join(never),
+                    hint="Add chain_every_run: true to the downstream chained job.",
                 )
         self._stop.clear()
         self._clear_stale_running()
