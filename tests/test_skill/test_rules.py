@@ -186,6 +186,51 @@ class TestSetRulesV18V19:
         assert finding.code == "V19"
         assert finding.path == "commands/0/run/1"
 
+    def test_missing_frontmatter_run_path(self, tmp_path: Path) -> None:
+        """Issue #10469 AC11."""
+        skill_md = _skill_md(
+            tmp_path,
+            "chat-log",
+            "run: [python3, scripts/missing.py]\n",
+        )
+        meta = build_meta(
+            {
+                "name": "chat-log",
+                "description": "desc",
+                "run": ["python3", "scripts/missing.py"],
+            },
+            skill_md,
+        )
+        findings = run_set_rules({"chat-log": meta})
+        assert len(findings) == 1
+        _, finding = findings[0]
+        assert finding.code == "V19"
+        assert finding.path == "run/1"
+
+    def test_missing_declaration_run_path(self, tmp_path: Path) -> None:
+        """Issue #10469 AC12."""
+        skill_md = _skill_md(
+            tmp_path,
+            "chat-log",
+            "declarations:\n  - name: D\n"
+            "    run: [python3, scripts/missing.py]\n",
+        )
+        meta = build_meta(
+            {
+                "name": "chat-log",
+                "description": "desc",
+                "declarations": [
+                    {"name": "D", "run": ["python3", "scripts/missing.py"]},
+                ],
+            },
+            skill_md,
+        )
+        findings = run_set_rules({"chat-log": meta})
+        assert len(findings) == 1
+        _, finding = findings[0]
+        assert finding.code == "V19"
+        assert finding.path == "declarations/0/run/1"
+
 
 def test_run_skill_rules_skips_wrong_types_returns_empty(tmp_path: Path) -> None:
     """Issue #10133 AC14."""
