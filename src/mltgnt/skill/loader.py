@@ -18,7 +18,10 @@ from mltgnt.skill.declarations import (
     parse_declarations_frontmatter,
     parse_run_frontmatter,
 )
-from mltgnt.skill.requires import parse_requires_frontmatter
+from mltgnt.skill.requires import (
+    parse_env_passthrough_frontmatter,
+    parse_requires_frontmatter,
+)
 from mltgnt.skill.models import (
     ArtifactSpec,
     ConsumesSpec,
@@ -150,6 +153,13 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
     commands = parse_commands_frontmatter(fm.get("commands"))
     skill_run = parse_run_frontmatter(fm.get("run"))
     requires = parse_requires_frontmatter(fm.get("requires"))
+    if "env_passthrough" in fm and not skill_run:
+        raise ValueError(
+            "env_passthrough is only for script-only skills (run)"
+        )
+    env_passthrough = parse_env_passthrough_frontmatter(
+        fm.get("env_passthrough") if "env_passthrough" in fm else None
+    )
 
     return SkillMeta(
         name=name,
@@ -168,6 +178,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         commands=commands,
         run=skill_run,
         requires=requires,
+        env_passthrough=env_passthrough,
     )
 
 

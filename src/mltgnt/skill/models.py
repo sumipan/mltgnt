@@ -165,6 +165,7 @@ class SkillMeta:
     commands: list[SkillCommand] = field(default_factory=list)
     run: tuple[str, ...] = ()
     requires: list[str] = field(default_factory=list)
+    env_passthrough: tuple[str, ...] = ()
 
 
 @dataclass

@@ -10,7 +10,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
@@ -468,6 +468,14 @@ def wait_job(
     return _apply_status_lines(outcome)
 
 
+def _step_env_passthrough_kwargs(
+    env_passthrough: Sequence[str],
+) -> dict[str, list[str]]:
+    if env_passthrough:
+        return {"env_passthrough": list(env_passthrough)}
+    return {}
+
+
 def run_job_with_reply(
     prompt: str,
     engine: str,
@@ -482,6 +490,7 @@ def run_job_with_reply(
     permission: str | Permission | None = None,
     order_builder: OrderBuilder | None = None,
     task_timeout_sec: float | None = None,
+    env_passthrough: Sequence[str] = (),
 ) -> tuple[Outcome, Any | None]:
     """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
     from ghdag.pipeline import TaskQueue
@@ -507,6 +516,7 @@ def run_job_with_reply(
         resume_from_task = resume_run.from_task
         resume_required = True
 
+    passthrough_kwargs = _step_env_passthrough_kwargs(env_passthrough)
     optional_cwd = _step_config_optional_cwd(engine)
     if optional_cwd:
         skill_step = StepConfig(
@@ -518,6 +528,7 @@ def run_job_with_reply(
             cwd=optional_cwd["cwd"],
             resume_from_task=resume_from_task,
             resume_required=resume_required,
+            **passthrough_kwargs,
         )
     else:
         skill_step = StepConfig(
@@ -528,6 +539,7 @@ def run_job_with_reply(
             permission=permission,
             resume_from_task=resume_from_task,
             resume_required=resume_required,
+            **passthrough_kwargs,
         )
 
     exec_lines = api.enqueue(

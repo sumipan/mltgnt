@@ -5,10 +5,34 @@ Design: Issue #9034
 """
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 
 from mltgnt.config import get_skill_config
 from mltgnt.skill.models import SkillMeta
+
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+
+def parse_env_passthrough_frontmatter(raw: object) -> tuple[str, ...]:
+    """Parse frontmatter ``env_passthrough``; ``None`` and ``[]`` become ``()``."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(
+            f"env_passthrough must be a list of environment variable names: {raw!r}"
+        )
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not item or not _ENV_NAME_RE.match(item):
+            raise ValueError(
+                f"env_passthrough must be a list of environment variable names: {raw!r}"
+            )
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return tuple(result)
 
 
 def parse_requires_frontmatter(raw: object) -> list[str]:
