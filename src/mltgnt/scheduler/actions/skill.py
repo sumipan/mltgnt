@@ -424,11 +424,6 @@ def _resolve_skill_persona_context(
             _SkillPersonaContext(persona, engine, model, persona_name, persona.name),
             "",
         )
-    if aa.get("enable_pipeline", False):
-        return (
-            None,
-            f"job {job.id}: action_args.enable_pipeline requires action_args.persona",
-        )
     memory_max_raw = aa.get("memory_max_bytes", 0)
     if (
         not isinstance(memory_max_raw, bool)
@@ -484,12 +479,8 @@ def _build_script_skill_command(
 @dataclass
 class _LlmSkillPrep:
     skill_file: Any
-    argv_str: str
     knowledge_count_audit: int
     memory_bytes_audit: int
-    knowledge_count_cfg: int
-    memory_max_bytes_cfg: int
-    memory_exclude_source_tags_cfg: list[str] | None
     run_output: SkillRunResult
     prompt: str
     resolved_model: str | None
@@ -570,12 +561,8 @@ def _prepare_llm_skill_run(
     return (
         _LlmSkillPrep(
             skill_file=skill_file,
-            argv_str=argv_str,
             knowledge_count_audit=knowledge_count_audit,
             memory_bytes_audit=memory_bytes_audit,
-            knowledge_count_cfg=knowledge_count_cfg,
-            memory_max_bytes_cfg=memory_max_bytes_cfg,
-            memory_exclude_source_tags_cfg=memory_exclude_source_tags_cfg,
             run_output=run_output,
             prompt=prompt,
             resolved_model=resolved_model,
@@ -639,129 +626,6 @@ def run_approved_declaration(
         idempotency_key=idempotency_key,
         approved=True,
     )
-
-
-def _run_pipeline_action(
-    job: ScheduleJob,
-    *,
-    argv_str: str,
-    engine: str,
-    resolved_model: str | None,
-    persona: Any,
-    skill_registry: dict[str, Any],
-    repo_root: Path,
-    default_tz: str,
-    knowledge_count_cfg: int,
-    memory_max_bytes_cfg: int,
-    memory_exclude_source_tags_cfg: list[str] | None,
-    knowledge_count_audit: int,
-    memory_bytes_audit: int,
-    skill_name: str,
-    permission: str | None,
-    task_timeout_sec: float | None = None,
-) -> Outcome:
-    """enable_pipeline: match_pipeline -> compose -> typecheck -> run_dag.
-
-    On success the Outcome body is the last step's output with its trailing
-    ``PIPELINE_STATUS`` line restored, so the caller checks it like any other output.
-    """
-    import asyncio
-
-    from mltgnt.bridges.ghdag_bridge import compose_pipeline, run_dag, typecheck_dag
-    from mltgnt.interfaces.types import ChatInput, Message
-    from mltgnt.skill import load
-    from mltgnt.skill import runner as skill_runner
-    from mltgnt.skill.context import build_extra_context
-    from mltgnt.persona.schema import system_default_engine
-    from mltgnt.skill.matcher import match_pipeline
-
-    skills = skill_registry
-    persona_skills = persona.fm.skills or None
-    match_results = asyncio.run(
-        match_pipeline(
-            argv_str,
-            skills,
-            persona_skills=persona_skills,
-            engine=engine or system_default_engine(),
-        )
-    )
-    steps = compose_pipeline(
-        match_results, engine=engine, model=resolved_model
-    )
-
-    # Compose each stage prompt from skill body + persona
-    for step, mr in zip(steps, match_results):
-        assert mr.decisive is not None
-        skill_file = load(mr.decisive)
-        built_context = build_extra_context(
-            mr.decisive,
-            repo_root,
-            persona.name,
-            knowledge_count=knowledge_count_cfg,
-            memory_max_bytes=memory_max_bytes_cfg,
-            memory_exclude_source_tags=memory_exclude_source_tags_cfg,
-        )
-        extra_context = built_context.text if built_context is not None else None
-        chat_input = ChatInput(
-            source="scheduler",
-            session_key=job.id,
-            messages=[Message(role="user", content=mr.arguments or "")],
-            persona_name=persona.name,
-            model=resolved_model,
-        )
-        run_out = skill_runner.run(
-            skill_file, persona, mr.arguments, chat_input, extra_context=extra_context
-        )
-        step.prompt = next(
-            m["content"] for m in run_out.chat_input.messages if m["role"] == "system"
-        )
-        if run_out.chat_input.model is not None:
-            step.model = run_out.chat_input.model
-
-    typecheck_dag(steps, skills)
-
-    fired_at = datetime.now(ZoneInfo(default_tz))
-    request_id = str(uuid.uuid4())
-    dag_results = run_dag(
-        steps,
-        timeout=float(job.timeout_seconds or 120),
-        idempotency_key=f"scheduler:{job.id}:{fired_at.isoformat()}:pipeline",
-        jobs_dir=repo_root / "jobs",
-        exec_done_dir=repo_root / "jobs" / "done",
-        request_id=request_id,
-        skills=skills,
-        permission=permission,
-        task_timeout_sec=task_timeout_sec,
-    )
-
-    if knowledge_count_audit > 0 or memory_bytes_audit > 0:
-        _write_context_injection_audit(
-            repo_root / "jobs" / "audit.jsonl",
-            skill_name=skill_name,
-            job_id=job.id,
-            knowledge_count=knowledge_count_audit,
-            memory_bytes=memory_bytes_audit,
-        )
-
-    for step, step_outcome in zip(steps, dag_results):
-        if step_outcome.outcome == "skipped":
-            return Outcome.skipped(step_outcome.code or "SKIPPED")
-        if step_outcome.outcome == "failed":
-            reason = (
-                f"{step_outcome.code}: {step_outcome.detail}"
-                if step_outcome.detail
-                else str(step_outcome.code)
-            )
-            return Outcome.failed(
-                "PIPELINE_FAILED", f"pipeline: step '{step.id}' failed: {reason}"
-            )
-    final = dag_results[-1]
-    if final.status:
-        status_line = format_status_line(final.status)
-        return Outcome.ok(
-            f"{final.body}\n{status_line}" if final.body else status_line
-        )
-    return Outcome.ok(final.body)
 
 
 def _append_pipeline_status_order_hint(prompt: str, meta: SkillMeta) -> str:
@@ -1017,43 +881,6 @@ def run_skill(
             persona_ctx.engine,
             skill_registry,
             persona_skills,
-        )
-
-    if aa.get("enable_pipeline", False):
-        pipe_outcome = _run_pipeline_action(
-            job,
-            argv_str=prep.argv_str,
-            engine=persona_ctx.engine,
-            resolved_model=prep.resolved_model,
-            persona=persona_ctx.persona,
-            skill_registry=skill_registry,
-            repo_root=repo_root,
-            default_tz=default_tz,
-            knowledge_count_cfg=prep.knowledge_count_cfg,
-            memory_max_bytes_cfg=prep.memory_max_bytes_cfg,
-            memory_exclude_source_tags_cfg=prep.memory_exclude_source_tags_cfg,
-            knowledge_count_audit=prep.knowledge_count_audit,
-            memory_bytes_audit=prep.memory_bytes_audit,
-            skill_name=skill_name,
-            permission=permission,
-            task_timeout_sec=task_timeout_sec,
-        )
-        if pipe_outcome.outcome != "ok":
-            return pipe_outcome
-        # Check against the job's own skill: the same declarations the scheduler
-        # strips with in _spawn_job.
-        violation, _status = _status_check(meta, pipe_outcome.body, enforce=enforce)
-        if violation:
-            return _contract_failure(pipe_outcome.body, violation)
-        return _outcome_from_output(
-            job,
-            skill_name=skill_name,
-            meta=meta,
-            msg=pipe_outcome.body,
-            decl_context=decl_context,
-            fired_at=fired_at,
-            repo_root=repo_root,
-            keep_approval_lines=keep_approval_lines,
         )
 
     from mltgnt.bridges.ghdag_bridge import fanout_children_count, run_job_with_reply

@@ -12,7 +12,7 @@ from unittest.mock import patch
 import pytest
 from ghdag.llm import LLMResult
 
-from mltgnt.skill.matcher import match, match_pipeline, match_triggers_only, split_pipe_segments
+from mltgnt.skill.matcher import match, match_triggers_only
 from mltgnt.skill.models import SkillMeta
 
 
@@ -302,21 +302,6 @@ class TestMatcherEngine:
         assert result.decisive is not None
         assert llm_calls == []
 
-    @pytest.mark.asyncio
-    async def test_match_pipeline_passes_engine(self) -> None:
-        engines: list[str | None] = []
-
-        def _tracking_llm(prompt: str, **kwargs):
-            engines.append(kwargs.get("engine"))
-            return _fake_result("none")
-
-        with patch("mltgnt.skill.matcher.llm_call", side_effect=_tracking_llm):
-            results = await match_pipeline("/review x | hello world", SKILLS, engine="codex")
-        assert len(results) == 2
-        assert results[0].decisive is not None
-        assert results[0].decisive.name == "review"
-        assert engines == ["codex", "codex"]
-
 
 class TestMatchTriggersOnly:
     def test_match_by_trigger_keyword(self) -> None:
@@ -430,64 +415,6 @@ class TestAgenticDiscover:
         with patch("mltgnt.skill.matcher.llm_call", side_effect=_fake):
             result = await match("hello", SKILLS, persona_skills=None, engine="claude")
         assert result.rationale == "none"
-
-
-class TestSplitPipeSegments:
-    def test_two_segments(self) -> None:
-        assert split_pipe_segments("/skill-a foo | /skill-b") == ["/skill-a foo", "/skill-b"]
-
-    def test_three_segments(self) -> None:
-        assert split_pipe_segments("/skill-a foo | /skill-b bar | /skill-c") == [
-            "/skill-a foo",
-            "/skill-b bar",
-            "/skill-c",
-        ]
-
-    def test_no_spaces_around_pipe(self) -> None:
-        assert split_pipe_segments("/skill-a foo|bar") == ["/skill-a foo|bar"]
-
-    def test_no_pipe(self) -> None:
-        assert split_pipe_segments("plain text") == ["plain text"]
-
-
-class TestMatchPipeline:
-    PIPELINE_SKILLS = {
-        "skill-a": _meta("skill-a"),
-        "skill-b": _meta("skill-b"),
-        "skill-c": _meta("skill-c"),
-    }
-
-    @pytest.mark.asyncio
-    async def test_two_skill_pipeline(self) -> None:
-        results = await match_pipeline("/skill-a foo | /skill-b", self.PIPELINE_SKILLS)
-        assert len(results) == 2
-        assert results[0].decisive is not None
-        assert results[0].decisive.name == "skill-a"
-        assert results[0].arguments == "foo"
-        assert results[1].decisive is not None
-        assert results[1].decisive.name == "skill-b"
-        assert results[1].arguments == ""
-
-    @pytest.mark.asyncio
-    async def test_single_skill_backward_compat(self) -> None:
-        results = await match_pipeline("/single-skill arg", {"single-skill": _meta("single-skill")})
-        assert len(results) == 1
-        assert results[0].decisive is not None
-        assert results[0].decisive.name == "single-skill"
-        assert results[0].arguments == "arg"
-
-    @pytest.mark.asyncio
-    async def test_trigger_pipeline(self) -> None:
-        skills = {
-            "skill-a": _meta("skill-a", triggers=["trigger-a"]),
-            "skill-b": _meta("skill-b", triggers=["trigger-b"]),
-        }
-        results = await match_pipeline("trigger-a | trigger-b", skills)
-        assert len(results) == 2
-        assert results[0].decisive is not None
-        assert results[0].decisive.name == "skill-a"
-        assert results[1].decisive is not None
-        assert results[1].decisive.name == "skill-b"
 
 
 HYBRID_SKILLS = {

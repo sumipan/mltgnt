@@ -705,7 +705,7 @@ class TestLlmSkillWithoutPersona:
         from mltgnt.scheduler.actions.skill import run_skill
         from mltgnt.scheduler.models import ScheduleJob
 
-        from .skill_helpers import _ENQUEUE, _RUN_DAG, _make_skill_meta
+        from .skill_helpers import _ENQUEUE, _make_skill_meta
 
         meta = _make_skill_meta("extract-skill", tmp_path)
         job = ScheduleJob.from_dict(
@@ -718,10 +718,7 @@ class TestLlmSkillWithoutPersona:
                 "action_args": {"skill": "extract-skill", **action_args},
             }
         )
-        with (
-            patch(_ENQUEUE) as mock_wait,
-            patch(_RUN_DAG) as mock_dag,
-        ):
+        with patch(_ENQUEUE) as mock_wait:
             outcome = run_skill(
                 job,
                 persona_dir=tmp_path / "unused",
@@ -730,16 +727,14 @@ class TestLlmSkillWithoutPersona:
                 repo_root=tmp_path,
             )
         mock_wait.assert_not_called()
-        mock_dag.assert_not_called()
         return outcome
 
     @pytest.mark.parametrize(
         ("action_args", "key"),
         [
-            ({"enable_pipeline": True}, "enable_pipeline"),
             ({"memory_max_bytes": 100}, "memory_max_bytes"),
         ],
-        ids=["enable_pipeline", "memory_max_bytes"],
+        ids=["memory_max_bytes"],
     )
     def test_llm_skill_without_persona_rejects_persona_only_settings(
         self, tmp_path: Path, action_args: dict, key: str

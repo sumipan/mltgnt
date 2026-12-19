@@ -77,6 +77,24 @@ def test_from_dict_on_exit_removed() -> None:
     assert "PIPELINE_STATUS: SKIPPED" in msg
 
 
+@pytest.mark.parametrize("enable_pipeline", [True, False])
+def test_from_dict_enable_pipeline_removed(enable_pipeline: bool) -> None:
+    """AC2: enable_pipeline is rejected with the job id and chain_every_run hint."""
+    with pytest.raises(ValueError) as exc_info:
+        ScheduleJob.from_dict({
+            "id": "j_pipe",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "action": "skill",
+            "notify": "silent",
+            "action_args": {"skill": "s", "enable_pipeline": enable_pipeline},
+        })
+    msg = str(exc_info.value)
+    assert "j_pipe" in msg
+    assert "enable_pipeline was removed" in msg
+    assert "chain_every_run" in msg
+
+
 def test_from_dict_on_exit_removed_before_unknown_key_check() -> None:
     """The on_exit message wins over the generic unknown-keys message."""
     with pytest.raises(ValueError) as exc_info:

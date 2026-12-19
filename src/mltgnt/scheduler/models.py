@@ -132,6 +132,12 @@ class ScheduleJob:
         args = raw.get("action_args") or {}
         if not isinstance(args, dict):
             raise ValueError(f"job {jid}: action_args must be a dict")
+        if "enable_pipeline" in args:
+            raise ValueError(
+                f"job {jid}: action_args.enable_pipeline was removed. "
+                "Chain skills with a separate job using mode: chained and "
+                "chain_every_run: true."
+            )
         timeout = int(args.get("timeout_seconds", raw.get("timeout_seconds", 600)))
 
         every = raw.get("every_day_at")

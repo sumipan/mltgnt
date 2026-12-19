@@ -554,32 +554,6 @@ def test_script_skill_declaration_after_status_line_is_not_a_violation(
         assert "status_warning" not in audit_path.read_text(encoding="utf-8")
 
 
-def test_pipeline_output_returns_status_and_declarations(tmp_path: Path) -> None:
-    """Issue #9785 AC7."""
-    meta = _meta(
-        tmp_path,
-        markers=["ACCEPTED"],
-        declarations=[Declaration(name="NOTE", run=(), payload="text")],
-    )
-    pipe_msg = "body\nNOTE: y\nPIPELINE_STATUS: ACCEPTED"
-
-    with patch(
-        "mltgnt.scheduler.actions.skill._run_pipeline_action",
-        return_value=Outcome.ok(pipe_msg),
-    ):
-        outcome = run_skill(
-            _job(action_args={"skill": "demo", "persona": "p", "enable_pipeline": True}),
-            persona_dir=_persona(tmp_path),
-            skill_registry={"demo": meta},
-            default_tz="Asia/Tokyo",
-            repo_root=tmp_path,
-        )
-    assert outcome.body == "body"
-    assert outcome.status == "ACCEPTED"
-    assert len(outcome.declarations) == 1
-    assert outcome.declarations[0].declaration.name == "NOTE"
-
-
 def test_script_skill_pipeline_skipped_without_status_warning_audit(
     tmp_path: Path,
 ) -> None:
@@ -877,33 +851,57 @@ def test_audit_exit_code_for_contract_violation_and_job_failure(
     assert any("contract_violation: P3: status line missing" in d for d in first["diagnostics"])
 
 
-def test_pipeline_path_contract_violation_has_no_repair(tmp_path: Path) -> None:
-    """enable_pipeline: P3 against the job's own skill; no repair run."""
-    meta = _meta(tmp_path, markers=["ACCEPTED"])
-    with patch(
-        "mltgnt.scheduler.actions.skill._run_pipeline_action",
-        return_value=Outcome.ok("final output"),
-    ), patch(_RUN) as mock_run:
-        outcome = _run(tmp_path, meta, enable_pipeline=True)
-    assert outcome.code == "CONTRACT_VIOLATION"
-    assert "P3: status line missing" in outcome.detail
-    mock_run.assert_not_called()
+class TestTaskTimeoutSecPassthrough:
+    """action_args.task_timeout_sec is forwarded as the ghdag task timeout."""
 
+    @staticmethod
+    def _capture_single(tmp_path: Path, action_args: dict) -> dict:
+        from .skill_helpers import _ENQUEUE, _make_persona, _make_skill_meta, _skill_job
 
-def test_pipeline_path_failure_and_skip_pass_through(tmp_path: Path) -> None:
-    meta = _meta(tmp_path, markers=["ACCEPTED"])
-    for result in (Outcome.failed("PIPELINE_FAILED", "step failed"), Outcome.skipped("SKIPPED")):
-        with patch(
-            "mltgnt.scheduler.actions.skill._run_pipeline_action", return_value=result
-        ):
-            assert _run(tmp_path, meta, enable_pipeline=True) == result
+        persona_dir = _make_persona(tmp_path)
+        meta = _make_skill_meta("test-skill", tmp_path)
+        job = _skill_job(
+            action_args={"skill": "test-skill", "persona": "persona-a", **action_args}
+        )
+        captured_kwargs: dict = {}
 
+        def capture_enqueue(**kwargs):
+            captured_kwargs.update(kwargs)
+            return Outcome.ok("ok"), None
 
-def test_pipeline_path_enforce_false(tmp_path: Path) -> None:
-    meta = _meta(tmp_path, markers=["ACCEPTED"])
-    with patch(
-        "mltgnt.scheduler.actions.skill._run_pipeline_action",
-        return_value=Outcome.ok("final output"),
-    ):
-        outcome = _run(tmp_path, meta, enable_pipeline=True, enforce_status_markers=False)
-    assert outcome == Outcome.ok("final output")
+        with patch(_ENQUEUE, side_effect=capture_enqueue):
+            run_skill(
+                job,
+                persona_dir=persona_dir,
+                skill_registry={"test-skill": meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        return captured_kwargs
+
+    def test_passed_when_set(self, tmp_path: Path, capsys) -> None:
+        kwargs = self._capture_single(tmp_path, {"task_timeout_sec": 300})
+        assert kwargs["task_timeout_sec"] == 300.0
+        assert isinstance(kwargs["task_timeout_sec"], float)
+        assert "task_timeout_sec" not in capsys.readouterr().err
+
+    def test_permission_none_when_unset(self, tmp_path: Path, capsys) -> None:
+        kwargs = self._capture_single(tmp_path, {})
+        assert "task_timeout_sec" in kwargs
+        assert kwargs["task_timeout_sec"] is None
+        assert "task_timeout_sec" not in capsys.readouterr().err
+
+    def test_invalid_values_are_ignored_with_warning(
+        self, tmp_path: Path, capsys
+    ) -> None:
+        for i, raw in enumerate([0, -5, "300", True]):
+            sub = tmp_path / f"case{i}"
+            sub.mkdir()
+            kwargs = self._capture_single(sub, {"task_timeout_sec": raw})
+            assert kwargs["task_timeout_sec"] is None, raw
+            err_lines = [
+                ln
+                for ln in capsys.readouterr().err.splitlines()
+                if "task_timeout_sec" in ln
+            ]
+            assert len(err_lines) == 1, (raw, err_lines)
