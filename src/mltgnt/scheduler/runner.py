@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.interfaces.media import adapt_client
-from mltgnt.scheduler.actions.skill import run_skill
+from mltgnt.scheduler.actions.skill import _exit_code_for, run_skill
 from mltgnt.skill.declarations import DeclaredLine, DeclarationError
 from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler.base_runner import BaseRunner
@@ -32,6 +32,11 @@ from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_ba
 from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_text
 
 _log = logging.getLogger(__name__)
+
+
+def exit_code_for_outcome(outcome: Outcome) -> int:
+    """Map a skill ``Outcome`` to the process exit code used by scheduled skill runs."""
+    return _exit_code_for(outcome)
 
 
 def _writes_daily_marks(job: ScheduleJob) -> bool:

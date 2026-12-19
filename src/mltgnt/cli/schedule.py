@@ -5,8 +5,7 @@ import json
 
 from mltgnt.cli import run as run_module
 from mltgnt.exceptions import ConfigError
-from mltgnt.scheduler.actions.skill import _exit_code_for
-from mltgnt.scheduler.runner import PersonaScheduler
+from mltgnt.scheduler.runner import PersonaScheduler, exit_code_for_outcome
 from mltgnt.skill.outcome import Outcome
 
 
@@ -90,6 +89,6 @@ def execute(args: argparse.Namespace) -> int:
         )
 
     outcome = scheduler.run_once(args.job_id, notify=args.notify)
-    exit_code = _exit_code_for(outcome)
+    exit_code = exit_code_for_outcome(outcome)
     _print_outcome(args.job_id, outcome, exit_code, as_json=args.json)
     return exit_code
