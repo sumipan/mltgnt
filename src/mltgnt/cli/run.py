@@ -36,7 +36,7 @@ def resolve_factory(spec: str) -> Callable[[], object]:
         ) from exc
 
     try:
-        factory = getattr(module, func_name)
+        factory: object = getattr(module, func_name)
     except AttributeError as exc:
         raise ConfigError(
             f"function {func_name!r} not found in module {module_path!r}",
