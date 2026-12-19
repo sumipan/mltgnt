@@ -19,6 +19,7 @@ from mltgnt.skill.declarations import (
     parse_run_frontmatter,
 )
 from mltgnt.skill.requires import (
+    parse_bin_frontmatter,
     parse_env_passthrough_frontmatter,
     parse_requires_frontmatter,
 )
@@ -158,6 +159,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
     env_passthrough = parse_env_passthrough_frontmatter(
         fm.get("env_passthrough") if "env_passthrough" in fm else None
     )
+    bin_names = parse_bin_frontmatter(fm.get("bin") if "bin" in fm else None)
 
     return SkillMeta(
         name=name,
@@ -177,6 +179,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         run=skill_run,
         requires=requires,
         env_passthrough=env_passthrough,
+        bin=bin_names,
     )
 
 

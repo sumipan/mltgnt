@@ -146,7 +146,9 @@ class SkillConfig:
 
     provided_capabilities: when set, returns capability names the host currently
     provides; the scheduler compares them to ``SkillMeta.requires`` before running
-    scheduled skill jobs. ``None`` disables the check.
+    scheduled skill jobs. When ``None``, scheduled jobs for skills with non-empty
+    ``requires`` prevent scheduler startup and such skills are not run;
+    ``env_passthrough`` and ``bin`` are still checked on each run.
 
     requires_skip_message: optional formatter for skip notifications; receives the
     skill name and missing capability names in ``requires`` order. Return ``None``

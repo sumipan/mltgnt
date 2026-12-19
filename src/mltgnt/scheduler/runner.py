@@ -310,6 +310,31 @@ class PersonaScheduler(BaseRunner):
                     )
         return reasons
 
+    def _unchecked_requires(
+        self,
+        jobs: list[ScheduleJob],
+        registry: dict[str, "SkillMeta"],
+    ) -> list[str]:
+        from mltgnt.config import get_skill_config
+
+        if get_skill_config().provided_capabilities is not None:
+            return []
+        reasons: list[str] = []
+        for job in jobs:
+            if job.action != "skill":
+                continue
+            skill_name = job.action_args.get("skill")
+            if not skill_name or not isinstance(skill_name, str):
+                continue
+            meta = registry.get(skill_name)
+            if meta is None or not meta.requires:
+                continue
+            reasons.append(
+                f"job {job.id!r} skill {skill_name!r} has requires but "
+                "SkillConfig(provided_capabilities=...) is not set"
+            )
+        return reasons
+
     def missing_declaration_receivers(self) -> list[str]:
         jobs = self._load_jobs()
         registry = self._discover_skills()
@@ -336,6 +361,13 @@ class PersonaScheduler(BaseRunner):
             missing = self._missing_declaration_receivers(jobs, registry)
             if missing:
                 _log.error("declaration receivers missing: %s", "; ".join(missing))
+                return
+            unchecked = self._unchecked_requires(jobs, registry)
+            if unchecked:
+                _log.error(
+                    "skill requires unchecked: %s",
+                    "; ".join(unchecked),
+                )
                 return
             self._skill_registry = registry
             self._jobs = jobs
@@ -984,6 +1016,22 @@ class PersonaScheduler(BaseRunner):
             missing = []
         if missing:
             raise DeclarationError(missing)
+        try:
+            jobs = self._load_jobs()
+            registry = self._discover_skills()
+        except ConfigError:
+            pass
+        else:
+            unchecked = self._unchecked_requires(jobs, registry)
+            if unchecked:
+                raise ConfigError(
+                    "; ".join(unchecked),
+                    code="SKILL_REQUIRES_UNCHECKED",
+                    hint=(
+                        "Set SkillConfig(provided_capabilities=...) to the "
+                        "capability names your host provides."
+                    ),
+                )
         self._stop.clear()
         self._clear_stale_running()
 

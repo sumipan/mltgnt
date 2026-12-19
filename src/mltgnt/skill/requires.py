@@ -5,13 +5,16 @@ Design: Issue #9034
 """
 from __future__ import annotations
 
+import os
 import re
+import shutil
 from collections.abc import Collection
 
 from mltgnt.config import get_skill_config
 from mltgnt.skill.models import SkillMeta
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_BIN_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._+-]*$")
 
 
 def parse_env_passthrough_frontmatter(raw: object) -> tuple[str, ...]:
@@ -28,6 +31,27 @@ def parse_env_passthrough_frontmatter(raw: object) -> tuple[str, ...]:
         if not isinstance(item, str) or not item or not _ENV_NAME_RE.match(item):
             raise ValueError(
                 f"env_passthrough must be a list of environment variable names: {raw!r}"
+            )
+        if item not in seen:
+            seen.add(item)
+            result.append(item)
+    return tuple(result)
+
+
+def parse_bin_frontmatter(raw: object) -> tuple[str, ...]:
+    """Parse frontmatter ``bin``; ``None`` and ``[]`` become ``()``."""
+    if raw is None:
+        return ()
+    if not isinstance(raw, list):
+        raise ValueError(
+            f"bin must be a list of executable names on PATH: {raw!r}"
+        )
+    seen: set[str] = set()
+    result: list[str] = []
+    for item in raw:
+        if not isinstance(item, str) or not item or not _BIN_NAME_RE.match(item):
+            raise ValueError(
+                f"bin must be a list of executable names on PATH: {raw!r}"
             )
         if item not in seen:
             seen.add(item)
@@ -68,18 +92,29 @@ def missing_requires(
 
 
 def unmet_requires(meta: SkillMeta) -> list[str]:
-    """Return ``meta.requires`` names not provided by ``SkillConfig``.
+    """Return declared dependencies that are not satisfied before a scheduled run.
 
-    Returns ``[]`` when no provider is configured or ``meta.requires`` is empty
-    (the provider is not called in that case). Exceptions from the provider propagate.
+    Order: ``requires``, then ``env_passthrough``, then ``bin``. The capability
+    provider is not called when ``meta.requires`` is empty. Exceptions from the
+    provider propagate.
     """
-    if not meta.requires:
-        return []
-    provider = get_skill_config().provided_capabilities
-    if provider is None:
-        return []
-    missing = missing_requires({meta.name: meta}, provided=provider())
-    return missing.get(meta.name, [])
+    missing: list[str] = []
+    if meta.requires:
+        provider = get_skill_config().provided_capabilities
+        if provider is None:
+            missing.extend(meta.requires)
+        else:
+            cap_missing = missing_requires(
+                {meta.name: meta}, provided=provider()
+            ).get(meta.name, [])
+            missing.extend(cap_missing)
+    for name in meta.env_passthrough:
+        if name not in os.environ:
+            missing.append(f"env:{name}")
+    for name in meta.bin:
+        if shutil.which(name) is None:
+            missing.append(f"bin:{name}")
+    return missing
 
 
 def requires_skip_message(skill_name: str, missing: list[str]) -> str | None:
@@ -88,6 +123,4 @@ def requires_skip_message(skill_name: str, missing: list[str]) -> str | None:
     if custom is not None:
         return custom(skill_name, missing)
     joined = ", ".join(missing)
-    return (
-        f"Skipped skill '{skill_name}': missing required capabilities: {joined}"
-    )
+    return f"Skipped skill '{skill_name}': missing: {joined}"
