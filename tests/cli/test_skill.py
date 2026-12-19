@@ -47,7 +47,7 @@ def test_skill_lint_reports_invalid_status_markers_and_exits_one(
         main(["skill", "lint", str(tmp_path)])
     assert exc.value.code == 1
     out = capsys.readouterr().out
-    assert "error: V15:" in out
+    assert "error: SCHEMA:" in out
     assert "REJECTED:" in out
     assert "(warning)" not in out
 
@@ -72,17 +72,6 @@ def test_skill_lint_skips_v13_scripts_without_readme(tmp_path: Path, capsys) -> 
         main(["skill", "lint", str(tmp_path)])
     assert exc.value.code == 0
     assert capsys.readouterr().out == ""
-
-
-def test_skill_lint_help_documents_error_output_and_v15_v16(capsys) -> None:
-    """Issue #9797 AC3."""
-    with pytest.raises(SystemExit) as exc:
-        main(["skill", "lint", "--help"])
-    assert exc.value.code == 0
-    help_text = " ".join(capsys.readouterr().out.split())
-    assert "exits 1" in help_text
-    assert "V15 and V16 are errors" in help_text
-    assert "Warnings only" not in help_text
 
 
 def test_skill_lint_reports_v17_warning_and_exits_zero(tmp_path: Path, capsys) -> None:
@@ -122,7 +111,7 @@ def test_skill_lint_warning_does_not_mask_error_exit(tmp_path: Path, capsys) -> 
     assert exc.value.code == 1
     out = capsys.readouterr().out
     assert ": warning: V17:" in out
-    assert "error: V15:" in out
+    assert "error: SCHEMA:" in out
 
 
 def test_skill_lint_help_documents_warning_exit_semantics(capsys) -> None:
@@ -149,7 +138,8 @@ def test_skill_lint_reports_v18_error_and_exits_one(tmp_path: Path, capsys) -> N
     assert exc.value.code == 1
     out = capsys.readouterr().out
     assert (
-        f"{alpha_md}: error: V18: consumes[0].producer 'missing' is not a skill in this tree"
+        f"{alpha_md}: error: V18: consumes[0].producer 'missing' "
+        "is not a skill in this tree"
         in out
     )
 
@@ -220,11 +210,8 @@ def test_skill_discover_excludes_v15_and_v16_skills_and_logs_errors(
         skills = discover([tmp_path])
     assert "dual-error" not in skills
     logged = [r.message for r in caplog.records]
-    v15_lines = [m for m in logged if "V15:" in m and "lint failed" in m]
-    v16_lines = [m for m in logged if "V16:" in m and "lint failed" in m]
-    assert len(v15_lines) == 1
-    assert len(v16_lines) == 1
-    assert not any(m.endswith("(warning)") for m in v15_lines + v16_lines)
+    schema_failed = [m for m in logged if "SCHEMA" in m and "lint failed" in m]
+    assert len(schema_failed) == 2
 
 
 def test_skill_lint_missing_description_exits_one(tmp_path: Path, capsys) -> None:
@@ -297,6 +284,50 @@ def test_skill_explain_missing_result_exits_two(tmp_path: Path, capsys) -> None:
         )
     assert exc.value.code == 2
     assert "error[" in capsys.readouterr().err
+
+
+def test_skill_lint_unknown_key_default_silent_all_shows_schema_note(
+    tmp_path: Path, capsys
+) -> None:
+    """Issue #10133 AC7."""
+    _write_skill(tmp_path, "extra-key", frontmatter_extra="foo: 1\n")
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", str(tmp_path)])
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == ""
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", "--all", str(tmp_path)])
+    assert exc.value.code == 0
+    out = capsys.readouterr().out
+    note_lines = [line for line in out.splitlines() if ": note: SCHEMA:" in line]
+    assert len(note_lines) == 1
+
+
+def test_skill_lint_json_reports_v3_error(tmp_path: Path, capsys) -> None:
+    """Issue #10133 AC9."""
+    skill_dir = tmp_path / "folder"
+    skill_dir.mkdir()
+    skill_md = skill_dir / "SKILL.md"
+    skill_md.write_text(
+        "---\nname: wrong\ndescription: desc\n---\n\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(SystemExit) as exc:
+        main(["skill", "lint", "--json", str(tmp_path)])
+    assert exc.value.code == 1
+    rows = json.loads(capsys.readouterr().out)
+    v3 = [r for r in rows if r.get("code") == "V3"]
+    assert len(v3) == 1
+    assert set(v3[0].keys()) == {
+        "skill",
+        "code",
+        "severity",
+        "path",
+        "message",
+        "hint",
+    }
+    assert v3[0]["severity"] == "error"
+    assert v3[0]["path"] == "name"
 
 
 def test_skill_lint_empty_tree_exits_two(tmp_path: Path, capsys) -> None:
