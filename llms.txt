@@ -37,6 +37,7 @@ Stability: `mltgnt.__all__`, `mltgnt.interfaces` (including `mltgnt.interfaces.m
 Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`.
 
 - `mltgnt run --components MODULE:FUNCTION`: start host-provided daemon components under a PID lock (`--pid-file PATH` optional)
+- `mltgnt schedule run-once JOB_ID --scheduler MODULE:FUNCTION`: run one scheduled job once the same way the daemon does (disabled jobs included) and print its `Outcome`; `FUNCTION()` returns an unstarted `PersonaScheduler`. Writes no scheduler state and fires no chained jobs. `--notify` posts like the daemon; `--json` prints one JSON object
 - `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
 - `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
 - `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
