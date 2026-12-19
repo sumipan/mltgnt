@@ -215,7 +215,7 @@ Imports `MODULE` and calls `FUNCTION()`, which returns an unstarted `PersonaSche
 | `--notify` | no | Post notifications the same way as the daemon scheduler |
 | `--json` | no | Print a single JSON object on stdout |
 
-Jobs with `enabled: false` still run. The command does not write running markers (`running/`), daily outcome markers (`done/`, `failed/`, `skipped/`), `planned/`, or interval last-run state. It does not fire chained downstream jobs; `chain_every_run` jobs run without upstream output. Without `--notify`, nothing is posted and nothing is written to memory. Before execution, the same startup checks the daemon applies to one job run here (missing declaration receivers and unchecked `requires`).
+Jobs with `enabled: false` still run. The command does not write running markers (`running/`), daily outcome markers (`done/`, `failed/`, `skipped/`), `planned/`, or interval last-run state. It does not fire chained downstream jobs; `chain_every_run` jobs run without upstream output. Without `--notify`, nothing is posted and nothing is written to memory. Before running, the command applies the daemon's startup checks to this one job (missing declaration receivers and unchecked `requires`).
 
 Text output prints `outcome: <ok|skipped|failed>`, then optional `status:` and `code:` lines when set, a blank line, then the body on `ok` or `detail` otherwise. With `--json`, stdout is one object with `job_id`, `outcome`, `status`, `code`, `body`, `detail`, `declarations` (each entry has `name`, `mark`, `raw`), and `exit_code`.
 
