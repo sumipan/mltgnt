@@ -189,6 +189,62 @@ class TestScheduledSkillRun:
         load_persona.assert_not_called()
         runner_run.assert_not_called()
 
+    def test_script_skill_job_carries_env_passthrough(self, tmp_path: Path) -> None:
+        """Issue #10359 AC6: scheduled script skill passes env names to ghdag."""
+        from unittest.mock import patch
+
+        from mltgnt.scheduler.actions.skill import run_skill
+        from mltgnt.scheduler.models import ScheduleJob
+        from mltgnt.skill.models import SkillMeta
+
+        from tests.ghdag_bridge_helpers import _WAIT
+
+        skill_md = tmp_path / "SKILL.md"
+        skill_md.write_text("---\nname: s\ndescription: d\n---\n", encoding="utf-8")
+        run_meta = SkillMeta(
+            name="s",
+            description="d",
+            argument_hint="",
+            model=None,
+            path=skill_md,
+            run=("echo", "ok"),
+            env_passthrough=("EXAMPLE_TOKEN",),
+        )
+        job = ScheduleJob.from_dict(
+            {
+                "id": "j-env",
+                "mode": "scheduled",
+                "action": "skill",
+                "notify": "silent",
+                "every_day_at": "09:00",
+                "timeout_seconds": 1,
+                "action_args": {"skill": "s"},
+            }
+        )
+        jobs_dir = tmp_path / "jobs"
+        jobs_dir.mkdir()
+        (jobs_dir / "exec.jsonl").write_text("", encoding="utf-8")
+        (jobs_dir / "done").mkdir()
+
+        with patch(_WAIT, side_effect=TimeoutError("timed out")):
+            outcome = run_skill(
+                job,
+                persona_dir=tmp_path / "agents",
+                skill_registry={"s": run_meta},
+                default_tz="Asia/Tokyo",
+                repo_root=tmp_path,
+            )
+        assert outcome.outcome == "failed"
+        assert outcome.code == "TIMEOUT"
+        lines = [
+            ln
+            for ln in (tmp_path / "jobs" / "exec.jsonl").read_text().splitlines()
+            if ln.strip()
+        ]
+        record = json.loads(lines[0])
+        annotations = record.get("annotations") or {}
+        assert annotations.get("env_passthrough") == ["EXAMPLE_TOKEN"]
+
     def test_persona_is_optional_only_for_scheduled_run(self, tmp_path: Path) -> None:
         """Issue #8626 AC-4: missing persona OK with SkillMeta.run shell jobs.
 

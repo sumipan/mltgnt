@@ -97,6 +97,25 @@ def test_declaration_approval_true_requires_run() -> None:
     )
 
 
+def test_env_passthrough_requires_run() -> None:
+    """Issue #10359 AC7."""
+    assert (
+        validate_frontmatter(
+            {
+                "description": "x",
+                "run": ["true"],
+                "env_passthrough": ["EXAMPLE_TOKEN"],
+            }
+        )
+        == []
+    )
+    fm = {
+        "description": "x",
+        "env_passthrough": ["EXAMPLE_TOKEN"],
+    }
+    assert len(validate_frontmatter(fm)) >= 1
+
+
 def test_command_name_pattern_violation_path() -> None:
     """Issue #10132 AC8."""
     findings = validate_frontmatter(

@@ -267,6 +267,17 @@
       },
       "uniqueItems": true
     },
+    "env_passthrough": {
+      "description": "Environment variable names to pass through to script-only skill shell tasks.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z_][A-Za-z0-9_]*$"
+      }
+    },
     "side_effects": {
       "description": "Declared side effects.",
       "type": "object",
@@ -354,6 +365,18 @@
             ]
           }
         }
+      }
+    },
+    {
+      "if": {
+        "required": [
+          "env_passthrough"
+        ]
+      },
+      "then": {
+        "required": [
+          "run"
+        ]
       }
     }
   ],
