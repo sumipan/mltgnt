@@ -57,7 +57,7 @@ def check_fence(
             Path(code_path), code_ref, skill_names, findings, parse_findings
         )
 
-    ledger_issues, ledger_rows, ledger_pairs = _read_ledger(ledger, ledger_label)
+    ledger_issues, ledger_rows, ledger_pairs = read_ledger(ledger, ledger_label)
 
     stale_lines: list[tuple[int, tuple[str, Finding]]] = []
     for row in ledger_rows:
@@ -145,7 +145,7 @@ def _scan_file(
     findings: set[tuple[str, str]],
     parse_findings: list[tuple[str, Finding]],
 ) -> None:
-    if _is_python_file(path):
+    if is_python_file(path):
         try:
             source = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -166,7 +166,7 @@ def _scan_file(
                 )
             )
             return
-        skip_ids = _docstring_constant_ids(tree)
+        skip_ids = docstring_constant_ids(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Constant):
                 continue
@@ -180,7 +180,7 @@ def _scan_file(
                     findings.add((report_path, skill))
         return
 
-    if not _is_shebang_script(path):
+    if not is_shebang_script(path):
         return
 
     try:
@@ -192,7 +192,7 @@ def _scan_file(
             findings.add((report_path, skill))
 
 
-def _docstring_constant_ids(tree: ast.AST) -> set[int]:
+def docstring_constant_ids(tree: ast.AST) -> set[int]:
     ids: set[int] = set()
     for node in ast.walk(tree):
         if not isinstance(
@@ -229,14 +229,14 @@ def _text_refs_skill(text: str, skill: str) -> bool:
     return bool(re.search(rf'"{re.escape(skill)}"|\'{re.escape(skill)}\'', text))
 
 
-def _is_python_file(path: Path) -> bool:
+def is_python_file(path: Path) -> bool:
     if path.suffix == ".py":
         return True
     first = _read_first_line(path)
     return first.startswith("#!") and "python" in first
 
 
-def _is_shebang_script(path: Path) -> bool:
+def is_shebang_script(path: Path) -> bool:
     return _read_first_line(path).startswith("#!")
 
 
@@ -248,7 +248,7 @@ def _read_first_line(path: Path) -> str:
         return ""
 
 
-def _read_ledger(
+def read_ledger(
     ledger: Path,
     ledger_label: str,
 ) -> tuple[

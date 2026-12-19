@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mltgnt.exceptions import ConfigError
-from mltgnt.skill._fence import _collect_skill_names, _is_python_file
+from mltgnt.skill._fence import _collect_skill_names, is_python_file
 
 
 @dataclass(frozen=True)
@@ -141,7 +141,7 @@ def _scan_script(
     findings: set[tuple[str, str]],
     parse_errors: list[str],
 ) -> None:
-    if not _is_python_file(path):
+    if not is_python_file(path):
         return
     try:
         source = path.read_text(encoding="utf-8", errors="replace")
