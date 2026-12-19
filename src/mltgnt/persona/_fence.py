@@ -92,6 +92,22 @@ def _ledger_issue_line(ledger_label: str, finding: Finding) -> str:
     return f"{ledger_label}:{finding.path}: {finding.message}"
 
 
+def _python_string_refs_persona(value: str, name: str) -> bool:
+    if value == name:
+        return True
+    parts = value.replace("\\", "/").split("/")
+    return any(part == name or part == f"{name}.md" for part in parts)
+
+
+def _text_refs_persona(text: str, name: str) -> bool:
+    if re.search(
+        rf'(?<![A-Za-z0-9_.-])personas/{re.escape(name)}(?:\.md)?(?![A-Za-z0-9_-])',
+        text,
+    ):
+        return True
+    return bool(re.search(rf'"{re.escape(name)}"|\'{re.escape(name)}\'', text))
+
+
 def _scan_code_root(
     code_path: Path,
     code_ref: str,
@@ -164,21 +180,3 @@ def _scan_file(
     for name in persona_names:
         if _text_refs_persona(text, name):
             findings.add((report_path, name))
-
-
-def _python_string_refs_persona(value: str, name: str) -> bool:
-    if value == name:
-        return True
-    parts = value.replace("\\", "/").split("/")
-    return any(part == name or part == f"{name}.md" for part in parts)
-
-
-def _text_refs_persona(text: str, name: str) -> bool:
-    if re.search(rf'"{re.escape(name)}"|\'{re.escape(name)}\'', text):
-        return True
-    return bool(
-        re.search(
-            rf"(?<![A-Za-z0-9_-]){re.escape(name)}\.md(?![A-Za-z0-9_-])",
-            text,
-        )
-    )

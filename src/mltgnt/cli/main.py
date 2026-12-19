@@ -5,9 +5,9 @@ from typing import Optional
 from mltgnt.cli import conversation as conversation_module
 from mltgnt.cli import hub as hub_module
 from mltgnt.cli import memory as memory_module
+from mltgnt.cli import persona as persona_module
 from mltgnt.cli import run as run_module
 from mltgnt.cli import schema as schema_module
-from mltgnt.cli import persona as persona_module
 from mltgnt.cli import skill as skill_module
 from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
 
