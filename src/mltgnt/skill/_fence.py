@@ -5,20 +5,19 @@ from __future__ import annotations
 import ast
 import re
 import warnings
-from dataclasses import dataclass
 from pathlib import Path
 
+from mltgnt._fence_common import (
+    LedgerIssue,
+    docstring_constant_ids,
+    is_python_file,
+    is_shebang_script,
+    read_ledger,
+)
 from mltgnt.exceptions import ConfigError
 from mltgnt.skill.loader import iter_skill_files
 from mltgnt.skill.rules import fence_finding
 from mltgnt.skill.schema import Finding
-
-
-@dataclass(frozen=True)
-class _LedgerRow:
-    line_no: int
-    path: str
-    skill: str
 
 
 def check_fence(
@@ -57,11 +56,12 @@ def check_fence(
             Path(code_path), code_ref, skill_names, findings, parse_findings
         )
 
-    ledger_issues, ledger_rows, ledger_pairs = read_ledger(ledger, ledger_label)
+    ledger_issues_raw, ledger_rows, ledger_pairs = read_ledger(ledger)
+    ledger_issues = _ledger_issues_as_findings(ledger_issues_raw, ledger_label)
 
     stale_lines: list[tuple[int, tuple[str, Finding]]] = []
     for row in ledger_rows:
-        if row.skill not in skill_names or (row.path, row.skill) not in findings:
+        if row.name not in skill_names or (row.path, row.name) not in findings:
             stale_lines.append(
                 (
                     row.line_no,
@@ -70,7 +70,7 @@ def check_fence(
                         fence_finding(
                             "V21",
                             path=str(row.line_no),
-                            message=f"stale: {row.path} {row.skill}",
+                            message=f"stale: {row.path} {row.name}",
                         ),
                     ),
                 )
@@ -95,6 +95,43 @@ def check_fence(
         + [row for _, row in ledger_issue_rows]
         + unlisted_rows
     )
+
+
+def _ledger_issues_as_findings(
+    issues: list[LedgerIssue],
+    ledger_label: str,
+) -> list[tuple[int, tuple[str, Finding]]]:
+    rows: list[tuple[int, tuple[str, Finding]]] = []
+    for issue in issues:
+        if issue.kind == "malformed":
+            rows.append(
+                (
+                    issue.line_no,
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V22",
+                            path=str(issue.line_no),
+                            message=f"malformed: {issue.body}",
+                        ),
+                    ),
+                )
+            )
+        else:
+            rows.append(
+                (
+                    issue.line_no,
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V23",
+                            path=str(issue.line_no),
+                            message=f"duplicate: {issue.path} {issue.name}",
+                        ),
+                    ),
+                )
+            )
+    return rows
 
 
 def _collect_skill_names(skills_dir: Path) -> set[str]:
@@ -192,24 +229,6 @@ def _scan_file(
             findings.add((report_path, skill))
 
 
-def docstring_constant_ids(tree: ast.AST) -> set[int]:
-    ids: set[int] = set()
-    for node in ast.walk(tree):
-        if not isinstance(
-            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
-        ):
-            continue
-        if not node.body:
-            continue
-        first = node.body[0]
-        if not isinstance(first, ast.Expr):
-            continue
-        val = first.value
-        if isinstance(val, ast.Constant) and isinstance(val.value, str):
-            ids.add(id(val))
-    return ids
-
-
 def _python_string_refs_skill(value: str, skill: str) -> bool:
     if value == skill:
         return True
@@ -229,85 +248,3 @@ def _text_refs_skill(text: str, skill: str) -> bool:
     return bool(re.search(rf'"{re.escape(skill)}"|\'{re.escape(skill)}\'', text))
 
 
-def is_python_file(path: Path) -> bool:
-    if path.suffix == ".py":
-        return True
-    first = _read_first_line(path)
-    return first.startswith("#!") and "python" in first
-
-
-def is_shebang_script(path: Path) -> bool:
-    return _read_first_line(path).startswith("#!")
-
-
-def _read_first_line(path: Path) -> str:
-    try:
-        with path.open(encoding="utf-8", errors="replace") as handle:
-            return handle.readline()
-    except OSError:
-        return ""
-
-
-def read_ledger(
-    ledger: Path,
-    ledger_label: str,
-) -> tuple[
-    list[tuple[int, tuple[str, Finding]]],
-    list[_LedgerRow],
-    set[tuple[str, str]],
-]:
-    try:
-        raw = ledger.read_text(encoding="utf-8", errors="replace")
-    except OSError as exc:
-        raise ConfigError(f"cannot read ledger: {ledger}") from exc
-
-    issues: list[tuple[int, tuple[str, Finding]]] = []
-    rows: list[_LedgerRow] = []
-    pairs: set[tuple[str, str]] = set()
-    seen: set[tuple[str, str]] = set()
-
-    for line_no, line in enumerate(raw.splitlines(), start=1):
-        stripped = line.strip()
-        if not stripped or stripped.startswith("#"):
-            continue
-        body = stripped.split("#", 1)[0].strip()
-        if not body:
-            continue
-        parts = body.split()
-        if len(parts) != 2:
-            issues.append(
-                (
-                    line_no,
-                    (
-                        ledger_label,
-                        fence_finding(
-                            "V22",
-                            path=str(line_no),
-                            message=f"malformed: {body}",
-                        ),
-                    ),
-                )
-            )
-            continue
-        path_str, skill = parts
-        pair = (path_str, skill)
-        if pair in seen:
-            issues.append(
-                (
-                    line_no,
-                    (
-                        ledger_label,
-                        fence_finding(
-                            "V23",
-                            path=str(line_no),
-                            message=f"duplicate: {path_str} {skill}",
-                        ),
-                    ),
-                )
-            )
-            continue
-        seen.add(pair)
-        pairs.add(pair)
-        rows.append(_LedgerRow(line_no=line_no, path=path_str, skill=skill))
-
-    return issues, rows, pairs

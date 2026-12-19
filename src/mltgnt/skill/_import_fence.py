@@ -8,7 +8,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from mltgnt.exceptions import ConfigError
-from mltgnt.skill._fence import _collect_skill_names, is_python_file
+from mltgnt._fence_common import is_python_file
+from mltgnt.skill._fence import _collect_skill_names
 
 
 @dataclass(frozen=True)
