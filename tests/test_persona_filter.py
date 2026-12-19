@@ -22,14 +22,14 @@ VALID_PERSONA_CONTENT = textwrap.dedent("""\
     persona:
       name: persona-a
       aliases:
-        - tachikoma
+        - alias-a
     ops:
       engine: claude
     ---
 
     ## Basic information
 
-    persona-a is a multi-legged tank-type AI robot from GHS.
+    persona-a is a test persona used by the loader tests.
 
     ## Values
 
@@ -53,7 +53,7 @@ def agents_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def tachikoma_persona(agents_dir: Path) -> Persona:
+def persona_a(agents_dir: Path) -> Persona:
     (agents_dir / "persona-a.md").write_text(VALID_PERSONA_CONTENT, encoding="utf-8")
     return load_persona("persona-a", persona_dir=agents_dir)
 
@@ -63,31 +63,31 @@ def tachikoma_persona(agents_dir: Path) -> Persona:
 # ---------------------------------------------------------------------------
 
 
-def test_register_custom_filter_output_appears(tachikoma_persona: Persona) -> None:
+def test_register_custom_filter_output_appears(persona_a: Persona) -> None:
     """Custom filter return value appears in format_prompt output."""
     def custom_fn(accumulated: str, ctx: dict[str, Any]) -> str:
         return accumulated + "CUSTOM_PREFIX_LINE\n\n"
 
-    tachikoma_persona.register_prompt_filter("custom", custom_fn)
-    result = tachikoma_persona.format_prompt("test")
+    persona_a.register_prompt_filter("custom", custom_fn)
+    result = persona_a.format_prompt("test")
     assert "CUSTOM_PREFIX_LINE" in result
 
 
-def test_replace_datetime_filter(tachikoma_persona: Persona) -> None:
+def test_replace_datetime_filter(persona_a: Persona) -> None:
     """Replacing the datetime filter removes the old default 'Current datetime:' line."""
     def new_fn(accumulated: str, ctx: dict[str, Any]) -> str:
         return accumulated + "REPLACED_DATETIME\n\n"
 
-    tachikoma_persona.register_prompt_filter("datetime", new_fn)
-    result = tachikoma_persona.format_prompt("test")
+    persona_a.register_prompt_filter("datetime", new_fn)
+    result = persona_a.format_prompt("test")
     assert "REPLACED_DATETIME" in result
     assert "Current datetime:" not in result
 
 
 @freeze_time("2026-04-23T10:00:00+09:00")
-def test_default_datetime_filter_backward_compat(tachikoma_persona: Persona) -> None:
+def test_default_datetime_filter_backward_compat(persona_a: Persona) -> None:
     """Without register_prompt_filter, the existing 'Current datetime:' line is still present."""
-    result = tachikoma_persona.format_prompt("test")
+    result = persona_a.format_prompt("test")
     assert "Current datetime: 2026-04-23 10:00:00 (JST)" in result
 
 
@@ -98,6 +98,6 @@ def test_protocol_has_register_prompt_filter() -> None:
     assert hasattr(PersonaProtocol, "register_prompt_filter")
 
 
-def test_persona_satisfies_protocol(tachikoma_persona: Persona) -> None:
+def test_persona_satisfies_protocol(persona_a: Persona) -> None:
     """Persona satisfies PersonaProtocol."""
-    assert isinstance(tachikoma_persona, PersonaProtocol)
+    assert isinstance(persona_a, PersonaProtocol)
