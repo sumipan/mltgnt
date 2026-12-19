@@ -7,6 +7,7 @@ from mltgnt.cli import hub as hub_module
 from mltgnt.cli import memory as memory_module
 from mltgnt.cli import run as run_module
 from mltgnt.cli import schema as schema_module
+from mltgnt.cli import persona as persona_module
 from mltgnt.cli import skill as skill_module
 from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
 
@@ -50,6 +51,7 @@ def main(argv: Optional[list[str]] = None) -> None:
     conversation_module.register(subparsers)
     hub_module.register(subparsers)
     skill_module.register(subparsers)
+    persona_module.register(subparsers)
     schema_module.register(subparsers)
 
     args = parser.parse_args(argv)
@@ -70,6 +72,8 @@ def main(argv: Optional[list[str]] = None) -> None:
             raise SystemExit(hub_module.execute(args))
         if args.subcommand == "skill":
             raise SystemExit(skill_module.execute(args))
+        if args.subcommand == "persona":
+            raise SystemExit(persona_module.execute(args))
         if args.subcommand == "schema":
             raise SystemExit(schema_module.execute(args))
     except MltgntError as exc:
