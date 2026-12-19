@@ -468,14 +468,6 @@ def wait_job(
     return _apply_status_lines(outcome)
 
 
-def _step_env_passthrough_kwargs(
-    env_passthrough: Sequence[str],
-) -> dict[str, list[str]]:
-    if env_passthrough:
-        return {"env_passthrough": list(env_passthrough)}
-    return {}
-
-
 def run_job_with_reply(
     prompt: str,
     engine: str,
@@ -516,7 +508,7 @@ def run_job_with_reply(
         resume_from_task = resume_run.from_task
         resume_required = True
 
-    passthrough_kwargs = _step_env_passthrough_kwargs(env_passthrough)
+    env_names = list(env_passthrough)
     optional_cwd = _step_config_optional_cwd(engine)
     if optional_cwd:
         skill_step = StepConfig(
@@ -528,7 +520,7 @@ def run_job_with_reply(
             cwd=optional_cwd["cwd"],
             resume_from_task=resume_from_task,
             resume_required=resume_required,
-            **passthrough_kwargs,
+            env_passthrough=env_names,
         )
     else:
         skill_step = StepConfig(
@@ -539,7 +531,7 @@ def run_job_with_reply(
             permission=permission,
             resume_from_task=resume_from_task,
             resume_required=resume_required,
-            **passthrough_kwargs,
+            env_passthrough=env_names,
         )
 
     exec_lines = api.enqueue(
