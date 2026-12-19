@@ -7,12 +7,12 @@ from __future__ import annotations
 
 import json
 import logging
-import re
 import subprocess
 from pathlib import Path
 
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.skill.lint import lint_skill_meta
+from mltgnt.skill.schema import Finding
 from mltgnt.skill.commands import parse_commands_frontmatter
 from mltgnt.skill.declarations import (
     parse_declarations_frontmatter,
@@ -34,22 +34,20 @@ from mltgnt.skill.models import (
 
 _log = logging.getLogger(__name__)
 
-_VIOLATION_ID_RE = re.compile(r"^(V\d+)")
-
 
 def _write_unresolved_diagnosis(
     diagnostics_dir: Path,
     skill_name: str,
     skill_path: Path,
     base: Path,
-    unresolved_errors: list[str],
+    error_findings: list[Finding],
 ) -> None:
     """Write lint-failure diagnostics JSON to `diagnostics_dir/{skill_name}.json`."""
     diagnostics_dir.mkdir(parents=True, exist_ok=True)
-    errors = []
-    for msg in unresolved_errors:
-        m = _VIOLATION_ID_RE.match(msg)
-        errors.append({"id": m.group(1) if m else "", "message": msg})
+    errors = [
+        {"id": finding.code, "message": f"{finding.code}: {finding.message}"}
+        for finding in error_findings
+    ]
     payload = {
         "skill_name": skill_name,
         "path": str(skill_path.relative_to(base)),
@@ -220,24 +218,16 @@ def discover(
                 )
                 continue
 
-            errors = lint_skill_meta(md.frontmatter, skill_file)
-            unresolved_errors = [
-                e
-                for e in errors
-                if e.startswith(
-                    (
-                        "V3", "V4", "V5", "V6", "V7", "V8", "V9",
-                        "V10", "V11", "V12", "V14", "V15", "V16",
-                    )
-                )
-            ]
-            if unresolved_errors:
-                for err in unresolved_errors:
+            findings = lint_skill_meta(md.frontmatter, skill_file)
+            error_findings = [f for f in findings if f.severity == "error"]
+            if error_findings:
+                for finding in error_findings:
                     _log.error(
-                        "skill lint failed: %s: %s "
+                        "skill lint failed: %s: %s: %s "
                         "(fix SKILL.md; the skill is not loaded)",
                         skill_file,
-                        err,
+                        finding.code,
+                        finding.message,
                     )
                 if diagnostics_dir is not None:
                     _write_unresolved_diagnosis(
@@ -245,19 +235,21 @@ def discover(
                         meta.name,
                         skill_file,
                         base,
-                        unresolved_errors,
+                        error_findings,
                     )
                 continue
 
             if diagnostics_dir is not None:
                 _clear_unresolved_diagnosis(diagnostics_dir, meta.name)
 
-            for err in errors:
-                _log.warning(
-                    "skill lint warning: %s: %s (fix SKILL.md to clear it)",
-                    skill_file,
-                    err,
-                )
+            for finding in findings:
+                if finding.severity == "warning":
+                    _log.warning(
+                        "skill lint warning: %s: %s: %s (fix SKILL.md to clear it)",
+                        skill_file,
+                        finding.code,
+                        finding.message,
+                    )
 
             if meta.name in result:
                 _log.warning(

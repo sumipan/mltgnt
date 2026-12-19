@@ -539,8 +539,8 @@ class TestUnresolved:
         data = json.loads(diag.read_text(encoding="utf-8"))
         assert data["skill_name"] == "bad-io"
         assert data["path"] == "bad-io/SKILL.md"
-        assert any(e["id"] == "V4" for e in data["errors"])
-        assert any("V4:" in e["message"] for e in data["errors"])
+        assert any(e["id"] == "SCHEMA" for e in data["errors"])
+        assert any("SCHEMA:" in e["message"] for e in data["errors"])
 
     def test_lint_pass_deletes_from_diagnostics_dir(self, tmp_path: Path) -> None:
         """AC-3: after lint passes, diagnostics_dir/{name}.json is deleted"""
@@ -834,8 +834,12 @@ requires:
 
 body
 """
-        _write_skill(tmp_path, "conn/SKILL.md", content)
-        skill_file = load(discover([tmp_path])["conn"])
+        skill_path = _write_skill(tmp_path, "conn/SKILL.md", content)
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.loader import build_meta
+
+        md = md_read("SKILL.md", repo_root=skill_path.parent)
+        skill_file = load(build_meta(md.frontmatter, skill_path))
         assert skill_file.meta.requires == ["slack", "gmail"]
 
     def test_build_meta_requires_defaults_to_empty(self, tmp_path: Path) -> None:
@@ -933,3 +937,91 @@ body
         md = md_read(skill_path.name, repo_root=tmp_path)
         with pytest.raises(ValueError, match="env_passthrough"):
             build_meta(md.frontmatter, skill_path)
+
+
+class TestDiscoverLintAcceptance:
+    def test_v3_writes_diagnostics_and_excludes_discover(self, tmp_path: Path) -> None:
+        """Issue #10133 AC2."""
+        diag_dir = tmp_path / "diag"
+        diag_dir.mkdir()
+        _write_skill(tmp_path, "bad-name/SKILL.md", NAME_MISMATCH_MD)
+        skills = discover([tmp_path], diagnostics_dir=diag_dir)
+        assert skills == {}
+        data = json.loads((diag_dir / "wrong-name.json").read_text(encoding="utf-8"))
+        v3 = [e for e in data["errors"] if e["id"] == "V3"]
+        assert len(v3) == 1
+
+    def test_v14_error_on_lint_and_excludes_discover(self, tmp_path: Path) -> None:
+        """Issue #10133 AC3."""
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.lint import lint_skill_meta
+
+        skill_dir = tmp_path / "scripted"
+        skill_dir.mkdir()
+        scripts = skill_dir / "scripts"
+        scripts.mkdir()
+        (scripts / "run.py").write_text("x\n", encoding="utf-8")
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text(
+            "---\nname: scripted\ndescription: desc\n---\n\n",
+            encoding="utf-8",
+        )
+        md = md_read(skill_md.name, repo_root=skill_dir)
+        findings = lint_skill_meta(md.frontmatter, skill_md)
+        v14 = [f for f in findings if f.code == "V14" and f.severity == "error"]
+        assert len(v14) == 1
+        assert discover([tmp_path]) == {}
+
+    def test_v13_note_does_not_block_discover(self, tmp_path: Path) -> None:
+        """Issue #10133 AC4."""
+        from mltgnt.bridges.files_adapter import md_read
+        from mltgnt.skill.lint import lint_skill_meta
+
+        skill_dir = tmp_path / "scripted"
+        skill_dir.mkdir()
+        scripts = skill_dir / "scripts"
+        scripts.mkdir()
+        (scripts / "run.py").write_text("x\n", encoding="utf-8")
+        skill_md = skill_dir / "SKILL.md"
+        skill_md.write_text(
+            "---\n"
+            "name: scripted\n"
+            "description: desc\n"
+            "side_effects: {}\n"
+            "---\n\n",
+            encoding="utf-8",
+        )
+        md = md_read(skill_md.name, repo_root=skill_dir)
+        findings = lint_skill_meta(md.frontmatter, skill_md)
+        v13 = [f for f in findings if f.code == "V13"]
+        assert len(v13) == 1
+        assert v13[0].severity == "note"
+        assert "scripted" in discover([tmp_path])
+
+    def test_v1_missing_produces_excludes_discover(self, tmp_path: Path) -> None:
+        """Issue #10133 AC5."""
+        diag_dir = tmp_path / "diag"
+        diag_dir.mkdir()
+        _write_skill(
+            tmp_path,
+            "v1-empty/SKILL.md",
+            "---\n"
+            "name: v1-empty\n"
+            "description: desc\n"
+            "skill_io: v1\n"
+            "---\n\n",
+        )
+        skills = discover([tmp_path], diagnostics_dir=diag_dir)
+        assert skills == {}
+        data = json.loads((diag_dir / "v1-empty.json").read_text(encoding="utf-8"))
+        assert any(e["id"] == "SCHEMA" for e in data["errors"])
+
+    def test_unknown_key_still_discoverable(self, tmp_path: Path) -> None:
+        """Issue #10133 AC6."""
+        _write_skill(
+            tmp_path,
+            "extra-key/SKILL.md",
+            "---\nname: extra-key\ndescription: desc\nfoo: 1\n---\n\n",
+        )
+        skills = discover([tmp_path])
+        assert "extra-key" in skills
