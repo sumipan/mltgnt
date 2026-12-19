@@ -514,6 +514,59 @@ def test_resume_context_passes_resume_and_reads_result(tmp_path: Path) -> None:
             assert run.task_uuid is not None
 
 
+def test_env_passthrough_written_to_exec_record(tmp_path: Path) -> None:
+    """Issue #10359 AC4."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    with patch(
+        _WAIT,
+        side_effect=TimeoutError("timed out"),
+    ):
+        outcome, _reply = run_job_with_reply(
+            "echo ok",
+            "shell",
+            "bash",
+            0.5,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+            env_passthrough=("EXAMPLE_TOKEN",),
+        )
+    assert outcome.outcome == "failed"
+    assert outcome.code == "TIMEOUT"
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    annotations = record.get("annotations") or {}
+    assert annotations.get("env_passthrough") == ["EXAMPLE_TOKEN"]
+
+
+def test_no_env_passthrough_by_default(tmp_path: Path) -> None:
+    """Issue #10359 AC5."""
+    jobs_dir = _make_jobs_dir(tmp_path)
+    done_dir = jobs_dir / "done"
+    done_dir.mkdir(exist_ok=True)
+    with patch(_WAIT, return_value=_task_result("skill body")):
+        run_job_with_reply(
+            "echo ok",
+            "shell",
+            "bash",
+            30.0,
+            f"idem-{uuid.uuid4()}",
+            jobs_dir,
+            done_dir,
+        )
+    lines = [
+        ln for ln in (jobs_dir / "exec.jsonl").read_text().splitlines() if ln.strip()
+    ]
+    record = json.loads(lines[0])
+    annotations = record.get("annotations") or {}
+    assert "env_passthrough" not in annotations
+
+
 @pytest.mark.parametrize(
     "callable_",
     [run_job, run_job_with_reply, run_dag],
