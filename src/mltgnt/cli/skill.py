@@ -93,6 +93,11 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         required=True,
         help="Host code file or directory to scan (repeatable)",
     )
+    fence_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print findings as a JSON array on stdout",
+    )
     fence_parser.set_defaults(handler=_fence)
 
     import_fence_parser = skill_sub.add_parser(
@@ -283,16 +288,25 @@ def _catalog(args: argparse.Namespace) -> int:
 
 
 def _fence(args: argparse.Namespace) -> int:
-    lines = check_fence(
+    results = check_fence(
         Path(args.skills_dir),
         Path(args.ledger),
         [Path(p) for p in args.code],
         ledger_ref=args.ledger,
         code_refs=list(args.code),
     )
-    for line in lines:
-        print(line)
-    return 1 if lines else 0
+    as_json = bool(args.json)
+    json_rows: list[dict[str, object]] = []
+    for file, finding in results:
+        if as_json:
+            json_rows.append(_lint_json_row(Path(file), finding))
+        else:
+            location = file if not finding.path else f"{file}:{finding.path}"
+            print(_lint_line(Path(location), finding))
+    if as_json:
+        json.dump(json_rows, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+    return 1 if results else 0
 
 
 def _import_fence(args: argparse.Namespace) -> int:
