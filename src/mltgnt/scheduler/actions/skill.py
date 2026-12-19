@@ -912,6 +912,7 @@ def run_skill(
         request_id=str(uuid.uuid4()),
         permission=permission,
         task_timeout_sec=task_timeout_sec,
+        skip_if_paused=job.chain_every_run,
     )
 
     if job_outcome.outcome == "skipped":

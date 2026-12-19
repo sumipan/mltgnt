@@ -268,8 +268,10 @@ def run_job_with_reply(
     order_builder: OrderBuilder | None = None,
     task_timeout_sec: float | None = None,
     env_passthrough: Sequence[str] = (),
+    skip_if_paused: bool = False,
 ) -> tuple[Outcome, Any | None]:
     """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
+    from ghdag import GhdagError
     from ghdag.pipeline import TaskQueue
     from ghdag.workflow import StepConfig
 
@@ -306,6 +308,7 @@ def run_job_with_reply(
             resume_from_task=resume_from_task,
             resume_required=resume_required,
             env_passthrough=env_names,
+            skip_if_paused=skip_if_paused,
         )
     else:
         skill_step = StepConfig(
@@ -317,19 +320,34 @@ def run_job_with_reply(
             resume_from_task=resume_from_task,
             resume_required=resume_required,
             env_passthrough=env_names,
+            skip_if_paused=skip_if_paused,
         )
 
-    exec_lines = api.enqueue(
-        [
-            skill_step
-        ],
-        base_context=base_context,
-        idempotency_key=idempotency_key,
-        audit_context=_scheduler_audit_context(
-            correlation_id, parent_correlation_id, request_id
-        ),
-        **_task_timeout_submit_kwargs(task_timeout_sec),
-    )
+    try:
+        exec_lines = api.enqueue(
+            [
+                skill_step
+            ],
+            base_context=base_context,
+            idempotency_key=idempotency_key,
+            audit_context=_scheduler_audit_context(
+                correlation_id, parent_correlation_id, request_id
+            ),
+            **_task_timeout_submit_kwargs(task_timeout_sec),
+        )
+    except GhdagError as err:
+        if err.code != "ENGINE_PAUSED":
+            raise
+        engines = getattr(err, "engines", ())
+        reason = getattr(err, "reason", None)
+        resume_at = getattr(err, "resume_at", None)
+        _log.warning(
+            "[ghdag_bridge] skip enqueue: engine paused engines=%s reason=%s resume_at=%s",
+            engines,
+            reason,
+            resume_at,
+        )
+        return Outcome.skipped("ENGINE_PAUSED"), None
 
     skill_line = next(
         line for line in exec_lines
