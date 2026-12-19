@@ -12,6 +12,7 @@ from mltgnt.bridges.files_adapter import md_read
 from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.skill._fence import check_fence
 from mltgnt.skill._import_fence import check_import_fence
+from mltgnt.skill._portable import check_portable
 from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.schema import Finding
@@ -125,6 +126,38 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="Top-level host package names to track (repeatable)",
     )
     import_fence_parser.set_defaults(handler=_import_fence)
+
+    portable_parser = skill_sub.add_parser(
+        "portable",
+        help="Check skills for portable vs host-coupled patterns",
+    )
+    portable_parser.add_argument(
+        "skills_dir",
+        help="Root directory of the skills tree",
+    )
+    portable_parser.add_argument(
+        "--ledger",
+        required=True,
+        help="Ledger file listing non-portable skills",
+    )
+    portable_parser.add_argument(
+        "--package",
+        action="append",
+        required=True,
+        help="Top-level host package names to track (repeatable)",
+    )
+    portable_parser.add_argument(
+        "--root-env",
+        action="append",
+        default=[],
+        help="Host root environment variable names (repeatable)",
+    )
+    portable_parser.add_argument(
+        "--json",
+        action="store_true",
+        help="Print stages and findings as JSON on stdout",
+    )
+    portable_parser.set_defaults(handler=_portable)
 
     catalog_parser = skill_sub.add_parser(
         "catalog",
@@ -321,6 +354,40 @@ def _import_fence(args: argparse.Namespace) -> int:
     for line in lines:
         print(line)
     return 1 if lines else 0
+
+
+def _portable(args: argparse.Namespace) -> int:
+    stages, findings = check_portable(
+        Path(args.skills_dir),
+        Path(args.ledger),
+        list(args.package),
+        list(args.root_env),
+        ledger_ref=args.ledger,
+    )
+    as_json = bool(args.json)
+    if as_json:
+        payload = {
+            "skills": [
+                {
+                    "skill": row.skill,
+                    "stage": row.stage,
+                    "reasons": list(row.reasons),
+                    "listed": row.listed,
+                }
+                for row in stages
+            ],
+            "findings": [
+                _lint_json_row(Path(loc), finding) for loc, finding in findings
+            ],
+        }
+        json.dump(payload, sys.stdout, ensure_ascii=False)
+        sys.stdout.write("\n")
+        return 1 if findings else 0
+
+    for file, finding in findings:
+        location = file if not finding.path else f"{file}:{finding.path}"
+        print(_lint_line(Path(location), finding))
+    return 1 if findings else 0
 
 
 def _explain(args: argparse.Namespace) -> int:

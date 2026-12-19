@@ -111,11 +111,51 @@ def _check_v18(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str, str]]:
     return findings
 
 
+def _append_missing_run_paths(
+    findings: list[tuple[Path, str, str]],
+    meta: SkillMeta,
+    skill_dir: Path,
+    run: tuple[str, ...],
+    location_prefix: str,
+    message_prefix: str,
+) -> None:
+    for arg_index, arg in enumerate(run):
+        if not is_path_like_arg(arg, index=arg_index):
+            continue
+        resolved = Path(arg) if Path(arg).is_absolute() else skill_dir / arg
+        if not resolved.is_file():
+            findings.append(
+                (
+                    meta.path,
+                    f"{location_prefix}/{arg_index}",
+                    f"{message_prefix} path {arg!r} "
+                    "does not exist under the skill directory",
+                )
+            )
+
+
 def _check_v19(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str, str]]:
     findings: list[tuple[Path, str, str]] = []
     command_owners: dict[str, str] = {}
     for skill_name, meta in metas.items():
         skill_dir = meta.path.parent
+        _append_missing_run_paths(
+            findings,
+            meta,
+            skill_dir,
+            meta.run,
+            "run",
+            "run",
+        )
+        for i, decl in enumerate(meta.declarations):
+            _append_missing_run_paths(
+                findings,
+                meta,
+                skill_dir,
+                decl.run,
+                f"declarations/{i}/run",
+                f"declarations[{i}].run",
+            )
         for i, cmd in enumerate(meta.commands):
             for arg_index, arg in enumerate(cmd.run):
                 if not is_path_like_arg(arg, index=arg_index):
@@ -170,7 +210,21 @@ FENCE_RULES: tuple[Rule, ...] = (
     Rule("V24", "error", None, None),
 )
 
-_FENCE_RULE_BY_CODE: dict[str, Rule] = {rule.code: rule for rule in FENCE_RULES}
+PORTABLE_RULES: tuple[Rule, ...] = (
+    Rule(
+        "V25",
+        "error",
+        'add "<skill> <reason>" to the ledger, or make the skill portable',
+        None,
+    ),
+    Rule("V26", "error", "remove the ledger line", None),
+    Rule("V27", "error", 'ledger lines are "<skill> <reason>"', None),
+    Rule("V28", "error", "remove the duplicate line", None),
+)
+
+_FENCE_RULE_BY_CODE: dict[str, Rule] = {
+    rule.code: rule for rule in FENCE_RULES + PORTABLE_RULES
+}
 
 
 def fence_finding(code: str, *, path: str, message: str) -> Finding:
