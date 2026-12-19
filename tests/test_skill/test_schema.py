@@ -42,15 +42,27 @@ def test_missing_required_description_at_root() -> None:
     assert "description" in f.message
 
 
-def test_unknown_top_level_key_is_note_with_hint() -> None:
-    """Issue #10132 AC3."""
-    findings = validate_frontmatter({"description": "x", "side_effect": {}})
+def test_unknown_top_level_key_is_error_with_extensions_hint() -> None:
+    """Issue #10468 AC1."""
+    findings = validate_frontmatter({"description": "x", "foo": 1})
     assert len(findings) == 1
     f = findings[0]
-    assert f.severity == "note"
+    assert f.code == "SCHEMA"
+    assert f.severity == "error"
     assert f.path == ""
-    assert "side_effect" in f.message
-    assert f.hint is not None and "side_effects" in f.hint
+    assert "foo" in f.message
+    assert f.hint is not None and "extensions" in f.hint
+
+
+def test_unknown_artifact_item_key_is_error() -> None:
+    """Issue #10468 AC2."""
+    findings = validate_frontmatter(
+        {"description": "x", "produces": {"artifacts": [{"path": "out.md", "foo": 1}]}}
+    )
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "error"
+    assert f.path == "produces/artifacts/0"
 
 
 def test_skill_io_v1_requires_produces() -> None:
@@ -259,3 +271,13 @@ def test_artifact_empty_description_is_error() -> None:
     f = findings[0]
     assert f.severity == "error"
     assert f.path == "produces/artifacts/0/description"
+
+
+def test_extensions_contents_not_checked() -> None:
+    """Issue #10468 AC5."""
+    assert (
+        validate_frontmatter(
+            {"description": "x", "extensions": {"host-a": {"anything": 1}}}
+        )
+        == []
+    )
