@@ -1071,12 +1071,3 @@ class TestDiscoverLintAcceptance:
         data = json.loads((diag_dir / "v1-empty.json").read_text(encoding="utf-8"))
         assert any(e["id"] == "SCHEMA" for e in data["errors"])
 
-    def test_unknown_key_still_discoverable(self, tmp_path: Path) -> None:
-        """Issue #10133 AC6."""
-        _write_skill(
-            tmp_path,
-            "extra-key/SKILL.md",
-            "---\nname: extra-key\ndescription: desc\nfoo: 1\n---\n\n",
-        )
-        skills = discover([tmp_path])
-        assert "extra-key" in skills

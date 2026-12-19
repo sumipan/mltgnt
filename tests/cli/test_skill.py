@@ -286,21 +286,15 @@ def test_skill_explain_missing_result_exits_two(tmp_path: Path, capsys) -> None:
     assert "error[" in capsys.readouterr().err
 
 
-def test_skill_lint_unknown_key_default_silent_all_shows_schema_note(
-    tmp_path: Path, capsys
-) -> None:
-    """Issue #10133 AC7."""
+def test_skill_lint_unknown_key_exits_nonzero(tmp_path: Path, capsys) -> None:
+    """Issue #10468 AC3."""
     _write_skill(tmp_path, "extra-key", frontmatter_extra="foo: 1\n")
     with pytest.raises(SystemExit) as exc:
         main(["skill", "lint", str(tmp_path)])
-    assert exc.value.code == 0
-    assert capsys.readouterr().out == ""
-    with pytest.raises(SystemExit) as exc:
-        main(["skill", "lint", "--all", str(tmp_path)])
-    assert exc.value.code == 0
+    assert exc.value.code == 1
     out = capsys.readouterr().out
-    note_lines = [line for line in out.splitlines() if ": note: SCHEMA:" in line]
-    assert len(note_lines) == 1
+    error_lines = [line for line in out.splitlines() if ": error: SCHEMA:" in line]
+    assert len(error_lines) == 1
 
 
 def test_skill_lint_json_reports_v3_error(tmp_path: Path, capsys) -> None:

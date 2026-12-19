@@ -252,10 +252,13 @@ def _validate_object(
                 findings.append(
                     Finding(
                         code="SCHEMA",
-                        severity="note",
+                        severity="error",
                         path=_path_str(path),
                         message=f"Additional property {key_label!r} is not allowed",
-                        hint=f"allowed keys: {', '.join(allowed)}",
+                        hint=(
+                            f"allowed keys: {', '.join(allowed)}; "
+                            "host-specific data goes under top-level 'extensions'"
+                        ),
                     )
                 )
 

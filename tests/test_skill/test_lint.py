@@ -69,3 +69,21 @@ def test_discover_excludes_skill_with_reserved_declaration_schema_error(
     assert any(
         "SCHEMA" in r.message and "lint failed" in r.message for r in caplog.records
     )
+
+
+def test_discover_excludes_skill_with_unknown_key(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Issue #10468 AC4."""
+    skill_dir = tmp_path / "extra-key"
+    skill_dir.mkdir()
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: extra-key\ndescription: desc\nfoo: 1\n---\n\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level(logging.ERROR, logger="mltgnt.skill.loader"):
+        skills = discover([tmp_path])
+    assert "extra-key" not in skills
+    assert any(
+        "SCHEMA" in r.message and "lint failed" in r.message for r in caplog.records
+    )
