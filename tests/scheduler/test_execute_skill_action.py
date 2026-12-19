@@ -452,7 +452,6 @@ def test_skill_action_model_action_args_when_skill_meta_none(tmp_path: Path) -> 
 
     _enqueue_kw = _capt[-1]
     assert _enqueue_kw["model"] == "opus"
-_RUN_JOB_DAG = "mltgnt.bridges.ghdag_bridge.run_dag"
 
 
 def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
@@ -465,12 +464,8 @@ def test_fanout_no_block_returns_initial_result(tmp_path: Path) -> None:
         "enable_fanout": True,
     })
 
-    def _fail_run_dag(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("run_dag must not be called")
-
-    with (
-        patch(_RUN_JOB, return_value=(Outcome.ok("fanout Normal response without"), None)),
-        patch(_RUN_JOB_DAG, new=_fail_run_dag),
+    with patch(
+        _RUN_JOB, return_value=(Outcome.ok("fanout Normal response without"), None)
     ):
         ok, msg = _tuple_result(sch.execute_action(job))
 
@@ -555,19 +550,13 @@ def test_fanout_disabled_does_not_call_run_dag(tmp_path: Path) -> None:
 
     from tests.scheduler.actions.skill_helpers import _FANOUT_RESPONSE
 
-    def _fail_run_dag(*_args: object, **_kwargs: object) -> object:
-        raise AssertionError("run_dag must not be called")
-
     captured: list[dict] = []
 
     def _fake_run_job(**kwargs: object) -> tuple[Outcome, None]:
         captured.append(kwargs)
         return Outcome.ok(_FANOUT_RESPONSE), None
 
-    with (
-        patch(_RUN_JOB, side_effect=_fake_run_job),
-        patch(_RUN_JOB_DAG, new=_fail_run_dag),
-    ):
+    with patch(_RUN_JOB, side_effect=_fake_run_job):
         ok, msg = _tuple_result(sch.execute_action(job))
 
     assert ok is True

@@ -279,6 +279,34 @@ def test_all_snapshot(module_path: str, expected: list[str]) -> None:
         pytest.param("from mltgnt.daemon import PidLock", id="mltgnt-daemon-PidLock"),
         pytest.param("from mltgnt.daemon import SkillWatcherComponent", id="mltgnt-daemon-SkillWatcherComponent"),
         pytest.param("from mltgnt.config import EN", id="mltgnt-config-EN"),
+        pytest.param(
+            "from mltgnt.bridges.ghdag_bridge import DagStep",
+            id="ghdag_bridge-DagStep",
+        ),
+        pytest.param(
+            "from mltgnt.bridges.ghdag_bridge import SkillIOTypeError",
+            id="ghdag_bridge-SkillIOTypeError",
+        ),
+        pytest.param(
+            "from mltgnt.bridges.ghdag_bridge import compose_pipeline",
+            id="ghdag_bridge-compose_pipeline",
+        ),
+        pytest.param(
+            "from mltgnt.bridges.ghdag_bridge import typecheck_dag",
+            id="ghdag_bridge-typecheck_dag",
+        ),
+        pytest.param(
+            "from mltgnt.bridges.ghdag_bridge import run_dag",
+            id="ghdag_bridge-run_dag",
+        ),
+        pytest.param(
+            "from mltgnt.skill.matcher import match_pipeline",
+            id="matcher-match_pipeline",
+        ),
+        pytest.param(
+            "from mltgnt.skill.matcher import split_pipe_segments",
+            id="matcher-split_pipe_segments",
+        ),
     ],
 )
 def test_removed_public_names_raise_import_error(import_stmt: str) -> None:
