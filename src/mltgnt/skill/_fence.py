@@ -246,5 +246,3 @@ def _text_refs_skill(text: str, skill: str) -> bool:
     ):
         return True
     return bool(re.search(rf'"{re.escape(skill)}"|\'{re.escape(skill)}\'', text))
-
-
