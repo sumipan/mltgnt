@@ -126,6 +126,7 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
             if mod is not None:
                 selected.update(_tests_for_module(root, mod))
 
+    selected.update(_collect_tests_under(root / "tests" / "conventions", root))
     return sorted(selected)
 
 
