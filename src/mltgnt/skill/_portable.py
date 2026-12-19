@@ -107,14 +107,9 @@ def check_portable(
                 if "extensions" in fm:
                     skill_reasons[skill].add("SKILL.md: extensions")
                 for match in _ABSPATH_RE.finditer(full_text):
-                    start = match.start()
                     segment = match.group(0)
                     slash = segment.find("/")
                     path = segment[slash:]
-                    if start >= 5 and full_text[start - 5 : start + 1].endswith("https:"):
-                        continue
-                    if start >= 4 and full_text[start - 4 : start + 1].endswith("http:"):
-                        continue
                     skill_reasons[skill].add(f"SKILL.md: abspath {path}")
 
         scripts_root = skill_dir / "scripts"
@@ -196,6 +191,8 @@ def check_portable(
 def _stage_for_reasons(reasons: set[str]) -> int:
     if not reasons:
         return 2
+    if any(r.endswith(": cannot parse") for r in reasons):
+        return 0
     skill_md_marks = any(r.startswith("SKILL.md:") for r in reasons)
     script_marks = [
         r
@@ -226,6 +223,8 @@ def _scan_scripts(
                     continue
                 walk(entry, prefix / entry.name)
             elif entry.is_file():
+                if entry.name.startswith("."):
+                    continue
                 rel = (Path("scripts") / prefix / entry.name).as_posix()
                 _scan_script(
                     entry,
@@ -297,20 +296,10 @@ def _scan_script(
 
 
 def _python_uses_env(tree: ast.AST, env_name: str) -> bool:
-    for node in ast.walk(tree):
-        if not isinstance(node, ast.Subscript):
-            continue
-        if not isinstance(node.value, ast.Attribute):
-            continue
-        if node.value.attr != "environ":
-            continue
-        base = node.value.value
-        if not (isinstance(base, ast.Name) and base.id == "os"):
-            continue
-        key = node.slice
-        if isinstance(key, ast.Constant) and key.value == env_name:
-            return True
-    return False
+    return any(
+        isinstance(node, ast.Constant) and node.value == env_name
+        for node in ast.walk(tree)
+    )
 
 
 def _python_parent_mark(tree: ast.AST, script_depth: int) -> bool:

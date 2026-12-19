@@ -157,19 +157,14 @@ def _check_v19(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str, str]]:
                 f"declarations[{i}].run",
             )
         for i, cmd in enumerate(meta.commands):
-            for arg_index, arg in enumerate(cmd.run):
-                if not is_path_like_arg(arg, index=arg_index):
-                    continue
-                resolved = Path(arg) if Path(arg).is_absolute() else skill_dir / arg
-                if not resolved.is_file():
-                    findings.append(
-                        (
-                            meta.path,
-                            f"commands/{i}/run/{arg_index}",
-                            f"commands[{i}].run path {arg!r} "
-                            "does not exist under the skill directory",
-                        )
-                    )
+            _append_missing_run_paths(
+                findings,
+                meta,
+                skill_dir,
+                cmd.run,
+                f"commands/{i}/run",
+                f"commands[{i}].run",
+            )
             owner = command_owners.get(cmd.name)
             if owner is not None and owner != skill_name:
                 findings.append(

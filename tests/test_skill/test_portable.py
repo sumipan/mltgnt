@@ -156,6 +156,80 @@ def test_root_env_in_script_is_stage_zero(tmp_path: Path) -> None:
     assert "scripts/a.py: env EXAMPLE_ROOT" in stages[0].reasons
 
 
+def test_root_env_via_environ_get_is_stage_zero(tmp_path: Path) -> None:
+    skills = _skills_root(tmp_path)
+    _write_skill(
+        skills,
+        "alpha",
+        scripts={
+            "scripts/a.py": 'import os\nROOT = os.environ.get("EXAMPLE_ROOT")\n',
+        },
+    )
+    stages, _ = check_portable(
+        skills,
+        _ledger(tmp_path),
+        ["hostpkg"],
+        ["EXAMPLE_ROOT"],
+        ledger_ref="ledger.txt",
+    )
+    assert stages[0].stage == 0
+    assert "scripts/a.py: env EXAMPLE_ROOT" in stages[0].reasons
+
+
+def test_root_env_via_getenv_is_stage_zero(tmp_path: Path) -> None:
+    skills = _skills_root(tmp_path)
+    _write_skill(
+        skills,
+        "alpha",
+        scripts={
+            "scripts/a.py": 'import os\nROOT = os.getenv("EXAMPLE_ROOT")\n',
+        },
+    )
+    stages, _ = check_portable(
+        skills,
+        _ledger(tmp_path),
+        ["hostpkg"],
+        ["EXAMPLE_ROOT"],
+        ledger_ref="ledger.txt",
+    )
+    assert stages[0].stage == 0
+    assert "scripts/a.py: env EXAMPLE_ROOT" in stages[0].reasons
+
+
+def test_unparseable_script_is_stage_zero(tmp_path: Path) -> None:
+    skills = _skills_root(tmp_path)
+    _write_skill(
+        skills,
+        "alpha",
+        scripts={"scripts/a.py": "def broken(\n"},
+    )
+    stages, _ = check_portable(
+        skills, _ledger(tmp_path), ["hostpkg"], [], ledger_ref="ledger.txt"
+    )
+    assert stages[0].stage == 0
+    assert any(r.endswith(": cannot parse") for r in stages[0].reasons)
+
+
+def test_dot_prefixed_script_file_is_not_scanned(tmp_path: Path) -> None:
+    skills = _skills_root(tmp_path)
+    _write_skill(
+        skills,
+        "alpha",
+        scripts={
+            "scripts/.hidden.py": 'import os\nROOT = os.environ["EXAMPLE_ROOT"]\n',
+        },
+    )
+    stages, _ = check_portable(
+        skills,
+        _ledger(tmp_path),
+        ["hostpkg"],
+        ["EXAMPLE_ROOT"],
+        ledger_ref="ledger.txt",
+    )
+    assert stages[0].stage == 2
+    assert stages[0].reasons == ()
+
+
 def test_host_shim_only_imports_is_stage_one(tmp_path: Path) -> None:
     """Issue #10469 AC10."""
     skills = _skills_root(tmp_path)
