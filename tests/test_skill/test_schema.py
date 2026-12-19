@@ -213,3 +213,49 @@ def test_unsupported_schema_type_raises_config_error() -> None:
 def test_strict_equality_matches_jsonschema_reference(fm: dict) -> None:
     """const/enum/uniqueItems use JSON equality (1 is not true) and do not crash on YAML dates."""
     assert _paths(validate_frontmatter(fm)) == _jsonschema_paths(fm)
+
+
+def test_extensions_with_valid_name_passes() -> None:
+    """Issue #10464 AC1."""
+    assert validate_frontmatter(
+        {"description": "x", "extensions": {"example-hook": {"any": "value"}}}
+    ) == []
+
+
+def test_extensions_bad_name_is_error_matching_jsonschema() -> None:
+    """Issue #10464 AC2."""
+    fm = {"description": "x", "extensions": {"Bad Name": 1}}
+    findings = validate_frontmatter(fm)
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.code == "SCHEMA"
+    assert f.severity == "error"
+    assert f.path == "extensions"
+    assert _paths(findings) == _jsonschema_paths(fm)
+
+
+def test_artifact_description_passes() -> None:
+    """Issue #10464 AC3."""
+    assert (
+        validate_frontmatter(
+            {
+                "description": "x",
+                "produces": {"artifacts": [{"path": "out.md", "description": "Report"}]},
+            }
+        )
+        == []
+    )
+
+
+def test_artifact_empty_description_is_error() -> None:
+    """Issue #10464 AC4."""
+    findings = validate_frontmatter(
+        {
+            "description": "x",
+            "produces": {"artifacts": [{"path": "out.md", "description": ""}]},
+        }
+    )
+    assert len(findings) == 1
+    f = findings[0]
+    assert f.severity == "error"
+    assert f.path == "produces/artifacts/0/description"

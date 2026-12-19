@@ -30,6 +30,7 @@ _SCHEMA_KEYWORDS = frozenset(
         "allOf",
         "if",
         "then",
+        "propertyNames",
         "$ref",
     }
 )
@@ -81,7 +82,7 @@ def _validate_schema_definition(node: object, *, in_property_map: bool = False) 
             elif key == "allOf" and isinstance(val, list):
                 for sub in val:
                     _validate_schema_definition(sub, in_property_map=False)
-            elif key in ("items", "not", "if", "then") and isinstance(val, dict):
+            elif key in ("items", "not", "if", "then", "propertyNames") and isinstance(val, dict):
                 _validate_schema_definition(val, in_property_map=False)
     elif isinstance(node, list):
         for item in node:
@@ -236,6 +237,11 @@ def _validate_object(
     for key, prop_schema in properties.items():
         if key in value and isinstance(prop_schema, dict):
             _validate_value(value[key], prop_schema, root, [*path, key], findings)
+
+    names_schema = schema.get("propertyNames")
+    if isinstance(names_schema, dict):
+        for key in value:
+            _validate_value(key, names_schema, root, path, findings)
 
     additional = schema.get("additionalProperties", True)
     if additional is False:
