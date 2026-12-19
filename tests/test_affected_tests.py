@@ -137,6 +137,38 @@ def test_no_affected_tests_writes_empty_junit(tmp_path: Path) -> None:
     assert 'tests="0"' in junit.read_text(encoding="utf-8")
 
 
+def test_conventions_tests_always_selected(tmp_path: Path) -> None:
+    """Refs #10491: conventions tests always run with module-mapped tests."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "src/pkg/foo.py")
+    _touch(repo, "tests/conventions/test_rule.py")
+    _touch(repo, "tests/test_foo.py")
+    _touch(repo, "tests/test_bar.py")
+    assert select_tests(repo, ["src/pkg/foo.py"]) == [
+        "tests/conventions/test_rule.py",
+        "tests/test_foo.py",
+    ]
+
+
+def test_conventions_tests_selected_for_docs_only_change(tmp_path: Path) -> None:
+    """Refs #10491: conventions tests run when only docs change."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "tests/conventions/test_rule.py")
+    _touch(repo, "tests/test_foo.py")
+    assert select_tests(repo, ["README.md"]) == ["tests/conventions/test_rule.py"]
+
+
+def test_no_conventions_dir_keeps_selection(tmp_path: Path) -> None:
+    """Refs #10491: without conventions/, selection is unchanged."""
+    repo = tmp_path / "repo"
+    repo.mkdir()
+    _touch(repo, "src/pkg/foo.py")
+    _touch(repo, "tests/test_foo.py")
+    assert select_tests(repo, ["src/pkg/foo.py"]) == ["tests/test_foo.py"]
+
+
 def test_checks_yaml_invokes_affected_tests() -> None:
     """Refs #8312 AC4: checks.yaml test command runs .issuesmith/affected_tests.py."""
     checks_path = ROOT / ".issuesmith" / "checks.yaml"
