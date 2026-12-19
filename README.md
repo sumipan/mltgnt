@@ -175,11 +175,12 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 
 ## CLI Reference
 
-Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`.
+Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`), `src/mltgnt/cli/schedule.py` (`schedule run-once`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`.
 
 | Command | Purpose |
 |---------|---------|
 | `mltgnt run` | Start host-provided daemon components under a PID lock |
+| `mltgnt schedule run-once` | Run one scheduled job once, the same way the scheduler runs it, without writing daemon state |
 | `mltgnt memory dream show` | Print a persona's dream summary |
 | `mltgnt memory dream forget` | Delete one category from a persona's dream summary |
 | `mltgnt memory migrate` | Migrate a memory store to the current storage format |
@@ -202,6 +203,31 @@ Imports `MODULE` and calls `FUNCTION()`, which returns a list of `DaemonComponen
 | `1` | Any other `MltgntError` |
 | `2` | `ConfigError`: `--components` is not in `module:function` form, the module cannot be imported, or the attribute is missing or not callable |
 | `3` | `DependencyError`: another process holds the PID lock |
+
+### `mltgnt schedule run-once`
+
+Imports `MODULE` and calls `FUNCTION()`, which returns an unstarted `PersonaScheduler` (not the list of `DaemonComponent` objects that `mltgnt run --components` returns). The command resolves the job by `job_id` from the same schedule definition the daemon uses and runs it once via `PersonaScheduler.run_once`.
+
+| Argument / option | Required | Description |
+|-------------------|----------|-------------|
+| `job_id` | yes | Job id from the schedule definition |
+| `--scheduler MODULE:FUNCTION` | yes | Factory returning an unstarted `PersonaScheduler` |
+| `--notify` | no | Post notifications the same way as the daemon scheduler |
+| `--json` | no | Print a single JSON object on stdout |
+
+Jobs with `enabled: false` still run. The command does not write running markers (`running/`), daily outcome markers (`done/`, `failed/`, `skipped/`), `planned/`, or interval last-run state. It does not fire chained downstream jobs; `chain_every_run` jobs run without upstream output. Without `--notify`, nothing is posted and nothing is written to memory. Before execution, the same startup checks the daemon applies to one job run here (missing declaration receivers and unchecked `requires`).
+
+Text output prints `outcome: <ok|skipped|failed>`, then optional `status:` and `code:` lines when set, a blank line, then the body on `ok` or `detail` otherwise. With `--json`, stdout is one object with `job_id`, `outcome`, `status`, `code`, `body`, `detail`, `declarations` (each entry has `name`, `mark`, `raw`), and `exit_code`.
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | `ok` when status is not `ALREADY_APPLIED`, or `skipped` |
+| `1` | `ok` with status `ALREADY_APPLIED`. `MltgntError` codes `SCHEDULE_JOB_NOT_FOUND` (unknown job id) and `SCHEDULE_JOB_RUNNING` (running marker present). Missing declaration receivers (`DeclarationError`) |
+| `2` | `ConfigError`: invalid `--scheduler` form, import, attribute, or non-callable factory; factory return value is not a `PersonaScheduler`; `SKILL_REQUIRES_UNCHECKED`; schedule definition cannot be loaded. `failed` with code `INVALID_STATE` |
+| `3` | `failed` with code `CONTRACT_VIOLATION` |
+| `64` | Any other `failed` outcome |
+
+`cli/main.py` prints `error[CODE]: ...` and an optional `hint:` line on stderr for errors, the same way as `mltgnt run`.
 
 ### `mltgnt memory dream show`
 
@@ -730,6 +756,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.cli.memory` | mltgnt.cli.memory — memory dream show/forget and migrate subcommands. | entry (CLI) |
 | `mltgnt.cli.skill` | mltgnt.cli.skill — skill lint and explain subcommands. | entry (CLI) |
 | `mltgnt.cli.run` | `mltgnt run` implementation: host factory, daemon components, process lifecycle. | entry (CLI) |
+| `mltgnt.cli.schedule` | `mltgnt schedule run-once`: run one scheduled job via a host scheduler factory. | entry (CLI) |
 | `mltgnt.config.__init__` | mltgnt.config — host-independent configuration dataclasses. | cross-cutting (any layer) |
 | `mltgnt.config.language` | mltgnt.config.language — language-pack dataclass for locale-specific vocabulary. | cross-cutting (any layer) |
 | `mltgnt.conversation.__init__` | mltgnt.conversation — media-agnostic conversation layer (#3317). | L3 → L4–L5 |
