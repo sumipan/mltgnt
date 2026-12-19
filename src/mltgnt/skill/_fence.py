@@ -10,6 +10,8 @@ from pathlib import Path
 
 from mltgnt.exceptions import ConfigError
 from mltgnt.skill.loader import iter_skill_files
+from mltgnt.skill.rules import fence_finding
+from mltgnt.skill.schema import Finding
 
 
 @dataclass(frozen=True)
@@ -26,8 +28,8 @@ def check_fence(
     *,
     ledger_ref: str | None = None,
     code_refs: list[str] | None = None,
-) -> list[str]:
-    """Return violation lines in a fixed order; raise ConfigError when inputs are missing."""
+) -> list[tuple[str, Finding]]:
+    """Return violations in a fixed order; raise ConfigError when inputs are missing."""
     skills_dir = Path(skills_dir)
     ledger = Path(ledger)
     ledger_label = ledger_ref if ledger_ref is not None else ledger.as_posix()
@@ -47,34 +49,51 @@ def check_fence(
     if not skill_names:
         raise ConfigError(f"no skills under {skills_dir}")
 
-    parse_errors: list[str] = []
+    parse_findings: list[tuple[str, Finding]] = []
     findings: set[tuple[str, str]] = set()
 
     for code_path, code_ref in zip(code_paths, refs, strict=True):
-        _scan_code_root(Path(code_path), code_ref, skill_names, findings, parse_errors)
+        _scan_code_root(
+            Path(code_path), code_ref, skill_names, findings, parse_findings
+        )
 
     ledger_issues, ledger_rows, ledger_pairs = _read_ledger(ledger, ledger_label)
 
-    stale_lines: list[tuple[int, str]] = []
+    stale_lines: list[tuple[int, tuple[str, Finding]]] = []
     for row in ledger_rows:
         if row.skill not in skill_names or (row.path, row.skill) not in findings:
             stale_lines.append(
                 (
                     row.line_no,
-                    f"{ledger_label}:{row.line_no}: stale: {row.path} {row.skill}",
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V21",
+                            path=str(row.line_no),
+                            message=f"stale: {row.path} {row.skill}",
+                        ),
+                    ),
                 )
             )
 
-    ledger_issue_lines = sorted(ledger_issues + stale_lines, key=lambda item: item[0])
+    ledger_issue_rows = sorted(ledger_issues + stale_lines, key=lambda item: item[0])
     unlisted = sorted(findings - ledger_pairs)
-    unlisted_lines = [
-        f"{ledger_label}: unlisted: {path} {skill}" for path, skill in unlisted
+    unlisted_rows = [
+        (
+            ledger_label,
+            fence_finding(
+                "V20",
+                path="",
+                message=f"unlisted: {path} {skill}",
+            ),
+        )
+        for path, skill in unlisted
     ]
 
     return (
-        sorted(parse_errors)
-        + [text for _, text in ledger_issue_lines]
-        + unlisted_lines
+        sorted(parse_findings, key=lambda item: item[0])
+        + [row for _, row in ledger_issue_rows]
+        + unlisted_rows
     )
 
 
@@ -93,11 +112,13 @@ def _scan_code_root(
     code_ref: str,
     skill_names: set[str],
     findings: set[tuple[str, str]],
-    parse_errors: list[str],
+    parse_findings: list[tuple[str, Finding]],
 ) -> None:
     if code_path.is_file():
         report_path = Path(code_ref).as_posix()
-        _scan_file(code_path, report_path, skill_names, findings, parse_errors)
+        _scan_file(
+            code_path, report_path, skill_names, findings, parse_findings
+        )
         return
 
     root = Path(code_ref)
@@ -110,7 +131,9 @@ def _scan_code_root(
                 walk(entry, prefix / entry.name)
             elif entry.is_file():
                 report_path = (root / prefix / entry.name).as_posix()
-                _scan_file(entry, report_path, skill_names, findings, parse_errors)
+                _scan_file(
+                    entry, report_path, skill_names, findings, parse_findings
+                )
 
     walk(code_path, Path())
 
@@ -120,7 +143,7 @@ def _scan_file(
     report_path: str,
     skill_names: set[str],
     findings: set[tuple[str, str]],
-    parse_errors: list[str],
+    parse_findings: list[tuple[str, Finding]],
 ) -> None:
     if _is_python_file(path):
         try:
@@ -132,7 +155,16 @@ def _scan_file(
                 warnings.filterwarnings("ignore", category=SyntaxWarning)
                 tree = ast.parse(source, filename=report_path)
         except SyntaxError as exc:
-            parse_errors.append(f"{report_path}: error: cannot parse: {exc.msg}")
+            parse_findings.append(
+                (
+                    report_path,
+                    fence_finding(
+                        "V24",
+                        path="",
+                        message=f"cannot parse: {exc.msg}",
+                    ),
+                )
+            )
             return
         skip_ids = _docstring_constant_ids(tree)
         for node in ast.walk(tree):
@@ -219,13 +251,17 @@ def _read_first_line(path: Path) -> str:
 def _read_ledger(
     ledger: Path,
     ledger_label: str,
-) -> tuple[list[tuple[int, str]], list[_LedgerRow], set[tuple[str, str]]]:
+) -> tuple[
+    list[tuple[int, tuple[str, Finding]]],
+    list[_LedgerRow],
+    set[tuple[str, str]],
+]:
     try:
         raw = ledger.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
         raise ConfigError(f"cannot read ledger: {ledger}") from exc
 
-    issues: list[tuple[int, str]] = []
+    issues: list[tuple[int, tuple[str, Finding]]] = []
     rows: list[_LedgerRow] = []
     pairs: set[tuple[str, str]] = set()
     seen: set[tuple[str, str]] = set()
@@ -239,13 +275,35 @@ def _read_ledger(
             continue
         parts = body.split()
         if len(parts) != 2:
-            issues.append((line_no, f"{ledger_label}:{line_no}: malformed: {body}"))
+            issues.append(
+                (
+                    line_no,
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V22",
+                            path=str(line_no),
+                            message=f"malformed: {body}",
+                        ),
+                    ),
+                )
+            )
             continue
         path_str, skill = parts
         pair = (path_str, skill)
         if pair in seen:
             issues.append(
-                (line_no, f"{ledger_label}:{line_no}: duplicate: {path_str} {skill}")
+                (
+                    line_no,
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V23",
+                            path=str(line_no),
+                            message=f"duplicate: {path_str} {skill}",
+                        ),
+                    ),
+                )
             )
             continue
         seen.add(pair)
