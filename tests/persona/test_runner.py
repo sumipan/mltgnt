@@ -20,7 +20,7 @@ PERSONA_CONTENT = textwrap.dedent("""\
 
     ## Basic information
 
-    persona-a is a multi-legged tank-type AI robot from GHS.
+    persona-a is a test persona used by the loader tests.
 
     ## Values
 
