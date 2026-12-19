@@ -539,8 +539,8 @@ def test_execute_action_declaration_context_reaches_declaration_input(
     assert data["context"]["note_path"] == "notes/today.md"
 
 
-def test_fanout_disabled_does_not_call_run_dag(tmp_path: Path) -> None:
-    """AC-4: enable_fanout=false In the job run_dag is not called."""
+def test_fanout_disabled_omits_fanout_suffix(tmp_path: Path) -> None:
+    """Without enable_fanout, the prompt passed to run_job_with_reply omits fanout_prompt_suffix(None)."""
     sch, _ = _make_skill_scheduler(tmp_path)
     _make_persona(tmp_path, "persona-a", engine="claude", model="claude-sonnet-4-6")
     job = _skill_job(action_args={
