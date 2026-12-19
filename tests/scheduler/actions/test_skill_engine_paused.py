@@ -1,7 +1,7 @@
 """chain_every_run skill jobs skip enqueue when the engine is quota-paused (Issue #10482)."""
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone, UTC
+from datetime import datetime, timedelta, UTC
 from pathlib import Path
 
 from mltgnt.scheduler.actions.skill import run_skill
@@ -14,7 +14,7 @@ def _pause_claude(repo_root: Path) -> None:
     jobs = repo_root / "jobs"
     jobs.mkdir(parents=True, exist_ok=True)
     gate = QuotaGate(jobs / "quota-gate.json")
-    now = datetime.now(UTC)
+    now = datetime(2025, 6, 15, 12, 0, 0, tzinfo=UTC)
     gate.report(
         engine="claude",
         status="paused",
