@@ -12,7 +12,6 @@ import pytest
 from mltgnt.bridges.ghdag_bridge import (
     EnqueuedTask,
     resume_context,
-    run_dag,
     run_job,
     run_job_with_reply,
     task_listener,
@@ -569,7 +568,7 @@ def test_no_env_passthrough_by_default(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize(
     "callable_",
-    [run_job, run_job_with_reply, run_dag],
+    [run_job, run_job_with_reply],
 )
 def test_job_entrypoints_do_not_accept_cwd_or_root_arguments(callable_):
     """Issue #10102 AC6."""
