@@ -247,3 +247,50 @@ def test_from_dict_unknown_key_without_id_uses_placeholder() -> None:
     """Issue #9173: missing id is reported as job <unknown>."""
     with pytest.raises(ValueError, match=r"^job <unknown>: unknown keys: bogus_key"):
         ScheduleJob.from_dict({"mode": "interval", "bogus_key": 1})
+
+
+@pytest.mark.parametrize(
+    "every_week_on",
+    [
+        ["monday", "funday"],
+        [],
+        ["monday", "monday"],
+    ],
+)
+def test_from_dict_every_week_on_invalid_list_raises(every_week_on: list[str]) -> None:
+    """Issue #10342 AC4."""
+    with pytest.raises(ValueError):
+        ScheduleJob.from_dict({
+            "id": "j1",
+            "mode": "scheduled",
+            "every_day_at": "10:00",
+            "every_week_on": every_week_on,
+            "action": "noop",
+            "notify": "silent",
+        })
+
+
+@pytest.mark.parametrize(
+    "mode,extra",
+    [
+        ("interval", {"interval_minutes": 5}),
+        ("chained", {"depends_on": ["up"]}),
+    ],
+)
+def test_from_dict_every_week_on_rejected_for_interval_and_chained(
+    mode: str,
+    extra: dict,
+) -> None:
+    """Issue #10342 AC5."""
+    raw = {
+        "id": "j1",
+        "mode": mode,
+        "every_week_on": "monday",
+        "action": "noop",
+        "notify": "silent",
+        **extra,
+    }
+    if mode == "chained":
+        raw["every_day_at"] = "10:00"
+    with pytest.raises(ValueError, match="only valid for mode scheduled or fuzzy_window"):
+        ScheduleJob.from_dict(raw)

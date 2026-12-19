@@ -76,6 +76,37 @@ def _to_minutes_since_midnight(h: int, m: int) -> int:
     return h * 60 + m
 
 
+def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, str):
+        day = raw_value.strip().lower()
+        if not day:
+            return None
+        if day not in DAY_NAMES:
+            raise ValueError(
+                f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
+            )
+        return (day,)
+    if isinstance(raw_value, list):
+        if not raw_value:
+            raise ValueError(f"job {jid}: every_week_on must not be empty")
+        seen: set[str] = set()
+        days: list[str] = []
+        for elem in raw_value:
+            day = str(elem).strip().lower()
+            if day not in DAY_NAMES:
+                raise ValueError(
+                    f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
+                )
+            if day in seen:
+                raise ValueError(f"job {jid}: every_week_on must not contain duplicate days")
+            seen.add(day)
+            days.append(day)
+        return tuple(sorted(days, key=DAY_NAMES.index))
+    raise ValueError(f"job {jid}: every_week_on must be a string or list of day names")
+
+
 @dataclass
 class ScheduleJob:
     id: str
@@ -98,7 +129,7 @@ class ScheduleJob:
     persona: Optional[str] = None
     depends_on: list[str] = field(default_factory=list)
     on_chain_failure: str = "abort_notify"  # abort_notify | silent
-    every_week_on: Optional[str] = None  # "monday" | ... | "sunday" (None = daily)
+    every_week_on: Optional[tuple[str, ...]] = None  # weekdays to run (None = daily)
     # chained + chain_every_run: fire right after every successful run of a
     # depends_on job (not once per day). The upstream job's output text is
     # handed over via ``upstream_output`` (LLM skill: fills ``$ARGUMENTS``; when
@@ -205,11 +236,10 @@ class ScheduleJob:
         persona = raw.get("persona")
         persona = str(persona).strip() if persona else None
 
-        every_week_on_raw = raw.get("every_week_on")
-        every_week_on = str(every_week_on_raw).strip().lower() if every_week_on_raw else None
-        if every_week_on and every_week_on not in DAY_NAMES:
+        every_week_on = _parse_every_week_on(jid, raw.get("every_week_on"))
+        if every_week_on is not None and mode in ("interval", "chained"):
             raise ValueError(
-                f"job {jid}: every_week_on must be one of {DAY_NAMES}: {every_week_on!r}"
+                f"job {jid}: every_week_on is only valid for mode scheduled or fuzzy_window"
             )
 
         return cls(
