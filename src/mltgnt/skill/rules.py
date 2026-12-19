@@ -35,7 +35,7 @@ class Rule:
     code: str
     severity: str
     hint: str | None
-    check: SkillCheck | SetCheck
+    check: SkillCheck | SetCheck | None
 
 
 def _check_v3(fm: dict, skill_md: Path) -> list[tuple[str, str]]:
@@ -156,6 +156,32 @@ SET_RULES: tuple[Rule, ...] = (
     Rule("V18", "error", None, _check_v18),
     Rule("V19", "error", None, _check_v19),
 )
+
+FENCE_RULES: tuple[Rule, ...] = (
+    Rule(
+        "V20",
+        "error",
+        'add "<code path> <skill>" to the ledger, or remove the reference',
+        None,
+    ),
+    Rule("V21", "error", "remove the ledger line", None),
+    Rule("V22", "error", 'ledger lines are "<path> <skill>"', None),
+    Rule("V23", "error", "remove the duplicate line", None),
+    Rule("V24", "error", None, None),
+)
+
+_FENCE_RULE_BY_CODE: dict[str, Rule] = {rule.code: rule for rule in FENCE_RULES}
+
+
+def fence_finding(code: str, *, path: str, message: str) -> Finding:
+    rule = _FENCE_RULE_BY_CODE[code]
+    return Finding(
+        code=rule.code,
+        severity=rule.severity,
+        path=path,
+        message=message,
+        hint=rule.hint,
+    )
 
 
 def _findings_from_rule(rule: Rule, raw: list[tuple[str, str]]) -> list[Finding]:
