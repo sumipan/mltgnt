@@ -5,17 +5,20 @@ from __future__ import annotations
 import ast
 import re
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 
 from mltgnt.exceptions import ConfigError
 from mltgnt.persona.registry import list_personas
-from mltgnt.skill._fence import (
-    _docstring_constant_ids,
-    _is_python_file,
-    _is_shebang_script,
-    _read_ledger,
-)
+from mltgnt.skill.rules import fence_finding
 from mltgnt.skill.schema import Finding
+
+
+@dataclass(frozen=True)
+class _LedgerRow:
+    line_no: int
+    path: str
+    skill: str
 
 
 def check_persona_fence(
@@ -179,3 +182,105 @@ def _text_refs_persona(text: str, name: str) -> bool:
     return bool(
         re.search(rf"/{re.escape(name)}\.md(?![A-Za-z0-9_-])", text)
     )
+
+
+def _docstring_constant_ids(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            continue
+        if not node.body:
+            continue
+        first = node.body[0]
+        if not isinstance(first, ast.Expr):
+            continue
+        val = first.value
+        if isinstance(val, ast.Constant) and isinstance(val.value, str):
+            ids.add(id(val))
+    return ids
+
+
+def _is_python_file(path: Path) -> bool:
+    if path.suffix == ".py":
+        return True
+    first = _read_first_line(path)
+    return first.startswith("#!") and "python" in first
+
+
+def _is_shebang_script(path: Path) -> bool:
+    return _read_first_line(path).startswith("#!")
+
+
+def _read_first_line(path: Path) -> str:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return handle.readline()
+    except OSError:
+        return ""
+
+
+def _read_ledger(
+    ledger: Path,
+    ledger_label: str,
+) -> tuple[
+    list[tuple[int, tuple[str, Finding]]],
+    list[_LedgerRow],
+    set[tuple[str, str]],
+]:
+    try:
+        raw = ledger.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ConfigError(f"cannot read ledger: {ledger}") from exc
+
+    issues: list[tuple[int, tuple[str, Finding]]] = []
+    rows: list[_LedgerRow] = []
+    pairs: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+
+    for line_no, line in enumerate(raw.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        body = stripped.split("#", 1)[0].strip()
+        if not body:
+            continue
+        parts = body.split()
+        if len(parts) != 2:
+            issues.append(
+                (
+                    line_no,
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V22",
+                            path=str(line_no),
+                            message=f"malformed: {body}",
+                        ),
+                    ),
+                )
+            )
+            continue
+        path_str, skill = parts
+        pair = (path_str, skill)
+        if pair in seen:
+            issues.append(
+                (
+                    line_no,
+                    (
+                        ledger_label,
+                        fence_finding(
+                            "V23",
+                            path=str(line_no),
+                            message=f"duplicate: {path_str} {skill}",
+                        ),
+                    ),
+                )
+            )
+            continue
+        seen.add(pair)
+        pairs.add(pair)
+        rows.append(_LedgerRow(line_no=line_no, path=path_str, skill=skill))
+
+    return issues, rows, pairs
