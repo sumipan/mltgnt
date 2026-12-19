@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from zoneinfo import ZoneInfo
 
-from mltgnt.exceptions import ConfigError
+from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.interfaces.media import adapt_client
 from mltgnt.scheduler.actions.skill import run_skill
 from mltgnt.skill.declarations import DeclaredLine, DeclarationError
@@ -262,13 +262,16 @@ class PersonaScheduler(BaseRunner):
 
         return discover(paths=[self.repo_root / "skills"])
 
-    def _load_jobs(self) -> list[ScheduleJob]:
+    def _load_all_jobs(self) -> list[ScheduleJob]:
         if self._jobs_override is not None:
-            return [j for j in self._jobs_override if j.enabled]
+            return list(self._jobs_override)
         try:
-            return [j for j in load_schedule_jobs(self._yaml_path, default_timezone=self._default_tz) if j.enabled]
+            return load_schedule_jobs(self._yaml_path, default_timezone=self._default_tz)
         except Exception as e:
             raise ConfigError(f"YAML load error: {e}") from e
+
+    def _load_jobs(self) -> list[ScheduleJob]:
+        return [j for j in self._load_all_jobs() if j.enabled]
 
     def _detect_cycles(self, jobs: list[ScheduleJob]) -> list[str]:
         """Return job IDs that participate in a cycle."""
@@ -734,6 +737,165 @@ class PersonaScheduler(BaseRunner):
                     exc,
                 )
 
+    def _settle(
+        self,
+        job: ScheduleJob,
+        job_run: ScheduleJob,
+        d: date,
+        fired_at: datetime,
+        *,
+        marks_state: bool,
+        notify: bool,
+        fire_chain: bool,
+    ) -> Outcome:
+        try:
+            if job_run.action == "skill":
+                skill_name = job_run.action_args.get("skill")
+                if skill_name:
+                    meta = self._skill_registry.get(skill_name)
+                    if meta is not None:
+                        from mltgnt.skill.requires import (
+                            requires_skip_message,
+                            unmet_requires,
+                        )
+
+                        missing = unmet_requires(meta)
+                        if missing:
+                            if marks_state:
+                                self._mark_skipped(job, d)
+                            _log.info("skip (requires): %s", job.id)
+                            skip_text = requires_skip_message(
+                                skill_name, missing
+                            )
+                            if skip_text is not None and notify:
+                                self._post(job, skip_text)
+                            return Outcome.skipped("REQUIRES_UNMET")
+            action_result = self.execute_action(job_run)
+            if isinstance(action_result, Outcome):
+                outcome = action_result
+            else:
+                outcome = Outcome.failed(
+                    "CONTRACT_VIOLATION",
+                    f"P5: action returned {type(action_result).__name__}",
+                )
+            if outcome.outcome == "ok":
+                msg = outcome.body
+                for line in outcome.declarations:
+                    if line.declaration.run or line.mark != "ok":
+                        continue
+                    receiver = self._declaration_receivers.get(
+                        line.declaration.name
+                    )
+                    if receiver is None:
+                        continue
+                    try:
+                        receiver(job_run, line)
+                    except Exception as exc:
+                        fail_detail = (
+                            f"job {job.id}: declaration "
+                            f"{line.declaration.name} failed: {exc}"
+                        )
+                        if marks_state:
+                            self._mark_failed(job, d, reason=fail_detail[:400])
+                        fail_text = (
+                            f"[schedule] Job failed `{job.id}`\n"
+                            f"```\nDECLARATION_FAILED\n{fail_detail[-400:]}\n```"
+                        )
+                        if notify:
+                            self._post(job, fail_text)
+                            self._record_to_memory(
+                                job, fail_text, False, fired_at
+                            )
+                        return Outcome.failed("DECLARATION_FAILED", fail_detail)
+                if marks_state:
+                    self._mark_done(job, d)
+                _log.info("success: %s", job.id)
+                if notify:
+                    if msg:
+                        self._post(job, msg)
+                    self._record_to_memory(job, msg, True, fired_at)
+                if fire_chain:
+                    self._fire_chain_every_run(job, d, msg)
+                return outcome
+            if outcome.outcome == "skipped":
+                if marks_state:
+                    self._mark_skipped(job, d)
+                _log.info("skip (outcome): %s", job.id)
+                return outcome
+            code = outcome.code or "FAILED"
+            detail = outcome.detail or ""
+            if marks_state:
+                self._mark_failed(job, d, reason=detail[:400])
+            _log.error("failure: %s: %s", job.id, code)
+            snippet = detail.strip()[-400:] if detail.strip() else "(no details)"
+            if len(detail.strip()) > 400:
+                snippet = "…" + snippet
+            fail_text = (
+                f"[schedule] Job failed `{job.id}`\n"
+                f"```\n{code}\n{snippet}\n```"
+            )
+            if notify:
+                self._post(job, fail_text)
+                self._record_to_memory(job, fail_text, False, fired_at)
+            return outcome
+        except Exception as exc:
+            _log.exception("exception: %s", job.id)
+            reason = f"{type(exc).__name__}: {exc}"
+            if marks_state:
+                self._mark_failed(job, d, reason=reason[:400])
+            fail_text = (
+                f"[schedule] Job raised `{job.id}`\n"
+                f"```\n{reason[-400:]}\n```"
+            )
+            if notify:
+                self._post(job, fail_text)
+                self._record_to_memory(job, fail_text, False, fired_at)
+            return Outcome.failed("UNHANDLED_EXCEPTION", reason)
+
+    def run_once(self, job_id: str, *, notify: bool = False) -> Outcome:
+        jobs = self._load_all_jobs()
+        job = next((j for j in jobs if j.id == job_id), None)
+        if job is None:
+            hint = None
+            if self._yaml_path is not None:
+                hint = f"Check schedule definition at {self._yaml_path}"
+            raise MltgntError(
+                f"schedule job not found: {job_id!r}",
+                code="SCHEDULE_JOB_NOT_FOUND",
+                hint=hint,
+            )
+        running_path = self.paths.running_path(job_id)
+        if running_path.is_file():
+            raise MltgntError(
+                f"job is already running (marker file: {running_path})",
+                code="SCHEDULE_JOB_RUNNING",
+            )
+        registry = self._discover_skills()
+        missing = self._missing_declaration_receivers([job], registry)
+        if missing:
+            raise DeclarationError(missing)
+        unchecked = self._unchecked_requires([job], registry)
+        if unchecked:
+            raise ConfigError(
+                "; ".join(unchecked),
+                code="SKILL_REQUIRES_UNCHECKED",
+                hint=(
+                    "Set SkillConfig(provided_capabilities=...) to the "
+                    "capability names your host provides."
+                ),
+            )
+        fired_at = datetime.now(ZoneInfo(self._default_tz))
+        d = datetime.now(ZoneInfo(job.timezone)).date()
+        return self._settle(
+            job,
+            job,
+            d,
+            fired_at,
+            marks_state=False,
+            notify=notify,
+            fire_chain=False,
+        )
+
     def _spawn_job(
         self,
         job: ScheduleJob,
@@ -749,100 +911,15 @@ class PersonaScheduler(BaseRunner):
         def runner() -> None:
             fired_at = datetime.now(ZoneInfo(self._default_tz))
             try:
-                if job_run.action == "skill":
-                    skill_name = job_run.action_args.get("skill")
-                    if skill_name:
-                        meta = self._skill_registry.get(skill_name)
-                        if meta is not None:
-                            from mltgnt.skill.requires import (
-                                requires_skip_message,
-                                unmet_requires,
-                            )
-
-                            missing = unmet_requires(meta)
-                            if missing:
-                                if marks_state:
-                                    self._mark_skipped(job, d)
-                                _log.info("skip (requires): %s", job.id)
-                                skip_text = requires_skip_message(
-                                    skill_name, missing
-                                )
-                                if skip_text is not None:
-                                    self._post(job, skip_text)
-                                return
-                action_result = self.execute_action(job_run)
-                if isinstance(action_result, Outcome):
-                    outcome = action_result
-                else:
-                    outcome = Outcome.failed(
-                        "CONTRACT_VIOLATION",
-                        f"P5: action returned {type(action_result).__name__}",
-                    )
-                if outcome.outcome == "ok":
-                    msg = outcome.body
-                    for line in outcome.declarations:
-                        if line.declaration.run or line.mark != "ok":
-                            continue
-                        receiver = self._declaration_receivers.get(
-                            line.declaration.name
-                        )
-                        if receiver is None:
-                            continue
-                        try:
-                            receiver(job_run, line)
-                        except Exception as exc:
-                            fail_detail = (
-                                f"job {job.id}: declaration "
-                                f"{line.declaration.name} failed: {exc}"
-                            )
-                            if marks_state:
-                                self._mark_failed(job, d, reason=fail_detail[:400])
-                            fail_text = (
-                                f"[schedule] Job failed `{job.id}`\n"
-                                f"```\nDECLARATION_FAILED\n{fail_detail[-400:]}\n```"
-                            )
-                            self._post(job, fail_text)
-                            self._record_to_memory(
-                                job, fail_text, False, fired_at
-                            )
-                            return
-                    if marks_state:
-                        self._mark_done(job, d)
-                    _log.info("success: %s", job.id)
-                    if msg:
-                        self._post(job, msg)
-                    self._record_to_memory(job, msg, True, fired_at)
-                    self._fire_chain_every_run(job, d, msg)
-                elif outcome.outcome == "skipped":
-                    if marks_state:
-                        self._mark_skipped(job, d)
-                    _log.info("skip (outcome): %s", job.id)
-                else:
-                    code = outcome.code or "FAILED"
-                    detail = outcome.detail or ""
-                    if marks_state:
-                        self._mark_failed(job, d, reason=detail[:400])
-                    _log.error("failure: %s: %s", job.id, code)
-                    snippet = detail.strip()[-400:] if detail.strip() else "(no details)"
-                    if len(detail.strip()) > 400:
-                        snippet = "…" + snippet
-                    fail_text = (
-                        f"[schedule] Job failed `{job.id}`\n"
-                        f"```\n{code}\n{snippet}\n```"
-                    )
-                    self._post(job, fail_text)
-                    self._record_to_memory(job, fail_text, False, fired_at)
-            except Exception as exc:
-                _log.exception("exception: %s", job.id)
-                reason = f"{type(exc).__name__}: {exc}"
-                if marks_state:
-                    self._mark_failed(job, d, reason=reason[:400])
-                fail_text = (
-                    f"[schedule] Job raised `{job.id}`\n"
-                    f"```\n{reason[-400:]}\n```"
+                self._settle(
+                    job,
+                    job_run,
+                    d,
+                    fired_at,
+                    marks_state=marks_state,
+                    notify=True,
+                    fire_chain=True,
                 )
-                self._post(job, fail_text)
-                self._record_to_memory(job, fail_text, False, fired_at)
             finally:
                 with self._run_lock:
                     self._running.discard(job.id)
