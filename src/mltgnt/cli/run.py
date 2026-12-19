@@ -2,8 +2,9 @@ import argparse
 import importlib
 from collections.abc import Callable
 from pathlib import Path
+from typing import cast
 
-from mltgnt.daemon import DaemonRunner
+from mltgnt.daemon import DaemonComponent, DaemonRunner
 from mltgnt.exceptions import ConfigError
 
 _FACTORY_USAGE_HINT = (
@@ -11,7 +12,7 @@ _FACTORY_USAGE_HINT = (
 )
 
 
-def resolve_factory(spec: str) -> Callable[[], object]:
+def resolve_factory(spec: str) -> Callable[[], list[DaemonComponent]]:
     if ":" not in spec:
         raise ConfigError(
             f"--components must be in 'module:function' format, got: {spec!r}",
@@ -48,7 +49,7 @@ def resolve_factory(spec: str) -> Callable[[], object]:
             hint=_FACTORY_USAGE_HINT,
         )
 
-    return factory
+    return cast(Callable[[], list[DaemonComponent]], factory)
 
 
 def execute(args: argparse.Namespace) -> None:
