@@ -186,38 +186,6 @@ async def _match_by_llm(
     return (None, make_rationale(MatchKind.LLM, "unreadable"))
 
 
-def split_pipe_segments(user_input: str) -> list[str]:
-    """Split user input on ' | ' (spaces required).
-
-    Returns:
-        List of segments. Single-element list when there is no pipe.
-    """
-    return user_input.split(" | ")
-
-
-async def match_pipeline(
-    user_input: str,
-    skills: dict[str, SkillMeta],
-    persona_skills: list[str] | None = None,
-    model: str | None = None,
-    *,
-    engine: str | None = None,
-) -> list[SkillMatchResult]:
-    """Split pipe input and delegate each segment to match().
-
-    Returns:
-        List of match() results in input order. Single element when not piped.
-    """
-    segments = split_pipe_segments(user_input)
-    results: list[SkillMatchResult] = []
-    for segment in segments:
-        result = await match(
-            segment, skills, persona_skills=persona_skills, model=model, engine=engine
-        )
-        results.append(result)
-    return results
-
-
 async def match(
     user_input: str,
     skills: dict[str, SkillMeta],

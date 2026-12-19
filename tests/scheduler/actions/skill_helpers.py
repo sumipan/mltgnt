@@ -10,7 +10,6 @@ from mltgnt.skill.models import ProducesSpec, SideEffectsSpec, SkillMeta
 from mltgnt.skill.outcome import Outcome
 
 _ENQUEUE = "mltgnt.bridges.ghdag_bridge.run_job_with_reply"
-_RUN_DAG = "mltgnt.bridges.ghdag_bridge.run_dag"
 
 _FANOUT_RESPONSE = (
     "normal response text\n"
