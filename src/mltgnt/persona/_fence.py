@@ -5,17 +5,18 @@ from __future__ import annotations
 import ast
 import re
 import warnings
+from dataclasses import dataclass
 from pathlib import Path
 
 from mltgnt.exceptions import ConfigError
 from mltgnt.persona.registry import list_personas
-from mltgnt.skill._fence import (
-    docstring_constant_ids,
-    is_python_file,
-    is_shebang_script,
-    read_ledger,
-)
-from mltgnt.skill.schema import Finding
+
+
+@dataclass(frozen=True)
+class _LedgerRow:
+    line_no: int
+    path: str
+    skill: str
 
 
 def check_persona_fence(
@@ -58,7 +59,7 @@ def check_persona_fence(
             parse_lines,
         )
 
-    ledger_issues, ledger_rows, ledger_pairs = read_ledger(ledger, ledger_label)
+    ledger_issues, ledger_rows, ledger_pairs = _read_ledger(ledger, ledger_label)
 
     stale_lines: list[tuple[int, str]] = []
     for row in ledger_rows:
@@ -70,14 +71,7 @@ def check_persona_fence(
                 )
             )
 
-    ledger_issue_rows = sorted(
-        [
-            (line_no, _ledger_issue_line(ledger_label, finding))
-            for line_no, (_, finding) in ledger_issues
-        ]
-        + stale_lines,
-        key=lambda item: item[0],
-    )
+    ledger_issue_rows = sorted(ledger_issues + stale_lines, key=lambda item: item[0])
     ledger_issue_lines = [text for _, text in ledger_issue_rows]
 
     unlisted = sorted(findings - ledger_pairs)
@@ -86,10 +80,6 @@ def check_persona_fence(
     ]
 
     return sorted(parse_lines) + ledger_issue_lines + unlisted_lines
-
-
-def _ledger_issue_line(ledger_label: str, finding: Finding) -> str:
-    return f"{ledger_label}:{finding.path}: {finding.message}"
 
 
 def _scan_code_root(
@@ -126,7 +116,7 @@ def _scan_file(
     findings: set[tuple[str, str]],
     parse_lines: list[str],
 ) -> None:
-    if is_python_file(path):
+    if _is_python_file(path):
         try:
             source = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -140,7 +130,7 @@ def _scan_file(
                 f"{report_path}: error: cannot parse: {exc.msg}"
             )
             return
-        skip_ids = docstring_constant_ids(tree)
+        skip_ids = _docstring_constant_ids(tree)
         for node in ast.walk(tree):
             if not isinstance(node, ast.Constant):
                 continue
@@ -154,7 +144,7 @@ def _scan_file(
                     findings.add((report_path, name))
         return
 
-    if not is_shebang_script(path):
+    if not _is_shebang_script(path):
         return
 
     try:
@@ -179,3 +169,87 @@ def _text_refs_persona(text: str, name: str) -> bool:
     return bool(
         re.search(rf"/{re.escape(name)}\.md(?![A-Za-z0-9_-])", text)
     )
+
+
+def _docstring_constant_ids(tree: ast.AST) -> set[int]:
+    ids: set[int] = set()
+    for node in ast.walk(tree):
+        if not isinstance(
+            node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)
+        ):
+            continue
+        if not node.body:
+            continue
+        first = node.body[0]
+        if not isinstance(first, ast.Expr):
+            continue
+        val = first.value
+        if isinstance(val, ast.Constant) and isinstance(val.value, str):
+            ids.add(id(val))
+    return ids
+
+
+def _is_python_file(path: Path) -> bool:
+    if path.suffix == ".py":
+        return True
+    first = _read_first_line(path)
+    return first.startswith("#!") and "python" in first
+
+
+def _is_shebang_script(path: Path) -> bool:
+    return _read_first_line(path).startswith("#!")
+
+
+def _read_first_line(path: Path) -> str:
+    try:
+        with path.open(encoding="utf-8", errors="replace") as handle:
+            return handle.readline()
+    except OSError:
+        return ""
+
+
+def _read_ledger(
+    ledger: Path,
+    ledger_label: str,
+) -> tuple[list[tuple[int, str]], list[_LedgerRow], set[tuple[str, str]]]:
+    try:
+        raw = ledger.read_text(encoding="utf-8", errors="replace")
+    except OSError as exc:
+        raise ConfigError(f"cannot read ledger: {ledger}") from exc
+
+    issues: list[tuple[int, str]] = []
+    rows: list[_LedgerRow] = []
+    pairs: set[tuple[str, str]] = set()
+    seen: set[tuple[str, str]] = set()
+
+    for line_no, line in enumerate(raw.splitlines(), start=1):
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        body = stripped.split("#", 1)[0].strip()
+        if not body:
+            continue
+        parts = body.split()
+        if len(parts) != 2:
+            issues.append(
+                (
+                    line_no,
+                    f"{ledger_label}:{line_no}: malformed: {body}",
+                )
+            )
+            continue
+        path_str, name = parts
+        pair = (path_str, name)
+        if pair in seen:
+            issues.append(
+                (
+                    line_no,
+                    f"{ledger_label}:{line_no}: duplicate: {path_str} {name}",
+                )
+            )
+            continue
+        seen.add(pair)
+        pairs.add(pair)
+        rows.append(_LedgerRow(line_no=line_no, path=path_str, skill=name))
+
+    return issues, rows, pairs
