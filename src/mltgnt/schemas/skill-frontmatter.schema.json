@@ -360,7 +360,10 @@
     "extensions": {
       "description": "Host-specific data keyed by extension name. Read by the host, not by mltgnt; a skill with extensions is not portable.",
       "type": "object",
-      "propertyNames": {"type": "string", "pattern": "^[a-z][a-z0-9_-]*$"}
+      "propertyNames": {
+        "type": "string",
+        "pattern": "^[a-z][a-z0-9_-]*$"
+      }
     }
   },
   "allOf": [
