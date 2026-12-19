@@ -177,8 +177,5 @@ def _text_refs_persona(text: str, name: str) -> bool:
     if re.search(rf'"{re.escape(name)}"|\'{re.escape(name)}\'', text):
         return True
     return bool(
-        re.search(
-            rf"(?<![A-Za-z0-9_-]){re.escape(name)}\.md(?![A-Za-z0-9_-])",
-            text,
-        )
+        re.search(rf"/{re.escape(name)}\.md(?![A-Za-z0-9_-])", text)
     )

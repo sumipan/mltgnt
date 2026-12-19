@@ -224,6 +224,36 @@ def test_excluded_stem_is_not_a_name(tmp_path: Path, monkeypatch, capsys) -> Non
     assert capsys.readouterr().out == ""
 
 
+def test_shell_bare_filename_md_in_prose_is_ignored(
+    tmp_path: Path, monkeypatch, capsys
+) -> None:
+    """Issue #10420 AC9 (cp2): shebang scripts match path-style .md refs only."""
+    _run_fence(tmp_path, monkeypatch)
+    host = tmp_path / "host"
+    host.mkdir()
+    (host / "x.sh").write_text(
+        "#!/bin/sh\n"
+        'echo "see alpha.md for details"\n',
+        encoding="utf-8",
+    )
+    _write_ledger(tmp_path, "")
+
+    with pytest.raises(SystemExit) as exc:
+        main(
+            [
+                "persona",
+                "fence",
+                "personas",
+                "--ledger",
+                "ledger.txt",
+                "--code",
+                "host",
+            ]
+        )
+    assert exc.value.code == 0
+    assert capsys.readouterr().out == ""
+
+
 def test_shell_script_reference_is_unlisted(
     tmp_path: Path, monkeypatch, capsys
 ) -> None:
