@@ -12,7 +12,7 @@ _FACTORY_USAGE_HINT = (
 )
 
 
-def resolve_factory(spec: str) -> Callable[[], list[DaemonComponent]]:
+def resolve_factory(spec: str) -> Callable[[], object]:
     if ":" not in spec:
         raise ConfigError(
             f"--components must be in 'module:function' format, got: {spec!r}",
@@ -49,12 +49,12 @@ def resolve_factory(spec: str) -> Callable[[], list[DaemonComponent]]:
             hint=_FACTORY_USAGE_HINT,
         )
 
-    return cast(Callable[[], list[DaemonComponent]], factory)
+    return factory
 
 
 def execute(args: argparse.Namespace) -> None:
     pid_file = Path(args.pid_file)
     factory = resolve_factory(args.components)
-    components = factory()
+    components = cast(list[DaemonComponent], factory())
     runner = DaemonRunner(pid_file=pid_file, components=components)
     runner.run()

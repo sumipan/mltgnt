@@ -105,6 +105,7 @@ def _write_scheduler_factory(
     *,
     schedule_path: Path,
     state_dir: Path,
+    reload_jobs: bool = False,
 ) -> str:
     factory_py = tmp_path / "sched_factory.py"
     factory_py.write_text(
@@ -128,7 +129,10 @@ def _write_scheduler_factory(
                 }}
                 if ctx.actions is not None:
                     kwargs["actions"] = ctx.actions
-                return PersonaScheduler(**kwargs)
+                scheduler = PersonaScheduler(**kwargs)
+                if {str(reload_jobs)}:
+                    scheduler.reload_jobs()
+                return scheduler
             """
         ),
         encoding="utf-8",
@@ -284,6 +288,7 @@ def test_run_once_writes_no_state_and_fires_no_chain(
         tmp_path,
         schedule_path=schedule_path,
         state_dir=state_dir,
+        reload_jobs=True,
     )
     argv = [
         "schedule",
