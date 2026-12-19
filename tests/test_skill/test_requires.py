@@ -61,9 +61,72 @@ def test_unmet_requires_does_not_call_provider_for_empty_requires() -> None:
     assert unmet_requires(meta) == []
     assert provider_calls == []
 
+
+def test_unmet_requires_reports_missing_env(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #10333 AC4."""
+    monkeypatch.delenv("EXAMPLE_TOKEN", raising=False)
+    meta = SkillMeta(
+        name="script-s",
+        description="d",
+        argument_hint="",
+        model=None,
+        path=Path("/fake/script-s/SKILL.md"),
+        run=("echo", "ok"),
+        env_passthrough=("EXAMPLE_TOKEN",),
+    )
+    assert unmet_requires(meta) == ["env:EXAMPLE_TOKEN"]
+    monkeypatch.setenv("EXAMPLE_TOKEN", "")
+    assert unmet_requires(meta) == []
+
+
+def test_unmet_requires_reports_missing_bin(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #10333 AC5."""
+    meta = SkillMeta(
+        name="script-s",
+        description="d",
+        argument_hint="",
+        model=None,
+        path=Path("/fake/script-s/SKILL.md"),
+        bin=("example-cmd",),
+    )
+    monkeypatch.delenv("PATH", raising=False)
+    monkeypatch.setenv("PATH", "")
+    assert unmet_requires(meta) == ["bin:example-cmd"]
+    cmd = tmp_path / "example-cmd"
+    cmd.write_text("#!/bin/sh\n", encoding="utf-8")
+    cmd.chmod(0o755)
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert unmet_requires(meta) == []
+
+
+def test_unmet_requires_without_provider_reports_requires(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Issue #10333 AC6."""
     set_skill_config(SkillConfig())
-    meta_needs = _meta("needs", ["cap-b"])
-    assert unmet_requires(meta_needs) == []
+    monkeypatch.delenv("EXAMPLE_TOKEN", raising=False)
+    monkeypatch.delenv("PATH", raising=False)
+    monkeypatch.setenv("PATH", "")
+    meta = SkillMeta(
+        name="script-s",
+        description="d",
+        argument_hint="",
+        model=None,
+        path=Path("/fake/script-s/SKILL.md"),
+        requires=["cap-b"],
+        run=("echo", "ok"),
+        env_passthrough=("EXAMPLE_TOKEN",),
+        bin=("example-cmd",),
+    )
+    assert unmet_requires(meta) == [
+        "cap-b",
+        "env:EXAMPLE_TOKEN",
+        "bin:example-cmd",
+    ]
 
 
 def test_requires_skip_message_default_and_override() -> None:

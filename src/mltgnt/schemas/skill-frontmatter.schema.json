@@ -267,8 +267,20 @@
       },
       "uniqueItems": true
     },
+    "bin": {
+      "description": "Executable names on PATH that this skill needs. Checked before each scheduled run; jobs are skipped when missing.",
+      "type": [
+        "array",
+        "null"
+      ],
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._+-]*$"
+      },
+      "uniqueItems": true
+    },
     "env_passthrough": {
-      "description": "Environment variable names to pass through to script-only skill shell tasks.",
+      "description": "Environment variable names to pass through to script-only skill shell tasks. Checked before each scheduled run: the name must be present in the process environment; jobs are skipped when missing.",
       "type": [
         "array",
         "null"

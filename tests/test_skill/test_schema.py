@@ -116,6 +116,37 @@ def test_env_passthrough_requires_run() -> None:
     assert len(validate_frontmatter(fm)) >= 1
 
 
+def test_bin_schema_accepts_names_and_rejects_paths() -> None:
+    """Issue #10333 AC1."""
+    assert validate_frontmatter({"description": "x", "bin": ["pandoc"]}) == []
+    bad_cases = [
+        {"description": "x", "bin": "pandoc"},
+        {"description": "x", "bin": ["/usr/bin/pandoc"]},
+        {"description": "x", "bin": [""]},
+        {"description": "x", "bin": ["pandoc", "pandoc"]},
+    ]
+    for fm in bad_cases:
+        findings = validate_frontmatter(fm)
+        assert len(findings) >= 1
+        assert all(f.code == "SCHEMA" and f.severity == "error" for f in findings)
+
+
+def test_schema_show_lists_bin_and_env_passthrough_check(capsys) -> None:
+    """Issue #10333 AC2."""
+    from mltgnt.cli.main import main
+
+    with pytest.raises(SystemExit) as exc:
+        main(["schema", "show", "skill-frontmatter"])
+    assert exc.value.code == 0
+    import json
+
+    out = json.loads(capsys.readouterr().out)
+    assert "bin" in out["properties"]
+    for key in ("bin", "env_passthrough"):
+        desc = out["properties"][key]["description"].lower()
+        assert "checked before" in desc
+
+
 def test_command_name_pattern_violation_path() -> None:
     """Issue #10132 AC8."""
     findings = validate_frontmatter(

@@ -939,6 +939,61 @@ body
             build_meta(md.frontmatter, skill_path)
 
 
+def test_bin_is_loaded_in_order(tmp_path: Path) -> None:
+    """Issue #10333 AC3."""
+    from mltgnt.skill.loader import build_meta
+
+    skill_path = tmp_path / "script-s" / "SKILL.md"
+    skill_path.parent.mkdir(parents=True)
+    skill_path.write_text(
+        """\
+---
+name: script-s
+description: runs tools
+bin:
+  - pandoc
+  - jq
+run:
+  - echo
+  - ok
+---
+
+body
+""",
+        encoding="utf-8",
+    )
+    skill_file = load(discover([tmp_path])["script-s"])
+    assert skill_file.meta.bin == ("pandoc", "jq")
+
+    deduped = build_meta(
+        {
+            "name": "script-s",
+            "description": "runs tools",
+            "bin": ["pandoc", "jq", "pandoc"],
+            "run": ["echo", "ok"],
+        },
+        skill_path,
+    )
+    assert deduped.bin == ("pandoc", "jq")
+
+    from mltgnt.bridges.files_adapter import md_read
+
+    bad_path = tmp_path / "bad-bin" / "SKILL.md"
+    bad_path.parent.mkdir(parents=True)
+    bad_path.write_text(
+        "---\nname: bad-bin\ndescription: d\nbin:\n  - a/b\n---\nbody\n",
+        encoding="utf-8",
+    )
+    md = md_read("bad-bin/SKILL.md", repo_root=tmp_path)
+    with pytest.raises(ValueError, match="bin"):
+        build_meta(md.frontmatter, bad_path)
+
+    plain = tmp_path / "plain" / "SKILL.md"
+    plain.parent.mkdir(parents=True)
+    plain.write_text("---\nname: plain\ndescription: d\n---\nbody\n", encoding="utf-8")
+    assert load(discover([tmp_path])["plain"]).meta.bin == ()
+
+
 class TestDiscoverLintAcceptance:
     def test_v3_writes_diagnostics_and_excludes_discover(self, tmp_path: Path) -> None:
         """Issue #10133 AC2."""

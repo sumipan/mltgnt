@@ -166,6 +166,7 @@ class SkillMeta:
     run: tuple[str, ...] = ()
     requires: list[str] = field(default_factory=list)
     env_passthrough: tuple[str, ...] = ()
+    bin: tuple[str, ...] = ()
 
 
 @dataclass
