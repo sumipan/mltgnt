@@ -79,6 +79,14 @@ def test_llms_txt_minimal_use_runs() -> None:
     exec(block, ns, ns)
 
 
+def test_llms_txt_cli_documents_schedule_run_once() -> None:
+    """``## CLI`` documents ``mltgnt schedule run-once`` (#10487)."""
+    text = _LLMS.read_text(encoding="utf-8")
+    section = _section_body(text, "## CLI")
+    cmds = extract_documented_commands([section])
+    assert ("schedule", "run-once") in cmds
+
+
 def test_llms_txt_cli_commands_registered() -> None:
     """Every ``mltgnt <subcommand>`` in ``llms.txt`` exits 0 with ``--help``."""
     cmds = extract_documented_commands([_LLMS.read_text(encoding="utf-8")])
