@@ -20,15 +20,15 @@ VALID_PERSONA_CONTENT = textwrap.dedent("""\
     persona:
       name: persona-a
       aliases:
-        - persona_t
-        - persona_t-san
+        - alias-a
+        - alias-a-alt
     ops:
       engine: claude
     ---
 
     ## Basic information
 
-    persona-a is GHS is a multi-legged tank-style AIrobot.
+    persona-a is a test persona used by the loader tests.
 
     ## Values
 
@@ -56,7 +56,7 @@ def agents_dir(tmp_path: Path) -> Path:
 
 
 @pytest.fixture
-def persona_t_persona_file(agents_dir: Path) -> Path:
+def persona_a_file(agents_dir: Path) -> Path:
     f = agents_dir / "persona-a.md"
     f.write_text(VALID_PERSONA_CONTENT, encoding="utf-8")
     return f
@@ -67,22 +67,22 @@ def persona_t_persona_file(agents_dir: Path) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def test_load_persona_by_name(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_load_persona_by_name(persona_a_file: Path, agents_dir: Path) -> None:
     """AC1 Normal: Read Persona by name."""
     persona = load_persona("persona-a", persona_dir=agents_dir)
     assert isinstance(persona, Persona)
     assert persona.fm.name == "persona-a"
 
 
-def test_load_persona_by_alias(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_load_persona_by_alias(persona_a_file: Path, agents_dir: Path) -> None:
     """AC1 Normal (alias): Returns the same persona in alias."""
-    persona = load_persona("persona_t", persona_dir=agents_dir)
+    persona = load_persona("alias-a", persona_dir=agents_dir)
     assert persona.fm.name == "persona-a"
 
 
-def test_load_persona_by_secondary_alias(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_load_persona_by_secondary_alias(persona_a_file: Path, agents_dir: Path) -> None:
     """AC1 Normal (alias)2): Multiple aliases2It can be solved even on the eyes."""
-    persona = load_persona("persona_t-san", persona_dir=agents_dir)
+    persona = load_persona("alias-a-alt", persona_dir=agents_dir)
     assert persona.fm.name == "persona-a"
 
 
@@ -168,7 +168,7 @@ def test_dedupe_persona_prefix_uses_pack_set_at_call_time(custom_pack) -> None:
 
 
 @freeze_time("2026-04-23T10:00:00+09:00")
-def test_format_prompt_contains_datetime(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_format_prompt_contains_datetime(persona_a_file: Path, agents_dir: Path) -> None:
     """AC1: format_prompt output includes the current datetime label from product code."""
     persona = load_persona("persona-a", persona_dir=agents_dir)
     result = persona.format_prompt("Test instructions")
@@ -176,17 +176,17 @@ def test_format_prompt_contains_datetime(persona_t_persona_file: Path, agents_di
 
 
 @freeze_time("2026-04-23T10:00:00+09:00")
-def test_format_prompt_datetime_before_body(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_format_prompt_datetime_before_body(persona_a_file: Path, agents_dir: Path) -> None:
     """AC1: datetime is inserted before the persona body."""
     persona = load_persona("persona-a", persona_dir=agents_dir)
     result = persona.format_prompt("Test instructions")
     dt_pos = result.index("Current datetime:")
-    body_pos = result.index("persona-a is GHS is a multi-legged tank-style AIrobot.")
+    body_pos = result.index("persona-a is a test persona used by the loader tests.")
     assert dt_pos < body_pos
 
 
 @freeze_time("2026-04-23T10:00:00+09:00")
-def test_format_prompt_datetime_not_in_instruction_section(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_format_prompt_datetime_not_in_instruction_section(persona_a_file: Path, agents_dir: Path) -> None:
     """AC1: datetime must not appear inside the user-instruction section."""
     persona = load_persona("persona-a", persona_dir=agents_dir)
     result = persona.format_prompt("Test instructions")
@@ -197,7 +197,7 @@ def test_format_prompt_datetime_not_in_instruction_section(persona_t_persona_fil
 
 
 @freeze_time("2026-04-23T01:00:00Z")
-def test_format_prompt_timezone_jst(persona_t_persona_file: Path, agents_dir: Path) -> None:
+def test_format_prompt_timezone_jst(persona_a_file: Path, agents_dir: Path) -> None:
     """AC3: UTC 01:00 is converted to JST 10:00."""
     persona = load_persona("persona-a", persona_dir=agents_dir)
     result = persona.format_prompt("Test instructions")
