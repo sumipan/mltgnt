@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import difflib
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING, Any, Callable, Optional
+
+from mltgnt.skill.signals import format_status_line
+
+if TYPE_CHECKING:
+    from mltgnt.skill.outcome import Outcome
+
+
+DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+_SCHEDULE_TOP_KEYS: frozenset[str] = frozenset({"jobs"})
+
+_JOB_KEYS: frozenset[str] = frozenset({
+    "id",
+    "mode",
+    "action",
+    "notify",
+    "notify_silent",
+    "timezone",
+    "enabled",
+    "action_args",
+    "every_day_at",
+    "interval_minutes",
+    "window_start",
+    "window_end",
+    "fuzzy_method",
+    "on_window_missed",
+    "slack_channel",
+    "space",
+    "timeout_seconds",
+    "memory",
+    "persona",
+    "depends_on",
+    "on_chain_failure",
+    "every_week_on",
+    "chain_every_run",
+})
+
+
+def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[str]) -> str:
+    parts: list[str] = []
+    allowed_list = sorted(allowed)
+    for key in sorted(unknown):
+        part = key
+        matches = difflib.get_close_matches(key, allowed_list, n=1)
+        if matches:
+            part = f"{key} (did you mean '{matches[0]}'?)"
+        parts.append(part)
+    return f"{prefix}: unknown keys: {', '.join(parts)}"
+
+
+def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
+    """Reject unknown top-level schedule YAML keys (Issue #9173)."""
+    unknown = sorted(k for k in data if k not in _SCHEDULE_TOP_KEYS)
+    if unknown:
+        raise ValueError(_unknown_keys_message("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS))
+
+
+_DEFAULT_TIMEZONE = "Asia/Tokyo"
+
+
+def _parse_hhmm(s: str) -> tuple[int, int]:
+    parts = s.strip().split(":")
+    if len(parts) != 2:
+        raise ValueError(f"Not HH:MM format: {s!r}")
+    h, m = int(parts[0]), int(parts[1])
+    if not (0 <= h <= 23 and 0 <= m <= 59):
+        raise ValueError(f"Time out of range: {s!r}")
+    return h, m
+
+
+def _to_minutes_since_midnight(h: int, m: int) -> int:
+    return h * 60 + m
+
+
+def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
+    if raw_value is None:
+        return None
+    if isinstance(raw_value, str):
+        day = raw_value.strip().lower()
+        if not day:
+            return None
+        if day not in DAY_NAMES:
+            raise ValueError(
+                f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
+            )
+        return (day,)
+    if isinstance(raw_value, list):
+        if not raw_value:
+            raise ValueError(f"job {jid}: every_week_on must not be empty")
+        seen: set[str] = set()
+        days: list[str] = []
+        for elem in raw_value:
+            day = str(elem).strip().lower()
+            if day not in DAY_NAMES:
+                raise ValueError(
+                    f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
+                )
+            if day in seen:
+                raise ValueError(f"job {jid}: every_week_on must not contain duplicate days")
+            seen.add(day)
+            days.append(day)
+        return tuple(sorted(days, key=DAY_NAMES.index))
+    raise ValueError(f"job {jid}: every_week_on must be a string or list of day names")
+
+
+@dataclass
+class ScheduleJob:
+    id: str
+    mode: str  # scheduled | fuzzy_window | interval | chained
+    action: str
+    notify: str
+    notify_silent: bool = False
+    timezone: str = _DEFAULT_TIMEZONE
+    enabled: bool = True
+    action_args: dict[str, Any] = field(default_factory=dict)
+    every_day_at: Optional[str] = None
+    interval_minutes: Optional[int] = None  # for interval mode (minutes)
+    window_start: Optional[str] = None
+    window_end: Optional[str] = None
+    fuzzy_method: str = "hash"  # hash | random
+    on_window_missed: str = "notify"  # notify | silent | mark_done
+    slack_channel: Optional[str] = None
+    space: Optional[str] = None
+    timeout_seconds: int = 600
+    memory: bool = False
+    persona: Optional[str] = None
+    depends_on: list[str] = field(default_factory=list)
+    on_chain_failure: str = "abort_notify"  # abort_notify | silent
+    every_week_on: Optional[tuple[str, ...]] = None  # weekdays to run (None = daily)
+    # chained + chain_every_run: fire right after every successful run of a
+    # depends_on job (not once per day). The upstream job's output text is
+    # handed over via ``upstream_output`` (LLM skill: fills ``$ARGUMENTS``; when
+    # the body has none, an ``## Upstream output`` section is appended;
+    # script-only skill: UTF-8 file; path in env ``MLTGNT_UPSTREAM_FILE``).
+    chain_every_run: bool = False
+    upstream_output: Optional[str] = None  # runtime only; never parsed from YAML
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any], *, default_timezone: str = _DEFAULT_TIMEZONE) -> "ScheduleJob":
+        if not isinstance(raw, dict):
+            raise ValueError(f"job entry must be a dict, got {type(raw).__name__}")
+        if "on_exit" in raw:
+            jid_for_msg = raw.get("id", "<unknown>")
+            raise ValueError(
+                f"job {jid_for_msg}: on_exit was removed. Remove the key; "
+                f'when there is nothing to do, print "{format_status_line("SKIPPED")}" '
+                "and exit 0."
+            )
+        unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
+        if unknown_job:
+            prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
+            raise ValueError(_unknown_keys_message(prefix, unknown_job, _JOB_KEYS))
+
+        jid = str(raw["id"])
+        mode = str(raw["mode"])
+        action = str(raw["action"])
+        notify = str(raw.get("notify", "silent"))
+        tz = str(raw.get("timezone", default_timezone))
+        enabled = bool(raw.get("enabled", True))
+        args = raw.get("action_args") or {}
+        if not isinstance(args, dict):
+            raise ValueError(f"job {jid}: action_args must be a dict")
+        if "enable_pipeline" in args:
+            raise ValueError(
+                f"job {jid}: action_args.enable_pipeline was removed. "
+                "Chain skills with a separate job using mode: chained and "
+                "chain_every_run: true."
+            )
+        timeout = int(args.get("timeout_seconds", raw.get("timeout_seconds", 600)))
+
+        every = raw.get("every_day_at")
+        interval_min = raw.get("interval_minutes")
+        ws = raw.get("window_start")
+        we = raw.get("window_end")
+        fuzzy_method = str(raw.get("fuzzy_method", "hash"))
+        on_missed = str(raw.get("on_window_missed", "notify"))
+        slack_ch = raw.get("slack_channel")
+        slack_ch = str(slack_ch).strip() if slack_ch else None
+        space = raw.get("space")
+        space = str(space).strip() if space else None
+
+        depends_on_raw = raw.get("depends_on") or []
+        if isinstance(depends_on_raw, list):
+            depends_on = [str(x) for x in depends_on_raw]
+        else:
+            depends_on = []
+        on_chain_failure = str(raw.get("on_chain_failure", "abort_notify"))
+        chain_every_run = bool(raw.get("chain_every_run", False))
+        if chain_every_run:
+            if mode != "chained":
+                raise ValueError(f"job {jid}: chain_every_run requires mode: chained")
+            if not depends_on:
+                raise ValueError(f"job {jid}: chain_every_run requires depends_on")
+
+        if mode == "scheduled":
+            if not every:
+                raise ValueError(f"job {jid}: scheduled requires every_day_at")
+            _parse_hhmm(str(every))
+        elif mode == "interval":
+            if not interval_min or int(interval_min) <= 0:
+                raise ValueError(f"job {jid}: interval requires interval_minutes > 0")
+        elif mode == "fuzzy_window":
+            if not ws or not we:
+                raise ValueError(f"job {jid}: fuzzy_window requires window_start/end")
+            sh, sm = _parse_hhmm(str(ws))
+            eh, em = _parse_hhmm(str(we))
+            s_min = _to_minutes_since_midnight(sh, sm)
+            e_min = _to_minutes_since_midnight(eh, em)
+            if s_min > e_min:
+                raise ValueError(
+                    f"job {jid}: overnight windows are forbidden (window_start > window_end)"
+                )
+        elif mode == "chained":
+            # chained: trigger when all depends_on complete. every_day_at is optional fallback
+            if every:
+                _parse_hhmm(str(every))
+        else:
+            raise ValueError(f"job {jid}: unknown mode: {mode}")
+
+        if fuzzy_method not in ("hash", "random"):
+            raise ValueError(f"job {jid}: fuzzy_method must be hash or random")
+        if on_missed not in ("notify", "silent", "mark_done"):
+            raise ValueError(f"job {jid}: on_window_missed is invalid")
+        if notify not in ("silent", "post", "slack_secretary", "slack_custom"):
+            raise ValueError(f"job {jid}: notify is invalid")
+        if space and notify != "post":
+            raise ValueError(f"job {jid}: space requires notify: post")
+        if notify == "post" and slack_ch:
+            raise ValueError(
+                f"job {jid}: slack_channel is only for the old notify values; use space"
+            )
+        if notify == "slack_custom" and not slack_ch:
+            raise ValueError(f"job {jid}: slack_custom requires slack_channel")
+
+        notify_silent_raw = raw.get("notify_silent", False)
+        if not isinstance(notify_silent_raw, bool):
+            raise ValueError(f"job {jid}: notify_silent must be a bool")
+        notify_silent = notify_silent_raw
+
+        memory = bool(raw.get("memory", False))
+        persona = raw.get("persona")
+        persona = str(persona).strip() if persona else None
+
+        every_week_on = _parse_every_week_on(jid, raw.get("every_week_on"))
+        if every_week_on is not None and mode in ("interval", "chained"):
+            raise ValueError(
+                f"job {jid}: every_week_on is only valid for mode scheduled or fuzzy_window"
+            )
+
+        return cls(
+            id=jid,
+            mode=mode,
+            action=action,
+            notify=notify,
+            notify_silent=notify_silent,
+            timezone=tz,
+            enabled=enabled,
+            action_args=args,
+            every_day_at=str(every) if every else None,
+            interval_minutes=int(interval_min) if interval_min else None,
+            window_start=str(ws) if ws else None,
+            window_end=str(we) if we else None,
+            fuzzy_method=fuzzy_method,
+            on_window_missed=on_missed,
+            slack_channel=slack_ch,
+            space=space,
+            timeout_seconds=timeout,
+            memory=memory,
+            persona=persona,
+            depends_on=depends_on,
+            on_chain_failure=on_chain_failure,
+            every_week_on=every_week_on,
+            chain_every_run=chain_every_run,
+        )
+
+    def target_hhmm_scheduled(self) -> tuple[int, int]:
+        assert self.every_day_at
+        return _parse_hhmm(self.every_day_at)
+
+    def window_minutes(self) -> tuple[int, int, int]:
+        """Returns: (start_min, end_min, span_minutes closed interval)."""
+        assert self.window_start and self.window_end
+        sh, sm = _parse_hhmm(self.window_start)
+        eh, em = _parse_hhmm(self.window_end)
+        s_min = _to_minutes_since_midnight(sh, sm)
+        e_min = _to_minutes_since_midnight(eh, em)
+        span = e_min - s_min + 1
+        return s_min, e_min, span
+
+
+ActionFn = Callable[["ScheduleJob"], "Outcome"]
