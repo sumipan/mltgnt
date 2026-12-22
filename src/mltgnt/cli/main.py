@@ -1,6 +1,6 @@
 import argparse
 import sys
-from typing import Optional
+from typing import Optional, cast
 
 from mltgnt.cli import conversation as conversation_module
 from mltgnt.cli import hub as hub_module
@@ -11,6 +11,15 @@ from mltgnt.cli import schedule as schedule_module
 from mltgnt.cli import schema as schema_module
 from mltgnt.cli import skill as skill_module
 from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
+
+USAGE_INVALID = "USAGE_INVALID"
+
+
+class _ContractParser(argparse.ArgumentParser):
+    def error(self, message: str) -> None:  # type: ignore[override]
+        print(f"error[{USAGE_INVALID}]: {message}", file=sys.stderr)
+        print(f"hint: run '{self.prog} --help'", file=sys.stderr)
+        raise SystemExit(2)
 
 
 def _exit_code_for_mltgnt_error(exc: MltgntError) -> int:
@@ -29,11 +38,14 @@ def _report_mltgnt_error(exc: MltgntError) -> None:
 
 def main(argv: Optional[list[str]] = None) -> None:
     """CLI entry point. Dispatches subcommands via argparse."""
-    parser = argparse.ArgumentParser(
+    parser = _ContractParser(
         prog="mltgnt",
         description="mltgnt daemon management",
     )
-    subparsers = parser.add_subparsers(dest="subcommand")
+    subparsers = cast(
+        "argparse._SubParsersAction[argparse.ArgumentParser]",
+        parser.add_subparsers(dest="subcommand"),
+    )
 
     run_parser = subparsers.add_parser("run", help="Start the mltgnt daemon")
     run_parser.add_argument(

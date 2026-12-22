@@ -9,7 +9,7 @@ from pathlib import Path
 
 from mltgnt.bridges.ghdag_bridge import strip_reply_block
 from mltgnt.bridges.files_adapter import md_read
-from mltgnt.exceptions import ConfigError, MltgntError
+from mltgnt.exceptions import ConfigError
 from mltgnt.skill._fence import check_fence
 from mltgnt.skill._import_fence import check_import_fence
 from mltgnt.skill._portable import check_portable
@@ -290,27 +290,29 @@ def _catalog(args: argparse.Namespace) -> int:
     titles: dict[str, str] | None = None
     if args.titles is not None:
         titles_path = Path(args.titles)
+        titles_hint = (
+            f"fix {titles_path}: it must be a JSON object mapping "
+            "OWNER/REPO#N to issue titles"
+        )
         try:
             raw = titles_path.read_text(encoding="utf-8")
             loaded = json.loads(raw)
         except (OSError, json.JSONDecodeError) as exc:
-            print(str(exc), file=sys.stderr)
-            return 1
+            raise ConfigError(
+                f"cannot read titles file {titles_path}: {exc}", hint=titles_hint
+            ) from exc
         if not isinstance(loaded, dict):
-            print("titles file must be a JSON object", file=sys.stderr)
-            return 1
+            raise ConfigError(
+                f"titles file must be a JSON object: {titles_path}", hint=titles_hint
+            )
         titles = {str(k): str(v) for k, v in loaded.items()}
 
-    try:
-        entries = build_catalog(
-            repo,
-            args.skills_dir,
-            rev=args.rev,
-            issue_repo=args.issue_repo,
-        )
-    except MltgntError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+    entries = build_catalog(
+        repo,
+        args.skills_dir,
+        rev=args.rev,
+        issue_repo=args.issue_repo,
+    )
 
     markdown = render_markdown(entries, titles)
     if args.out is not None:

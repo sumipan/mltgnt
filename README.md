@@ -178,7 +178,7 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 
 ## CLI Reference
 
-Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`), `src/mltgnt/cli/schedule.py` (`schedule run-once`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`.
+Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`, `skill catalog`), `src/mltgnt/cli/schedule.py` (`schedule run-once`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`. An unknown option or a missing required argument on any subcommand prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits with `2`.
 
 | Command | Purpose |
 |---------|---------|
@@ -189,6 +189,7 @@ Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/ml
 | `mltgnt memory migrate` | Migrate a memory store to the current storage format |
 | `mltgnt skill lint` | Validate `SKILL.md` files under a skills tree |
 | `mltgnt skill explain` | Parse a result file against a skill's declarations |
+| `mltgnt skill catalog` | Build a markdown table of skills from git history at a revision |
 | `mltgnt hub serve` | Run the multi-host hub relay server from a YAML config |
 
 ### `mltgnt run`
@@ -253,7 +254,7 @@ Deletes one category from the dream summary and rewrites `dream.json`.
 | `--category NAME` | yes | Category to delete |
 | `--chat-dir PATH` | yes | Parent directory of the persona directories |
 
-Exits with `0` on success. Exits with `1` if the summary or the category does not exist.
+Exits with `0` on success. Exits with `1` and prints `error[DREAM_NOT_FOUND]` if the summary does not exist, or `error[DREAM_CATEGORY_NOT_FOUND]` (the hint lists the existing categories) if the category does not exist.
 
 ### `mltgnt memory migrate`
 
@@ -266,7 +267,7 @@ Migrates episodic and semantic JSONL under `--chat-dir` to the current storage f
 | `--dry-run` | no | Report counts without writing |
 | `--skip-unreadable` | no | Move unreadable lines to `<file>.unreadable.jsonl` instead of stopping |
 
-Exits with `0` on success. Invalid timezone raises `ConfigError` (exit code `2`).
+Exits with `0` on success. An invalid timezone raises `ConfigError` and prints `error[CONFIG_INVALID]` (exit code `2`). A missing `--chat-dir` directory prints `error[MEMORY_STORE_NOT_FOUND]` (exit code `1`).
 
 ### `mltgnt skill lint`
 
@@ -284,6 +285,25 @@ Reads `SKILL_DIR/SKILL.md` and parses `--result PATH` the way a scheduled skill 
 |-------------------|----------|-------------|
 | `SKILL_DIR` | yes | Skill directory containing `SKILL.md` |
 | `--result PATH` | yes | Path to a result markdown file |
+
+### `mltgnt skill catalog`
+
+Reads the skills under `SKILLS_DIR` from git history at `--rev` and prints a markdown table of them.
+
+| Argument / option | Required | Default | Description |
+|-------------------|----------|---------|-------------|
+| `SKILLS_DIR` | yes | - | Skills directory path relative to `--repo` |
+| `--repo PATH` | no | `.` | Git repository path |
+| `--rev REV` | no | `HEAD` | Revision to read |
+| `--issue-repo OWNER/REPO` | no | - | Repository for bare `#N` issue references |
+| `--titles PATH` | no | - | JSON object file mapping `OWNER/REPO#N` to issue titles |
+| `--out PATH` | no | - | Write markdown to this file instead of stdout |
+
+| Exit code | Meaning |
+|-----------|---------|
+| `0` | Success |
+| `1` | Catalog build failure (for example `--repo` is not a git work tree), printed as `error[<its code>]` with its hint |
+| `2` | `ConfigError`: the `--titles` file cannot be read, is not valid JSON, or is not a JSON object |
 
 ### `mltgnt hub serve`
 
@@ -1133,12 +1153,12 @@ When the speak reply contains a declaration with `approval: true`, the post ends
 
 Custom exceptions defined under `src/mltgnt/`:
 
-Each `MltgntError` carries a stable `code` string and an optional `hint` passed to the constructor. CLI failures on stderr use `error[CODE]: <message>` and, when present, a following `hint: ...` line.
+Each `MltgntError` carries a stable `code` string and an optional `hint` passed to the constructor. CLI failures on stderr use `error[CODE]: <message>` and, when present, a following `hint: ...` line. `argparse` usage errors (unknown option, missing required argument) print `error[USAGE_INVALID]: <message>` and a `hint: run '<command> --help'` line and exit with `2`.
 
 | Exception | Module | Base | `code` | Raised when |
 |-----------|--------|------|--------|-------------|
-| `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1` |
-| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`). Exit code `2` |
+| `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1`. Exit code `1` codes: `MEMORY_STORE_NOT_FOUND` (`mltgnt memory migrate --chat-dir` does not exist), `DREAM_NOT_FOUND` and `DREAM_CATEGORY_NOT_FOUND` (`mltgnt memory dream forget`). `mltgnt skill catalog` reports catalog build failures with their own code |
+| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`); `mltgnt memory migrate --timezone` is not an IANA zone; `mltgnt skill catalog --titles` cannot be read or is not a JSON object. Exit code `2` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
 | `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |

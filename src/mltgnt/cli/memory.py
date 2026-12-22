@@ -2,10 +2,10 @@
 from __future__ import annotations
 
 import argparse
-import sys
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.memory.dream import DreamSummary, read_dream, write_dream
 
 
@@ -89,13 +89,20 @@ def _forget(args: argparse.Namespace) -> int:
     persona_dir = _persona_dir(args.chat_dir, args.persona)
     summary = read_dream(persona_dir)
     if summary is None:
-        print("No dream summary found", file=sys.stderr)
-        return 1
+        raise MltgntError(
+            f"no dream summary found for {args.persona}",
+            code="DREAM_NOT_FOUND",
+            hint=f"check --chat-dir; expected a dream summary under {persona_dir}",
+        )
 
     remaining = [s for s in summary.sections if s.category != args.category]
     if len(remaining) == len(summary.sections):
-        print(f"Category not found: {args.category}", file=sys.stderr)
-        return 1
+        raise MltgntError(
+            f"category not found: {args.category}",
+            code="DREAM_CATEGORY_NOT_FOUND",
+            hint="available categories: "
+            + ", ".join(s.category for s in summary.sections),
+        )
 
     updated = DreamSummary(
         persona=summary.persona,
@@ -112,9 +119,11 @@ def _migrate(args: argparse.Namespace) -> int:
 
     try:
         tz = ZoneInfo(args.timezone)
-    except (ZoneInfoNotFoundError, ValueError):
-        print(f"Unknown timezone: {args.timezone}", file=sys.stderr)
-        return 1
+    except (ZoneInfoNotFoundError, ValueError) as exc:
+        raise ConfigError(
+            f"unknown timezone: {args.timezone}",
+            hint="pass an IANA timezone name such as UTC or Asia/Tokyo",
+        ) from exc
     try:
         report = migrate_store(
             Path(args.chat_dir),
@@ -123,7 +132,10 @@ def _migrate(args: argparse.Namespace) -> int:
             skip_unreadable=args.skip_unreadable,
         )
     except FileNotFoundError as exc:
-        print(str(exc), file=sys.stderr)
-        return 1
+        raise MltgntError(
+            str(exc),
+            code="MEMORY_STORE_NOT_FOUND",
+            hint="pass an existing memory store directory with --chat-dir",
+        ) from exc
     print(report.render())
     return 1 if report.stopped and not report.dry_run else 0
