@@ -647,7 +647,7 @@ Dependency-free DTOs and Protocols that every layer shares.
 | `client` | `HubClient`, `UrllibTransport` | `HubClient(config, *, persona, transport=None, display=None)` is a `MediaClient` over the hub HTTP API; optional `display` sets `HubMessage.display` on outbound posts. `UrllibTransport` implements `HubTransport`. Both expose **`HubClient.last_error`** and **`UrllibTransport.last_error`** (`str | None`) with structured reasons such as **`http:<status>:<reason>`** on HTTP API rejection; transport return types are unchanged. |
 | `inbound` | `to_media_event` | Hub poll payload → `MediaEvent` (uses `space_prefix` + room id) |
 | `subscriber` | `HubSubscriber` | `DaemonComponent` that polls rooms, persists cursors under `cursor_dir`, and calls `handle_event` |
-| `server` | `HubServerConfig`, `load_server_config` | Hub server settings YAML (`load_server_config` raises `ConfigError` on invalid YAML, missing tokens, or unknown keys). Run the relay with the CLI `mltgnt hub serve` |
+| `server` | `HubServerConfig`, `load_server_config` | Hub server settings YAML (`load_server_config` raises `ConfigError` on invalid YAML or missing tokens; unknown keys raise `ConfigError` with code `HUB_UNKNOWN_KEY` and a hint listing the allowed keys). Run the relay with the CLI `mltgnt hub serve` |
 
 Hub envelopes live in `mltgnt.interfaces.hub` (`HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport`) so core layers never import `mltgnt.media.hub`.
 
@@ -1138,7 +1138,7 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | Exception | Module | Base | `code` | Raised when |
 |-----------|--------|------|--------|-------------|
 | `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1` |
-| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`). Exit code `2` |
+| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` finds unknown hub server keys (code `HUB_UNKNOWN_KEY`). Exit code `2` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
 | `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |

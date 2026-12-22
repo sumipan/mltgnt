@@ -96,7 +96,11 @@ def _reject_unknown_keys(
         matches = difflib.get_close_matches(key, sorted(allowed), n=1, cutoff=0.6)
         if matches:
             message += f"; did you mean '{matches[0]}' for '{key}'?"
-    raise ConfigError(message)
+    raise ConfigError(
+        message,
+        code="HUB_UNKNOWN_KEY",
+        hint="Allowed: " + ", ".join(sorted(allowed)),
+    )
 
 
 def _validate_rooms(
