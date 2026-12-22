@@ -5,7 +5,11 @@ import argparse
 import sys
 from pathlib import Path
 
-from mltgnt.conversation.migrate import migrate_stores
+from mltgnt.conversation.migrate import (
+    CODE_KEY_COLLISION,
+    CODE_KEY_UNREADABLE,
+    migrate_stores,
+)
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -44,9 +48,20 @@ def _migrate(args: argparse.Namespace) -> int:
         dry_run=args.dry_run,
     )
     for name in report.unreadable:
-        print(f"unreadable: {name}", file=sys.stderr)
+        print(f"error[{CODE_KEY_UNREADABLE}]: unreadable: {name}", file=sys.stderr)
+    if report.unreadable:
+        print(
+            "hint: rename or move these entries out of the store directory by hand, "
+            "then rerun the command",
+            file=sys.stderr,
+        )
     for old, new in report.collisions:
-        print(f"collision: {old} -> {new} (exists)", file=sys.stderr)
+        print(f"error[{CODE_KEY_COLLISION}]: collision: {old} -> {new} (exists)", file=sys.stderr)
+    if report.collisions:
+        print(
+            "hint: merge or remove one of the two entries by hand, then rerun the command",
+            file=sys.stderr,
+        )
     print(f"unchanged: {report.unchanged}")
     print(f"rename: {len(report.renames)}")
     print(f"unreadable: {len(report.unreadable)}")

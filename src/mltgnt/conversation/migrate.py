@@ -19,6 +19,9 @@ from mltgnt.interfaces.id_map import (
 STORE_VERSION = 2
 STORE_MARKER_NAME = ".conversation-format.json"
 CODE_OUTDATED = "CONVERSATION_FORMAT_OUTDATED"
+CODE_WRITE_FAILED = "CONVERSATION_STORE_WRITE_FAILED"
+CODE_KEY_UNREADABLE = "CONVERSATION_KEY_UNREADABLE"
+CODE_KEY_COLLISION = "CONVERSATION_KEY_COLLISION"
 
 
 @dataclass
@@ -228,15 +231,35 @@ def migrate_stores(
         return plan
 
     stamp = datetime.now(UTC).strftime("%Y%m%d%H%M%S")
-    _apply_renames(queue_dir, queue_plan.renames, plan, stamp)
-    _apply_renames(sessions_dir, sessions_plan.renames, plan, stamp)
-    _apply_renames(thread_index_dir, index_plan.renames, plan, stamp)
+    for directory, renames in (
+        (queue_dir, queue_plan.renames),
+        (sessions_dir, sessions_plan.renames),
+        (thread_index_dir, index_plan.renames),
+    ):
+        try:
+            _apply_renames(directory, renames, plan, stamp)
+        except OSError as exc:
+            raise _write_failed(directory, exc) from exc
 
     for directory in (queue_dir, sessions_dir, thread_index_dir):
         if read_store_version(directory) != STORE_VERSION:
-            write_store_marker(directory)
+            try:
+                write_store_marker(directory)
+            except OSError as exc:
+                raise _write_failed(directory, exc) from exc
 
     return plan
+
+
+def _write_failed(directory: Path, exc: OSError) -> ConfigError:
+    return ConfigError(
+        f"cannot write conversation store {directory}: {exc}",
+        code=CODE_WRITE_FAILED,
+        hint=(
+            f"check that {directory} and its parent directory exist and are writable, "
+            "then rerun the command"
+        ),
+    )
 
 
 def require_conversation_stores(
