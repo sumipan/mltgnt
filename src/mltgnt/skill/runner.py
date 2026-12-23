@@ -23,6 +23,14 @@ def has_arguments_placeholder(body: str) -> bool:
     return any(match.group(1) == "ARGUMENTS" for match in _VAR_PATTERN.finditer(body))
 
 
+def has_any_arguments_placeholder(body: str) -> bool:
+    """Return True when *body* contains ``$ARGUMENTS`` or a positional ``$N`` token."""
+    return any(
+        match.group(1) == "ARGUMENTS" or match.group(1).isdigit()
+        for match in _VAR_PATTERN.finditer(body)
+    )
+
+
 def _substitute(
     body: str,
     arguments: str,
@@ -61,6 +69,11 @@ def upstream_section(output: str, step_id: str = "") -> str:
     """Return the order section that hands an upstream output to the next skill."""
     source = f" ({step_id})" if step_id else ""
     return f"\n\n## Upstream output{source}\n\n{output}"
+
+
+def arguments_section(arguments: str) -> str:
+    """Return the order section that hands job arguments to a placeholder-free skill."""
+    return f"\n\n## Arguments\n\n{arguments}"
 
 
 def run(

@@ -1089,7 +1089,7 @@ When a skill's `requires` are not met, the scheduler skips without calling `run_
 | Key | Default | Effect |
 |-----|---------|--------|
 | `skill`, `persona` | required | Skill name and persona name |
-| `argv` | `[]` | Arguments joined into `$ARGUMENTS`. `upstream_output` from chained jobs is appended for LLM skills; for script-only skills (`SkillMeta.run`), upstream bytes are written under `jobs/upstream/` and the path is passed in the `MLTGNT_UPSTREAM_FILE` environment variable (**Unreleased**) prepended to the shell command |
+| `argv` | `[]` | Arguments joined into `$ARGUMENTS`. For LLM skills whose body has no `$ARGUMENTS` and no `$0`, `$1`, ... placeholder, the joined arguments are appended to the prompt in an `## Arguments` section, before the upstream output section. `upstream_output` from chained jobs is appended for LLM skills; for script-only skills (`SkillMeta.run`), upstream bytes are written under `jobs/upstream/` and the path is passed in the `MLTGNT_UPSTREAM_FILE` environment variable (**Unreleased**) prepended to the shell command |
 | `engine`, `model` | persona frontmatter | LLM engine and model |
 | `permission` | `null` | Passed to ghdag |
 | `task_timeout_sec` | `null` | Positive number of seconds, sent to ghdag as the task execution limit. Invalid values are ignored with a warning |

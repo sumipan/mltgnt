@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scheduled LLM skill jobs whose skill body has no `$ARGUMENTS` and no positional `$0`, `$1`, ... placeholder now get the joined `action_args.argv` appended to the prompt in an `## Arguments` section (before `## Upstream output`), instead of silently dropping the arguments.
 - New `ConfigError` subclasses in `mltgnt.exceptions`: `system_default_engine` raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`) for an unknown `MLTGNT_DEFAULT_ENGINE`, and `thread_queue`, `session_store` and `thread_persona_store` raise `NotConfiguredError` (code `CONVERSATION_NOT_CONFIGURED`) before `mltgnt.conversation.configure()`. Both carry a hint and still subclass `ValueError` / `RuntimeError`, so existing handlers keep working.
 - `load_server_config` raises `ConfigError` with code `HUB_UNKNOWN_KEY` and an `Allowed: ...` hint when hub server settings YAML contains unknown top-level or `guard` keys.
 - `mltgnt conversation migrate` reports a store write failure as `error[CONVERSATION_STORE_WRITE_FAILED]` with a hint (exit `2`) instead of a traceback, and prints unreadable entries and key collisions as `error[CONVERSATION_KEY_UNREADABLE]` / `error[CONVERSATION_KEY_COLLISION]` lines with a hint.

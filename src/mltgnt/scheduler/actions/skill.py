@@ -544,6 +544,10 @@ def _prepare_llm_skill_run(
         m["content"] for m in run_output.chat_input.messages if m["role"] == "system"
     )
     resolved_model = run_output.chat_input.model
+    argv_list = aa.get("argv") or []
+    args_only = " ".join(str(x) for x in argv_list)
+    if args_only.strip() and not skill_runner.has_any_arguments_placeholder(skill_file.body):
+        prompt = f"{prompt}{skill_runner.arguments_section(args_only)}"
     upstream_output = (getattr(job, "upstream_output", None) or "").strip()
     if upstream_output and not skill_runner.has_arguments_placeholder(skill_file.body):
         from mltgnt.skill.runner import upstream_section
@@ -823,6 +827,9 @@ def run_skill(
     Chained upstream output (``ScheduleJob.upstream_output``): LLM skills —
     it fills ``$ARGUMENTS``; when the skill body has no ``$ARGUMENTS``, it goes
     into an ``## Upstream output`` section appended to the instruction.
+    When the body has no ``$ARGUMENTS`` and no ``$N``, a non-empty
+    ``action_args.argv`` goes into an ``## Arguments`` section placed before the
+    upstream section.
     Script-only skills (``SkillMeta.run``) get a UTF-8 file under ``jobs/upstream/``
     and the path in ``MLTGNT_UPSTREAM_FILE`` prepended to the shell command (raw
     bytes, no stripping when writing).
