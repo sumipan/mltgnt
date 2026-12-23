@@ -5,6 +5,7 @@
 - `load_server_config` raises `ConfigError` with code `HUB_UNKNOWN_KEY` and an `Allowed: ...` hint when hub server settings YAML contains unknown top-level or `guard` keys.
 - `mltgnt conversation migrate` reports a store write failure as `error[CONVERSATION_STORE_WRITE_FAILED]` with a hint (exit `2`) instead of a traceback, and prints unreadable entries and key collisions as `error[CONVERSATION_KEY_UNREADABLE]` / `error[CONVERSATION_KEY_COLLISION]` lines with a hint.
 - CLI usage errors (unknown option, missing required argument) on any subcommand print `error[USAGE_INVALID]` and a `hint: run '<command> --help'` line instead of the argparse usage text (exit `2`). `mltgnt memory migrate`, `mltgnt memory dream forget` and `mltgnt skill catalog` report failures as `error[CODE]` with a hint: `CONFIG_INVALID` for an unknown `--timezone` and for an unreadable or non-object `--titles` file (both change from exit `1` to exit `2`), `MEMORY_STORE_NOT_FOUND`, `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, and the catalog build error's own code (exit `1`).
+- `mltgnt.agent` exports `WorkLoopOutcome` and the new `WorkLoopStatus` (`StrEnum`: `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED`). `WorkLoopOutcome` is now frozen, its `status` is a `WorkLoopStatus` (still equal to the plain string), and an unknown status raises `ValueError`.
 
 ## v0.155.1
 

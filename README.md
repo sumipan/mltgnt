@@ -356,7 +356,8 @@ print(outcome.status, outcome.reason, outcome.message, outcome.artifacts)
 |------|------|----------|
 | `run_work_loop` | function | `(order_text, *, llm_call, tools, cfg, events_sink=None, skill_runner=None, parent_correlation_id=None) -> WorkLoopOutcome` |
 | `WorkLoopConfig` | frozen dataclass | `max_iterations=40`, `max_reflexions=5`, `tool_skills=()` (skills that the `run_skill` tool may call) |
-| `WorkLoopOutcome` | dataclass | Import from `mltgnt.agent.work_loop`. `status`, `reason`, `message`, `artifacts`, `plan`, `trace` |
+| `WorkLoopOutcome` | frozen dataclass | Import from `mltgnt.agent`. `status` (a `WorkLoopStatus`), `reason`, `message`, `artifacts`, `plan`, `trace` |
+| `WorkLoopStatus` | `StrEnum` | Import from `mltgnt.agent`. `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED`; each member equals its plain string |
 | `WorkLoopDeadline` | exception | The host's `llm_call` raises it when the time budget runs out. The loop then returns `BLOCKED` |
 | `FINISH_TOOL` | constant | `"finish"`. Import from `mltgnt.agent.work_loop`. Its args `message` and `artifacts` become `WorkLoopOutcome.message` and `WorkLoopOutcome.artifacts` |
 | `SkillRunner` | Protocol | `(skill_name, arguments, *, parent_correlation_id) -> Outcome` |

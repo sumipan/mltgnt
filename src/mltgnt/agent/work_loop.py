@@ -6,6 +6,7 @@ import logging
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from enum import StrEnum
 from pathlib import Path
 from typing import Any, Protocol
 from uuid import uuid4
@@ -48,14 +49,23 @@ class WorkLoopConfig:
     tool_skills: tuple[str, ...] = ()
 
 
-@dataclass
+class WorkLoopStatus(StrEnum):
+    IMPL_DONE = "IMPL_DONE"
+    IMPL_FAILED = "IMPL_FAILED"
+    BLOCKED = "BLOCKED"
+
+
+@dataclass(frozen=True)
 class WorkLoopOutcome:
-    status: str
+    status: WorkLoopStatus
     reason: str
     message: str
     artifacts: list[str]
     plan: Plan | None
     trace: list[dict] | None
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "status", WorkLoopStatus(self.status))
 
 
 class SkillRunner(Protocol):
@@ -296,10 +306,42 @@ def _blocked_outcome(
     trace: list[dict] | None,
 ) -> WorkLoopOutcome:
     return WorkLoopOutcome(
-        status="BLOCKED",
+        status=WorkLoopStatus.BLOCKED,
         reason=reason,
         message=message,
         artifacts=[],
+        plan=plan,
+        trace=trace,
+    )
+
+
+def _failed_outcome(
+    reason: str,
+    message: str,
+    plan: Plan | None,
+    trace: list[dict] | None,
+) -> WorkLoopOutcome:
+    return WorkLoopOutcome(
+        status=WorkLoopStatus.IMPL_FAILED,
+        reason=reason,
+        message=message,
+        artifacts=[],
+        plan=plan,
+        trace=trace,
+    )
+
+
+def _done_outcome(
+    message: str,
+    artifacts: list[str],
+    plan: Plan | None,
+    trace: list[dict] | None,
+) -> WorkLoopOutcome:
+    return WorkLoopOutcome(
+        status=WorkLoopStatus.IMPL_DONE,
+        reason="finished",
+        message=message,
+        artifacts=artifacts,
         plan=plan,
         trace=trace,
     )
@@ -411,13 +453,11 @@ def run_work_loop(
 
     if result is None:
         if not tracking.last_ok:
-            return WorkLoopOutcome(
-                status="IMPL_FAILED",
-                reason="llm_failed",
-                message="LLM call failed during the work loop.",
-                artifacts=[],
-                plan=plan,
-                trace=None,
+            return _failed_outcome(
+                "llm_failed",
+                "LLM call failed during the work loop.",
+                plan,
+                None,
             )
         # llm_calls also counts retries, so classify by the last response instead.
         if tracking.last_raw is None or _parse_json_response(tracking.last_raw) is None:
@@ -452,14 +492,7 @@ def run_work_loop(
             artifacts = []
         else:
             artifacts = [str(a) for a in artifacts]
-        return WorkLoopOutcome(
-            status="IMPL_DONE",
-            reason="finished",
-            message=message,
-            artifacts=artifacts,
-            plan=result.plan,
-            trace=result.tool_trace,
-        )
+        return _done_outcome(message, artifacts, result.plan, result.tool_trace)
 
     return _blocked_outcome(
         "unparseable_response",
