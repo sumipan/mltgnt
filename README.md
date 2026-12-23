@@ -199,7 +199,7 @@ Imports `MODULE` and calls `FUNCTION()`, which returns a list of `DaemonComponen
 | Option | Required | Default | Description |
 |--------|----------|---------|-------------|
 | `--components MODULE:FUNCTION` | yes | - | Component factory, for example `myhost.daemon:components` |
-| `--pid-file PATH` | no | `/tmp/mltgnt_daemon.pid` | PID lock file |
+| `--pid-file PATH` | no | `/tmp/mltgnt_daemon.pid` | PID lock file (held with an exclusive file lock while the daemon runs; a file left by a crashed daemon does not block a new start) |
 
 | Exit code | Meaning |
 |-----------|---------|
@@ -790,7 +790,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.conversation.thread_persona_store` | JSONL persistence for conversation-bound personas (#3317). | L3 → L4–L5 |
 | `mltgnt.conversation.thread_queue` | Conversation-layer wait queue (#3317). | L3 → L4–L5 |
 | `mltgnt.daemon.__init__` | Re-exports `DaemonComponent`. | L1 → L2–L5 |
-| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`. | L1 → L2–L5 |
+| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only. Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. | L1 → L2–L5 |
 | `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. | L1 → L2–L5 |
 | `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. | shared |
 | `mltgnt.interfaces.__init__` | Re-exports `PersonaProtocol`. | L5 (no inward deps) |

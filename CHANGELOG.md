@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `mltgnt run` no longer refuses to start when a daemon that was killed without a clean shutdown left its PID file behind and the recorded PID now belongs to an unrelated process (common in containers). `PidLock` now holds an exclusive `fcntl.flock` on the PID file, which the OS releases when the process exits; the PID in the file is informational. Without `fcntl` the previous PID-probe check is kept.
+
 - Scheduled LLM skill jobs whose skill body has no `$ARGUMENTS` and no positional `$0`, `$1`, ... placeholder now get the joined `action_args.argv` appended to the prompt in an `## Arguments` section (before `## Upstream output`), instead of silently dropping the arguments.
 - New `ConfigError` subclasses in `mltgnt.exceptions`: `system_default_engine` raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`) for an unknown `MLTGNT_DEFAULT_ENGINE`, and `thread_queue`, `session_store` and `thread_persona_store` raise `NotConfiguredError` (code `CONVERSATION_NOT_CONFIGURED`) before `mltgnt.conversation.configure()`. Both carry a hint and still subclass `ValueError` / `RuntimeError`, so existing handlers keep working.
 - `load_server_config` raises `ConfigError` with code `HUB_UNKNOWN_KEY` and an `Allowed: ...` hint when hub server settings YAML contains unknown top-level or `guard` keys.
