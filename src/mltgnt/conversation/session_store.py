@@ -16,6 +16,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 
 if TYPE_CHECKING:
@@ -98,8 +99,9 @@ def sessions_dir() -> Path:
         return _sessions_dir_override
     if _active_config is not None:
         return _active_config.sessions_dir
-    raise RuntimeError(
-        "session_store is not configured; call mltgnt.conversation.configure() first"
+    raise NotConfiguredError(
+        "session_store is not configured; call mltgnt.conversation.configure() first",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...)) or session_store.configure_paths(sessions_dir=...)",
     )
 
 
@@ -108,8 +110,9 @@ def _ledger_dir() -> Path:
         return _ledger_dir_override
     if _active_config is not None:
         return _active_config.ledger_dir
-    raise RuntimeError(
-        "session_store is not configured; call mltgnt.conversation.configure() first"
+    raise NotConfiguredError(
+        "session_store is not configured; call mltgnt.conversation.configure() first",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...)) or session_store.configure_paths(ledger_dir=...)",
     )
 
 

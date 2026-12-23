@@ -18,6 +18,7 @@ from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.id_map import conversation_id_from_storage_key
 from mltgnt.interfaces.turn import Attachment
@@ -60,8 +61,9 @@ def _thread_queue_dir() -> Path:
         return THREAD_QUEUE_DIR
     if _active_config is not None:
         return _active_config.queue_dir
-    raise RuntimeError(
-        "thread_queue is not configured; call mltgnt.conversation.configure() first"
+    raise NotConfiguredError(
+        "thread_queue is not configured; call mltgnt.conversation.configure() first",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...)) before using thread_queue",
     )
 
 

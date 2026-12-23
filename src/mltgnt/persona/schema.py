@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from mltgnt.config.language import get_language_pack
+from mltgnt.exceptions import EngineConfigError
 
 # ---------------------------------------------------------------------------
 # Known allowed keys
@@ -263,15 +264,16 @@ def system_default_engine() -> str:
     Reads MLTGNT_DEFAULT_ENGINE on every call (not at import time).
     Unset or blank -> SYSTEM_DEFAULT_ENGINE.
     A value in VALID_ENGINES (after strip) -> that value.
-    Anything else -> ValueError naming the bad value and VALID_ENGINES.
+    Anything else -> EngineConfigError (a ConfigError and a ValueError) naming the bad value and VALID_ENGINES.
     """
     raw = os.environ.get(_DEFAULT_ENGINE_ENV, "")
     value = raw.strip()
     if not value:
         return SYSTEM_DEFAULT_ENGINE
     if value not in VALID_ENGINES:
-        raise ValueError(
+        raise EngineConfigError(
             f"{_DEFAULT_ENGINE_ENV}={raw!r} is not a valid engine; "
-            f"expected one of {sorted(VALID_ENGINES)}"
+            f"expected one of {sorted(VALID_ENGINES)}",
+            hint=f"unset {_DEFAULT_ENGINE_ENV} or set it to one of: {', '.join(sorted(VALID_ENGINES))}",
         )
     return value

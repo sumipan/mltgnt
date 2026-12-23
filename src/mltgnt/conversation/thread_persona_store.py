@@ -14,6 +14,8 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt.exceptions import NotConfiguredError
+
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
 
@@ -50,8 +52,9 @@ def _store_path() -> Path:
         return _store_path_override
     if _active_config is not None:
         return _active_config.thread_persona_path
-    raise RuntimeError(
-        "thread_persona_store is not configured; call mltgnt.conversation.configure() first"
+    raise NotConfiguredError(
+        "thread_persona_store is not configured; call mltgnt.conversation.configure() first",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...)) before using thread_persona_store",
     )
 
 

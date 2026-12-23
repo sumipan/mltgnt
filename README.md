@@ -747,7 +747,7 @@ All packages live under `src/mltgnt/`.
 | `patrol` | Quiet-hours patrol gate, observation/speak skill pair, post targets, and `ack_reply` state helpers |
 | `skill` | Skill discovery, matching, variable substitution, execution |
 
-`exceptions.py` defines `MltgntError`, `ConfigError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
+`exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
 
 ### Modules
 
@@ -922,7 +922,7 @@ Environment variables and config dataclass fields are taken from `os.getenv` / `
 | `REPO_ROOT` | `mltgnt.skill.runner` | empty | Replaces `$REPO_ROOT` in skill bodies |
 | `SKILL_IO_TYPECHECK` | `mltgnt.bridges.ghdag_bridge.run_dag` | enabled | `0` turns off the skill I/O type check between DAG steps |
 | `THREAD_PERSONA_TTL_DAYS` | `mltgnt.conversation.thread_persona_store` | `30` | Lifetime of conversation-to-persona bindings. Invalid values fall back to `30`. Ignored once a `ConversationConfig` is configured |
-| `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | `claude` | Engine used when neither the persona nor the caller names one. Read on every call. Must be `claude`, `codex`, `cursor`, or `gemini`; any other value raises `ValueError` |
+| `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | `claude` | Engine used when neither the persona nor the caller names one. Read on every call. Must be `claude`, `codex`, or `cursor`; any other value raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`, also a `ValueError`) |
 | `SLACK_BOT_TOKEN` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. The variable name comes from `SlackMediaConfig.bot_token_env`. If unset, `RuntimeError` is raised |
 | `SLACK_APP_TOKEN` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. The variable name comes from `SlackMediaConfig.app_token_env`. If unset, `RuntimeError` is raised |
 
@@ -1160,6 +1160,8 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 |-----------|--------|------|--------|-------------|
 | `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1`. Exit code `1` codes: `MEMORY_STORE_NOT_FOUND` (`mltgnt memory migrate --chat-dir` does not exist), `DREAM_NOT_FOUND` and `DREAM_CATEGORY_NOT_FOUND` (`mltgnt memory dream forget`). `mltgnt skill catalog` reports catalog build failures with their own code |
 | `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`); `mltgnt memory migrate --timezone` is not an IANA zone; `mltgnt skill catalog --titles` cannot be read or is not a JSON object. Exit code `2` |
+| `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` | `system_default_engine` finds a non-blank `MLTGNT_DEFAULT_ENGINE` that is not a valid engine. The hint lists the valid engines |
+| `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` | `thread_queue`, `session_store`, or `thread_persona_store` storage is used before `mltgnt.conversation.configure()` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
 | `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |
@@ -1174,9 +1176,9 @@ Built-in exceptions raised by the public API:
 
 | Exception | Raised by |
 |-----------|-----------|
-| `ValueError` | `ScheduleJob.from_dict`, `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `system_default_engine`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
+| `ValueError` | `ScheduleJob.from_dict`, `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `PersonaScheduler` (when `slack` has no `post`), `set_language_pack` |
-| `RuntimeError` | Conversation-layer helpers used before `mltgnt.conversation.configure`; `build_app` / `start_socket_mode` when the token variable is unset |
+| `RuntimeError` | `thread_index` and `session_compact` helpers used before `mltgnt.conversation.configure`; `build_app` / `start_socket_mode` when the token variable is unset |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |
 
 ## Public API Stability

@@ -4,6 +4,8 @@ from __future__ import annotations
 __all__ = [
     "MltgntError",
     "ConfigError",
+    "EngineConfigError",
+    "NotConfiguredError",
     "DependencyError",
 ]
 
@@ -28,6 +30,18 @@ class ConfigError(MltgntError):
     """Config file (YAML etc.) load / parse error."""
 
     code = "CONFIG_INVALID"
+
+
+class EngineConfigError(ConfigError, ValueError):
+    """MLTGNT_DEFAULT_ENGINE (or another engine setting) names an unknown engine."""
+
+    code = "DEFAULT_ENGINE_INVALID"
+
+
+class NotConfiguredError(ConfigError, RuntimeError):
+    """A conversation-layer helper ran before mltgnt.conversation.configure()."""
+
+    code = "CONVERSATION_NOT_CONFIGURED"
 
 
 class DependencyError(MltgntError):
