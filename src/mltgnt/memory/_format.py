@@ -17,13 +17,13 @@ Design: Issue #823 (JSONL unification), #9386 (format version 2)
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.exceptions import MltgntError
 from mltgnt.memory.turn_records import RESULT_LINE_PREFIX, TOOL_LINE_PREFIX
@@ -220,9 +220,7 @@ def migrate_hint(chat_memory_dir: Path) -> str:
 def write_store_marker(chat_memory_dir: Path) -> None:
     """Write ``.memory-format.json`` with the current version."""
     marker = chat_memory_dir / STORE_MARKER_NAME
-    tmp = marker.with_name(f"{marker.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"version": STORE_VERSION}) + "\n", encoding="utf-8")
-    os.replace(tmp, marker)
+    atomic_write_text(marker, json.dumps({"version": STORE_VERSION}) + "\n", encoding="utf-8")
 
 
 def read_store_version(chat_memory_dir: Path) -> int | None:

@@ -25,6 +25,7 @@
 
 ### Changed
 
+- Store markers (`.memory-format.json`, `.conversation-format.json`) are now written with `ghdag.io.atomic_write_text` through `mltgnt._atomic_write`, so they keep the mode of an existing file; a new marker gets `0o666 & ~umask`. `mltgnt._atomic_write.atomic_write_text` delegates to the ghdag helper and restores the mode.
 - mltgnt now imports `extract_uuid` from `ghdag.io` and requires `ghdag>=0.167.0`; the public-surface convention test now rejects ghdag import paths deeper than `ghdag.<package>`.
 - Invalid schedule YAML now raises `ScheduleConfigError` (a `ConfigError` and `ValueError`) from `load_schedule_jobs` and `ScheduleJob.from_dict`: code `SCHEDULE_UNKNOWN_KEY` with an `Allowed: ...` hint for unknown top-level or job keys, and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys and other invalid values. `PersonaScheduler` no longer re-wraps these as `CONFIG_INVALID`, so `mltgnt schedule run-once` prints `error[SCHEDULE_UNKNOWN_KEY]` with the hint (exit `2`). Existing `except ValueError` handlers keep working.
 

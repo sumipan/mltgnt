@@ -39,3 +39,26 @@ def test_success_and_dry_run_output(tmp_path, capsys, extra):
     code, out, err = _run(tmp_path, capsys, *extra)
     assert code == 0 and err == "" and ("backup: " in out) == (not extra)
     assert out.startswith(SUMMARY.format(0, 1, 0, 0) + "  C1-a-b.jsonl -> C1-a%2Db.jsonl (C1:a-b)\n")
+
+
+def test_marker_content_and_mode(tmp_path):
+    import json
+    import stat
+
+    old = os.umask(0o022)
+    try:
+        m.write_store_marker(tmp_path / "store")
+    finally:
+        os.umask(old)
+    marker = tmp_path / "store" / m.STORE_MARKER_NAME
+    assert json.loads(marker.read_text(encoding="utf-8")) == {"version": m.STORE_VERSION}
+    assert stat.S_IMODE(marker.stat().st_mode) == 0o644
+
+
+def test_marker_write_oserror_reports_write_failed(tmp_path, capsys, monkeypatch):
+    def boom(path, text, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(m, "atomic_write_text", boom)
+    code, _, err = _run(tmp_path, capsys)
+    assert code == 2 and f"error[{m.CODE_WRITE_FAILED}]: " in err

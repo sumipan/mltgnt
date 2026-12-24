@@ -3,12 +3,12 @@
 from __future__ import annotations
 
 import json
-import os
 import shutil
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.id_map import (
     conversation_id_from_storage_key,
@@ -49,9 +49,7 @@ def write_store_marker(directory: Path) -> None:
     """Write ``.conversation-format.json`` with the current version."""
     directory.mkdir(parents=True, exist_ok=True)
     marker = directory / STORE_MARKER_NAME
-    tmp = marker.with_name(f"{marker.name}.{os.getpid()}.tmp")
-    tmp.write_text(json.dumps({"version": STORE_VERSION}) + "\n", encoding="utf-8")
-    os.replace(tmp, marker)
+    atomic_write_text(marker, json.dumps({"version": STORE_VERSION}) + "\n", encoding="utf-8")
 
 
 def read_store_version(directory: Path) -> int | None:
