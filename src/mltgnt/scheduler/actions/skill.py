@@ -2,9 +2,9 @@ from __future__ import annotations
 
 import fnmatch
 import json
+import logging
 import re
 import shlex
-import sys
 import tempfile
 from contextlib import ExitStack
 import uuid
@@ -27,6 +27,8 @@ from mltgnt.skill.signals import (
     status_line_instruction,
     status_repair_prompt,
 )
+
+_log = logging.getLogger(__name__)
 
 _OUTPUT_TAIL_CHARS = 2000
 
@@ -186,7 +188,7 @@ def _write_declaration_approval_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
-        print(f"declaration_approval_audit: write failed: {e}", file=sys.stderr)
+        _log.warning("declaration_approval_audit: write failed: %s", e)
 
 
 def _write_side_effect_audit(
@@ -221,7 +223,7 @@ def _write_side_effect_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
-        print(f"side_effect_audit: write failed: {e}", file=sys.stderr)
+        _log.warning("side_effect_audit: write failed: %s", e)
 
 
 def _write_context_injection_audit(
@@ -245,7 +247,7 @@ def _write_context_injection_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
-        print(f"context_injection_audit: write failed: {e}", file=sys.stderr)
+        _log.warning("context_injection_audit: write failed: %s", e)
 
 
 def _exit_code_for(outcome: Outcome) -> int:
@@ -315,7 +317,7 @@ def _write_fanout_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
-        print(f"skill_fanout_audit: write failed: {e}", file=sys.stderr)
+        _log.warning("skill_fanout_audit: write failed: %s", e)
 
 
 def _write_skill_result_audit(
@@ -339,7 +341,7 @@ def _write_skill_result_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(record, ensure_ascii=False) + "\n")
     except OSError as e:
-        print(f"skill_result_audit: write failed: {e}", file=sys.stderr)
+        _log.warning("skill_result_audit: write failed: %s", e)
 
 
 def _write_upstream_file(
@@ -366,9 +368,10 @@ def _resolve_task_timeout_sec(job_id: str, raw: object) -> float | None:
         return None
     if not isinstance(raw, bool) and isinstance(raw, (int, float)) and raw > 0:
         return float(raw)
-    print(
-        f"scheduler: job {job_id}: ignoring invalid action_args.task_timeout_sec={raw!r}",
-        file=sys.stderr,
+    _log.warning(
+        "scheduler: job %s: ignoring invalid action_args.task_timeout_sec=%r",
+        job_id,
+        raw,
     )
     return None
 

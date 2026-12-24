@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import json
 import logging
-import sys
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -173,7 +172,7 @@ def append_patrol_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as exc:
-        print(f"[patrol] audit append failed: {exc}", file=sys.stderr)
+        _log.warning("audit append failed: %s", exc)
 
 
 def append_patrol_approval_audit(
@@ -202,7 +201,7 @@ def append_patrol_approval_audit(
         with audit_path.open("a", encoding="utf-8") as f:
             f.write(json.dumps(entry, ensure_ascii=False) + "\n")
     except OSError as exc:
-        print(f"[patrol] approval audit append failed: {exc}", file=sys.stderr)
+        _log.warning("approval audit append failed: %s", exc)
 
 
 def _run_approved_proposals(
@@ -720,7 +719,7 @@ def run_patrol_action(
                 dedupe_key=patrol_dedupe_key(job.id, post_id),
             )
         except Exception as exc:
-            print(f"[patrol] memory append failed: {exc}", file=sys.stderr)
+            _log.warning("memory append failed: %s", exc)
 
     append_patrol_audit(
         audit_path,

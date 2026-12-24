@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scheduler skill and patrol action warnings (audit write/append failures, memory append failures, and invalid `action_args.task_timeout_sec` values) now log `WARNING` records to `mltgnt.scheduler.actions.skill` and `mltgnt.scheduler.actions.patrol` instead of printing to stderr.
 - Patrol target separators, skill catalog first sentences, artifact URL extraction and declaration lines now recognize commas, full stops, middle dots and brackets of any script by Unicode property instead of fixed code point lists. Results for the previously handled characters do not change.
 - `mltgnt run` no longer refuses to start when a daemon that was killed without a clean shutdown left its PID file behind and the recorded PID now belongs to an unrelated process (common in containers). `PidLock` now holds an exclusive `fcntl.flock` on the PID file, which the OS releases when the process exits; the PID in the file is informational. Without `fcntl` the previous PID-probe check is kept.
 
