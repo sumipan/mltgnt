@@ -328,7 +328,7 @@ Prints a bundled JSON Schema to stdout as JSON and exits `0`.
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter) `hub-server-config` (hub server YAML for `mltgnt hub serve`), or `persona-frontmatter` (persona Markdown frontmatter) |
+| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter), `hub-server-config` (hub server YAML for `mltgnt hub serve`), or `persona-frontmatter` (persona Markdown frontmatter) |
 
 ## Public API
 
