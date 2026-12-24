@@ -23,11 +23,10 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-
-from mltgnt._atomic_write import atomic_write_text
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.memory._format import (
     CODE_RECORD_INVALID,
     STORE_VERSION,
