@@ -15,12 +15,18 @@ if [ -n "$non_jsonl_writes" ]; then
   violations=$((violations + 1))
 fi
 
-# Rule 2: detect direct result reads in ghdag_bridge
-direct_reads=$(grep -n 'read_text\|\.read()' src/mltgnt/scheduler/ghdag_bridge.py 2>/dev/null | grep -v 'ghdag\.files\|#.*lint-ok' || true)
-if [ -n "$direct_reads" ]; then
-  echo "ERROR: ghdag_bridge reads files without ghdag.files:"
-  echo "$direct_reads"
+# Rule 2: detect direct result reads in ghdag_bridge (src/mltgnt/bridges/ghdag_bridge.py)
+bridge_file="src/mltgnt/bridges/ghdag_bridge.py"
+if [ ! -f "$bridge_file" ]; then
+  echo "ERROR: rule 2 target not found: $bridge_file"
   violations=$((violations + 1))
+else
+  direct_reads=$(grep -n 'read_text\|\.read()' "$bridge_file" | grep -v 'ghdag\.files\|#.*lint-ok' || true)
+  if [ -n "$direct_reads" ]; then
+    echo "ERROR: ghdag_bridge reads files without ghdag.files:"
+    echo "$direct_reads"
+    violations=$((violations + 1))
+  fi
 fi
 
 # Rule 3: detect direct writes to order / result paths in new files
