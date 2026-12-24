@@ -17,7 +17,6 @@ level). Every other file is left alone and reported as ignored.
 from __future__ import annotations
 
 import json
-import os
 import re
 import shutil
 from dataclasses import dataclass, field
