@@ -25,7 +25,13 @@ _BACKOFF_SCHEDULE = (5.0, 15.0, 60.0)
 
 @runtime_checkable
 class EventHandler(Protocol):
-    def handle_event(self, event: MediaEvent) -> Any: ...
+    """Receives inbound events.
+
+    For rooms configured with ``auto_reply: false`` the subscriber calls
+    ``handle_event(event, auto_reply=False)``; other rooms are called with ``event`` only.
+    """
+
+    def handle_event(self, event: MediaEvent, **kwargs: Any) -> Any: ...
 
 
 class HubSubscriber:
@@ -151,7 +157,10 @@ class HubSubscriber:
             if self._should_deliver(message):
                 event = to_media_event(message, space_prefix=self._config.space_prefix)
                 try:
-                    self._handler.handle_event(event)
+                    if self._config.auto_reply(room):
+                        self._handler.handle_event(event)
+                    else:
+                        self._handler.handle_event(event, auto_reply=False)
                 except Exception:
                     _log.exception(
                         "hub subscriber: handle_event failed room=%s message_id=%s",

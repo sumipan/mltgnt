@@ -69,3 +69,19 @@ def test_unknown_key_message_keeps_close_match_suggestion(tmp_path: Path) -> Non
     message = str(exc_info.value)
     assert "prot" in message
     assert "did you mean 'port'" in message
+
+
+def test_server_room_mapping_rejects_auto_reply(tmp_path: Path) -> None:
+    config_path = tmp_path / "hub.yaml"
+    config_path.write_text(
+        "store_dir: /tmp/hub\n"
+        "rooms:\n"
+        "  - name: general\n"
+        "    auto_reply: false\n"
+        "token_env:\n"
+        "  host1: HUB_TOKEN\n",
+        encoding="utf-8",
+    )
+
+    with pytest.raises(ConfigError, match="unexpected room fields"):
+        load_server_config(config_path, environ={"HUB_TOKEN": "secret"})

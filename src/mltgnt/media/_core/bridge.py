@@ -55,9 +55,14 @@ class MediaBridge:
         )
         self._recovery_thread.start()
 
-    def handle_event(self, event: MediaEvent) -> TurnResult | None:
-        """Result of this event's turn; None when stopped by a hook, queued, rejected or failed."""
+    def handle_event(self, event: MediaEvent, *, auto_reply: bool = True) -> TurnResult | None:
+        """Result of this event's turn; None when stopped by a hook, queued, rejected or failed.
+
+        With ``auto_reply=False`` only the ``on_inbound`` hooks run; no turn is started.
+        """
         if self._hooks.run_on_inbound(event):
+            return None
+        if not auto_reply:
             return None
         admission = thread_reactions.admit(
             event.conversation_id,

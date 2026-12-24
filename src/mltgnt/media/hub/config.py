@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -14,6 +14,7 @@ from mltgnt.media.hub.guard import GuardConfig
 __all__ = ["HubMediaConfig"]
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+_CLIENT_ROOM_KEYS = frozenset({"name", "auto_reply"})
 _HUB_URL_RE = re.compile(r"^https?://", re.IGNORECASE)
 
 
@@ -43,18 +44,38 @@ def _validate_hub_url(value: str) -> str:
     return value.rstrip("/")
 
 
-def _validate_rooms(rooms: tuple[str, ...]) -> tuple[str, ...]:
+def _validate_rooms(
+    rooms: tuple[str | Mapping[str, Any], ...],
+) -> tuple[tuple[str, ...], frozenset[str]]:
     if not rooms:
         raise ValueError("rooms must not be empty")
     out: list[str] = []
+    no_reply: set[str] = set()
     seen: set[str] = set()
-    for room in rooms:
+    for item in rooms:
+        auto_reply = True
+        if isinstance(item, str):
+            room = item
+        elif isinstance(item, Mapping):
+            unexpected = sorted(str(k) for k in item if k not in _CLIENT_ROOM_KEYS)
+            if unexpected:
+                raise ValueError(f"unexpected room fields: {', '.join(unexpected)}")
+            room = item.get("name")
+            if not isinstance(room, str):
+                raise ValueError("room mapping requires a string 'name'")
+            auto_reply = item.get("auto_reply", True)
+            if not isinstance(auto_reply, bool):
+                raise ValueError(f"room auto_reply must be a bool: {room!r}")
+        else:
+            raise ValueError(f"invalid room entry: {item!r}")
         _validate_identifier(room, field="room")
         if room in seen:
             raise ValueError(f"duplicate room: {room!r}")
         seen.add(room)
         out.append(room)
-    return tuple(out)
+        if not auto_reply:
+            no_reply.add(room)
+    return tuple(out), frozenset(no_reply)
 
 
 @dataclass(frozen=True)
@@ -64,7 +85,8 @@ class HubMediaConfig(MediaConfig):
     hub_url: str = field(kw_only=True)
     host_id: str = field(kw_only=True)
     token_env: str = field(kw_only=True)
-    rooms: tuple[str, ...] = field(kw_only=True)
+    rooms: tuple[str | Mapping[str, Any], ...] = field(kw_only=True)
+    no_reply_rooms: frozenset[str] = field(init=False, default=frozenset())
     cursor_dir: Path | None = field(default=None, kw_only=True)
     poll_interval_sec: float = field(default=2.0, kw_only=True)
     space_prefix: str = field(default="hub.", kw_only=True)
@@ -81,12 +103,18 @@ class HubMediaConfig(MediaConfig):
         _validate_identifier(self.host_id, field="host_id")
         if not isinstance(self.token_env, str) or not self.token_env:
             raise ValueError("token_env must be a non-empty string")
-        object.__setattr__(self, "rooms", _validate_rooms(self.rooms))
+        names, no_reply = _validate_rooms(self.rooms)
+        object.__setattr__(self, "rooms", names)
+        object.__setattr__(self, "no_reply_rooms", no_reply)
         object.__setattr__(self, "space_prefix", _validate_space_prefix(self.space_prefix))
         if self.poll_interval_sec <= 0:
             raise ValueError("poll_interval_sec must be positive")
         if self.outbound_filter is None:
             object.__setattr__(self, "outbound_filter", _default_outbound_filter)
+
+    def auto_reply(self, room: str) -> bool:
+        """False when ``room`` only delivers inbound hooks and starts no turn."""
+        return room not in self.no_reply_rooms
 
     @property
     def resolved_cursor_dir(self) -> Path:
