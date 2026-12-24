@@ -1,21 +1,35 @@
 # Changelog
 
-## Unreleased
+## v0.156.0 - 2026-12-24
+
+### Breaking changes
+
+- `THREAD_PERSONA_TTL_DAYS` is no longer read. If it is set in the environment, `thread_persona_store.ttl_days()` (and therefore `thread_persona_store.load()`) raises `ConfigError` with code `ENV_REMOVED`. Calling `ttl_days()` without `mltgnt.conversation.configure()` and with the variable unset raises `NotConfiguredError`. Migration: unset `THREAD_PERSONA_TTL_DAYS` and set `ConversationConfig.thread_persona_ttl_days` via `mltgnt.conversation.configure()`.
+- CLI usage errors (unknown option, missing required argument) on any subcommand print `error[USAGE_INVALID]` and a `hint: run '<command> --help'` line instead of the argparse usage text (exit `2`). `mltgnt memory migrate` reports `CONFIG_INVALID` for an unknown `--timezone` and for an unreadable or non-object `--titles` file with exit `2` (was `1`). Migration: scripts that parse argparse usage text or check exit code `1` for these cases must match `error[CODE]` lines and exit `2`.
+- `WorkLoopOutcome` is now frozen, its `status` is a `WorkLoopStatus`, and an unknown status raises `ValueError`. Migration: build a new `WorkLoopOutcome` instead of assigning fields, and pass a `WorkLoopStatus` value (plain strings equal to a member still work).
+
+### Added
 
 - Patrol proposals that need approval also post a stamp question in the patrol thread when the scheduler media client supports reactions; register `mltgnt.patrol.asks.patrol_reaction_hook` on `HookRegistry.on_reaction`. Text approval in the thread is unchanged and remains the fallback when stamps are unavailable.
-- CI and Release workflows declare a read-only default `GITHUB_TOKEN` (`contents: read`); only the Release workflow's `release` job requests `contents: write`.
-- Scheduler state files and memory/conversation store writes (semantic supersede, dream JSON, reflect state, episode archive, memory migrate, turn sessions, session compaction) now use a unique temporary file per write instead of a fixed sibling `.tmp` name.
-- `THREAD_PERSONA_TTL_DAYS` is no longer read. If it is set in the environment, `thread_persona_store.ttl_days()` (and therefore `thread_persona_store.load()`) raises `ConfigError` with code `ENV_REMOVED`. Calling `ttl_days()` without `mltgnt.conversation.configure()` and with the variable unset raises `NotConfiguredError`. Migrate by unsetting `THREAD_PERSONA_TTL_DAYS` and setting `ConversationConfig.thread_persona_ttl_days` via `mltgnt.conversation.configure()`.
-- Scheduler skill and patrol action warnings (audit write/append failures, memory append failures, and invalid `action_args.task_timeout_sec` values) now log `WARNING` records to `mltgnt.scheduler.actions.skill` and `mltgnt.scheduler.actions.patrol` instead of printing to stderr.
-- Patrol target separators, skill catalog first sentences, artifact URL extraction and declaration lines now recognize commas, full stops, middle dots and brackets of any script by Unicode property instead of fixed code point lists. Results for the previously handled characters do not change.
-- `mltgnt run` no longer refuses to start when a daemon that was killed without a clean shutdown left its PID file behind and the recorded PID now belongs to an unrelated process (common in containers). `PidLock` now holds an exclusive `fcntl.flock` on the PID file, which the OS releases when the process exits; the PID in the file is informational. Without `fcntl` the previous PID-probe check is kept.
-
 - Scheduled LLM skill jobs whose skill body has no `$ARGUMENTS` and no positional `$0`, `$1`, ... placeholder now get the joined `action_args.argv` appended to the prompt in an `## Arguments` section (before `## Upstream output`), instead of silently dropping the arguments.
 - New `ConfigError` subclasses in `mltgnt.exceptions`: `system_default_engine` raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`) for an unknown `MLTGNT_DEFAULT_ENGINE`, and `thread_queue`, `session_store` and `thread_persona_store` raise `NotConfiguredError` (code `CONVERSATION_NOT_CONFIGURED`) before `mltgnt.conversation.configure()`. Both carry a hint and still subclass `ValueError` / `RuntimeError`, so existing handlers keep working.
 - `load_server_config` raises `ConfigError` with code `HUB_UNKNOWN_KEY` and an `Allowed: ...` hint when hub server settings YAML contains unknown top-level or `guard` keys.
+- `mltgnt.agent` exports `WorkLoopOutcome` and `WorkLoopStatus` (`StrEnum`: `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED`).
+- Vulnerability reporting policy (`SECURITY.md`).
+
+### Changed
+
+- CI and Release workflows declare a read-only default `GITHUB_TOKEN` (`contents: read`); only the Release workflow's `release` job requests `contents: write`.
+- Scheduler state files and memory/conversation store writes (semantic supersede, dream JSON, reflect state, episode archive, memory migrate, turn sessions, session compaction) now use a unique temporary file per write instead of a fixed sibling `.tmp` name.
+- Scheduler skill and patrol action warnings (audit write/append failures, memory append failures, and invalid `action_args.task_timeout_sec` values) now log `WARNING` records to `mltgnt.scheduler.actions.skill` and `mltgnt.scheduler.actions.patrol` instead of printing to stderr.
+- Patrol target separators, skill catalog first sentences, artifact URL extraction and declaration lines now recognize commas, full stops, middle dots and brackets of any script by Unicode property instead of fixed code point lists. Results for the previously handled characters do not change.
+- `mltgnt run` no longer refuses to start when a daemon that was killed without a clean shutdown left its PID file behind and the recorded PID now belongs to an unrelated process (common in containers). `PidLock` now holds an exclusive `fcntl.flock` on the PID file, which the OS releases when the process exits; the PID in the file is informational. Without `fcntl` the previous PID-probe check is kept.
 - `mltgnt conversation migrate` reports a store write failure as `error[CONVERSATION_STORE_WRITE_FAILED]` with a hint (exit `2`) instead of a traceback, and prints unreadable entries and key collisions as `error[CONVERSATION_KEY_UNREADABLE]` / `error[CONVERSATION_KEY_COLLISION]` lines with a hint.
-- CLI usage errors (unknown option, missing required argument) on any subcommand print `error[USAGE_INVALID]` and a `hint: run '<command> --help'` line instead of the argparse usage text (exit `2`). `mltgnt memory migrate`, `mltgnt memory dream forget` and `mltgnt skill catalog` report failures as `error[CODE]` with a hint: `CONFIG_INVALID` for an unknown `--timezone` and for an unreadable or non-object `--titles` file (both change from exit `1` to exit `2`), `MEMORY_STORE_NOT_FOUND`, `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, and the catalog build error's own code (exit `1`).
-- `mltgnt.agent` exports `WorkLoopOutcome` and the new `WorkLoopStatus` (`StrEnum`: `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED`). `WorkLoopOutcome` is now frozen, its `status` is a `WorkLoopStatus` (still equal to the plain string), and an unknown status raises `ValueError`.
+- `mltgnt memory migrate`, `mltgnt memory dream forget` and `mltgnt skill catalog` report failures as `error[CODE]` with a hint (`MEMORY_STORE_NOT_FOUND`, `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, and the catalog build error's own code, exit `1`).
+
+### Removed
+
+- Environment fallback for thread persona TTL via `THREAD_PERSONA_TTL_DAYS` (see **Breaking changes**).
 
 ## v0.155.1
 
