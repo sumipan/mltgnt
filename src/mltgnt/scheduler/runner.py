@@ -486,8 +486,6 @@ class PersonaScheduler(BaseRunner):
     def notify_channel(self, job: ScheduleJob) -> str:
         if job.space:
             return job.space
-        if job.notify == "slack_custom" and job.slack_channel:
-            return job.slack_channel
         if self._notify_channel_resolver is not None:
             return self._notify_channel_resolver(job)
         if (
@@ -501,7 +499,7 @@ class PersonaScheduler(BaseRunner):
         return ""
 
     def _should_notify_slack(self, job: ScheduleJob) -> bool:
-        return job.notify in ("post", "slack_secretary", "slack_custom")
+        return job.notify == "post"
 
     def _record_to_memory(
         self,

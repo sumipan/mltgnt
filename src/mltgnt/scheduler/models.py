@@ -30,7 +30,6 @@ _JOB_KEYS: frozenset[str] = frozenset({
     "window_end",
     "fuzzy_method",
     "on_window_missed",
-    "slack_channel",
     "space",
     "timeout_seconds",
     "memory",
@@ -142,7 +141,6 @@ class ScheduleJob:
     window_end: Optional[str] = None
     fuzzy_method: str = "hash"  # hash | random
     on_window_missed: str = "notify"  # notify | silent | mark_done
-    slack_channel: Optional[str] = None
     space: Optional[str] = None
     timeout_seconds: int = 600
     memory: bool = False
@@ -168,6 +166,26 @@ class ScheduleJob:
                 f"job {jid_for_msg}: on_exit was removed. Remove the key; "
                 f'when there is nothing to do, print "{format_status_line("SKIPPED")}" '
                 "and exit 0."
+            )
+        removed_notify = raw.get("notify")
+        if removed_notify in ("slack_secretary", "slack_custom") or "slack_channel" in raw:
+            jid_removed = raw.get("id", "<unknown>")
+            old_channel = raw.get("slack_channel")
+            old_channel = str(old_channel).strip() if old_channel else ""
+            channel_hint = old_channel or "<channel>"
+            if removed_notify == "slack_secretary":
+                raise ScheduleConfigError(
+                    f"job {jid_removed}: notify: slack_secretary was removed",
+                    hint="use notify: post",
+                )
+            if removed_notify == "slack_custom":
+                raise ScheduleConfigError(
+                    f"job {jid_removed}: notify: slack_custom was removed",
+                    hint=f"use notify: post with space: {channel_hint}",
+                )
+            raise ScheduleConfigError(
+                f"job {jid_removed}: slack_channel was removed",
+                hint=f"use notify: post with space: {channel_hint}",
             )
         unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
         if unknown_job:
@@ -201,8 +219,6 @@ class ScheduleJob:
         we = raw.get("window_end")
         fuzzy_method = str(raw.get("fuzzy_method", "hash"))
         on_missed = str(raw.get("on_window_missed", "notify"))
-        slack_ch = raw.get("slack_channel")
-        slack_ch = str(slack_ch).strip() if slack_ch else None
         space = raw.get("space")
         space = str(space).strip() if space else None
 
@@ -248,16 +264,10 @@ class ScheduleJob:
             raise ScheduleConfigError(f"job {jid}: fuzzy_method must be hash or random")
         if on_missed not in ("notify", "silent", "mark_done"):
             raise ScheduleConfigError(f"job {jid}: on_window_missed is invalid")
-        if notify not in ("silent", "post", "slack_secretary", "slack_custom"):
+        if notify not in ("silent", "post"):
             raise ScheduleConfigError(f"job {jid}: notify is invalid")
         if space and notify != "post":
             raise ScheduleConfigError(f"job {jid}: space requires notify: post")
-        if notify == "post" and slack_ch:
-            raise ScheduleConfigError(
-                f"job {jid}: slack_channel is only for the old notify values; use space"
-            )
-        if notify == "slack_custom" and not slack_ch:
-            raise ScheduleConfigError(f"job {jid}: slack_custom requires slack_channel")
 
         notify_silent_raw = raw.get("notify_silent", False)
         if not isinstance(notify_silent_raw, bool):
@@ -289,7 +299,6 @@ class ScheduleJob:
             window_end=str(we) if we else None,
             fuzzy_method=fuzzy_method,
             on_window_missed=on_missed,
-            slack_channel=slack_ch,
             space=space,
             timeout_seconds=timeout,
             memory=memory,

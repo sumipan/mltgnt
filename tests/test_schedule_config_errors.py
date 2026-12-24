@@ -97,3 +97,94 @@ def test_cli_run_once_unknown_key(tmp_path, monkeypatch, capsys):
     assert ei.value.code == 2
     assert err.startswith("error[SCHEDULE_UNKNOWN_KEY]: ")
     assert "\nhint: Allowed: " in err
+
+
+def _notify_job(extra: str) -> str:
+    return (
+        "jobs:\n"
+        "  - id: a\n"
+        "    mode: interval\n"
+        "    action: x\n"
+        "    interval_minutes: 5\n" + extra
+    )
+
+
+def test_notify_post_silent_and_space_load(tmp_path):
+    for extra in ("    notify: post\n", "    notify: silent\n"):
+        jobs = load_schedule_jobs(_write(tmp_path, _notify_job(extra)))
+        assert jobs[0].space is None
+    jobs = load_schedule_jobs(
+        _write(tmp_path, _notify_job("    notify: post\n    space: C1\n"))
+    )
+    assert jobs[0].space == "C1"
+
+
+def test_notify_slack_secretary_removed(tmp_path):
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(_write(tmp_path, _notify_job("    notify: slack_secretary\n")))
+    assert ei.value.code == "SCHEDULE_INVALID"
+    assert "slack_secretary" in str(ei.value)
+    assert "job a" in str(ei.value)
+    assert "notify: post" in ei.value.hint
+
+
+def test_notify_slack_custom_removed(tmp_path):
+    text = _notify_job("    notify: slack_custom\n    slack_channel: C1\n")
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(_write(tmp_path, text))
+    assert ei.value.code == "SCHEDULE_INVALID"
+    assert "slack_custom" in str(ei.value)
+    assert "space: C1" in ei.value.hint
+
+
+def test_slack_custom_without_channel_hint(tmp_path):
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(_write(tmp_path, _notify_job("    notify: slack_custom\n")))
+    assert "space: <channel>" in ei.value.hint
+
+
+def test_slack_channel_key_removed(tmp_path):
+    text = _notify_job("    notify: post\n    slack_channel: C1\n")
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(_write(tmp_path, text))
+    assert ei.value.code == "SCHEDULE_INVALID"
+    assert "slack_channel" in str(ei.value)
+    assert "space" in ei.value.hint
+
+
+def test_slack_channel_not_a_field():
+    import dataclasses
+
+    from mltgnt.scheduler.models import ScheduleJob
+
+    assert "slack_channel" not in _JOB_KEYS
+    assert "slack_channel" not in {f.name for f in dataclasses.fields(ScheduleJob)}
+
+
+def test_should_notify_slack_post_only(tmp_path):
+    sched = PersonaScheduler(
+        None, state_dir=tmp_path / "state", yaml_path=tmp_path / "s.yaml"
+    )
+    post = load_schedule_jobs(_write(tmp_path, _notify_job("    notify: post\n")))[0]
+    silent = load_schedule_jobs(_write(tmp_path, _notify_job("    notify: silent\n")))[0]
+    assert sched._should_notify_slack(post) is True
+    assert sched._should_notify_slack(silent) is False
+
+
+def test_cli_run_once_slack_secretary(tmp_path, monkeypatch, capsys):
+    path = _write(tmp_path, _notify_job("    notify: slack_secretary\n"))
+    (tmp_path / "sched_factory_mod2.py").write_text(
+        "from pathlib import Path\n"
+        "from mltgnt.scheduler import PersonaScheduler\n"
+        "def make():\n"
+        f"    return PersonaScheduler(None, state_dir=Path({str(tmp_path / 'state')!r}),"
+        f" yaml_path=Path({str(path)!r}))\n",
+        encoding="utf-8",
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(SystemExit) as ei:
+        main(["schedule", "run-once", "x", "--scheduler", "sched_factory_mod2:make"])
+    err = capsys.readouterr().err
+    assert ei.value.code == 2
+    assert err.startswith("error[SCHEDULE_INVALID]: ")
+    assert "hint: use notify: post" in err

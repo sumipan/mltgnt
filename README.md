@@ -1074,7 +1074,7 @@ When a skill's `requires` are not met, the scheduler skips without calling `run_
 | Field | Default | Notes |
 |-------|---------|-------|
 | `id`, `mode`, `action` | required | `mode` is `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; windows that cross midnight are rejected), or `chained` (runs once every `depends_on` job is done) |
-| `notify` | `silent` | `silent`, `slack_secretary`, or `slack_custom` (needs `slack_channel`) |
+| `notify` | `silent` | `silent` or `post`. `post` sends the result to the job's notify channel (`space`, else the scheduler's channel resolution) |
 | `timezone` | `Asia/Tokyo` | |
 | `enabled` | `true` | |
 | `action_args` | `{}` | Must be a mapping. See below |
@@ -1083,7 +1083,8 @@ When a skill's `requires` are not met, the scheduler skips without calling `run_
 | `interval_minutes` | `null` | |
 | `fuzzy_method` | `hash` | `hash` or `random` |
 | `on_window_missed` | `notify` | `notify`, `silent`, or `mark_done` |
-| `slack_channel`, `persona` | `null` | |
+| `persona` | `null` | |
+| `space` | `null` | Channel to post to. Needs `notify: post` |
 | `timeout_seconds` | `600` | Wait timeout. `action_args.timeout_seconds` takes precedence |
 | `memory` | `false` | |
 | `depends_on` | `[]` | Upstream job ids |
