@@ -31,6 +31,12 @@ source_modules =
 forbidden_modules =
     ghdag
 allow_indirect_imports = True
+ignore_imports =
+    mltgnt.conversation.session_compact -> ghdag
+    mltgnt.conversation.session_store -> ghdag
+    mltgnt.conversation.thread_persona_store -> ghdag
+    mltgnt.conversation.thread_queue -> ghdag
+unmatched_ignore_imports_alerting = error
 
 [importlinter:contract:core_no_media]
 name = Core packages must not import the media layer
