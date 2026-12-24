@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Scheduler state files and memory/conversation store writes (semantic supersede, dream JSON, reflect state, episode archive, memory migrate, turn sessions, session compaction) now use a unique temporary file per write instead of a fixed sibling `.tmp` name.
 - `THREAD_PERSONA_TTL_DAYS` is no longer read. If it is set in the environment, `thread_persona_store.ttl_days()` (and therefore `thread_persona_store.load()`) raises `ConfigError` with code `ENV_REMOVED`. Calling `ttl_days()` without `mltgnt.conversation.configure()` and with the variable unset raises `NotConfiguredError`. Migrate by unsetting `THREAD_PERSONA_TTL_DAYS` and setting `ConversationConfig.thread_persona_ttl_days` via `mltgnt.conversation.configure()`.
 - Scheduler skill and patrol action warnings (audit write/append failures, memory append failures, and invalid `action_args.task_timeout_sec` values) now log `WARNING` records to `mltgnt.scheduler.actions.skill` and `mltgnt.scheduler.actions.patrol` instead of printing to stderr.
 - Patrol target separators, skill catalog first sentences, artifact URL extraction and declaration lines now recognize commas, full stops, middle dots and brackets of any script by Unicode property instead of fixed code point lists. Results for the previously handled characters do not change.

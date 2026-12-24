@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import hashlib
 import json
-import os
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC, schedule_commit
 from mltgnt.memory._format import (
     MemoryEntry,
@@ -41,9 +41,11 @@ def save_reflect_state(
     *,
     commit_debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
 ) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(
+        path,
+        json.dumps(state, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
     schedule_commit(
         path,
         _REFLECT_STATE_COMMIT_PERSONA,

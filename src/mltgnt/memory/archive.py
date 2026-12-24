@@ -7,10 +7,10 @@ appended to ``<persona_dir>/episodes/YYYY-MM.jsonl`` (the month of the line's
 """
 from __future__ import annotations
 
-import os
 from datetime import datetime, timedelta
 from pathlib import Path
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.memory._format import (
     MemoryFormatError,
     entry_from_json,
@@ -56,7 +56,9 @@ def archive_episodes(persona_dir: Path, *, now: datetime, keep_days: int = 90) -
     for month, lines in sorted(by_month.items()):
         with (archive_dir / f"{month}.jsonl").open("a", encoding="utf-8") as f:
             f.write("".join(line + "\n" for line in lines))
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text("".join(line + "\n" for line in keep), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(
+        path,
+        "".join(line + "\n" for line in keep),
+        encoding="utf-8",
+    )
     return moved

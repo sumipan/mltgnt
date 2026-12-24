@@ -7,12 +7,12 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
-import os
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import (
     _KIND_COMPACTED,
@@ -258,13 +258,12 @@ def compact(
                 new_turns = turns_current[snapshot_len:]
                 final_entries = [compacted_entry] + middle + new_turns
 
-                tmp = path.parent / f".{path.name}.tmp"
-                tmp.write_text(
+                atomic_write_text(
+                    path,
                     "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries)
                     + "\n",
                     encoding="utf-8",
                 )
-                os.replace(tmp, path)
                 wrote_file = True
             finally:
                 fcntl.flock(lock_fd, fcntl.LOCK_UN)

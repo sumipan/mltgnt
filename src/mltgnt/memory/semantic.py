@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -25,6 +24,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.config import MemoryConfig
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
@@ -198,9 +198,11 @@ class SemanticStore:
                 out.append(raw)
             if not found:
                 return False
-            tmp = self.path.with_name(self.path.name + ".tmp")
-            tmp.write_text("".join(line + "\n" for line in out), encoding="utf-8")
-            os.replace(tmp, self.path)
+            atomic_write_text(
+                self.path,
+                "".join(line + "\n" for line in out),
+                encoding="utf-8",
+            )
         self._schedule_commit("supersede")
         return True
 

@@ -23,6 +23,8 @@ import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+from mltgnt._atomic_write import atomic_write_text
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -294,9 +296,7 @@ def _classify(chat_dir: Path) -> tuple[list[tuple[Path, str]], list[Path]]:
 
 
 def _replace_text(path: Path, text: str) -> None:
-    tmp = path.with_name(f"{path.name}.migrate.tmp")
-    tmp.write_text(text, encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(path, text, encoding="utf-8")
 
 
 def _write_plan(plan: _Plan) -> None:

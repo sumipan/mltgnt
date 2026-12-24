@@ -10,12 +10,12 @@ import fcntl
 import hashlib
 import json
 import logging
-import os
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 
@@ -314,9 +314,11 @@ def save_turn_session(
         "fixed_hash": record.fixed_hash,
         "memory_hash": record.memory_hash,
     }
-    tmp = path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
-    os.replace(tmp, path)
+    atomic_write_text(
+        path,
+        json.dumps(payload, ensure_ascii=False),
+        encoding="utf-8",
+    )
 
 
 def drop_turn_session(

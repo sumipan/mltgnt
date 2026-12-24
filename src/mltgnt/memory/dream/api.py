@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC, schedule_commit
 from mltgnt.memory.dream._format import (
     DreamSummary,
@@ -43,9 +44,11 @@ def write_dream(
 ) -> None:
     path = dream_json_path(persona_dir, memory_dir_name=memory_dir_name)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(dream_summary_to_json(summary), encoding="utf-8")
-    tmp.replace(path)
+    atomic_write_text(
+        path,
+        dream_summary_to_json(summary),
+        encoding="utf-8",
+    )
     schedule_commit(path, summary.persona, "dream", debounce_sec=commit_debounce_sec)
 
 
