@@ -4,6 +4,7 @@ import difflib
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from mltgnt.exceptions import ScheduleConfigError
 from mltgnt.skill.signals import format_status_line
 
 if TYPE_CHECKING:
@@ -53,11 +54,21 @@ def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[st
     return f"{prefix}: unknown keys: {', '.join(parts)}"
 
 
+def _unknown_keys_error(
+    prefix: str, unknown: list[str], allowed: frozenset[str]
+) -> ScheduleConfigError:
+    return ScheduleConfigError(
+        _unknown_keys_message(prefix, unknown, allowed),
+        code="SCHEDULE_UNKNOWN_KEY",
+        hint="Allowed: " + ", ".join(sorted(allowed)),
+    )
+
+
 def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
-    """Reject unknown top-level schedule YAML keys (Issue #9173)."""
+    """Reject unknown top-level schedule YAML keys."""
     unknown = sorted(k for k in data if k not in _SCHEDULE_TOP_KEYS)
     if unknown:
-        raise ValueError(_unknown_keys_message("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS))
+        raise _unknown_keys_error("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS)
 
 
 _DEFAULT_TIMEZONE = "Asia/Tokyo"
@@ -73,6 +84,13 @@ def _parse_hhmm(s: str) -> tuple[int, int]:
     return h, m
 
 
+def _parse_job_hhmm(jid: str, field_name: str, value: Any) -> tuple[int, int]:
+    try:
+        return _parse_hhmm(str(value))
+    except ValueError as e:
+        raise ScheduleConfigError(f"job {jid}: {field_name}: {e}") from e
+
+
 def _to_minutes_since_midnight(h: int, m: int) -> int:
     return h * 60 + m
 
@@ -85,27 +103,27 @@ def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
         if not day:
             return None
         if day not in DAY_NAMES:
-            raise ValueError(
+            raise ScheduleConfigError(
                 f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
             )
         return (day,)
     if isinstance(raw_value, list):
         if not raw_value:
-            raise ValueError(f"job {jid}: every_week_on must not be empty")
+            raise ScheduleConfigError(f"job {jid}: every_week_on must not be empty")
         seen: set[str] = set()
         days: list[str] = []
         for elem in raw_value:
             day = str(elem).strip().lower()
             if day not in DAY_NAMES:
-                raise ValueError(
+                raise ScheduleConfigError(
                     f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
                 )
             if day in seen:
-                raise ValueError(f"job {jid}: every_week_on must not contain duplicate days")
+                raise ScheduleConfigError(f"job {jid}: every_week_on must not contain duplicate days")
             seen.add(day)
             days.append(day)
         return tuple(sorted(days, key=DAY_NAMES.index))
-    raise ValueError(f"job {jid}: every_week_on must be a string or list of day names")
+    raise ScheduleConfigError(f"job {jid}: every_week_on must be a string or list of day names")
 
 
 @dataclass
@@ -143,10 +161,10 @@ class ScheduleJob:
     @classmethod
     def from_dict(cls, raw: dict[str, Any], *, default_timezone: str = _DEFAULT_TIMEZONE) -> "ScheduleJob":
         if not isinstance(raw, dict):
-            raise ValueError(f"job entry must be a dict, got {type(raw).__name__}")
+            raise ScheduleConfigError(f"job entry must be a dict, got {type(raw).__name__}")
         if "on_exit" in raw:
             jid_for_msg = raw.get("id", "<unknown>")
-            raise ValueError(
+            raise ScheduleConfigError(
                 f"job {jid_for_msg}: on_exit was removed. Remove the key; "
                 f'when there is nothing to do, print "{format_status_line("SKIPPED")}" '
                 "and exit 0."
@@ -154,7 +172,11 @@ class ScheduleJob:
         unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
         if unknown_job:
             prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
-            raise ValueError(_unknown_keys_message(prefix, unknown_job, _JOB_KEYS))
+            raise _unknown_keys_error(prefix, unknown_job, _JOB_KEYS)
+        for required in ("id", "mode", "action"):
+            if required not in raw:
+                prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
+                raise ScheduleConfigError(f"{prefix}: missing required key '{required}'")
 
         jid = str(raw["id"])
         mode = str(raw["mode"])
@@ -164,9 +186,9 @@ class ScheduleJob:
         enabled = bool(raw.get("enabled", True))
         args = raw.get("action_args") or {}
         if not isinstance(args, dict):
-            raise ValueError(f"job {jid}: action_args must be a dict")
+            raise ScheduleConfigError(f"job {jid}: action_args must be a dict")
         if "enable_pipeline" in args:
-            raise ValueError(
+            raise ScheduleConfigError(
                 f"job {jid}: action_args.enable_pipeline was removed. "
                 "Chain skills with a separate job using mode: chained and "
                 "chain_every_run: true."
@@ -193,53 +215,53 @@ class ScheduleJob:
         chain_every_run = bool(raw.get("chain_every_run", False))
         if chain_every_run:
             if mode != "chained":
-                raise ValueError(f"job {jid}: chain_every_run requires mode: chained")
+                raise ScheduleConfigError(f"job {jid}: chain_every_run requires mode: chained")
             if not depends_on:
-                raise ValueError(f"job {jid}: chain_every_run requires depends_on")
+                raise ScheduleConfigError(f"job {jid}: chain_every_run requires depends_on")
 
         if mode == "scheduled":
             if not every:
-                raise ValueError(f"job {jid}: scheduled requires every_day_at")
-            _parse_hhmm(str(every))
+                raise ScheduleConfigError(f"job {jid}: scheduled requires every_day_at")
+            _parse_job_hhmm(jid, "every_day_at", every)
         elif mode == "interval":
             if not interval_min or int(interval_min) <= 0:
-                raise ValueError(f"job {jid}: interval requires interval_minutes > 0")
+                raise ScheduleConfigError(f"job {jid}: interval requires interval_minutes > 0")
         elif mode == "fuzzy_window":
             if not ws or not we:
-                raise ValueError(f"job {jid}: fuzzy_window requires window_start/end")
-            sh, sm = _parse_hhmm(str(ws))
-            eh, em = _parse_hhmm(str(we))
+                raise ScheduleConfigError(f"job {jid}: fuzzy_window requires window_start/end")
+            sh, sm = _parse_job_hhmm(jid, "window_start", ws)
+            eh, em = _parse_job_hhmm(jid, "window_end", we)
             s_min = _to_minutes_since_midnight(sh, sm)
             e_min = _to_minutes_since_midnight(eh, em)
             if s_min > e_min:
-                raise ValueError(
+                raise ScheduleConfigError(
                     f"job {jid}: overnight windows are forbidden (window_start > window_end)"
                 )
         elif mode == "chained":
             # chained: trigger when all depends_on complete. every_day_at is optional fallback
             if every:
-                _parse_hhmm(str(every))
+                _parse_job_hhmm(jid, "every_day_at", every)
         else:
-            raise ValueError(f"job {jid}: unknown mode: {mode}")
+            raise ScheduleConfigError(f"job {jid}: unknown mode: {mode}")
 
         if fuzzy_method not in ("hash", "random"):
-            raise ValueError(f"job {jid}: fuzzy_method must be hash or random")
+            raise ScheduleConfigError(f"job {jid}: fuzzy_method must be hash or random")
         if on_missed not in ("notify", "silent", "mark_done"):
-            raise ValueError(f"job {jid}: on_window_missed is invalid")
+            raise ScheduleConfigError(f"job {jid}: on_window_missed is invalid")
         if notify not in ("silent", "post", "slack_secretary", "slack_custom"):
-            raise ValueError(f"job {jid}: notify is invalid")
+            raise ScheduleConfigError(f"job {jid}: notify is invalid")
         if space and notify != "post":
-            raise ValueError(f"job {jid}: space requires notify: post")
+            raise ScheduleConfigError(f"job {jid}: space requires notify: post")
         if notify == "post" and slack_ch:
-            raise ValueError(
+            raise ScheduleConfigError(
                 f"job {jid}: slack_channel is only for the old notify values; use space"
             )
         if notify == "slack_custom" and not slack_ch:
-            raise ValueError(f"job {jid}: slack_custom requires slack_channel")
+            raise ScheduleConfigError(f"job {jid}: slack_custom requires slack_channel")
 
         notify_silent_raw = raw.get("notify_silent", False)
         if not isinstance(notify_silent_raw, bool):
-            raise ValueError(f"job {jid}: notify_silent must be a bool")
+            raise ScheduleConfigError(f"job {jid}: notify_silent must be a bool")
         notify_silent = notify_silent_raw
 
         memory = bool(raw.get("memory", False))
@@ -248,7 +270,7 @@ class ScheduleJob:
 
         every_week_on = _parse_every_week_on(jid, raw.get("every_week_on"))
         if every_week_on is not None and mode in ("interval", "chained"):
-            raise ValueError(
+            raise ScheduleConfigError(
                 f"job {jid}: every_week_on is only valid for mode scheduled or fuzzy_window"
             )
 

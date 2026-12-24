@@ -5,6 +5,7 @@ __all__ = [
     "MltgntError",
     "ConfigError",
     "EngineConfigError",
+    "ScheduleConfigError",
     "NotConfiguredError",
     "DependencyError",
 ]
@@ -36,6 +37,12 @@ class EngineConfigError(ConfigError, ValueError):
     """MLTGNT_DEFAULT_ENGINE (or another engine setting) names an unknown engine."""
 
     code = "DEFAULT_ENGINE_INVALID"
+
+
+class ScheduleConfigError(ConfigError, ValueError):
+    """Schedule YAML (load_schedule_jobs / ScheduleJob.from_dict) is invalid."""
+
+    code = "SCHEDULE_INVALID"
 
 
 class NotConfiguredError(ConfigError, RuntimeError):

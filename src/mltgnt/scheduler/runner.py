@@ -343,6 +343,8 @@ class PersonaScheduler(BaseRunner):
             return list(self._jobs_override)
         try:
             return load_schedule_jobs(self._yaml_path, default_timezone=self._default_tz)
+        except MltgntError:
+            raise
         except Exception as e:
             raise ConfigError(f"YAML load error: {e}") from e
 

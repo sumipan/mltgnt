@@ -5,6 +5,7 @@ from pathlib import Path
 
 import yaml
 
+from mltgnt.exceptions import ScheduleConfigError
 from mltgnt.scheduler.models import (
     ScheduleJob,
     _DEFAULT_TIMEZONE,
@@ -26,19 +27,22 @@ def load_schedule_jobs(
             yaml_path,
         )
         return []
-    data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    try:
+        data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    except yaml.YAMLError as e:
+        raise ScheduleConfigError(f"schedule.yaml: invalid YAML: {e}") from e
     if data is None:
         data = {}
     if not isinstance(data, dict):
-        raise ValueError("schedule.yaml: top level must be a mapping")
+        raise ScheduleConfigError("schedule.yaml: top level must be a mapping")
     _reject_unknown_schedule_top_keys(data)
     jobs_raw = data.get("jobs") or []
     if not isinstance(jobs_raw, list):
-        raise ValueError("schedule.yaml: jobs must be a list")
+        raise ScheduleConfigError("schedule.yaml: jobs must be a list")
     jobs: list[ScheduleJob] = []
     for index, entry in enumerate(jobs_raw):
         if not isinstance(entry, dict):
-            raise ValueError(
+            raise ScheduleConfigError(
                 f"schedule.yaml: jobs[{index}] must be a mapping, got {type(entry).__name__}"
             )
         jobs.append(ScheduleJob.from_dict(entry, default_timezone=default_timezone))

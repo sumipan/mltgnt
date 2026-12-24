@@ -751,7 +751,7 @@ All packages live under `src/mltgnt/`.
 | `patrol` | Quiet-hours patrol gate, observation/speak skill pair, post targets, and `ack_reply` state helpers |
 | `skill` | Skill discovery, matching, variable substitution, execution |
 
-`exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
+`exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `ScheduleConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
 
 ### Modules
 
@@ -1055,7 +1055,7 @@ The first ten fields (request gates, persona text up to `persona_cut_re`, and `e
 
 ### Scheduler jobs
 
-`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` rejects unknown top-level schedule YAML keys (**Unreleased**) with `ValueError` messages that include `unknown keys` and close-match hints. `ScheduleJob.from_dict` validates each entry, rejects unknown job fields the same way, and raises `ValueError` on other invalid input.
+`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` and `ScheduleJob.from_dict` raise `ScheduleConfigError` (a `ConfigError` and `ValueError`): code `SCHEDULE_UNKNOWN_KEY` for unknown top-level or job keys (the message includes `unknown keys` and close-match hints, and the hint lists the allowed keys), and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys, and every other invalid value (**Unreleased**).
 
 If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory. Once per calendar day the scheduler prunes state files older than `state_keep_days` (default `30`) with `SchedulePaths.prune`.
 
@@ -1167,8 +1167,9 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | Exception | Module | Base | `code` | Raised when |
 |-----------|--------|------|--------|-------------|
 | `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1`. Exit code `1` codes: `MEMORY_STORE_NOT_FOUND` (`mltgnt memory migrate --chat-dir` does not exist), `DREAM_NOT_FOUND` and `DREAM_CATEGORY_NOT_FOUND` (`mltgnt memory dream forget`). `mltgnt skill catalog` reports catalog build failures with their own code |
-| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load; a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`); `mltgnt memory migrate --timezone` is not an IANA zone; `mltgnt skill catalog --titles` cannot be read or is not a JSON object. Exit code `2` |
+| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` is invalid; the scheduler YAML fails to load (`ScheduleConfigError`); a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`); `mltgnt memory migrate --timezone` is not an IANA zone; `mltgnt skill catalog --titles` cannot be read or is not a JSON object. Exit code `2` |
 | `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` | `system_default_engine` finds a non-blank `MLTGNT_DEFAULT_ENGINE` that is not a valid engine. The hint lists the valid engines |
+| `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY` | `load_schedule_jobs` or `ScheduleJob.from_dict` rejects the schedule YAML: broken YAML, wrong types, missing required keys or invalid values (`SCHEDULE_INVALID`); unknown top-level or job keys (`SCHEDULE_UNKNOWN_KEY`, the hint lists the allowed keys) |
 | `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` | `thread_queue`, `session_store`, or `thread_persona_store` storage is used before `mltgnt.conversation.configure()` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
@@ -1184,7 +1185,7 @@ Built-in exceptions raised by the public API:
 
 | Exception | Raised by |
 |-----------|-----------|
-| `ValueError` | `ScheduleJob.from_dict`, `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
+| `ValueError` | `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `PersonaScheduler` (when `slack` has no `post`), `set_language_pack` |
 | `RuntimeError` | `thread_index` and `session_compact` helpers used before `mltgnt.conversation.configure`; `build_app` / `start_socket_mode` when the token variable is unset |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |

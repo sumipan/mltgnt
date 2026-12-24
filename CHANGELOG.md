@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- Invalid schedule YAML now raises `ScheduleConfigError` (a `ConfigError` and `ValueError`) from `load_schedule_jobs` and `ScheduleJob.from_dict`: code `SCHEDULE_UNKNOWN_KEY` with an `Allowed: ...` hint for unknown top-level or job keys, and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys and other invalid values. `PersonaScheduler` no longer re-wraps these as `CONFIG_INVALID`, so `mltgnt schedule run-once` prints `error[SCHEDULE_UNKNOWN_KEY]` with the hint (exit `2`). Existing `except ValueError` handlers keep working.
+
 ### Added
 
 - `HubMediaConfig.rooms` items may now be `{"name": ..., "auto_reply": bool}`. For a room with `auto_reply: false` the hub subscriber runs the `on_inbound` hooks and starts no turn (`MediaBridge.handle_event(event, *, auto_reply=True)`). `HubMediaConfig` gains `no_reply_rooms` and `auto_reply(room)`; the hub server config is unchanged.
