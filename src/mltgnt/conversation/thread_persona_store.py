@@ -8,11 +8,12 @@ from __future__ import annotations
 import json
 import logging
 import os
-import tempfile
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
+
+from ghdag.io import atomic_write_text, read_jsonl
 
 from mltgnt.exceptions import ConfigError, NotConfiguredError
 
@@ -108,13 +109,7 @@ def compact(entries: dict[str, tuple[str, str]]) -> None:
         content = "\n".join(lines)
         if content:
             content += "\n"
-        fd, tmp = tempfile.mkstemp(dir=path.parent, suffix=".tmp")
-        try:
-            os.write(fd, content.encode("utf-8"))
-            os.fsync(fd)
-        finally:
-            os.close(fd)
-        os.replace(tmp, path)
+        atomic_write_text(path, content)
     except OSError:
         _log.warning(
             "[thread_persona_store] compaction failed for %s; check write access and permissions",
@@ -132,7 +127,7 @@ def load() -> dict[str, str]:
     compact_entries: dict[str, tuple[str, str]] = {}
 
     try:
-        raw = path.read_text(encoding="utf-8")
+        records, _skipped = read_jsonl(path)
     except OSError:
         _log.warning(
             "[thread_persona_store] load failed for %s; check read access and permissions",
@@ -141,29 +136,15 @@ def load() -> dict[str, str]:
         )
         return {}
 
-    for line_no, line in enumerate(raw.splitlines(), start=1):
-        line = line.strip()
-        if not line:
-            continue
-        try:
-            entry = json.loads(line)
-        except json.JSONDecodeError:
-            _log.warning(
-                "[thread_persona_store] invalid JSON at line %d in %s; "
-                "repair or remove the line",
-                line_no,
-                _store_path(),
-            )
-            continue
-
+    for index, entry in enumerate(records, start=1):
         key = entry.get("key")
         persona = entry.get("persona")
         ts = entry.get("ts")
         if not isinstance(key, str) or not isinstance(persona, str) or not isinstance(ts, str):
             _log.warning(
-                "[thread_persona_store] invalid entry at line %d in %s; "
-                "repair or remove the line",
-                line_no,
+                "[thread_persona_store] invalid entry at record %d in %s; "
+                "repair or remove the entry",
+                index,
                 _store_path(),
             )
             continue

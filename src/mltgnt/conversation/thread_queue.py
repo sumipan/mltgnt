@@ -10,13 +10,14 @@ import json
 import logging
 import os
 import re
-import tempfile
 import threading
 from collections import namedtuple
 from datetime import UTC, datetime, timedelta
 from collections.abc import Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
+
+from ghdag.io import atomic_write_text
 
 from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
@@ -145,18 +146,8 @@ def _utc_now_iso() -> str:
 
 def _atomic_write_json(path: Path, payload: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    fd, tmp_name = tempfile.mkstemp(prefix=".inbox-", suffix=".json", dir=str(path.parent))
-    try:
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-            f.write("\n")
-        os.replace(tmp_name, path)
-    except Exception:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-        raise
+    text = json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
+    atomic_write_text(path, text)
 
 
 def _read_state(thread_key: str) -> dict:
