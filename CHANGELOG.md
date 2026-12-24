@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- `$REPO_ROOT` in skill bodies now comes from `HostRoots.host`; the `REPO_ROOT` environment variable is no longer read. Migration: call `mltgnt.config.set_host_roots(HostRoots(notes=..., host=...))` before running skills; the `REPO_ROOT` environment variable is not needed by the package any more. With host roots unset and `REPO_ROOT` set, a skill that uses `$REPO_ROOT` raises `ConfigError` (`ENV_REMOVED`).
 - `session_store.append_turn` no longer accepts `persona` or `raw_result_path`; passing either raises `TypeError`. Migration: pass `persona_id` instead of `persona`; drop `raw_result_path` (it was never stored).
 - `SlackClient(web_client, config)` no longer accepts `default_channel`; passing it raises `TypeError`. Migration: drop `default_channel` from the constructor and pass the channel to each `post(text, space, ...)`. The value was never read.
 - `SufficiencyResult.rewritten_query` was removed. Migration: read `result.action.query`, guarding for `result.action is None`.

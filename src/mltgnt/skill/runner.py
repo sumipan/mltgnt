@@ -10,7 +10,8 @@ import re
 from copy import deepcopy
 
 
-from mltgnt.config import get_skill_config
+from mltgnt.config import get_host_roots, get_skill_config
+from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.persona import PersonaProtocol
 from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.skill.models import SkillFile, SkillRunResult
@@ -41,9 +42,25 @@ def _substitute(
     """Substitute variables in the skill body.
 
     Keys listed in ``passthrough_env`` are replaced with their environment value
-    (empty when unset); built-in keys take precedence. Unknown keys are left as is.
+    (empty when unset); built-in keys take precedence. ``$REPO_ROOT`` comes from
+    ``HostRoots.host`` (empty when host roots are not set). Unknown keys are left as is.
     """
     args = arguments.split(" ") if arguments else []
+    roots = get_host_roots()
+
+    if (
+        roots is None
+        and any(m.group(1) == "REPO_ROOT" for m in _VAR_PATTERN.finditer(body))
+        and os.environ.get("REPO_ROOT", "").strip()
+    ):
+        raise ConfigError(
+            "REPO_ROOT is no longer read",
+            code="ENV_REMOVED",
+            hint=(
+                "call mltgnt.config.set_host_roots(HostRoots(notes=..., host=...)) "
+                "at startup; $REPO_ROOT is replaced with HostRoots.host"
+            ),
+        )
 
     def replacer(m: re.Match) -> str:
         key = m.group(1)
@@ -54,7 +71,7 @@ def _substitute(
         if key == "SKILL_DIR":
             return skill_dir
         if key == "REPO_ROOT":
-            return os.environ.get("REPO_ROOT", "")
+            return str(roots.host) if roots is not None else ""
         if key.isdigit():
             idx = int(key)
             return args[idx] if idx < len(args) else ""

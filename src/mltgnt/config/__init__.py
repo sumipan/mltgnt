@@ -145,7 +145,8 @@ class SkillConfig:
     passthrough_env: environment variable names whose ``$KEY`` occurrences in a
     skill body are replaced with ``os.environ.get(KEY, "")`` by
     ``mltgnt.skill.runner.run``. Built-in keys (ARGUMENTS / PERSONA / SKILL_DIR /
-    REPO_ROOT / positional) take precedence.
+    REPO_ROOT / positional) take precedence. ``REPO_ROOT`` is taken from
+    ``HostRoots.host`` (empty when host roots are not set), not from the environment.
 
     provided_capabilities: when set, returns capability names the host currently
     provides; the scheduler compares them to ``SkillMeta.requires`` before running
