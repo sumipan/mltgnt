@@ -1,7 +1,6 @@
 """Patrol per-job state (posts, acks, locking)."""
 from __future__ import annotations
 
-import fcntl
 import json
 import secrets
 from contextlib import contextmanager
@@ -9,6 +8,8 @@ from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator
+
+from ghdag.io import file_lock
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.config.language import (
@@ -62,12 +63,8 @@ def _lock_path(job_dir: Path) -> Path:
 def _exclusive_lock(job_dir: Path) -> Iterator[None]:
     job_dir.mkdir(parents=True, exist_ok=True)
     lock_path = _lock_path(job_dir)
-    with open(lock_path, "a+", encoding="utf-8") as lock_fd:
-        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+    with file_lock(lock_path):
+        yield
 
 
 def _local_day(now: datetime) -> date:

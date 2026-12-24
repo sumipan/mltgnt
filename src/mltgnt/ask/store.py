@@ -1,13 +1,14 @@
 """Persistent ask state (file-backed)."""
 from __future__ import annotations
 
-import fcntl
 import json
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Iterator, Literal
+
+from ghdag.io import file_lock
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.scheduler.state import atomic_write_text
@@ -71,12 +72,8 @@ def _retain_ask(ask: Ask, now: datetime) -> bool:
 def _exclusive_lock(directory: Path) -> Iterator[None]:
     directory.mkdir(parents=True, exist_ok=True)
     lock_path = directory / ".asks.lock"
-    with open(lock_path, "a+", encoding="utf-8") as lock_fd:
-        fcntl.flock(lock_fd.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            fcntl.flock(lock_fd.fileno(), fcntl.LOCK_UN)
+    with file_lock(lock_path):
+        yield
 
 
 def _dump_option(option: AskOption) -> dict[str, str]:

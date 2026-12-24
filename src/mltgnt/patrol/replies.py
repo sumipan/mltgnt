@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from pathlib import Path
+
+from ghdag.io import append_jsonl
 
 __all__ = ["PatrolReply", "append_reply", "drop_before", "read_replies"]
 
@@ -65,15 +66,8 @@ def _row_to_reply(row: Mapping[str, object]) -> PatrolReply | None:
 def append_reply(inbox_dir: Path, reply: PatrolReply) -> None:
     """Append one reply to the day file for ``reply.at``."""
     path = _path_for_day(inbox_dir, reply.at.date())
-    line = json.dumps(_reply_to_row(reply), ensure_ascii=False) + "\n"
     path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX)
-        try:
-            handle.write(line)
-            handle.flush()
-        finally:
-            fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
+    append_jsonl(path, _reply_to_row(reply))
 
 
 def _sorted_day_files(inbox_dir: Path, *, since: date) -> list[Path]:
