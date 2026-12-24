@@ -1,7 +1,6 @@
 """Conversation-layer session ledger and turn log (#3317).
 
 Keyed by opaque conversation ID. No engine SDK dependency.
-Resume eligibility is injected via configure_resume_check.
 Storage is injected via ConversationConfig.
 """
 from __future__ import annotations
@@ -13,7 +12,7 @@ import logging
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.exceptions import NotConfiguredError
@@ -26,7 +25,6 @@ __all__ = [
     "SessionRecord",
     "append_turn",
     "configure_paths",
-    "configure_resume_check",
     "latest_session",
     "sessions_dir",
 ]
@@ -37,9 +35,6 @@ _log = logging.getLogger(__name__)
 _KIND_TURN = "turn"
 _KIND_COMPACTED = "compacted"
 
-# Query to the engine layer (resume disabled when unset)
-_ResumeCheck = Callable[[str], bool]
-_resume_check: _ResumeCheck | None = None
 _active_config: ConversationConfig | None = None
 _sessions_dir_override: Path | None = None
 _ledger_dir_override: Path | None = None
@@ -73,12 +68,6 @@ def configure(config: ConversationConfig) -> None:
     _active_config = config
     _sessions_dir_override = config.sessions_dir
     _ledger_dir_override = config.ledger_dir
-
-
-def configure_resume_check(check: _ResumeCheck | None) -> None:
-    """Inject resume eligibility check. Pass None to clear."""
-    global _resume_check
-    _resume_check = check
 
 
 def configure_paths(

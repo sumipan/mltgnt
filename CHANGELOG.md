@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- `mltgnt.conversation.session_store.configure_resume_check` was removed. Migration: delete the call. Resume eligibility is decided by the package (`resume_supported_fn` of the dispatch decision), and the stored callable never had an effect. No code path read it, so resume behaviour does not change.
 - `PersonaScheduler` no longer calls `post_message` on its client; every scheduler post goes through `MediaClient.post`. Display options are now passed as `extra` (keys other than `thread_ts`); `thread_ts` becomes the `thread` argument; `notify_silent` adds `silent`. Migration: implement `MediaClient.post(text, space, thread=None, *, extra=None)` and read display keys from `extra`. A client that only reacts to `post_message` no longer receives scheduler posts with display options. With a client that rejects unknown `extra` keys (for example `HubClient`), do not configure display options.
 - `notify: slack_secretary`, `notify: slack_custom` and the job key `slack_channel` were removed from schedule YAML. They now raise `ScheduleConfigError` (`SCHEDULE_INVALID`) with a hint naming the replacement. `ScheduleJob.slack_channel` is gone. Migration:
 

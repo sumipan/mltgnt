@@ -693,7 +693,6 @@ Names exported from submodule `__all__` lists that are not repeated in the table
 | `configure_llm_factory` | | see source | `mltgnt.conversation.session_compact` |
 | `configure_on_set` | | see source | `mltgnt.conversation.thread_persona_store` |
 | `configure_paths` | | see source | `mltgnt.conversation.session_store` |
-| `configure_resume_check` | | see source | `mltgnt.conversation.session_store` |
 | `latest_session` | | see source | `mltgnt.conversation.session_store` |
 | `read_state` | | see source | `mltgnt.conversation.thread_queue` |
 | `register_bot_post` | | see source | `mltgnt.conversation.thread_index` |
