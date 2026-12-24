@@ -922,7 +922,6 @@ Environment variables and config dataclass fields are taken from `os.getenv` / `
 | names in `get_skill_config().passthrough_env` | `mltgnt.skill.runner` | empty | Replaces `$KEY` in skill bodies. Declare at startup with `from mltgnt.config import SkillConfig, set_skill_config` and `set_skill_config(SkillConfig(passthrough_env=("NOTES_ROOT", ...)))`. Undeclared `$KEY` stay as is. Built-in keys win over passthrough |
 | `REPO_ROOT` | `mltgnt.skill.runner` | empty | Replaces `$REPO_ROOT` in skill bodies |
 | `SKILL_IO_TYPECHECK` | `mltgnt.bridges.ghdag_bridge.run_dag` | enabled | `0` turns off the skill I/O type check between DAG steps |
-| `THREAD_PERSONA_TTL_DAYS` | `mltgnt.conversation.thread_persona_store` | `30` | Lifetime of conversation-to-persona bindings. Invalid values fall back to `30`. Ignored once a `ConversationConfig` is configured |
 | `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | `claude` | Engine used when neither the persona nor the caller names one. Read on every call. Must be `claude`, `codex`, or `cursor`; any other value raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`, also a `ValueError`) |
 | `SLACK_BOT_TOKEN` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. The variable name comes from `SlackMediaConfig.bot_token_env`. If unset, `RuntimeError` is raised |
 | `SLACK_APP_TOKEN` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. The variable name comes from `SlackMediaConfig.app_token_env`. If unset, `RuntimeError` is raised |

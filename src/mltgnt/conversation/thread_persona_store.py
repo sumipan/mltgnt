@@ -14,7 +14,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from mltgnt.exceptions import NotConfiguredError
+from mltgnt.exceptions import ConfigError, NotConfiguredError
 
 if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
@@ -47,25 +47,34 @@ def configure_on_set(callback: _OnSet | None) -> None:
     _on_set = callback
 
 
-def _store_path() -> Path:
-    if _store_path_override is not None:
-        return _store_path_override
-    if _active_config is not None:
-        return _active_config.thread_persona_path
-    raise NotConfiguredError(
+def _not_configured() -> NotConfiguredError:
+    return NotConfiguredError(
         "thread_persona_store is not configured; call mltgnt.conversation.configure() first",
         hint="call mltgnt.conversation.configure(ConversationConfig(...)) before using thread_persona_store",
     )
 
 
-def ttl_days() -> int:
+def _store_path() -> Path:
+    if _store_path_override is not None:
+        return _store_path_override
     if _active_config is not None:
-        return int(_active_config.thread_persona_ttl_days)
-    raw = os.environ.get("THREAD_PERSONA_TTL_DAYS", "30")
-    try:
-        return int(raw)
-    except ValueError:
-        return 30
+        return _active_config.thread_persona_path
+    raise _not_configured()
+
+
+def ttl_days() -> int:
+    if "THREAD_PERSONA_TTL_DAYS" in os.environ:
+        raise ConfigError(
+            "THREAD_PERSONA_TTL_DAYS is no longer read",
+            code="ENV_REMOVED",
+            hint=(
+                "unset THREAD_PERSONA_TTL_DAYS and set "
+                "ConversationConfig.thread_persona_ttl_days via mltgnt.conversation.configure()"
+            ),
+        )
+    if _active_config is None:
+        raise _not_configured()
+    return int(_active_config.thread_persona_ttl_days)
 
 
 def _parse_ts(ts: str) -> datetime | None:
