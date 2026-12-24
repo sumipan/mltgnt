@@ -45,8 +45,7 @@ def test_thread_persona_ttl_days_env_removed(monkeypatch):
         thread_persona_store.ttl_days()
     err = excinfo.value
     assert err.code == "ENV_REMOVED"
-    assert "THREAD_PERSONA_TTL_DAYS" in str(err)
-    assert "ConversationConfig.thread_persona_ttl_days" in err.hint
+    assert "THREAD_PERSONA_TTL_DAYS" in str(err) and "ConversationConfig.thread_persona_ttl_days" in err.hint
 
 
 def test_thread_persona_ttl_days_from_config(monkeypatch, tmp_path):
