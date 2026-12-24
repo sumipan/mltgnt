@@ -1,6 +1,8 @@
 """Public-surface conventions: ghdag imports, ``__all__`` names, CLI subcommands."""
 import ast
 import importlib
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -92,6 +94,52 @@ def test_all_names_exist(module_name):
         raise
     missing = [f"{module_name}.{n}" for n in module.__all__ if not hasattr(module, n)]
     assert not missing, "\n".join(missing)
+
+
+def _unexported_imports(tree: ast.Module) -> list[str]:
+    bound: set[str] = set()
+    exported: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                bound.add(alias.asname or alias.name.split(".")[0])
+        elif isinstance(node, ast.ImportFrom):
+            if node.module == "__future__":
+                continue
+            for alias in node.names:
+                bound.add(alias.asname or alias.name)
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+                if isinstance(node.value, (ast.List, ast.Tuple)):
+                    exported |= {
+                        e.value
+                        for e in node.value.elts
+                        if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                    }
+    return sorted(bound - exported)
+
+
+def test_media_init_imports_are_exported():
+    path = SRC / "media" / "__init__.py"
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    missing = _unexported_imports(tree)
+    assert not missing, f"imported but not in __all__: {missing}"
+
+
+def test_unexported_imports_helper_detects_extra_import():
+    src = "from a import X, Y\n__all__ = ['X']\n"
+    assert _unexported_imports(ast.parse(src)) == ["Y"]
+
+
+def test_media_import_does_not_load_adapters():
+    code = (
+        "import mltgnt.media, sys; "
+        "bad = [m for m in ('mltgnt.media.slack', 'mltgnt.media.webchat') if m in sys.modules]; "
+        "print(','.join(bad)); sys.exit(1 if bad else 0)"
+    )
+    proc = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+    assert proc.returncode == 0, proc.stdout + proc.stderr
 
 
 def _cli_modules():

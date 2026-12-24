@@ -606,20 +606,24 @@ Dependency-free DTOs and Protocols that every layer shares.
 
 `mltgnt.media` re-exports the names in `mltgnt.media.__all__` (does not import `media.slack` / `media.webchat` at package import time). Slack and WebChat adapters are still imported from their subpackages below.
 
-`mltgnt.media._core` (independent of any medium):
+Import these names from `mltgnt.media`:
 
-| Module | Main names | Purpose |
-|--------|------------|---------|
-| `types` | `MediaEvent` | `MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None)` |
-| `client` | `MediaClient`, `Status` | Re-exports `mltgnt.interfaces.media` |
-| `config` | `MediaConfig` | See [Media settings](#media-settings) |
-| `bridge` | `MediaBridge` | `MediaBridge(client, handler, config, hooks=None, *, pending_prefix="pending-")`. `handle_event(event, *, auto_reply=True)` runs one turn and either posts a reply or records a pending task. With `auto_reply=False` only the `on_inbound` hooks run and no turn starts. `deliver_result(uid, body, *, post_options=None)` posts the result of a delegated task. `MediaBridge.release(space, conversation_id) -> None` releases a conversation left `running` after the host process restarted: it drains the messages queued for it and runs them as the next turn. Do not call it while a turn is running on that conversation |
-| `hooks` | `HookRegistry`, `OnInbound`, `BeforeDispatch`, `AfterPost`, `OnResult` | Turn hooks, run in registration order. A hook that raises is logged and skipped |
-| `component` | `MediaBridgeComponent` | `(start, *, mode, backoff_sec, on_exit=None)`. Runs `start` in a process or a thread and restarts it with backoff |
-| `cancel` | `is_cancel_request` | Cancel-word detection (`mltgnt.media.__all__` re-exports `is_cancel_request`) |
-| `id_map` | `to_conversation_id`, `resolve`, `storage_key` | Converts between a conversation id and `(space, thread)` |
-| `thread_reactions` | `admit`, `status_for_admission`, `acknowledge_drained` | Maps queue admission to a `Status` |
-| `sanitizer` | `sanitize_result_body`, `strip_leading_paragraphs`, `dedupe_trailing_repeated_block`, `extract_final_assistant_text` | Cleans a result before it is posted |
+| Name | Purpose |
+|------|---------|
+| `MediaEvent` | `MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None)` |
+| `MediaConfig` | See [Media settings](#media-settings) |
+| `MediaBridge` | `MediaBridge(client, handler, config, hooks=None, *, pending_prefix="pending-")`. `handle_event(event, *, auto_reply=True)` runs one turn and either posts a reply or records a pending task. With `auto_reply=False` only the `on_inbound` hooks run and no turn starts. `deliver_result(uid, body, *, post_options=None)` posts the result of a delegated task. `MediaBridge.release(space, conversation_id) -> None` releases a conversation left `running` after the host process restarted: it drains the messages queued for it and runs them as the next turn. Do not call it while a turn is running on that conversation |
+| `MediaBridgeComponent` | `(start, *, mode, backoff_sec, on_exit=None)`. Runs `start` in a process or a thread and restarts it with backoff |
+| `HookRegistry` | Turn hooks, run in registration order. A hook that raises is logged and skipped. Callbacks: `on_inbound(event) -> bool` (`True` stops the turn), `before_dispatch(turn) -> TurnInput`, `after_post(result, message_id)`, `on_result(uid, body)` |
+| `is_cancel_request` | Cancel-word detection. Defined in `mltgnt.config.language`. |
+| `id_map` | The module `mltgnt.interfaces.id_map`: `to_conversation_id`, `resolve`, `storage_key`. Converts between a conversation id and `(space, thread)` |
+| `record_thread_replies` | `record_thread_replies(inbox_dir) -> OnInbound`. Returns an inbound hook that appends human thread replies under `inbox_dir`. |
+| `sanitize_result_body` | Cleans a result before it is posted |
+| `strip_leading_paragraphs` | Cleans a result before it is posted |
+| `dedupe_trailing_repeated_block` | Cleans a result before it is posted |
+| `extract_final_assistant_text` | Cleans a result before it is posted |
+
+`MediaClient` and `Status` are imported from `mltgnt.interfaces.media`.
 
 `MediaBridge` passes `TurnResult.post_options` to `MediaClient.post(extra=...)`, both for immediate replies and in `deliver_result`.
 
@@ -644,7 +648,7 @@ Dependency-free DTOs and Protocols that every layer shares.
 | `push` | `PushSubscriptionStore`, `PushWorker`, `push_enabled` | Web Push subscription JSONL store and tail worker over all channel stores |
 | `client` | `WebChatClient` | `WebChatClient(config, *, store=None, files=None, author="assistant")`. `store_for(space)` returns the per-channel `WebChatStore` (or `None`). `post` / `upload` choose the channel store by `space`; unknown `space` returns `None` / `False`. `upload(path, space, thread)` posts a PNG / JPEG / GIF / WebP image as a message |
 | `files` | `WebChatFiles`, `CONTENT_TYPES`, `content_type_for` | Message images under `<files_dir>/<YYYY-MM-DD>/<hex>.<ext>`; the relative path is the file id |
-| `store` | `WebChatStore`, `KINDS`, `MESSAGE_KINDS` | `WebChatStore` subclasses `JsonlMessageStore` (`mltgnt.media._core.jsonl_store`). Daily JSONL of message snapshots. `KINDS = ("message", "update", "status", "bookmark", "reaction")` |
+| `store` | `WebChatStore`, `KINDS`, `MESSAGE_KINDS` | `WebChatStore` subclasses `JsonlMessageStore` (the JSONL message store shared with the hub). Daily JSONL of message snapshots. `KINDS = ("message", "update", "status", "bookmark", "reaction")` |
 | `app` | `create_app`, `serve`, `EventHandler`, `parse_event_id` | `create_app(config, bridge, *, store=None, files=None, poll_interval_sec=0.5, stream_timeout_sec=None)` serves `GET /` (redirects to the default channel), slug routes `GET /c/{slug}`, `GET /c/{slug}/t/{message_id}` (thread permalink), `GET /c/{slug}/p/{message_id}` (message permalink), `GET /c/{slug}/bookmarks`, `GET /config` (includes `push_enabled`, `channels`, and `default_channel`), `GET /api/channels`, per-channel API under `GET /api/c/{slug}/messages` (`?day=`, or `?limit=` with optional `&before=<ISO ts>`), `POST /api/c/{slug}/messages`, `GET /api/c/{slug}/threads/{thread_id}`, `POST /api/c/{slug}/messages/{message_id}/bookmark`, `GET /api/c/{slug}/bookmarks`, `GET /api/c/{slug}/stream` (SSE), PWA routes (`/manifest.webmanifest`, `/sw.js`, `/pwa/icon-192.png`, `/pwa/icon-512.png`), optional push routes when enabled (`/push/vapid-public-key`, `POST /push/subscriptions`, `DELETE /push/subscriptions`), `GET /assets/{name}`, `POST /files?name=` (raw image body), `GET /files/{day}/{name}`. `PushWorker` tails all channel stores when push is enabled. `serve(app, config)` listens on `config.host:config.port` |
 | `inbound` | `to_media_event`, `file_entries`, `DEFAULT_AUTHOR`, `MAX_FILES` | Converts a `POST /api/c/{slug}/messages` body to a `MediaEvent` |
 | `ui` | `INDEX_HTML` | Single-page UI served at `GET /`: dark, Slack-like single channel with a thread pane, image attach (button / drag and drop / paste) and a lightbox |
@@ -705,7 +709,7 @@ Names exported from submodule `__all__` lists that are not repeated in the table
 |-----------------|--------|----------|-------------|
 | `MediaClient` | `mltgnt.interfaces.media` | `post` / `update` / `set_status` / `upload` / `react` | `PersonaScheduler`, `MediaBridge`. Implemented by `SlackClient` and `WebChatClient` |
 | `TurnHandler` | `mltgnt.interfaces.turn` | `handle(turn: TurnInput) -> TurnResult`. `TurnInput` may carry `author_id` (optional). `TurnResult.kind` is `"reply"` or `"task"`; it also carries `text`, `task_ref`, `reaction`, and `post_options` | `MediaBridge` |
-| `HookRegistry` hooks | `mltgnt.media._core.hooks` | `OnInbound(event) -> bool` (`True` stops the turn), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)` | `MediaBridge` |
+| `HookRegistry` hooks | `mltgnt.media` | `OnInbound(event) -> bool` (`True` stops the turn), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)` | `MediaBridge` |
 | `EventHandler` | `mltgnt.media.webchat.app` | `handle_event(event: MediaEvent)` | `create_app`. `MediaBridge` satisfies it |
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
 | `HubTransport` | `mltgnt.interfaces.hub` | `send`, `poll`, `revise`, `guard_context` for hub HTTP relay | `HubClient`, `UrllibTransport`, `HubSubscriber` |
@@ -984,7 +988,7 @@ set_notes_commit_config(
 
 ### Media settings
 
-`MediaConfig` (`mltgnt.media._core.config`) is a frozen dataclass that each medium subclasses.
+`MediaConfig` (import from `mltgnt.media`) is a frozen dataclass that each medium subclasses.
 
 | Field | Default | Meaning |
 |-------|---------|---------|
@@ -1036,7 +1040,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 | Request gates | `work_request_markers`, `create_request_markers`, `deferred_patterns` | `mltgnt.agent.deterministic_gate` |
 | Persona text | `compress_prompt_template`, `v21_required_sections`, `v21_example_section`, `meta_header_needles`, `dedupe_opener_re`, `persona_cut_re`, `persona_end_re`, `exclude_stems` | `mltgnt.persona`, persona listing |
 | Persona headings | `persona_section_aliases` (default `{}`) | Maps localized legacy headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
-| Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.media._core.cancel` |
+| Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |
 | Media | `approval_words` | `approval_words` is read by patrol approval replies via `mltgnt.config.language.is_approval` |
 | Memory tools | `memory_core_heading`, `memory_thread_tail_heading`, `memory_recent_heading` | `mltgnt.memory.context` |
 | Accepted but not read by mltgnt | `remember_trigger_words`, `forget_trigger_words`, `phase1_meta_prefixes`, `phase1_meta_markers`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | Still on `LanguagePack` for host compatibility; mltgnt does not read these fields |
