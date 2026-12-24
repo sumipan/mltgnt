@@ -79,6 +79,8 @@ def persona_memory_lock(
 ) -> Iterator[bool]:
     if timeout_sec is None:
         timeout_sec = config.lock_timeout_sec
+    # Not using ghdag.io.file_lock: this O_EXCL lock needs a timeout and must
+    # remove stale lock files left by dead holders, which file_lock does not do.
     lock_path = config.chat_dir / f".lock-memory-{persona_stem}"
     config.chat_dir.mkdir(parents=True, exist_ok=True)
     if lock_path.exists():

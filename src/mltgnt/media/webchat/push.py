@@ -166,6 +166,8 @@ class PushSubscriptionStore:
     def _append(self, row: dict[str, object]) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)
         line = json.dumps(row, ensure_ascii=False) + "\n"
+        # Not using ghdag.io: the append (and the reads) must keep working when
+        # fcntl is missing, so the flock is best-effort and skipped on failure.
         with self._path.open("a", encoding="utf-8") as f:
             try:
                 import fcntl

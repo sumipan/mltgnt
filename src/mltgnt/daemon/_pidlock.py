@@ -7,6 +7,10 @@ except ImportError:  # pragma: no cover - platforms without fcntl (Windows)
     fcntl = None  # type: ignore[assignment]
 
 
+# Not built on ghdag.io.file_lock: that is a short blocking critical-section
+# lock, whereas this must be non-blocking (refuse a second instance at once),
+# stay held for the whole process lifetime, and fall back to a PID probe when
+# fcntl is unavailable.
 class PidLock:
     """Single-instance control via an exclusive lock on a PID file.
 
