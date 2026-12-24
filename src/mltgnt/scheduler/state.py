@@ -5,12 +5,12 @@ from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
+from mltgnt._atomic_write import atomic_write_text as _atomic_write_text
+
 
 def atomic_write_text(path: Path, text: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
-    tmp.replace(path)
+    _atomic_write_text(path, text)
 
 
 def _hash_offset(job_id: str, local_date: str, salt: str, span: int) -> int:
