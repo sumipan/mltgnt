@@ -182,7 +182,7 @@ class HubSubscriber:
             for room in self._config.rooms:
                 if self._stop.is_set():
                     return
-                if not self._process_room(room):
+                if not self._process_room(str(room)):
                     poll_failed = True
                     break
             if poll_failed:

@@ -60,9 +60,10 @@ def _validate_rooms(
             unexpected = sorted(str(k) for k in item if k not in _CLIENT_ROOM_KEYS)
             if unexpected:
                 raise ValueError(f"unexpected room fields: {', '.join(unexpected)}")
-            room = item.get("name")
-            if not isinstance(room, str):
+            name = item.get("name")
+            if not isinstance(name, str):
                 raise ValueError("room mapping requires a string 'name'")
+            room = name
             auto_reply = item.get("auto_reply", True)
             if not isinstance(auto_reply, bool):
                 raise ValueError(f"room auto_reply must be a bool: {room!r}")
