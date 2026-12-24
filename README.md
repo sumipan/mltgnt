@@ -191,7 +191,7 @@ Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/ml
 | `mltgnt skill explain` | Parse a result file against a skill's declarations |
 | `mltgnt skill catalog` | Build a markdown table of skills from git history at a revision |
 | `mltgnt hub serve` | Run the multi-host hub relay server from a YAML config |
-| `mltgnt schema show` | Print a bundled JSON Schema (skill-frontmatter, hub-server-config) |
+| `mltgnt schema show` | Print a bundled JSON Schema (skill-frontmatter, hub-server-config, persona-frontmatter) |
 
 ### `mltgnt run`
 
@@ -328,7 +328,7 @@ Prints a bundled JSON Schema to stdout as JSON and exits `0`.
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter) or `hub-server-config` (hub server YAML for `mltgnt hub serve`) |
+| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter) `hub-server-config` (hub server YAML for `mltgnt hub serve`), or `persona-frontmatter` (persona Markdown frontmatter) |
 
 ## Public API
 

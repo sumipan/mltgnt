@@ -1,0 +1,73 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sumipan/mltgnt/schemas/persona-frontmatter.schema.json",
+  "title": "mltgnt persona frontmatter",
+  "description": "YAML frontmatter of a persona Markdown file. Describes shapes only; runtime checks stay in mltgnt.persona.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["persona"],
+  "properties": {
+    "spec_version": {"type": "string"},
+    "persona": {"$ref": "#/$defs/persona"},
+    "ops": {"$ref": "#/$defs/ops"}
+  },
+  "$defs": {
+    "persona": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {"type": "string"},
+        "aliases": {"type": "array", "items": {"type": "string"}},
+        "description": {"type": "string"}
+      }
+    },
+    "ops": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "slack": {"$ref": "#/$defs/ops_slack"},
+        "engine": {"type": "string"},
+        "model": {"type": "string"},
+        "skills": {"type": "array", "items": {"type": "string"}},
+        "phrases": {"type": "object"}
+      }
+    },
+    "ops_slack": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "username": {"type": "string"},
+        "icon_emoji": {"type": "string"},
+        "icon_url": {"type": "string"},
+        "channel": {"type": "string"},
+        "secondary_channels": {"type": "array", "items": {"type": "string"}},
+        "nickname": {"type": "string"}
+      }
+    }
+  },
+  "examples": [
+    {
+      "spec_version": "1",
+      "persona": {
+        "name": "guide",
+        "aliases": ["navigator"],
+        "description": "Helps users find their way."
+      },
+      "ops": {
+        "slack": {
+          "username": "Guide",
+          "icon_emoji": ":compass:",
+          "icon_url": "https://example.com/guide.png",
+          "channel": "C0123456789",
+          "secondary_channels": ["C0987654321"],
+          "nickname": "guide"
+        },
+        "engine": "claude",
+        "model": "sonnet",
+        "skills": ["search"],
+        "phrases": {"greeting": ["Hello"]}
+      }
+    },
+    {"persona": {"name": "guide"}}
+  ]
+}
