@@ -271,29 +271,40 @@ def _contract_failure(output: str, violation: str) -> Outcome:
     return Outcome.failed("CONTRACT_VIOLATION", f"{tail}\n{violation}")
 
 
-def _status_check(
-    meta: SkillMeta, msg: str, *, enforce: bool
-) -> tuple[str, str | None]:
-    """Return ``(violation, status)`` for *msg* against the skill's declared markers.
+def _reply_of(outcome: Outcome) -> tuple[str, str | None] | None:
+    """Return ``(body, status)`` when *outcome* carries a reply, else ``None``.
 
-    The violation is empty when enforcement is off, no markers are declared, or the
-    trailing ``PIPELINE_STATUS`` word is acceptable (P3/P4).
+    A reply is an ``ok`` outcome, or the outcome the bridge builds from a trailing
+    ``SKIPPED`` / ``INVALID_STATE`` status line. Other non-``ok`` outcomes are real
+    bridge or ghdag results.
     """
-    from mltgnt.skill.signals import split_signals, status_markers_of, status_violation
+    if outcome.outcome == "ok":
+        return outcome.body, outcome.status
+    if outcome.outcome == "skipped" and outcome.code == "SKIPPED":
+        return "", "SKIPPED"
+    if outcome.outcome == "failed" and outcome.code == "INVALID_STATE":
+        return outcome.detail or "", "INVALID_STATE"
+    return None
 
-    split = split_signals(msg, meta)
+
+def _status_check(meta: SkillMeta, status: str | None, *, enforce: bool) -> str:
+    """Return the P3/P4 violation for *status* against the skill's markers.
+
+    Empty when enforcement is off or the status word is acceptable.
+    """
+    from mltgnt.skill.signals import status_markers_of, status_violation
+
     if not enforce:
-        return "", split.status
-    return status_violation(split.status, status_markers_of(meta)), split.status
+        return ""
+    return status_violation(status, status_markers_of(meta))
 
 
-def _with_status(reply: str, status: str, markers: list[str]) -> str:
-    """Return *reply* with its trailing status lines replaced by *status*."""
-    from mltgnt.skill.signals import split_status_lines
-
-    base = split_status_lines(reply, markers).body.rstrip("\n")
+def _text_for_contract(body: str, status: str | None) -> str:
+    """Rebuild ``body`` + trailing status line for a CONTRACT_VIOLATION detail."""
+    if status is None:
+        return body
     line = format_status_line(status)
-    return f"{base}\n{line}" if base else line
+    return f"{body}\n{line}" if body else line
 
 
 def _write_fanout_audit(
@@ -740,27 +751,29 @@ def _outcome_from_output(
     *,
     skill_name: str,
     meta: SkillMeta,
-    msg: str,
+    body: str,
+    status: str | None,
     decl_context: dict[str, Any] | None,
     fired_at: datetime,
     repo_root: Path,
     keep_approval_lines: bool = False,
 ) -> Outcome:
-    from mltgnt.skill.signals import RESERVED_STATUS_WORDS, outcome_for_status, split_signals
+    from mltgnt.skill.declarations import split_declarations
+    from mltgnt.skill.signals import RESERVED_STATUS_WORDS, outcome_for_status
 
-    signal_split = split_signals(msg, meta)
-    body = signal_split.body
-    status = signal_split.status
+    body, declarations = split_declarations(body, {meta.name: meta})
+    if status is not None:
+        body = body.rstrip("\n")
 
     if status in RESERVED_STATUS_WORDS:
         return outcome_for_status(body, status)
 
     run_lines = tuple(
-        line for line in signal_split.declarations if line.declaration.run
+        line for line in declarations if line.declaration.run
     )
     runless_decls = tuple(
         line
-        for line in signal_split.declarations
+        for line in declarations
         if not line.declaration.run and line.mark == "ok"
     )
 
@@ -943,16 +956,19 @@ def _run_skill_job(
                 task_timeout_sec=task_timeout_sec,
                 env_passthrough=meta.env_passthrough,
             )
-        if job_outcome.outcome != "ok":
+        reply = _reply_of(job_outcome)
+        if reply is None:
             return job_outcome
-        violation, _status = _status_check(meta, job_outcome.body, enforce=enforce)
+        body, status = reply
+        violation = _status_check(meta, status, enforce=enforce)
         if violation:
-            return _contract_failure(job_outcome.body, violation)
+            return _contract_failure(_text_for_contract(body, status), violation)
         return _outcome_from_output(
             job,
             skill_name=skill_name,
             meta=meta,
-            msg=job_outcome.body,
+            body=body,
+            status=status,
             decl_context=decl_context,
             fired_at=fired_at,
             repo_root=repo_root,
@@ -1008,7 +1024,7 @@ def _run_skill_job(
         )
     else:
         permission = None
-    from mltgnt.skill.signals import split_status_lines, status_violation
+    from mltgnt.skill.signals import status_violation
 
     prompt = _append_pipeline_status_order_hint(prep.prompt, meta)
     write_patterns = meta.side_effects.writes if meta.side_effects else []
@@ -1047,7 +1063,7 @@ def _run_skill_job(
                 skip_if_paused=job.chain_every_run,
             )
             last_job = (outcome, reply)
-            return outcome.outcome == "ok", outcome.body
+            return _reply_of(outcome) is not None, outcome.body
 
         ok, text = run_tool_loop(
             prompt,
@@ -1079,9 +1095,10 @@ def _run_skill_job(
             skip_if_paused=job.chain_every_run,
         )
 
-    if job_outcome.outcome == "skipped":
-        return job_outcome
-    if job_outcome.outcome != "ok":
+    reply = _reply_of(job_outcome)
+    if reply is None:
+        if job_outcome.outcome == "skipped":
+            return job_outcome
         _write_llm_skill_post_run_audits(**audit_ctx, outcome=job_outcome, diagnostics=[])
         if aa.get("enable_fanout", False) and "FANOUT_CHILD_FAILED" in (
             job_outcome.detail or ""
@@ -1095,9 +1112,9 @@ def _run_skill_job(
             )
         return job_outcome
 
-    msg = job_outcome.body
+    msg, status = reply
     repair_diagnostics: list[str] = []
-    violation, status = _status_check(meta, msg, enforce=enforce)
+    violation = _status_check(meta, status, enforce=enforce)
     if violation:
         first_violation = violation
         repair_outcome, _repair_reply = run_job_with_reply(
@@ -1115,14 +1132,13 @@ def _run_skill_job(
             task_timeout_sec=task_timeout_sec,
         )
         repaired_status: str | None = None
-        if repair_outcome.outcome == "ok":
+        repair_reply = _reply_of(repair_outcome)
+        if repair_reply is not None:
             # Only the status word of the repair reply is used; the body and the
             # declarations stay those of the first reply.
-            repaired_status = split_status_lines(
-                repair_outcome.body, expected_markers
-            ).status
+            repaired_status = repair_reply[1]
         if repaired_status is not None:
-            msg = _with_status(msg, repaired_status, expected_markers)
+            status = repaired_status
             violation = status_violation(repaired_status, expected_markers)
         repair_diagnostics = [
             "marker_repair=1",
@@ -1130,7 +1146,7 @@ def _run_skill_job(
             f"repaired_marker={repaired_status or '<absent>'}",
         ]
         if violation:
-            failure = _contract_failure(msg, violation)
+            failure = _contract_failure(_text_for_contract(msg, status), violation)
             _write_llm_skill_post_run_audits(
                 **audit_ctx,
                 outcome=failure,
@@ -1171,7 +1187,8 @@ def _run_skill_job(
         job,
         skill_name=skill_name,
         meta=meta,
-        msg=msg,
+        body=msg,
+        status=status,
         decl_context=decl_context,
         fired_at=fired_at,
         repo_root=repo_root,

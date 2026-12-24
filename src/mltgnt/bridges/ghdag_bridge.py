@@ -218,7 +218,11 @@ def _wait_job_with_reply(
     exec_done_dir: Path,
     timeout: float,
 ) -> tuple[Outcome, Any | None, Any | None]:
-    """Wait for ``step_uuid`` and map ghdag task result to Outcome (+ reply when present)."""
+    """Wait for ``step_uuid`` and map ghdag task result to Outcome (+ reply when present).
+
+    Trailing ``PIPELINE_STATUS`` lines of a successful body are stripped and mapped
+    onto the Outcome here, once, for every caller.
+    """
     from ghdag.pipeline import wait_result
 
     try:
@@ -234,7 +238,7 @@ def _wait_job_with_reply(
         )
 
     if tr.outcome == "success":
-        return Outcome.ok(tr.final_body), tr.reply, tr
+        return _apply_status_lines(Outcome.ok(tr.final_body)), tr.reply, tr
 
     code = _task_outcome_to_code(tr.outcome, tr.reply)
     return Outcome.failed(code, _failed_detail_from_task(tr)), tr.reply, tr
@@ -247,8 +251,7 @@ def wait_job(
     timeout: float,
 ) -> Outcome:
     """Wait for an enqueued task; same Outcome mapping as ``run_job`` (incl. status lines)."""
-    outcome, _reply, _tr = _wait_job_with_reply(uuid, jobs_dir, exec_done_dir, timeout)
-    return _apply_status_lines(outcome)
+    return _wait_job_with_reply(uuid, jobs_dir, exec_done_dir, timeout)[0]
 
 
 def run_job_with_reply(
@@ -268,7 +271,11 @@ def run_job_with_reply(
     env_passthrough: Sequence[str] = (),
     skip_if_paused: bool = False,
 ) -> tuple[Outcome, Any | None]:
-    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
+    """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply.
+
+    Trailing ``PIPELINE_STATUS`` lines are stripped and mapped onto the Outcome
+    exactly as in ``run_job`` and ``wait_job``.
+    """
     from ghdag import GhdagError
     from ghdag.io import extract_uuid
     from ghdag.pipeline import TaskQueue
@@ -395,8 +402,12 @@ def run_job(
     order_builder: OrderBuilder | None = None,
     task_timeout_sec: float | None = None,
 ) -> Outcome:
-    """Enqueue one order and wait; return structured Outcome without reply metadata."""
-    outcome, _reply = run_job_with_reply(
+    """Enqueue one order and wait; return structured Outcome without reply metadata.
+
+    Equals ``run_job_with_reply(...)[0]``; trailing ``PIPELINE_STATUS`` lines are
+    stripped the same way in ``run_job``, ``run_job_with_reply`` and ``wait_job``.
+    """
+    return run_job_with_reply(
         prompt,
         engine,
         model,
@@ -410,8 +421,7 @@ def run_job(
         permission=permission,
         order_builder=order_builder,
         task_timeout_sec=task_timeout_sec,
-    )
-    return _apply_status_lines(outcome)
+    )[0]
 
 
 def _apply_status_lines(outcome: Outcome) -> Outcome:
