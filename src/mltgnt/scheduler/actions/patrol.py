@@ -9,8 +9,11 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from mltgnt.ask.service import expire_asks, post_ask
+from mltgnt.ask.store import AskOption, AskStore, AskStoreError
 from mltgnt.config.language import get_language_pack
 from mltgnt.interfaces import id_map
+from mltgnt.interfaces.media import MediaClient
 from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.turn_records import PATROL_SOURCE_TAG, patrol_dedupe_key
 from mltgnt.patrol.contract import Reply, Violation, parse_reply
@@ -213,6 +216,8 @@ def _run_approved_proposals(
     post: PostFn,
     run_approved: Callable[[ScheduleJob, DeclaredLine, str], DeclarationResult],
     now: datetime,
+    ask_client: MediaClient | None = None,
+    ask_store: AskStore | None = None,
 ) -> None:
     expired = expire_approvals(state_dir, job.id, now)
     for appr in expired:
@@ -226,6 +231,17 @@ def _run_approved_proposals(
             approval_id=appr.approval_id,
             timestamp=now,
         )
+
+    if ask_client is not None and ask_store is not None:
+        try:
+            expire_asks(
+                client=ask_client,
+                store=ask_store,
+                receivers=(),
+                now=now,
+            )
+        except AskStoreError as exc:
+            _log.warning("patrol ask expire failed: %s", exc)
 
     approvals = load_approvals(state_dir, job.id, now)
     for appr in approvals:
@@ -383,6 +399,8 @@ def run_patrol_action(
     run_approved: Callable[[ScheduleJob, DeclaredLine, str], DeclarationResult],
     now: datetime | None = None,
     inbox_dir: Path | None = None,
+    ask_client: MediaClient | None = None,
+    ask_store: AskStore | None = None,
 ) -> Outcome:
     resolved_now = now or datetime.now(ZoneInfo(job.timezone or default_tz))
     tz = resolved_now.tzinfo
@@ -430,6 +448,8 @@ def run_patrol_action(
         post=post,
         run_approved=run_approved,
         now=resolved_now,
+        ask_client=ask_client,
+        ask_store=ask_store,
     )
 
     state = load_state(state_dir, job.id, resolved_now)
@@ -693,6 +713,34 @@ def run_patrol_action(
             approval_id=approval_id,
             timestamp=resolved_now,
         )
+        if ask_client is not None and ask_store is not None:
+            react = getattr(ask_client, "react", None)
+            if callable(react):
+                lang = get_language_pack()
+                ask_text = lang.patrol_ask_text.replace(
+                    "{declaration}", proposal_line.declaration.name
+                ).replace("{approval_id}", approval_id)
+                try:
+                    post_ask(
+                        ask_client,
+                        ask_store,
+                        space=space,
+                        thread=thread_id,
+                        text=ask_text,
+                        options=(
+                            AskOption("approve", lang.patrol_ask_approve_label),
+                        ),
+                        now=resolved_now,
+                        expires_at=ack_until,
+                        payload={
+                            "kind": "patrol_approval",
+                            "job_id": job.id,
+                            "approval_id": approval_id,
+                            "post_id": post_id,
+                        },
+                    )
+                except Exception as exc:
+                    _log.warning("patrol ask post failed: %s", exc)
 
     updated = record_post(
         state_dir,

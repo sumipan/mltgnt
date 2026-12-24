@@ -691,6 +691,9 @@ Names exported from submodule `__all__` lists that are not repeated in the table
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
 | `ack_reply` | | see source | `mltgnt.patrol` |
+| `apply_patrol_ask_answer` | | see source | `mltgnt.patrol.asks` |
+| `patrol_ask_store` | | see source | `mltgnt.patrol.asks` |
+| `patrol_reaction_hook` | | see source | `mltgnt.patrol.asks` |
 | `append_turn` | | see source | `mltgnt.conversation.session_store` |
 | `configure_llm_factory` | | see source | `mltgnt.conversation.session_compact` |
 | `configure_on_set` | | see source | `mltgnt.conversation.thread_persona_store` |
@@ -888,6 +891,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.patrol.__init__` | Host helper `ack_reply` for patrol post acknowledgements. | L2 → L3–L5 |
 | `mltgnt.patrol.contract` | Patrol speak reply parsing (`Reply`, `Violation`, `parse_reply`). | L2 → L3–L5 |
 | `mltgnt.patrol.rules` | Pure patrol gate rules (`QuietConfig`, `Observation`, `decide`). | L2 → L3–L5 |
+| `mltgnt.patrol.asks` | Patrol stamp asks (`patrol_ask_store`, `apply_patrol_ask_answer`, `patrol_reaction_hook` for `HookRegistry.on_reaction`). | L2 → L3–L5 |
 | `mltgnt.patrol.state` | Per-job patrol post and ack state under `<state_dir>/patrol/<job_id>/`. | L2 → L3–L5 |
 | `mltgnt.skill.requires` | SKILL.md `requires` frontmatter parsing and `missing_requires` checks. | L3 → L4–L5 |
 | `mltgnt.scheduler.actions.dream` | mltgnt.scheduler.actions.dream — memory_dream schedule action. | L2 → L3–L5 |
@@ -1133,6 +1137,8 @@ Speak reply (`mltgnt.patrol.contract.parse_reply`): the first line is `PATROL_TA
 When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`. It marks that post's targets as acknowledged until the end of `active_hours` that day and returns their ids (empty when no post of that job in `space` matches; with `thread=None` the latest post in `space` is used). State lives under `<state_dir>/patrol/<job_id>/`.
 
 When the speak reply contains a declaration with `approval: true`, the post ends with a short approval id and the declaration is stored as pending. Pass the user's reply as `text` to `ack_reply`: an approval word approves it and a cancel word rejects it. The next patrol run executes an approved declaration and posts the result in the same thread. A pending one expires at the end of `active_hours` that day.
+
+When the scheduler has a media client, the patrol post also gets a stamp question in its thread (white_check_mark to approve, `x` to cancel). Register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` so stamp answers update the same pending approval row. Text replies in the thread still work. When the medium cannot take reactions, the patrol post text is the only approval request.
 
 ```yaml
 - id: health-check

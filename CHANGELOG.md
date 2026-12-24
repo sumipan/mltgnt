@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Patrol proposals that need approval also post a stamp question in the patrol thread when the scheduler media client supports reactions; register `mltgnt.patrol.asks.patrol_reaction_hook` on `HookRegistry.on_reaction`. Text approval in the thread is unchanged and remains the fallback when stamps are unavailable.
 - CI and Release workflows declare a read-only default `GITHUB_TOKEN` (`contents: read`); only the Release workflow's `release` job requests `contents: write`.
 - Scheduler state files and memory/conversation store writes (semantic supersede, dream JSON, reflect state, episode archive, memory migrate, turn sessions, session compaction) now use a unique temporary file per write instead of a fixed sibling `.tmp` name.
 - `THREAD_PERSONA_TTL_DAYS` is no longer read. If it is set in the environment, `thread_persona_store.ttl_days()` (and therefore `thread_persona_store.load()`) raises `ConfigError` with code `ENV_REMOVED`. Calling `ttl_days()` without `mltgnt.conversation.configure()` and with the variable unset raises `NotConfiguredError`. Migrate by unsetting `THREAD_PERSONA_TTL_DAYS` and setting `ConversationConfig.thread_persona_ttl_days` via `mltgnt.conversation.configure()`.

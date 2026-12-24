@@ -292,6 +292,7 @@ class PersonaScheduler(BaseRunner):
 
             self.register_action("turn", _turn_action)
 
+        from mltgnt.patrol.asks import patrol_ask_store
         from mltgnt.scheduler.actions.patrol import run_patrol_action
         from mltgnt.scheduler.actions.skill import run_approved_declaration
 
@@ -323,6 +324,8 @@ class PersonaScheduler(BaseRunner):
                     declaration_context=self._declaration_context,
                 ),
                 inbox_dir=self._patrol_inbox_dir,
+                ask_client=self._media,
+                ask_store=patrol_ask_store(self._state_dir),
             )
 
         self.register_action("patrol", _patrol_action)

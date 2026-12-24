@@ -4,12 +4,25 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Sequence
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 from mltgnt.ask.store import Ask, AskOption, AskStore
 from mltgnt.config.language import LanguagePack, get_language_pack
 from mltgnt.interfaces.media import MediaClient
-from mltgnt.media._core.types import MediaReaction
+
+
+class _Reaction(Protocol):
+    @property
+    def message_id(self) -> str: ...
+
+    @property
+    def name(self) -> str: ...
+
+    @property
+    def author(self) -> str: ...
+
+    @property
+    def from_bot(self) -> bool: ...
 
 _log = logging.getLogger(__name__)
 
@@ -122,7 +135,7 @@ def post_ask(
 
 
 def answer_from_reaction(
-    reaction: MediaReaction,
+    reaction: _Reaction,
     *,
     client: MediaClient,
     store: AskStore,

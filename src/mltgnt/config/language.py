@@ -69,6 +69,8 @@ class LanguagePack:
         'Reply "OK {approval_id}" in this thread to run this, '
         'or "cancel {approval_id}" to skip it.'
     )
+    patrol_ask_text: str = "Run {declaration} [{approval_id}]?"
+    patrol_ask_approve_label: str = "Run"
     turn_interrupted_text: str = (
         "This reply was interrupted by a restart. Please send your message again."
     )

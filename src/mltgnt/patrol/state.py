@@ -351,6 +351,35 @@ def expire_approvals(
     return tuple(expired)
 
 
+def answer_pending_approval(
+    state_dir: Path,
+    job_id: str,
+    post_id: str,
+    approval_id: str,
+    status: str,
+    now: datetime,
+) -> PatrolApproval | None:
+    job_dir = _job_state_dir(state_dir, job_id)
+    path = job_dir / "approvals.json"
+    with _exclusive_lock(job_dir):
+        current = _load_approvals_unlocked(path, now=now) if path.is_file() else ()
+        updated_list: list[PatrolApproval] = []
+        found: PatrolApproval | None = None
+        for appr in current:
+            if appr.post_id == post_id and appr.approval_id == approval_id:
+                if appr.status == "pending" and now < appr.expires_at:
+                    found = replace(appr, status=status)
+                    updated_list.append(found)
+                else:
+                    updated_list.append(appr)
+            else:
+                updated_list.append(appr)
+        if found is None:
+            return None
+        _write_approvals(job_dir, tuple(updated_list))
+        return found
+
+
 def set_approval_status(
     state_dir: Path,
     job_id: str,
