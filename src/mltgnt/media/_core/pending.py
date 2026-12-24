@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import json
-import os
-import tempfile
 from pathlib import Path
 from typing import Any
 
+from ghdag.io import atomic_write_text
 from mltgnt.media._core.config import MediaConfig
 
 __all__: list[str] = []
@@ -32,17 +31,7 @@ class PendingStore:
         """Write atomically (temp file + rename)."""
         self._store_dir.mkdir(parents=True, exist_ok=True)
         target = self._path(uid)
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(self._store_dir))
-        try:
-            with os.fdopen(fd, "w", encoding="utf-8") as f:
-                json.dump(metadata, f, ensure_ascii=False)
-            os.replace(tmp_name, target)
-        except Exception:
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
-            raise
+        atomic_write_text(target, json.dumps(metadata, ensure_ascii=False))
 
     def load(self, uid: str) -> dict[str, Any] | None:
         """Return the saved metadata, or None when missing or unreadable."""

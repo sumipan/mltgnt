@@ -4,15 +4,14 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import re
-import tempfile
 import threading
 import urllib.parse
 from collections.abc import Callable, Mapping
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ghdag.io import atomic_write_text
 from mltgnt.interfaces.turn import Attachment
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.matrix.client import MatrixClient, MatrixTransport, UrllibMatrixTransport
@@ -113,22 +112,13 @@ class MatrixSubscriber:
         directory = Path(self._config.state_dir)
         directory.mkdir(parents=True, exist_ok=True)
         target = self._state_path()
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(directory))
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_name, target)
+            atomic_write_text(target, json.dumps(payload, ensure_ascii=False))
         except OSError as exc:
             _log.warning(
                 "matrix subscriber: failed to save sync state: %s; check state_dir permissions",
                 exc,
             )
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
 
     def _download_file(self, url: str, info: Mapping[str, Any]) -> Attachment | None:
         size = info.get("size")

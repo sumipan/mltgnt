@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import json
 import logging
-import os
-import tempfile
 import threading
 from pathlib import Path
 from typing import Any, Protocol, runtime_checkable
 
+from ghdag.io import atomic_write_text
 from mltgnt.interfaces.hub import HubMessage, HubTransport
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.hub.client import UrllibTransport
@@ -111,23 +110,14 @@ class HubSubscriber:
         directory = self._config.resolved_cursor_dir
         directory.mkdir(parents=True, exist_ok=True)
         target = self._cursor_path(room)
-        fd, tmp_name = tempfile.mkstemp(prefix=f".{target.name}.", suffix=".tmp", dir=str(directory))
         try:
-            with os.fdopen(fd, "w", encoding="utf-8") as handle:
-                json.dump(payload, handle, ensure_ascii=False)
-                handle.flush()
-                os.fsync(handle.fileno())
-            os.replace(tmp_name, target)
+            atomic_write_text(target, json.dumps(payload, ensure_ascii=False))
         except OSError as exc:
             _log.warning(
                 "hub subscriber: failed to save cursor room=%s: %s; check cursor_dir permissions",
                 room,
                 exc,
             )
-            try:
-                os.unlink(tmp_name)
-            except OSError:
-                pass
 
     def _should_deliver(self, message: HubMessage) -> bool:
         if message.kind != "message":
