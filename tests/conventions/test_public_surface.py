@@ -1,0 +1,114 @@
+"""Public-surface conventions: ghdag imports, ``__all__`` names, CLI subcommands."""
+import ast
+import importlib
+from pathlib import Path
+
+import pytest
+
+SRC = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
+OWN_PACKAGES = {"mltgnt", "ghdag"}
+
+
+def _py_files():
+    return sorted(SRC.rglob("*.py"))
+
+
+def _is_ghdag(name: str) -> bool:
+    return name == "ghdag" or name.startswith("ghdag.")
+
+
+def test_ghdag_imports_are_public():
+    hits = []
+    for path in _py_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom):
+                mod = node.module or ""
+                if node.level != 0 or not _is_ghdag(mod):
+                    continue
+                module = importlib.import_module(mod)
+                exported = getattr(module, "__all__", None)
+                for alias in node.names:
+                    if exported is None or alias.name == "*" or alias.name not in exported:
+                        hits.append(f"{path}:{node.lineno} {mod}.{alias.name}")
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if not _is_ghdag(alias.name):
+                        continue
+                    parts = alias.name.split(".")
+                    try:
+                        importlib.import_module(alias.name)
+                    except ImportError:
+                        hits.append(f"{path}:{node.lineno} {alias.name}")
+                        continue
+                    for i in range(1, len(parts)):
+                        parent = importlib.import_module(".".join(parts[:i]))
+                        last = parts[i]
+                        if last not in getattr(parent, "__all__", ()) and last.startswith("_"):
+                            hits.append(f"{path}:{node.lineno} {'.'.join(parts[:i])}.{last}")
+    assert not hits, "\n".join(hits)
+
+
+def _module_name(path: Path) -> str:
+    rel = path.relative_to(SRC.parent).with_suffix("")
+    parts = list(rel.parts)
+    if parts[-1] == "__init__":
+        parts.pop()
+    return ".".join(parts)
+
+
+def _defines_all(tree: ast.Module) -> bool:
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            if any(isinstance(t, ast.Name) and t.id == "__all__" for t in node.targets):
+                return True
+        elif isinstance(node, ast.AnnAssign):
+            if isinstance(node.target, ast.Name) and node.target.id == "__all__":
+                return True
+    return False
+
+
+def _modules_with_all():
+    names = []
+    for path in _py_files():
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        if _defines_all(tree):
+            names.append(_module_name(path))
+    return names
+
+
+def _is_foreign_import_error(exc: ImportError) -> bool:
+    name = getattr(exc, "name", None)
+    return bool(name) and name.split(".")[0] not in OWN_PACKAGES
+
+
+@pytest.mark.parametrize("module_name", _modules_with_all(), ids=lambda n: n)
+def test_all_names_exist(module_name):
+    try:
+        module = importlib.import_module(module_name)
+    except ImportError as exc:
+        if _is_foreign_import_error(exc):
+            pytest.skip(f"optional dependency missing: {exc.name}")
+        raise
+    missing = [f"{module_name}.{n}" for n in module.__all__ if not hasattr(module, n)]
+    assert not missing, "\n".join(missing)
+
+
+def _cli_modules():
+    return sorted(
+        p.stem for p in (SRC / "cli").glob("*.py") if p.stem not in {"main", "__init__"}
+    )
+
+
+@pytest.mark.parametrize("command", _cli_modules())
+def test_cli_module_has_subcommand_with_working_help(command, capsys):
+    try:
+        cli_main = importlib.import_module("mltgnt.cli.main")
+    except ImportError as exc:
+        if _is_foreign_import_error(exc):
+            pytest.skip(f"optional dependency missing: {exc.name}")
+        raise
+    with pytest.raises(SystemExit) as excinfo:
+        cli_main.main([command, "--help"])
+    capsys.readouterr()
+    assert excinfo.value.code == 0
