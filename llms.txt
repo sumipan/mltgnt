@@ -42,6 +42,7 @@ Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints 
 - `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
 - `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
 - `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
+- `mltgnt schema show NAME`: print a bundled JSON Schema (skill-frontmatter, hub-server-config)
 
 ## Host hooks
 

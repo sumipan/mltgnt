@@ -4,10 +4,17 @@ from __future__ import annotations
 
 import argparse
 import json
+from importlib.resources import files
+from typing import Any
 
 from mltgnt.skill.schema import load_schema
 
-_SCHEMA_CHOICES = ("skill-frontmatter",)
+_SCHEMA_CHOICES = ("skill-frontmatter", "hub-server-config")
+
+
+def _load_bundled_schema(name: str) -> dict[str, Any]:
+    text = files("mltgnt.schemas").joinpath(f"{name}.schema.json").read_text(encoding="utf-8")
+    return json.loads(text)  # type: ignore[no-any-return]
 
 
 def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
@@ -25,5 +32,8 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
 def execute(args: argparse.Namespace) -> int:
     if args.schema_cmd == "show" and args.name == "skill-frontmatter":
         print(json.dumps(load_schema(), indent=2, ensure_ascii=False))
+        return 0
+    if args.schema_cmd == "show" and args.name == "hub-server-config":
+        print(json.dumps(_load_bundled_schema("hub-server-config"), indent=2, ensure_ascii=False))
         return 0
     return 1

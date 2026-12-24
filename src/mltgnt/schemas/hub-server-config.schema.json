@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/sumipan/mltgnt/schemas/hub-server-config.schema.json",
+  "title": "Hub server config",
+  "description": "YAML config of `mltgnt hub serve`. Unknown keys are not allowed. Runtime-only checks (duplicate room names, token env vars being set) are not described here.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["store_dir", "rooms", "token_env"],
+  "properties": {
+    "store_dir": {
+      "description": "Directory for per-room JSONL stores.",
+      "type": "string",
+      "minLength": 1
+    },
+    "host": {
+      "description": "Bind address.",
+      "type": "string",
+      "default": "127.0.0.1"
+    },
+    "port": {
+      "description": "Bind port.",
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 65535,
+      "default": 8790
+    },
+    "rooms": {
+      "description": "Room names, or mappings with name, persist and guard.",
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "oneOf": [
+          {"$ref": "#/$defs/room_name"},
+          {"$ref": "#/$defs/room_mapping"}
+        ]
+      }
+    },
+    "ttl_days": {
+      "description": "Days to keep messages.",
+      "type": "integer",
+      "minimum": 1,
+      "default": 7
+    },
+    "token_env": {
+      "description": "Map of host id to the name of the environment variable holding its bearer token.",
+      "type": "object",
+      "minProperties": 1,
+      "propertyNames": {"$ref": "#/$defs/identifier"},
+      "additionalProperties": {"type": "string", "minLength": 1}
+    },
+    "guard": {
+      "description": "Loop guard limits. null or missing uses the defaults.",
+      "oneOf": [
+        {"type": "null"},
+        {"$ref": "#/$defs/guard"}
+      ]
+    }
+  },
+  "$defs": {
+    "identifier": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "room_name": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$"
+    },
+    "room_mapping": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name"],
+      "properties": {
+        "name": {"$ref": "#/$defs/room_name"},
+        "persist": {
+          "description": "Keep the room's messages in the store.",
+          "type": "boolean",
+          "default": true
+        },
+        "guard": {
+          "description": "Apply the loop guard to this room.",
+          "type": "boolean",
+          "default": true
+        }
+      }
+    },
+    "guard": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "hop_limit": {"type": "integer", "minimum": 0, "default": 3},
+        "max_agent_run": {"type": "integer", "minimum": 1, "default": 4},
+        "min_interval_sec": {"type": "number", "minimum": 0, "default": 5.0},
+        "room_daily_limit": {"type": "integer", "minimum": 1, "default": 200}
+      }
+    }
+  },
+  "examples": [
+    {
+      "store_dir": "/var/lib/mltgnt-hub",
+      "host": "127.0.0.1",
+      "port": 8790,
+      "rooms": ["general", {"name": "scratch", "persist": false, "guard": false}],
+      "token_env": {"host-a": "HUB_TOKEN_HOST_A"},
+      "guard": {"hop_limit": 3, "max_agent_run": 4, "min_interval_sec": 5.0, "room_daily_limit": 200},
+      "ttl_days": 7
+    }
+  ]
+}

@@ -178,7 +178,7 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 
 ## CLI Reference
 
-Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`, `skill catalog`), `src/mltgnt/cli/schedule.py` (`schedule run-once`), and `src/mltgnt/cli/hub.py` (`hub serve`). Running `mltgnt` with no subcommand prints help and exits with `0`. An unknown option or a missing required argument on any subcommand prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits with `2`.
+Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`, `skill catalog`), `src/mltgnt/cli/schedule.py` (`schedule run-once`), `src/mltgnt/cli/hub.py` (`hub serve`), and `src/mltgnt/cli/schema.py` (`schema show`). Running `mltgnt` with no subcommand prints help and exits with `0`. An unknown option or a missing required argument on any subcommand prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits with `2`.
 
 | Command | Purpose |
 |---------|---------|
@@ -191,6 +191,7 @@ Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/ml
 | `mltgnt skill explain` | Parse a result file against a skill's declarations |
 | `mltgnt skill catalog` | Build a markdown table of skills from git history at a revision |
 | `mltgnt hub serve` | Run the multi-host hub relay server from a YAML config |
+| `mltgnt schema show` | Print a bundled JSON Schema (skill-frontmatter, hub-server-config) |
 
 ### `mltgnt run`
 
@@ -313,13 +314,21 @@ Loads a hub server YAML config and runs the FastAPI relay (requires the `hub` ex
 |----------|----------|-------------|
 | `config` | yes | Path to hub server YAML (`store_dir`, `rooms`, `token_env`, optional `guard` / `ttl_days`) |
 
-Loads YAML via `load_server_config` (see `HubServerConfig`: `store_dir`, `host` default `127.0.0.1`, `port` default `8790`, `rooms`, `token_env` host→env-var map, optional `guard`, `ttl_days` default `7`). Bearer tokens are read from the environment variables named in `token_env` (values are never stored in the YAML).
+Loads YAML via `load_server_config` (see `HubServerConfig`: `store_dir`, `host` default `127.0.0.1`, `port` default `8790`, `rooms`, `token_env` host→env-var map, optional `guard`, `ttl_days` default `7`). Bearer tokens are read from the environment variables named in `token_env` (values are never stored in the YAML). Run `mltgnt schema show hub-server-config` to print the JSON Schema with the allowed keys.
 
 | Exit code | Meaning |
 |-----------|---------|
 | `0` | Normal shutdown (SIGINT / SIGTERM) |
 | `2` | `ConfigError` (missing token env, invalid rooms, bad YAML, and similar) |
 | `3` | `ImportError` when `fastapi` / `uvicorn` are not installed, or `DependencyError` from the server (`pip install 'mltgnt[hub]'`) |
+
+### `mltgnt schema show`
+
+Prints a bundled JSON Schema to stdout as JSON and exits `0`.
+
+| Argument | Required | Description |
+|----------|----------|-------------|
+| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter) or `hub-server-config` (hub server YAML for `mltgnt hub serve`) |
 
 ## Public API
 
