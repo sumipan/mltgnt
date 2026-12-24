@@ -37,9 +37,8 @@ from mltgnt.interfaces.events import EventReceiver, RunEvent, emit_event
 from mltgnt.skill import discover
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
-from mltgnt.memory import append_turn_episodes, build_memory_context
+from mltgnt.memory import append_turn_episodes, build_memory_context, format_timestamp
 from mltgnt.memory.context import fit_newest
-from mltgnt.memory._format import format_timestamp
 from mltgnt.memory.api import memory_file_path
 from mltgnt.persona import load_persona
 from mltgnt.persona.loader import Persona, load as load_persona_path

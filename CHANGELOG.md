@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- `mltgnt.memory` now exposes `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC`, `flush_memory_commits` and `judge_for_discover` (alongside `format_timestamp`, `entry_to_json`, `parse_jsonl`), and the new `mltgnt.memory.scoring` module exposes `score_entries` and `ScoredEntry`. `import mltgnt.memory` still does not load numpy; `mltgnt.memory.__all__` is unchanged.
+
 ## v0.156.0 - 2026-12-24
 
 ### Breaking changes

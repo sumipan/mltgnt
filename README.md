@@ -442,7 +442,7 @@ Persona section headings are canonical English (`Background`, `Values`, `Reactio
 | Entries | `MemoryEntry`, `parse_jsonl`, `serialize_entry` |
 | Tools | `MemoryToolExecutor` |
 
-Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `read_memory_with_sufficiency_check`, `read_memory_iterative` (`mltgnt.memory.search`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits` (`mltgnt.memory._commit`); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
+Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `read_memory_with_sufficiency_check`, `read_memory_iterative` (`mltgnt.memory.search`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits`, `format_timestamp`, `entry_to_json`, `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC`, `judge_for_discover` (`mltgnt.memory`); `score_entries`, `ScoredEntry` (`mltgnt.memory.scoring`; loads numpy); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
 
 Memory submodules that declare their own `__all__`:
 
@@ -451,6 +451,7 @@ Memory submodules that declare their own `__all__`:
 | `mltgnt.memory.semantic` | `SemanticStore`, `KINDS` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)` over `semantic.jsonl`. Kinds: `fact`, `preference`, `commitment`, `caveat`, `self`, `reflection` |
 | `mltgnt.memory.context` | (empty `__all__`; import names from the module) | Deterministic assembly of semantic core plus episodic tail / cross-thread recent text (no LLM) |
 | `mltgnt.memory.turn_records` | (no `__all__`; import from the module) | Dedupe keys and tool-trace formatting for turn records |
+| `mltgnt.memory.scoring` | `ScoredEntry`, `score_entries` | Relevance scoring; importing it loads numpy |
 | `mltgnt.memory.tools` | `MigrationGuardedMemoryToolExecutor`, `build_memory_gate` | `mltgnt.memory.tools.__all__` |
 | `mltgnt.memory.reflect_job` | `load_reflect_state` | `.reflect-state.json` loader for the reflection job (no LLM) |
 | `mltgnt.memory.core_render` | `render_core` | `render_core(entries, *, max_bytes=4096, heading="## Memory")` |
@@ -868,6 +869,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.memory.reflect_job` | mltgnt.memory.reflect_job — deterministic collect / validate / apply steps of the reflection job. | L3 → L4–L5 |
 | `mltgnt.memory.reflection` | mltgnt.memory.reflection — reflection prompt, parser and applier. | L3 → L4–L5 |
 | `mltgnt.memory.search` | mltgnt.memory.search — relevance search, sufficiency, iterative retrieval. | L3 → L4–L5 |
+| `mltgnt.memory.scoring` | mltgnt.memory.scoring — public access to `score_entries` / `ScoredEntry` (loads numpy). | L3 → L4–L5 |
 | `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). | L3 → L4–L5 |
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. | L3 → L4–L5 |
 | `mltgnt.persona.__init__` | mltgnt.persona — persona management module | L3 → L4–L5 |
@@ -932,7 +934,7 @@ Environment variables and config dataclass fields are taken from `os.getenv` / `
 
 Whether memory files are committed is determined by ghdag's git sink configuration, not by environment variables. Put the configuration in `.ghdag/vcs.yml` in the process's current working directory (or point `.ghdag/config.yml`'s `vcs` key at another file). ghdag does not search parent directories. If that file is missing, the sink does nothing (`get_sink` returns a `NullSink`). If the file exists but does not define `sinks.memory`, ghdag raises `ConfigError` (`VCS_CONFIG_INVALID`); mltgnt logs that as a warning and does not fail memory writes, so no commit is made. If you still use the old names: setting `GHDAG_VCS_CONFIG` stops any ghdag command with `ENV_MOVED`, and `ENABLE_GIT` is not read (setting it has no effect). See [ghdag project settings](https://github.com/sumipan/ghdag#project-settings-ghdag) and [VCS sink config (`vcs.yml`)](https://github.com/sumipan/ghdag#vcs-sink-config-vcsyml) for details.
 
-Memory appends and `dream.json` / `global.json` writes schedule a commit on the ghdag `memory` sink. Commits are debounced per path by `MemoryConfig.commit_debounce_sec` (`<= 0` commits immediately). Commit failures are logged and never raised. `mltgnt.memory._commit.flush_memory_commits()` commits pending paths right away, and it also runs at process exit.
+Memory appends and `dream.json` / `global.json` writes schedule a commit on the ghdag `memory` sink. Commits are debounced per path by `MemoryConfig.commit_debounce_sec` (`<= 0` commits immediately). Commit failures are logged and never raised. `mltgnt.memory.flush_memory_commits()` commits pending paths right away, and it also runs at process exit.
 
 ### Config dataclasses (`mltgnt.config`)
 

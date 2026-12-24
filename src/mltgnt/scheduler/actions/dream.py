@@ -5,7 +5,7 @@ from pathlib import Path
 
 from mltgnt.config import MemoryConfig
 from mltgnt.persona.schema import system_default_engine
-from mltgnt.memory._format import parse_jsonl
+from mltgnt.memory import parse_jsonl
 from mltgnt.memory.dream import read_dream, write_dream
 from mltgnt.memory.dream.selector import DreamSelector
 from mltgnt.memory.dream.synthesizer import Synthesizer

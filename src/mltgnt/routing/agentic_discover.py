@@ -10,7 +10,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Literal
 
-from mltgnt.memory._sufficiency import judge_for_discover
+from mltgnt.memory import judge_for_discover
 from mltgnt.skill.models import SkillMeta
 
 __all__ = [
@@ -155,7 +155,7 @@ class AgenticSkillDiscoverer:
         *,
         top_n: int = 5,
     ) -> list[tuple[str, float]]:
-        from mltgnt.memory._scoring import score_entries
+        from mltgnt.memory.scoring import score_entries
 
         if not catalog:
             return []

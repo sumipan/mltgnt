@@ -28,7 +28,7 @@ from mltgnt.scheduler.models import (
     _parse_hhmm,
     _to_minutes_since_midnight,
 )
-from mltgnt.memory._format import format_timestamp
+from mltgnt.memory import format_timestamp
 from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
 from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_text
 

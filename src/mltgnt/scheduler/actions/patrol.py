@@ -14,7 +14,7 @@ from mltgnt.ask.store import AskOption, AskStore, AskStoreError
 from mltgnt.config.language import get_language_pack
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import MediaClient
-from mltgnt.memory._format import format_timestamp
+from mltgnt.memory import format_timestamp
 from mltgnt.memory.turn_records import PATROL_SOURCE_TAG, patrol_dedupe_key
 from mltgnt.patrol.contract import Reply, Violation, parse_reply
 from mltgnt.patrol.rules import (
