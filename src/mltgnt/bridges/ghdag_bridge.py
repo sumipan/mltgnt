@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import logging
 import os
-import re
 import time
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import contextmanager
@@ -23,7 +22,6 @@ from mltgnt.skill.outcome import Outcome
 
 _log = logging.getLogger(__name__)
 
-_UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 
 _task_listener_callback: ContextVar[Callable[["EnqueuedTask"], None] | None] = ContextVar(
     "_task_listener_callback", default=None
@@ -272,6 +270,7 @@ def run_job_with_reply(
 ) -> tuple[Outcome, Any | None]:
     """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
     from ghdag import GhdagError
+    from ghdag.io.exec_jsonl import extract_uuid
     from ghdag.pipeline import TaskQueue
     from ghdag.workflow import StepConfig
 
@@ -353,10 +352,9 @@ def run_job_with_reply(
         line for line in exec_lines
         if not line.startswith("#") and line.strip()
     )
-    m = _UUID_RE.search(skill_line)
-    if not m:
+    step_uuid = extract_uuid(skill_line)
+    if step_uuid is None:
         return Outcome.failed("OTHER", f"UUID not found in exec_line: {skill_line!r}"), None
-    step_uuid = m.group(0)
     if resume_run is not None:
         resume_run.task_uuid = step_uuid
 
