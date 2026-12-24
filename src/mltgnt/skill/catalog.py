@@ -12,6 +12,7 @@ from typing import Any
 
 import yaml
 
+from mltgnt._punctuation import is_full_stop
 from mltgnt.exceptions import MltgntError
 
 __all__ = ["CatalogEntry", "IssueRef", "build_catalog", "render_markdown"]
@@ -109,7 +110,9 @@ def _first_sentence(description: str) -> str:
     collapsed = " ".join(description.split())
     if not collapsed:
         return ""
-    full_stop = next((i for i, ch in enumerate(collapsed) if ord(ch) == 0x3002), -1)
+    full_stop = next(
+        (i for i, ch in enumerate(collapsed) if ch != "." and is_full_stop(ch)), -1
+    )
     ends = [idx + 1 for idx in (full_stop, collapsed.find(". ")) if idx != -1]
     if ends:
         return collapsed[: min(ends)].strip()

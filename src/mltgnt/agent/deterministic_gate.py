@@ -9,14 +9,18 @@ import re
 import unicodedata
 from collections.abc import Iterator
 
+from mltgnt._punctuation import (
+    is_close_bracket,
+    is_comma,
+    is_full_stop,
+    is_open_bracket,
+)
 from mltgnt.config.language import LanguagePack, get_language_pack
 
 _ARTIFACT_EXTS = ("md", "txt", "docx", "xlsx", "pptx", "pdf", "csv", "tsv")
 _EXT_ALT = "|".join(_ARTIFACT_EXTS)
 
-_URL_STOP_CODEPOINTS = frozenset({0xFF08, 0xFF09})
 _URL_TRAILING_ASCII = ".,;:"
-_URL_TRAILING_CODEPOINTS = frozenset({0x3001, 0x3002})
 
 _URL_RE = re.compile(r"https?://[^\s<>\[\]()]+")
 _FILE_RE = re.compile(
@@ -29,7 +33,8 @@ def _strip_url_trailing(value: str) -> str:
     end = len(value)
     while end > 0 and (
         value[end - 1] in _URL_TRAILING_ASCII
-        or ord(value[end - 1]) in _URL_TRAILING_CODEPOINTS
+        or is_comma(value[end - 1])
+        or is_full_stop(value[end - 1])
     ):
         end -= 1
     return value[:end]
@@ -43,7 +48,11 @@ def _iter_urls(text: str) -> Iterator[tuple[int, int, str]]:
             return
         raw = m.group(0)
         cut_len = next(
-            (i for i, ch in enumerate(raw) if ord(ch) in _URL_STOP_CODEPOINTS),
+            (
+                i
+                for i, ch in enumerate(raw)
+                if not ch.isascii() and (is_open_bracket(ch) or is_close_bracket(ch))
+            ),
             len(raw),
         )
         cut = raw[:cut_len]

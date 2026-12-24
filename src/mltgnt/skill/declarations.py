@@ -10,11 +10,13 @@ import hashlib
 import json
 import re
 import shlex
+import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
+from mltgnt._punctuation import is_comma, is_full_stop, is_middle_dot
 from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import Declaration, SkillMeta
 
@@ -98,23 +100,28 @@ def resolve_run_argv(argv: tuple[str, ...], skill_dir: Path) -> list[str]:
     return resolved
 
 
-_DECLARATION_LINE_TRANSLATION = {
-    0x30FB: 0x2022,
-    0x3001: ord("."),
-    0xFF0E: ord("."),
-    0xFF1A: ord(":"),
-}
+def _declaration_char(ch: str) -> str:
+    """Map one punctuation character to its ASCII-like form (length preserving)."""
+    if ch.isascii():
+        return ch
+    if is_comma(ch) or is_full_stop(ch):
+        return "."
+    if is_middle_dot(ch):
+        return "\N{BULLET}"
+    if unicodedata.normalize("NFKC", ch) == ":":
+        return ":"
+    return ch
 
 
 def _declaration_line_prefix() -> str:
-    return r"^\s*(?:(?:[-*\u2022]|\d+[.)])\s*)?"
+    return r"^\s*(?:(?:[-*\N{BULLET}]|\d+[.)])\s*)?"
 
 
 def _match_declaration_line(
     line_re: re.Pattern[str], line: str
 ) -> tuple[str, str | None] | None:
     """Match *line_re* after mapping fullwidth forms to ASCII; slice groups from *line*."""
-    m = line_re.match(line.translate(_DECLARATION_LINE_TRANSLATION))
+    m = line_re.match("".join(map(_declaration_char, line)))
     if m is None:
         return None
     name_start, name_end = m.span(1)

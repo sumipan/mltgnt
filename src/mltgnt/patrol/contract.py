@@ -4,6 +4,8 @@ from __future__ import annotations
 import json
 from dataclasses import dataclass
 
+from mltgnt._punctuation import is_comma
+
 
 @dataclass(frozen=True)
 class Reply:
@@ -18,15 +20,11 @@ class Violation:
 
 
 _TARGET_SEPARATORS = frozenset(",[]'\"`")
-_TARGET_SEPARATOR_CODEPOINTS = frozenset({0x3001})
 
 
 def _separator_only_remainder(text: str) -> bool:
     return all(
-        ch.isspace()
-        or ch in _TARGET_SEPARATORS
-        or ord(ch) in _TARGET_SEPARATOR_CODEPOINTS
-        for ch in text
+        ch.isspace() or ch in _TARGET_SEPARATORS or is_comma(ch) for ch in text
     )
 
 

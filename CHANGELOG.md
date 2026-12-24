@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Patrol target separators, skill catalog first sentences, artifact URL extraction and declaration lines now recognize commas, full stops, middle dots and brackets of any script by Unicode property instead of fixed code point lists. Results for the previously handled characters do not change.
 - `mltgnt run` no longer refuses to start when a daemon that was killed without a clean shutdown left its PID file behind and the recorded PID now belongs to an unrelated process (common in containers). `PidLock` now holds an exclusive `fcntl.flock` on the PID file, which the OS releases when the process exits; the PID in the file is informational. Without `fcntl` the previous PID-probe check is kept.
 
 - Scheduled LLM skill jobs whose skill body has no `$ARGUMENTS` and no positional `$0`, `$1`, ... placeholder now get the joined `action_args.argv` appended to the prompt in an `## Arguments` section (before `## Upstream output`), instead of silently dropping the arguments.

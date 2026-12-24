@@ -758,6 +758,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.__init__` | mltgnt — building blocks for persona agents that live in chat (persona, memory, skills, scheduler and loop, media). | entry |
 | `mltgnt.__main__` | Console-script entry: calls `mltgnt.cli.main.main` for `python -m mltgnt`. | entry |
 | `mltgnt._llm_reply` | Normalize line-oriented LLM replies for strict token checks. | shared |
+| `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. | shared |
 | `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. | shared |
 | `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop + decision-layer skeleton (#3318). | L2 → L3–L5 |
 | `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. | L2 → L3–L5 |
