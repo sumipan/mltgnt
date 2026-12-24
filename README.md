@@ -1194,6 +1194,10 @@ Pre-1.0 SemVer policy for git tags:
 
 No deprecated aliases are exported in the current tree.
 
+## Security
+
+To report a vulnerability, see [SECURITY.md](SECURITY.md).
+
 ## License
 
 SPDX license identifier from `pyproject.toml`:
