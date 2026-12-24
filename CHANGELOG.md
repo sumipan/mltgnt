@@ -4,6 +4,9 @@
 
 ### Breaking changes
 
+- `session_store.append_turn` no longer accepts `persona` or `raw_result_path`; passing either raises `TypeError`. Migration: pass `persona_id` instead of `persona`; drop `raw_result_path` (it was never stored).
+- `SlackClient(web_client, config)` no longer accepts `default_channel`; passing it raises `TypeError`. Migration: drop `default_channel` from the constructor and pass the channel to each `post(text, space, ...)`. The value was never read.
+- `SufficiencyResult.rewritten_query` was removed. Migration: read `result.action.query`, guarding for `result.action is None`.
 - `mltgnt.conversation.session_store.configure_resume_check` was removed. Migration: delete the call. Resume eligibility is decided by the package (`resume_supported_fn` of the dispatch decision), and the stored callable never had an effect. No code path read it, so resume behaviour does not change.
 - `mltgnt.scheduler` no longer exports `Outcome`; `from mltgnt.scheduler import Outcome` raises `ImportError`. Migration: `from mltgnt.skill.outcome import Outcome`. `mltgnt.ask.service` and `mltgnt.ask.store` no longer define `__all__`; import ask names from `mltgnt.ask`.
 - `PersonaScheduler` no longer calls `post_message` on its client; every scheduler post goes through `MediaClient.post`. Display options are now passed as `extra` (keys other than `thread_ts`); `thread_ts` becomes the `thread` argument; `notify_silent` adds `silent`. Migration: implement `MediaClient.post(text, space, thread=None, *, extra=None)` and read display keys from `extra`. A client that only reacts to `post_message` no longer receives scheduler posts with display options. With a client that rejects unknown `extra` keys (for example `HubClient`), do not configure display options.

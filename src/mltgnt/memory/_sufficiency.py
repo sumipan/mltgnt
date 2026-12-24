@@ -53,13 +53,6 @@ class SufficiencyResult:
     action: SearchAction | None  # None when sufficient=True
     reason: str | None = None  # "parse_error" when the reply could not be read
 
-    @property
-    def rewritten_query(self) -> str | None:
-        """Phase 2 compat property. Delegates to action.query."""
-        if self.action is None:
-            return None
-        return self.action.query
-
 
 def _build_prompt(query: str, collected_text: str) -> str:
     return f"""You are an assistant that judges whether collected information is sufficient.

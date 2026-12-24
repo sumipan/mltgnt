@@ -152,10 +152,11 @@ def read_memory_with_sufficiency_check(
         try:
             from mltgnt.memory._sufficiency import judge_sufficiency
             result = judge_sufficiency(query, excerpt, llm_call)
-            if not result.sufficient and result.rewritten_query:
+            follow_up = result.action.query if result.action is not None else None
+            if not result.sufficient and follow_up:
                 try:
                     rewritten_scored = _search_and_score(
-                        config, persona_stem, result.rewritten_query, max_entries=max_entries
+                        config, persona_stem, follow_up, max_entries=max_entries
                     )
                     seen_texts: set[str] = set()
                     merged: list[ScoredEntry] = []  # type: ignore[type-arg]

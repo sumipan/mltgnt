@@ -157,19 +157,14 @@ def append_turn(
     role: str,
     content: str,
     persona_id: str | None = None,
-    *,
-    persona: str | None = None,
-    raw_result_path: str | None = None,
 ) -> None:
-    """Append a turn. persona is accepted as an older spelling of persona_id."""
-    del raw_result_path  # accepted for compatibility, not stored
+    """Append a turn. The ``persona`` key is omitted when ``persona_id`` is None."""
     path = session_path(conversation_id)
     path.parent.mkdir(parents=True, exist_ok=True)
-    persona_val = persona_id if persona_id is not None else persona
     entry: dict = {
         "kind": _KIND_TURN,
         "role": role,
-        "persona": persona_val,
+        "persona": persona_id,
         "content": content,
         "ts": datetime.now(_JST).isoformat(),
     }

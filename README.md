@@ -632,7 +632,7 @@ Import these names from `mltgnt.media`:
 | Module | Main names | Purpose |
 |--------|------------|---------|
 | `config` | `SlackMediaConfig`, `DEFAULT_STATUS_REACTIONS` | See [Media settings](#media-settings) |
-| `client` | `SlackClient` | `SlackClient(web_client, config, *, default_channel="")`. Statuses become reactions. Long text is split at `chunk_max_chars`. A fixed set of `extra` keys is forwarded on post and update (`username`, `icon_emoji`, `icon_url`, `blocks`, `reply_broadcast` on post; `blocks` on update). Any other `extra` key raises `ValueError` before the API call. Also provides `upload(..., *, title=None)`, `react`, and `unreact` |
+| `client` | `SlackClient` | `SlackClient(web_client, config)`. Statuses become reactions. Long text is split at `chunk_max_chars`. A fixed set of `extra` keys is forwarded on post and update (`username`, `icon_emoji`, `icon_url`, `blocks`, `reply_broadcast` on post; `blocks` on update). Any other `extra` key raises `ValueError` before the API call. Also provides `upload(..., *, title=None)`, `react`, and `unreact` |
 | `app` | `build_app`, `start_socket_mode` | `build_app(config)` creates a Bolt app. `start_socket_mode(app, config)` blocks in Socket Mode |
 | `inbound` | `to_media_event`, `strip_mentions`, `thread_ts_from_event`, `files_to_attachments` | Converts a Slack event to a `MediaEvent` |
 | `history` | `extract_text_from_message` | Extracts display text from a Slack message dict |

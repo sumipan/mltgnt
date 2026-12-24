@@ -63,14 +63,12 @@ def _validate_extra_keys(extra: Mapping[str, Any] | None, allowed: frozenset[str
 class SlackClient:
     """Post / update / react on Slack.
 
-    ``message_id`` values are ``<channel>:<ts>``. ``default_channel`` is accepted for
-    compatibility but not read.
+    ``message_id`` values are ``<channel>:<ts>``.
     """
 
-    def __init__(self, web_client: Any, config: SlackMediaConfig, *, default_channel: str = "") -> None:
+    def __init__(self, web_client: Any, config: SlackMediaConfig) -> None:
         self._web = web_client
         self._config = config
-        self._default_channel = default_channel
 
     def _locate(self, message_id: str) -> tuple[str, str] | None:
         try:
