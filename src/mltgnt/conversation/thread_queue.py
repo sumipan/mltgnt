@@ -1,7 +1,7 @@
 """Conversation-layer wait queue (#3317).
 
 Keyed by conversation ID; drain only returns TurnInput. No Slack API / dispatch.
-Storage is injected via ConversationConfig (or THREAD_QUEUE_DIR override).
+Storage is injected via ConversationConfig.
 """
 from __future__ import annotations
 
@@ -32,16 +32,12 @@ _log = logging.getLogger(__name__)
 _INBOX_NAME_RE = r"\d{6}-[0-9a-f]{16}\.json"
 
 __all__ = [
-    "THREAD_QUEUE_DIR",
     "admit",
     "read_state",
     "running_conversations",
 ]
 
 AdmitResult = namedtuple("AdmitResult", ["proceed", "queued", "status"])
-
-# Test monkeypatch compatibility (also used as pre-configure fallback)
-THREAD_QUEUE_DIR: Path | None = None
 
 _locks_guard = threading.Lock()
 _locks: dict[str, threading.Lock] = {}
@@ -51,14 +47,11 @@ _config_provider: Callable[[], dict[str, int]] | None = None
 
 def configure(config: ConversationConfig) -> None:
     """Inject queue storage path and thresholds."""
-    global _active_config, THREAD_QUEUE_DIR
+    global _active_config
     _active_config = config
-    THREAD_QUEUE_DIR = config.queue_dir
 
 
 def _thread_queue_dir() -> Path:
-    if THREAD_QUEUE_DIR is not None:
-        return THREAD_QUEUE_DIR
     if _active_config is not None:
         return _active_config.queue_dir
     raise NotConfiguredError(

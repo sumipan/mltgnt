@@ -24,7 +24,6 @@ if TYPE_CHECKING:
 __all__ = [
     "SessionRecord",
     "append_turn",
-    "configure_paths",
     "latest_session",
     "sessions_dir",
 ]
@@ -36,8 +35,6 @@ _KIND_TURN = "turn"
 _KIND_COMPACTED = "compacted"
 
 _active_config: ConversationConfig | None = None
-_sessions_dir_override: Path | None = None
-_ledger_dir_override: Path | None = None
 
 
 @dataclass(frozen=True)
@@ -64,44 +61,25 @@ class TurnSessionRecord:
 
 def configure(config: ConversationConfig) -> None:
     """Inject storage paths from ConversationConfig."""
-    global _active_config, _sessions_dir_override, _ledger_dir_override
+    global _active_config
     _active_config = config
-    _sessions_dir_override = config.sessions_dir
-    _ledger_dir_override = config.ledger_dir
-
-
-def configure_paths(
-    *,
-    sessions_dir: Path | None = None,
-    ledger_dir: Path | None = None,
-) -> None:
-    """Inject storage paths (host compatibility path)."""
-    global _sessions_dir_override, _ledger_dir_override
-    if sessions_dir is not None:
-        _sessions_dir_override = sessions_dir
-    if ledger_dir is not None:
-        _ledger_dir_override = ledger_dir
 
 
 def sessions_dir() -> Path:
-    if _sessions_dir_override is not None:
-        return _sessions_dir_override
     if _active_config is not None:
         return _active_config.sessions_dir
     raise NotConfiguredError(
         "session_store is not configured; call mltgnt.conversation.configure() first",
-        hint="call mltgnt.conversation.configure(ConversationConfig(...)) or session_store.configure_paths(sessions_dir=...)",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...))",
     )
 
 
 def _ledger_dir() -> Path:
-    if _ledger_dir_override is not None:
-        return _ledger_dir_override
     if _active_config is not None:
         return _active_config.ledger_dir
     raise NotConfiguredError(
         "session_store is not configured; call mltgnt.conversation.configure() first",
-        hint="call mltgnt.conversation.configure(ConversationConfig(...)) or session_store.configure_paths(ledger_dir=...)",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...))",
     )
 
 

@@ -16,7 +16,7 @@ from mltgnt.memory._sufficiency import SearchAction, SufficiencyResult
 
 @pytest.fixture
 def store(tmp_path, monkeypatch):
-    monkeypatch.setattr(session_store, "_sessions_dir_override", tmp_path)
+    monkeypatch.setattr(session_store, "sessions_dir", lambda: tmp_path)
     return tmp_path
 
 

@@ -65,10 +65,22 @@ def _message(room: str) -> HubMessage:
 
 
 def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rooms: tuple[Any, ...]):
-    monkeypatch.setattr(thread_queue, "THREAD_QUEUE_DIR", tmp_path / "queue")
-    monkeypatch.setattr(session_store, "_sessions_dir_override", None)
-    monkeypatch.setattr(session_store, "_ledger_dir_override", None)
-    session_store.configure_paths(sessions_dir=tmp_path / "sessions", ledger_dir=tmp_path / "ledger")
+    import mltgnt.conversation as conv
+    from mltgnt.config import ConversationConfig
+    from mltgnt.conversation import session_compact, thread_index, thread_persona_store
+
+    for mod in (conv, thread_queue, session_store, thread_index, thread_persona_store, session_compact):
+        monkeypatch.setattr(mod, "_active_config", None)
+    monkeypatch.setattr(thread_persona_store, "_store_path_override", None)
+    conv.configure(
+        ConversationConfig(
+            queue_dir=tmp_path / "queue",
+            sessions_dir=tmp_path / "sessions",
+            ledger_dir=tmp_path / "ledger",
+            thread_index_dir=tmp_path / "thread_index",
+            thread_persona_path=tmp_path / "thread_persona.jsonl",
+        )
+    )
     config = HubMediaConfig(
         state_dir=tmp_path / "state",
         pending_dir=tmp_path / "pending",
@@ -105,7 +117,7 @@ def test_quiet_room_runs_hook_only(tmp_path: Path, monkeypatch: pytest.MonkeyPat
     assert client.posts == []
     assert session_store.load_turns(event.conversation_id) == []
     qdir = tmp_path / "queue"
-    assert not qdir.exists() or not any(qdir.rglob("*.json"))
+    assert not qdir.exists() or not any(p for p in qdir.rglob("*.json") if p.name != ".conversation-format.json")
 
 
 def test_plain_room_starts_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -161,9 +161,3 @@ def run_preflight(
         thread_context=thread_context,
         preflight_note=build_preflight_note_fn(instruction),
     )
-
-
-# Re-export for tests and host compatibility
-utc_now = _utc_now
-build_thread_tail = _build_thread_tail
-SKILL_ESTIMATE_THREAD_TAIL_CHARS = _SKILL_ESTIMATE_THREAD_TAIL_CHARS

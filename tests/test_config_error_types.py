@@ -27,9 +27,9 @@ def test_unconfigured_conversation_helpers_raise_not_configured(monkeypatch, cal
     monkeypatch.delenv("THREAD_PERSONA_TTL_DAYS", raising=False)
     for name in ("_active_config", "_store_path_override"):
         monkeypatch.setattr(thread_persona_store, name, None)
-    for name in ("_active_config", "_sessions_dir_override", "_ledger_dir_override"):
+    for name in ("_active_config",):
         monkeypatch.setattr(session_store, name, None)
-    for name in ("_active_config", "THREAD_QUEUE_DIR"):
+    for name in ("_active_config",):
         monkeypatch.setattr(thread_queue, name, None)
     with pytest.raises(ConfigError) as excinfo:
         call()
@@ -37,6 +37,7 @@ def test_unconfigured_conversation_helpers_raise_not_configured(monkeypatch, cal
     assert isinstance(err, RuntimeError)
     assert err.code == "CONVERSATION_NOT_CONFIGURED"
     assert "mltgnt.conversation.configure(" in err.hint
+    assert "configure_paths" not in err.hint
 
 
 def test_thread_persona_ttl_days_env_removed(monkeypatch):
