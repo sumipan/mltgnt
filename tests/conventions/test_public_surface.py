@@ -96,9 +96,24 @@ def test_all_names_exist(module_name):
     assert not missing, "\n".join(missing)
 
 
+def _all_names(tree: ast.Module) -> set[str]:
+    names: set[str] = set()
+    for node in tree.body:
+        if isinstance(node, (ast.Assign, ast.AnnAssign)):
+            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
+            if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+                if isinstance(node.value, (ast.List, ast.Tuple)):
+                    names |= {
+                        e.value
+                        for e in node.value.elts
+                        if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                    }
+    return names
+
+
 def _unexported_imports(tree: ast.Module) -> list[str]:
     bound: set[str] = set()
-    exported: set[str] = set()
+    exported = _all_names(tree)
     for node in tree.body:
         if isinstance(node, ast.Import):
             for alias in node.names:
@@ -108,15 +123,6 @@ def _unexported_imports(tree: ast.Module) -> list[str]:
                 continue
             for alias in node.names:
                 bound.add(alias.asname or alias.name)
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)):
-            targets = node.targets if isinstance(node, ast.Assign) else [node.target]
-            if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
-                if isinstance(node.value, (ast.List, ast.Tuple)):
-                    exported |= {
-                        e.value
-                        for e in node.value.elts
-                        if isinstance(e, ast.Constant) and isinstance(e.value, str)
-                    }
     return sorted(bound - exported)
 
 
@@ -160,3 +166,58 @@ def test_cli_module_has_subcommand_with_working_help(command, capsys):
         cli_main.main([command, "--help"])
     capsys.readouterr()
     assert excinfo.value.code == 0
+
+
+ASK_NAMES = [
+    "Ask",
+    "AskOption",
+    "AskStatus",
+    "AskStore",
+    "AskStoreError",
+    "AskReceiver",
+    "post_ask",
+    "answer_from_reaction",
+    "expire_asks",
+]
+
+SINGLE_OWNER_NAMES: dict[str, str] = {
+    "Outcome": "mltgnt.skill.outcome",
+    **{name: "mltgnt.ask" for name in ASK_NAMES},
+}
+
+
+def _foreign_owners(exports: dict[str, set[str]], owners: dict[str, str]) -> list[str]:
+    hits = []
+    for module, names in exports.items():
+        for name in names:
+            if name in owners and owners[name] != module:
+                hits.append(f"{module}.{name}")
+    return sorted(hits)
+
+
+def test_single_owner_names_have_one_entrance():
+    exports = {
+        _module_name(path): _all_names(ast.parse(path.read_text(encoding="utf-8")))
+        for path in _py_files()
+    }
+    assert _foreign_owners(exports, SINGLE_OWNER_NAMES) == []
+
+
+def test_foreign_owners_helper_detects_second_entrance():
+    exports = {
+        "mltgnt.ask": {"AskStore"},
+        "mltgnt.ask.store": {"AskStore"},
+        "mltgnt.scheduler": {"Outcome"},
+    }
+    assert _foreign_owners(exports, SINGLE_OWNER_NAMES) == [
+        "mltgnt.ask.store.AskStore",
+        "mltgnt.scheduler.Outcome",
+    ]
+
+
+def test_ask_names_importable_from_package():
+    import mltgnt.ask
+
+    assert sorted(mltgnt.ask.__all__) == sorted(ASK_NAMES)
+    for name in ASK_NAMES:
+        assert hasattr(mltgnt.ask, name)

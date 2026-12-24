@@ -481,7 +481,7 @@ Scheduled and delegated skill execution goes through `run_skill` in `mltgnt.sche
 
 ### `mltgnt.skill.outcome`
 
-Import from `mltgnt.skill.outcome` (also re-exported from `mltgnt.scheduler`).
+Import from `mltgnt.skill.outcome`; it is the only import path for `Outcome`.
 
 `Outcome` is a frozen dataclass with fields `outcome`, `body`, `status`, `code`, `detail`, and `declarations`. Build instances with `Outcome.ok(body, status=..., declarations=...)`, `Outcome.skipped(code)`, and `Outcome.failed(code, detail)`. Invalid field combinations raise `ValueError`. `code` values match `[A-Z][A-Z0-9_]*`.
 
@@ -555,7 +555,7 @@ A declaration with `approval: true` (it needs `run`) is not executed until it is
 
 | Names | Purpose |
 |-------|---------|
-| `Outcome`, `PersonaScheduler`, `ScheduleJob`, `atomic_write_text`, `load_schedule_jobs` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
+| `PersonaScheduler`, `ScheduleJob`, `atomic_write_text`, `load_schedule_jobs` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|

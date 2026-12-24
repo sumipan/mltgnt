@@ -85,3 +85,17 @@ def test_load_schedule_jobs_behavior(tmp_path: Path) -> None:
     jobs = load_schedule_jobs(path)
     assert len(jobs) == 1
     assert isinstance(jobs[0], ScheduleJob)
+
+
+def test_scheduler_does_not_export_outcome() -> None:
+    assert "Outcome" not in mltgnt.scheduler.__all__
+    assert not hasattr(mltgnt.scheduler, "Outcome")
+    with pytest.raises(ImportError):
+        from mltgnt.scheduler import Outcome  # noqa: F401
+
+
+def test_outcome_from_skill_outcome() -> None:
+    import mltgnt.scheduler.runner
+    from mltgnt.skill.outcome import Outcome
+
+    assert mltgnt.scheduler.runner.Outcome is Outcome

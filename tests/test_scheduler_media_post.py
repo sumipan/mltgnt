@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from mltgnt.scheduler import Outcome, PersonaScheduler, ScheduleJob
+from mltgnt.scheduler import PersonaScheduler, ScheduleJob
+from mltgnt.skill.outcome import Outcome
 
 DISPLAY = {"username": "bot", "icon_emoji": ":robot:"}
 
