@@ -50,23 +50,6 @@ if TYPE_CHECKING:
     from mltgnt.interfaces.turn import TurnHandler
     from mltgnt.skill.models import SkillMeta
 
-def _legacy_post_id(result: Any) -> str | None:
-    """Extract a message id from a legacy ``post_message`` return value."""
-    if isinstance(result, str) and result:
-        return result
-    ts = None
-    if isinstance(result, dict):
-        ts = result.get("ts")
-    else:
-        getter = getattr(result, "get", None)
-        if callable(getter):
-            try:
-                ts = getter("ts")
-            except Exception:
-                ts = None
-    return ts if isinstance(ts, str) and ts else None
-
-
 class PersonaScheduler(BaseRunner):
     """
     Intended to tick every 1 second. Started as a daemon thread from main.
@@ -644,21 +627,13 @@ class PersonaScheduler(BaseRunner):
                 post_kwargs = self._fallback_post_kwargs()
         else:
             post_kwargs = self._fallback_post_kwargs()
-        legacy_post = getattr(self.slack, "post_message", None)
-        if callable(legacy_post) and any(k != "thread_ts" for k in post_kwargs):
-            # Slack display options (username / icon_emoji ...) have no MediaClient equivalent.
-            if thread is not None:
-                post_kwargs = {**post_kwargs, "thread_ts": thread}
-            result = legacy_post(text, channel=self.notify_channel(job), **post_kwargs)
-            return _legacy_post_id(result)
         if self._media is not None:
             channel = self.notify_channel(job)
-            thread_ts = thread if thread is not None else post_kwargs.get("thread_ts")
+            thread_arg = thread if thread is not None else post_kwargs.get("thread_ts")
+            extra = {k: v for k, v in post_kwargs.items() if k != "thread_ts"}
             if job.notify_silent:
-                return self._media.post(
-                    text, channel, thread_ts, extra={"silent": True}
-                )
-            return self._media.post(text, channel, thread_ts)
+                extra["silent"] = True
+            return self._media.post(text, channel, thread_arg, extra=extra or None)
         return None
 
     def _post(self, job: ScheduleJob, text: str) -> None:
