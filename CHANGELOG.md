@@ -10,6 +10,7 @@
   |---|---|
   | `notify: slack_secretary` | `notify: post` |
   | `notify: slack_custom` + `slack_channel: X` | `notify: post` + `space: X` |
+- `SchedulePaths`, `discover_bodies`, `match`, `match_pipeline`, `PersonaContext`, `format_persona_body`, `build_extra_context` and `lint_skill_meta` are no longer documented as public API; the modules that define them stay, with no stability promise. Migration: `list_personas` is now imported from `mltgnt.persona` (`from mltgnt.persona import list_personas`), and `load_schedule_jobs` from `mltgnt.scheduler` (`from mltgnt.scheduler import load_schedule_jobs`); the old submodule imports still work.
 
 ### Changed
 

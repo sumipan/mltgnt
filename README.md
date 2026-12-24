@@ -415,16 +415,14 @@ Import from `mltgnt.agent.persona_turn` (not re-exported from `mltgnt.agent.__al
 
 | Names | Purpose |
 |-------|---------|
-| `Persona`, `load_persona`, `run_persona_prompt` | `mltgnt.persona.__all__`. `list_personas` lives in `mltgnt.persona.registry` |
+| `Persona`, `list_personas`, `load_persona`, `run_persona_prompt` | `mltgnt.persona.__all__` |
 | `PersonaValidationError` | See [Error Reference](#error-reference) |
-| `PersonaContext` | `mltgnt.persona.types` — resolved persona context for one turn |
-| `format_persona_body` | `mltgnt.persona.formatter` — tone formatting for persona body text |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
-| `Persona` | dataclass | `name`, `fm`, `sections`, `body`, `path`, `weight_map` | `mltgnt.persona.loader` |
+| `Persona` | dataclass | `name`, `fm`, `sections`, `body`, `path`, `weight_map` | `mltgnt.persona` |
 | `load_persona` | function | `(name, *, persona_dir=None, config=None) -> Persona` | `mltgnt.persona` |
-| `list_personas` | function | `(persona_dir, exclude_stems=None) -> list[str]` | `mltgnt.persona.registry` |
+| `list_personas` | function | `(persona_dir, exclude_stems=None) -> list[str]` | `mltgnt.persona` |
 | `run_persona_prompt` | function | `(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` | `mltgnt.persona` |
 
 `run_persona_prompt` uses the persona's `engine`. If the persona does not set one, it uses `mltgnt.persona.schema.system_default_engine()`.
@@ -475,14 +473,7 @@ When `recent_peer` is omitted, every other thread within the time window is elig
 | `discover`, `load` | Find and parse skill files |
 | `missing_requires` | `(skills: dict[str, SkillMeta], *, provided: Collection[str]) -> dict[str, list[str]]`. Skills whose `SkillMeta.requires` capabilities are not in `provided` |
 | `run` | `(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult`. Substitutes `$ARGUMENTS`, `$PERSONA`, `$SKILL_DIR`, `$REPO_ROOT`, `$0`, `$1`, ..., plus `$KEY` for each name in `get_skill_config().passthrough_env` (environment value, empty when unset; built-ins win). Other `$KEY` stay as is |
-| `discover_bodies` (module helper, not in `__all__`) | `discover` + load each body for memory integration |
-| `match` (import from `mltgnt.skill.matcher`) | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> SkillMatchResult`. LLM and AgenticSkillDiscoverer stages run only when `engine` is set |
-| `match_pipeline` (import from `mltgnt.skill.matcher`) | `async (user_input, skills, persona_skills=None, model=None, *, engine=None) -> list[SkillMatchResult]`. Splits on ` | ` and delegates each segment to `match` |
-| `build_extra_context` (import from `mltgnt.skill.context`) | Extra prompt context from skill knowledge files and persona memory |
-| `lint_skill_meta` (import from `mltgnt.skill.lint`) | Validates skill frontmatter |
-| `SkillMeta` | Import from `mltgnt.skill.models`. `SkillFile`, `SkillRunResult`, `SkillMatchResult`, `ArtifactSpec`, `ProducesSpec`, `ConsumesSpec` are importable from `mltgnt.skill.models` |
-
-When `engine` is `None` or empty, `match` stops after slash, literal, and trigger matching (no LLM). When `engine` is set and `model` is omitted, the LLM matcher uses the ghdag default for that engine (`claude` uses `claude-haiku-4-5-20251001`).
+| `SkillMeta` | Import from `mltgnt.skill` |
 
 SKILL.md frontmatter `requires` lists the host capabilities a skill needs, as a list of non-empty strings (for example `requires: [slack_post, web_fetch]`). Duplicates are dropped in order. A missing or `null` value becomes `[]`. Any other shape (a string, a mapping, an empty string item) raises `ValueError` while parsing the frontmatter, and `discover` logs a warning and skips that skill. The parsed list is `SkillMeta.requires`. `mltgnt.skill.missing_requires(skills, *, provided)` returns, for each skill with unmet needs, the names not in `provided`; skills whose needs are all met are omitted. Hosts call it after `discover` to refuse or hide skills they cannot serve.
 
@@ -564,16 +555,15 @@ A declaration with `approval: true` (it needs `run`) is not executed until it is
 
 | Names | Purpose |
 |-------|---------|
-| `Outcome`, `PersonaScheduler`, `ScheduleJob`, `atomic_write_text` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
-| `SchedulePaths` | `mltgnt.scheduler.state` — `SchedulePaths(state_dir)` with per-day state files (`done`, `planned`, `missed`, `failed`, `skipped`) |
-| `load_schedule_jobs` | `mltgnt.scheduler.loader` — `(yaml_path, *, default_timezone="Asia/Tokyo")` |
+| `Outcome`, `PersonaScheduler`, `ScheduleJob`, `atomic_write_text`, `load_schedule_jobs` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
 
 | Name | Kind | Signature / fields | Defined in |
 |------|------|--------------------|------------|
-| `PersonaScheduler` | class | `(slack, *, config=None, state_dir=None, yaml_path=None, salt="", jobs=None, notify_channel_resolver=None, default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None, append_memory_fn=None, actions=None, memory_config=None, turn_handler=None, state_keep_days=30, declaration_context=None, declaration_receivers=None)`. `slack` is a `MediaClient`. Unless you pass `config=SchedulerConfig(...)`, you must pass `state_dir` (or get it from `config.state_dir`). You must pass `yaml_path`, `config.schedule_yaml`, or `jobs=[...]`; when `jobs` is set, `yaml_path` may stay unset. Missing required paths raise `ConfigError` at construction time (there are no default state or schedule file paths). `turn_handler` runs `action: turn` jobs. `declaration_context` supplies context keys for `run` declarations; `declaration_receivers` handles declarations without `run`. | `mltgnt.scheduler.runner` |
-| `ScheduleJob` | dataclass | See [Scheduler jobs](#scheduler-jobs). Build one with `ScheduleJob.from_dict(raw)` | `mltgnt.scheduler.models` |
+| `PersonaScheduler` | class | `(slack, *, config=None, state_dir=None, yaml_path=None, salt="", jobs=None, notify_channel_resolver=None, default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None, append_memory_fn=None, actions=None, memory_config=None, turn_handler=None, state_keep_days=30, declaration_context=None, declaration_receivers=None)`. `slack` is a `MediaClient`. Unless you pass `config=SchedulerConfig(...)`, you must pass `state_dir` (or get it from `config.state_dir`). You must pass `yaml_path`, `config.schedule_yaml`, or `jobs=[...]`; when `jobs` is set, `yaml_path` may stay unset. Missing required paths raise `ConfigError` at construction time (there are no default state or schedule file paths). `turn_handler` runs `action: turn` jobs. `declaration_context` supplies context keys for `run` declarations; `declaration_receivers` handles declarations without `run`. | `mltgnt.scheduler` |
+| `ScheduleJob` | dataclass | See [Scheduler jobs](#scheduler-jobs). Build one with `ScheduleJob.from_dict(raw)` | `mltgnt.scheduler` |
+| `load_schedule_jobs` | function | `(yaml_path, *, default_timezone="Asia/Tokyo") -> list[ScheduleJob]`. Raises `ScheduleConfigError` | `mltgnt.scheduler` |
 
-`SchedulePaths.prune(today, keep_days=30) -> int` deletes state files named `<job_id>_<YYYY-MM-DD>.<ext>` whose date is older than `today - keep_days`, and returns how many it deleted. Files whose date does not parse, and the interval directory, are left alone. `keep_days < 1` raises `ValueError`. `PersonaScheduler` calls it once per calendar day with `state_keep_days`. A prune failure is logged and does not stop the tick.
+Once per calendar day, `PersonaScheduler(state_keep_days=30)` deletes state files named `<job_id>_<YYYY-MM-DD>.<ext>` whose date is older than `state_keep_days` days. Files whose date does not parse, and the interval directory, are left alone. A `state_keep_days` below `1`, or any other prune failure, is logged as a warning and does not stop the tick.
 
 ### `mltgnt.daemon` and `mltgnt.config`
 
@@ -1057,7 +1047,7 @@ The first ten fields (request gates, persona text up to `persona_cut_re`, and `e
 
 `PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` and `ScheduleJob.from_dict` raise `ScheduleConfigError` (a `ConfigError` and `ValueError`): code `SCHEDULE_UNKNOWN_KEY` for unknown top-level or job keys (the message includes `unknown keys` and close-match hints, and the hint lists the allowed keys), and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys, and every other invalid value (**Unreleased**).
 
-If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory. Once per calendar day the scheduler prunes state files older than `state_keep_days` (default `30`) with `SchedulePaths.prune`.
+If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory. Once per calendar day the scheduler prunes state files older than `state_keep_days` (default `30`).
 
 Built-in actions return `Outcome`. For jobs that write daily state (`mode` other than `interval`, and not `chain_every_run`):
 
@@ -1186,7 +1176,7 @@ Built-in exceptions raised by the public API:
 
 | Exception | Raised by |
 |-----------|-----------|
-| `ValueError` | `SchedulePaths.prune` (`keep_days < 1`), `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
+| `ValueError` | `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `PersonaScheduler` (when `slack` has no `post`), `set_language_pack` |
 | `RuntimeError` | `thread_index` and `session_compact` helpers used before `mltgnt.conversation.configure`; `build_app` / `start_socket_mode` when the token variable is unset |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |
