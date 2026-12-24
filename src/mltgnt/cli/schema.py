@@ -9,7 +9,7 @@ from typing import Any
 
 from mltgnt.skill.schema import load_schema
 
-_SCHEMA_CHOICES = ("skill-frontmatter", "hub-server-config", "persona-frontmatter")
+_SCHEMA_CHOICES = ("skill-frontmatter", "hub-server-config", "persona-frontmatter", "schedule")
 
 
 def _load_bundled_schema(name: str) -> dict[str, Any]:
@@ -38,5 +38,8 @@ def execute(args: argparse.Namespace) -> int:
         return 0
     if args.schema_cmd == "show" and args.name == "persona-frontmatter":
         print(json.dumps(_load_bundled_schema("persona-frontmatter"), indent=2, ensure_ascii=False))
+        return 0
+    if args.schema_cmd == "show" and args.name == "schedule":
+        print(json.dumps(_load_bundled_schema("schedule"), indent=2, ensure_ascii=False))
         return 0
     return 1

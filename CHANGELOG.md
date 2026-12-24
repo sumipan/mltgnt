@@ -35,6 +35,7 @@
 - `mltgnt.memory` now exposes `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC`, `flush_memory_commits` and `judge_for_discover` (alongside `format_timestamp`, `entry_to_json`, `parse_jsonl`), and the new `mltgnt.memory.scoring` module exposes `score_entries` and `ScoredEntry`. `import mltgnt.memory` still does not load numpy; `mltgnt.memory.__all__` is unchanged.
 - `mltgnt schema show hub-server-config` prints the new bundled JSON Schema for the hub server YAML (`src/mltgnt/schemas/hub-server-config.schema.json`). `mltgnt schema show skill-frontmatter` is unchanged.
 - `mltgnt schema show persona-frontmatter` prints the new bundled JSON Schema for persona Markdown frontmatter (`src/mltgnt/schemas/persona-frontmatter.schema.json`). It describes shapes only; `parse_fm` and `load_persona` behave as before.
+- `mltgnt schema show schedule` prints the new bundled JSON Schema for schedule YAML (`src/mltgnt/schemas/schedule.schema.json`). It describes shapes only; `load_schedule_jobs` / `ScheduleJob.from_dict` behave as before.
 
 ## v0.156.0 - 2026-12-24
 

@@ -191,7 +191,7 @@ Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/ml
 | `mltgnt skill explain` | Parse a result file against a skill's declarations |
 | `mltgnt skill catalog` | Build a markdown table of skills from git history at a revision |
 | `mltgnt hub serve` | Run the multi-host hub relay server from a YAML config |
-| `mltgnt schema show` | Print a bundled JSON Schema (skill-frontmatter, hub-server-config, persona-frontmatter) |
+| `mltgnt schema show` | Print a bundled JSON Schema (skill-frontmatter, hub-server-config, persona-frontmatter, schedule) |
 
 ### `mltgnt run`
 
@@ -328,7 +328,7 @@ Prints a bundled JSON Schema to stdout as JSON and exits `0`.
 
 | Argument | Required | Description |
 |----------|----------|-------------|
-| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter), `hub-server-config` (hub server YAML for `mltgnt hub serve`), or `persona-frontmatter` (persona Markdown frontmatter) |
+| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter), `hub-server-config` (hub server YAML for `mltgnt hub serve`), `persona-frontmatter` (persona Markdown frontmatter), or `schedule` (schedule YAML for `PersonaScheduler`) |
 
 ## Public API
 
@@ -1054,7 +1054,7 @@ The first ten fields (request gates, persona text up to `persona_cut_re`, and `e
 
 ### Scheduler jobs
 
-`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` and `ScheduleJob.from_dict` raise `ScheduleConfigError` (a `ConfigError` and `ValueError`): code `SCHEDULE_UNKNOWN_KEY` for unknown top-level or job keys (the message includes `unknown keys` and close-match hints, and the hint lists the allowed keys), and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys, and every other invalid value (**Unreleased**).
+`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` and `ScheduleJob.from_dict` raise `ScheduleConfigError` (a `ConfigError` and `ValueError`): code `SCHEDULE_UNKNOWN_KEY` for unknown top-level or job keys (the message includes `unknown keys` and close-match hints, and the hint lists the allowed keys), and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys, and every other invalid value (**Unreleased**). `mltgnt schema show schedule` prints the JSON Schema with the allowed keys; combination rules stay in the loader.
 
 If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory. Once per calendar day the scheduler prunes state files older than `state_keep_days` (default `30`).
 
