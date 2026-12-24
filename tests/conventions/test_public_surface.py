@@ -19,36 +19,60 @@ def _is_ghdag(name: str) -> bool:
     return name == "ghdag" or name.startswith("ghdag.")
 
 
-def test_ghdag_imports_are_public():
-    hits = []
-    for path in _py_files():
-        tree = ast.parse(path.read_text(encoding="utf-8"))
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                mod = node.module or ""
-                if node.level != 0 or not _is_ghdag(mod):
+def _ghdag_import_hits(path: Path) -> list[str]:
+    hits: list[str] = []
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            mod = node.module or ""
+            if node.level != 0 or not _is_ghdag(mod):
+                continue
+            if len(mod.split(".")) > 2:
+                hits.append(f"{path}:{node.lineno} {mod}")
+                continue
+            module = importlib.import_module(mod)
+            exported = getattr(module, "__all__", None)
+            for alias in node.names:
+                if exported is None or alias.name == "*" or alias.name not in exported:
+                    hits.append(f"{path}:{node.lineno} {mod}.{alias.name}")
+        elif isinstance(node, ast.Import):
+            for alias in node.names:
+                if not _is_ghdag(alias.name):
                     continue
-                module = importlib.import_module(mod)
-                exported = getattr(module, "__all__", None)
-                for alias in node.names:
-                    if exported is None or alias.name == "*" or alias.name not in exported:
-                        hits.append(f"{path}:{node.lineno} {mod}.{alias.name}")
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if not _is_ghdag(alias.name):
-                        continue
-                    parts = alias.name.split(".")
-                    try:
-                        importlib.import_module(alias.name)
-                    except ImportError:
-                        hits.append(f"{path}:{node.lineno} {alias.name}")
-                        continue
-                    for i in range(1, len(parts)):
-                        parent = importlib.import_module(".".join(parts[:i]))
-                        last = parts[i]
-                        if last not in getattr(parent, "__all__", ()) and last.startswith("_"):
-                            hits.append(f"{path}:{node.lineno} {'.'.join(parts[:i])}.{last}")
+                parts = alias.name.split(".")
+                if len(parts) > 2:
+                    hits.append(f"{path}:{node.lineno} {alias.name}")
+                    continue
+                try:
+                    importlib.import_module(alias.name)
+                except ImportError:
+                    hits.append(f"{path}:{node.lineno} {alias.name}")
+                    continue
+                for i in range(1, len(parts)):
+                    parent = importlib.import_module(".".join(parts[:i]))
+                    last = parts[i]
+                    if last not in getattr(parent, "__all__", ()) and last.startswith("_"):
+                        hits.append(f"{path}:{node.lineno} {'.'.join(parts[:i])}.{last}")
+    return hits
+
+
+def test_ghdag_imports_are_public():
+    hits: list[str] = []
+    for path in _py_files():
+        hits.extend(_ghdag_import_hits(path))
     assert not hits, "\n".join(hits)
+
+
+def test_ghdag_import_hits_detects_deep_module(tmp_path):
+    deep = tmp_path / "deep.py"
+    deep.write_text("from ghdag.io.exec_jsonl import extract_uuid\n", encoding="utf-8")
+    hits = _ghdag_import_hits(deep)
+    assert len(hits) == 1
+    assert "ghdag.io.exec_jsonl" in hits[0]
+
+    ok = tmp_path / "ok.py"
+    ok.write_text("from ghdag.io import extract_uuid\n", encoding="utf-8")
+    assert _ghdag_import_hits(ok) == []
 
 
 def _module_name(path: Path) -> str:

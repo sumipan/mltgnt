@@ -270,7 +270,7 @@ def run_job_with_reply(
 ) -> tuple[Outcome, Any | None]:
     """Enqueue one order, wait via ghdag ``wait_result``, return Outcome and reply."""
     from ghdag import GhdagError
-    from ghdag.io.exec_jsonl import extract_uuid
+    from ghdag.io import extract_uuid
     from ghdag.pipeline import TaskQueue
     from ghdag.workflow import StepConfig
 
