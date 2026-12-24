@@ -34,7 +34,7 @@ def _assert_compat(err: BaseException) -> None:
 
 def test_unknown_top_key(tmp_path):
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, _UNKNOWN_TOP))
+        load_schedule_jobs(_write(tmp_path, _UNKNOWN_TOP), default_timezone="UTC")
     _assert_compat(ei.value)
     assert ei.value.code == "SCHEDULE_UNKNOWN_KEY"
     assert ei.value.hint == "Allowed: jobs"
@@ -42,7 +42,7 @@ def test_unknown_top_key(tmp_path):
 
 def test_unknown_job_key(tmp_path):
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, _UNKNOWN_JOB))
+        load_schedule_jobs(_write(tmp_path, _UNKNOWN_JOB), default_timezone="UTC")
     _assert_compat(ei.value)
     assert ei.value.code == "SCHEDULE_UNKNOWN_KEY"
     assert ei.value.hint == "Allowed: " + ", ".join(sorted(_JOB_KEYS))
@@ -61,19 +61,19 @@ def test_unknown_job_key(tmp_path):
 )
 def test_invalid(tmp_path, text):
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, text))
+        load_schedule_jobs(_write(tmp_path, text), default_timezone="UTC")
     _assert_compat(ei.value)
     assert ei.value.code == "SCHEDULE_INVALID"
 
 
 def test_missing_required_key_message(tmp_path):
     with pytest.raises(ScheduleConfigError, match="missing required key 'action'"):
-        load_schedule_jobs(_write(tmp_path, "jobs:\n  - id: a\n    mode: interval\n"))
+        load_schedule_jobs(_write(tmp_path, "jobs:\n  - id: a\n    mode: interval\n"), default_timezone="UTC")
 
 
 def test_scheduler_keeps_code_and_hint(tmp_path):
     path = _write(tmp_path, _UNKNOWN_JOB)
-    sched = PersonaScheduler(None, state_dir=tmp_path / "state", yaml_path=path)
+    sched = PersonaScheduler(None, state_dir=tmp_path / "state", yaml_path=path, timezone="UTC")
     with pytest.raises(ScheduleConfigError) as ei:
         sched._load_all_jobs()
     assert ei.value.code == "SCHEDULE_UNKNOWN_KEY"
@@ -87,7 +87,7 @@ def test_cli_run_once_unknown_key(tmp_path, monkeypatch, capsys):
         "from mltgnt.scheduler import PersonaScheduler\n"
         "def make():\n"
         f"    return PersonaScheduler(None, state_dir=Path({str(tmp_path / 'state')!r}),"
-        f" yaml_path=Path({str(path)!r}))\n",
+        f" yaml_path=Path({str(path)!r}), timezone='UTC')\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))
@@ -111,17 +111,18 @@ def _notify_job(extra: str) -> str:
 
 def test_notify_post_silent_and_space_load(tmp_path):
     for extra in ("    notify: post\n", "    notify: silent\n"):
-        jobs = load_schedule_jobs(_write(tmp_path, _notify_job(extra)))
+        jobs = load_schedule_jobs(_write(tmp_path, _notify_job(extra)), default_timezone="UTC")
         assert jobs[0].space is None
     jobs = load_schedule_jobs(
-        _write(tmp_path, _notify_job("    notify: post\n    space: C1\n"))
+        _write(tmp_path, _notify_job("    notify: post\n    space: C1\n")),
+        default_timezone="UTC",
     )
     assert jobs[0].space == "C1"
 
 
 def test_notify_slack_secretary_removed(tmp_path):
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, _notify_job("    notify: slack_secretary\n")))
+        load_schedule_jobs(_write(tmp_path, _notify_job("    notify: slack_secretary\n")), default_timezone="UTC")
     assert ei.value.code == "SCHEDULE_INVALID"
     assert "slack_secretary" in str(ei.value)
     assert "job a" in str(ei.value)
@@ -131,7 +132,7 @@ def test_notify_slack_secretary_removed(tmp_path):
 def test_notify_slack_custom_removed(tmp_path):
     text = _notify_job("    notify: slack_custom\n    slack_channel: C1\n")
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, text))
+        load_schedule_jobs(_write(tmp_path, text), default_timezone="UTC")
     assert ei.value.code == "SCHEDULE_INVALID"
     assert "slack_custom" in str(ei.value)
     assert "space: C1" in ei.value.hint
@@ -139,14 +140,14 @@ def test_notify_slack_custom_removed(tmp_path):
 
 def test_slack_custom_without_channel_hint(tmp_path):
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, _notify_job("    notify: slack_custom\n")))
+        load_schedule_jobs(_write(tmp_path, _notify_job("    notify: slack_custom\n")), default_timezone="UTC")
     assert "space: <channel>" in ei.value.hint
 
 
 def test_slack_channel_key_removed(tmp_path):
     text = _notify_job("    notify: post\n    slack_channel: C1\n")
     with pytest.raises(ScheduleConfigError) as ei:
-        load_schedule_jobs(_write(tmp_path, text))
+        load_schedule_jobs(_write(tmp_path, text), default_timezone="UTC")
     assert ei.value.code == "SCHEDULE_INVALID"
     assert "slack_channel" in str(ei.value)
     assert "space" in ei.value.hint
@@ -163,10 +164,11 @@ def test_slack_channel_not_a_field():
 
 def test_should_notify_slack_post_only(tmp_path):
     sched = PersonaScheduler(
-        None, state_dir=tmp_path / "state", yaml_path=tmp_path / "s.yaml"
+        None, state_dir=tmp_path / "state", yaml_path=tmp_path / "s.yaml",
+        timezone="UTC",
     )
-    post = load_schedule_jobs(_write(tmp_path, _notify_job("    notify: post\n")))[0]
-    silent = load_schedule_jobs(_write(tmp_path, _notify_job("    notify: silent\n")))[0]
+    post = load_schedule_jobs(_write(tmp_path, _notify_job("    notify: post\n")), default_timezone="UTC")[0]
+    silent = load_schedule_jobs(_write(tmp_path, _notify_job("    notify: silent\n")), default_timezone="UTC")[0]
     assert sched._should_notify_slack(post) is True
     assert sched._should_notify_slack(silent) is False
 
@@ -178,7 +180,7 @@ def test_cli_run_once_slack_secretary(tmp_path, monkeypatch, capsys):
         "from mltgnt.scheduler import PersonaScheduler\n"
         "def make():\n"
         f"    return PersonaScheduler(None, state_dir=Path({str(tmp_path / 'state')!r}),"
-        f" yaml_path=Path({str(path)!r}))\n",
+        f" yaml_path=Path({str(path)!r}), timezone='UTC')\n",
         encoding="utf-8",
     )
     monkeypatch.syspath_prepend(str(tmp_path))

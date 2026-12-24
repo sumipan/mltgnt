@@ -11,7 +11,6 @@ from mltgnt.scheduler.models import (  # noqa: F401
     ActionFn,
     DAY_NAMES,
     ScheduleJob,
-    _DEFAULT_TIMEZONE,
     _parse_hhmm,
     _to_minutes_since_midnight,
 )

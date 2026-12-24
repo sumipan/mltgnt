@@ -112,7 +112,8 @@ def _patrol_job() -> ScheduleJob:
                 "observe_skill": "observe",
                 "speak_skill": "speak",
             },
-        }
+        },
+        default_timezone="UTC",
     )
 
 

@@ -24,7 +24,6 @@ from mltgnt.scheduler.models import (
     DAY_NAMES,
     ActionFn,
     ScheduleJob,
-    _DEFAULT_TIMEZONE,
     _parse_hhmm,
     _to_minutes_since_midnight,
 )
@@ -66,6 +65,7 @@ class PersonaScheduler(BaseRunner):
         state_dir: Optional[Path] = None,
         yaml_path: Optional[Path] = None,
         salt: str = "",
+        timezone: str | None = None,
         jobs: Optional[list[ScheduleJob]] = None,
         notify_channel_resolver: Optional[Callable[[ScheduleJob], str]] = None,
         persona_channels: Mapping[str, str] | None = None,
@@ -113,16 +113,33 @@ class PersonaScheduler(BaseRunner):
                 "yaml_path=..., or jobs=[...]"
             )
 
+        if timezone is not None:
+            resolved_tz = timezone
+        elif config is not None:
+            resolved_tz = config.timezone
+        else:
+            raise ConfigError(
+                "PersonaScheduler needs a time zone (SchedulerConfig.timezone): pass "
+                "config=SchedulerConfig(..., timezone=...) or timezone=..."
+            )
+        try:
+            if not resolved_tz:
+                raise ValueError("empty time zone")
+            ZoneInfo(resolved_tz)
+        except (ValueError, KeyError) as exc:
+            raise ConfigError(
+                f"PersonaScheduler: invalid time zone {resolved_tz!r} (SchedulerConfig.timezone)"
+            ) from exc
+
         self._state_dir = resolved_state_dir
         self._yaml_path = resolved_yaml_path
 
         if config is not None:
             self._salt = salt or config.salt
-            self._default_tz = config.timezone
         else:
             self._salt = salt
-            self._default_tz = _DEFAULT_TIMEZONE
 
+        self._default_tz = resolved_tz
         self.slack = slack
         self._media: Optional["MediaClient"] = adapt_client(slack) if slack is not None else None
         self.state_dir = self._state_dir

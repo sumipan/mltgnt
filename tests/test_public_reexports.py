@@ -82,7 +82,7 @@ def test_load_schedule_jobs_behavior(tmp_path: Path) -> None:
         "    interval_minutes: 5\n",
         encoding="utf-8",
     )
-    jobs = load_schedule_jobs(path)
+    jobs = load_schedule_jobs(path, default_timezone="UTC")
     assert len(jobs) == 1
     assert isinstance(jobs[0], ScheduleJob)
 

@@ -8,7 +8,6 @@ import yaml
 from mltgnt.exceptions import ScheduleConfigError
 from mltgnt.scheduler.models import (
     ScheduleJob,
-    _DEFAULT_TIMEZONE,
     _reject_unknown_schedule_top_keys,
 )
 
@@ -18,7 +17,7 @@ logger = logging.getLogger(__name__)
 def load_schedule_jobs(
     yaml_path: Path,
     *,
-    default_timezone: str = _DEFAULT_TIMEZONE,
+    default_timezone: str,
 ) -> list[ScheduleJob]:
     if not yaml_path.is_file():
         logger.warning(

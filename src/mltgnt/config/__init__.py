@@ -119,7 +119,6 @@ class MemoryConfig:
     compact_target_bytes: int = 25_600
     preferences_section_name: str = "User’s preferences and tendencies"
     protected_layers: tuple[str, ...] = ("caveat",)
-    timezone: str = "Asia/Tokyo"  # used by _redistribute_entries
     dream_model: str = ""  # empty: engine default via call_llm
     dream_engine: str = ""  # empty: system_default_engine()
     use_dream_summary: bool = False
@@ -134,7 +133,7 @@ class SchedulerConfig:
 
     schedule_yaml: Path
     state_dir: Path
-    timezone: str = "Asia/Tokyo"
+    timezone: str
     salt: str = ""
 
 

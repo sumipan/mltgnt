@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import difflib
+import zoneinfo
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
@@ -70,7 +71,6 @@ def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
         raise _unknown_keys_error("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS)
 
 
-_DEFAULT_TIMEZONE = "Asia/Tokyo"
 
 
 def _parse_hhmm(s: str) -> tuple[int, int]:
@@ -125,6 +125,18 @@ def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
     raise ScheduleConfigError(f"job {jid}: every_week_on must be a string or list of day names")
 
 
+def _check_timezone(jid: str, name: str) -> str:
+    try:
+        if not name:
+            raise ValueError("empty time zone")
+        zoneinfo.ZoneInfo(name)
+    except (ValueError, KeyError) as exc:
+        raise ScheduleConfigError(
+            f"job {jid}: timezone {name!r} is not a valid IANA time zone"
+        ) from exc
+    return name
+
+
 @dataclass
 class ScheduleJob:
     id: str
@@ -132,7 +144,7 @@ class ScheduleJob:
     action: str
     notify: str
     notify_silent: bool = False
-    timezone: str = _DEFAULT_TIMEZONE
+    timezone: str = field(kw_only=True)
     enabled: bool = True
     action_args: dict[str, Any] = field(default_factory=dict)
     every_day_at: Optional[str] = None
@@ -157,7 +169,7 @@ class ScheduleJob:
     upstream_output: Optional[str] = None  # runtime only; never parsed from YAML
 
     @classmethod
-    def from_dict(cls, raw: dict[str, Any], *, default_timezone: str = _DEFAULT_TIMEZONE) -> "ScheduleJob":
+    def from_dict(cls, raw: dict[str, Any], *, default_timezone: str) -> "ScheduleJob":
         if not isinstance(raw, dict):
             raise ScheduleConfigError(f"job entry must be a dict, got {type(raw).__name__}")
         if "on_exit" in raw:
@@ -200,7 +212,7 @@ class ScheduleJob:
         mode = str(raw["mode"])
         action = str(raw["action"])
         notify = str(raw.get("notify", "silent"))
-        tz = str(raw.get("timezone", default_timezone))
+        tz = _check_timezone(jid, str(raw.get("timezone", default_timezone)))
         enabled = bool(raw.get("enabled", True))
         args = raw.get("action_args") or {}
         if not isinstance(args, dict):

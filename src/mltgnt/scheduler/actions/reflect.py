@@ -254,7 +254,7 @@ def run_reflect_action(
     if arg_err is not None:
         return Outcome.failed("USAGE_ERROR", arg_err)
 
-    resolved_now = now or datetime.now(ZoneInfo(job.timezone or "UTC"))
+    resolved_now = now or datetime.now(ZoneInfo(job.timezone))
     if resolved_now.tzinfo is None:
         return Outcome.failed(
             "USAGE_ERROR",

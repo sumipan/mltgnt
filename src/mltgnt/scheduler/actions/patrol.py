@@ -402,7 +402,7 @@ def run_patrol_action(
     ask_client: MediaClient | None = None,
     ask_store: AskStore | None = None,
 ) -> Outcome:
-    resolved_now = now or datetime.now(ZoneInfo(job.timezone or default_tz))
+    resolved_now = now or datetime.now(ZoneInfo(job.timezone))
     tz = resolved_now.tzinfo
     if tz is None:
         return Outcome.failed(

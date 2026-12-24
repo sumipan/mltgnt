@@ -23,7 +23,7 @@ class _BothClient:
 def _job(**kw) -> ScheduleJob:
     d = {"id": "j1", "action": "echo", "space": "C1", "notify": "post", "mode": "scheduled", "every_day_at": "09:00"}
     d.update(kw)
-    return ScheduleJob.from_dict(d)
+    return ScheduleJob.from_dict(d, default_timezone="UTC")
 
 
 def _sched(tmp_path, client, job, display=DISPLAY, actions=None):
@@ -32,6 +32,7 @@ def _sched(tmp_path, client, job, display=DISPLAY, actions=None):
         client,
         state_dir=tmp_path / "state",
         jobs=[job],
+        timezone="UTC",
         actions=actions,
         **kw,
     )

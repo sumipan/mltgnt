@@ -33,6 +33,7 @@ def _prompt(
         mode="scheduled",
         action="skill",
         notify="none",
+        timezone="UTC",
         action_args=aa,
         upstream_output=upstream_output,
     )
