@@ -37,7 +37,7 @@ def test_unconfigured_conversation_helpers_raise_not_configured(monkeypatch, cal
     assert isinstance(err, RuntimeError)
     assert err.code == "CONVERSATION_NOT_CONFIGURED"
     assert "mltgnt.conversation.configure(" in err.hint
-    assert "configure_paths" not in err.hint
+    assert "configure_" not in err.hint
 
 
 def test_thread_persona_ttl_days_env_removed(monkeypatch):

@@ -34,11 +34,9 @@ def _config(base):
 
 
 def test_removed_names_are_absent():
-    assert not hasattr(thread_queue, "THREAD_QUEUE_DIR")
-    assert "THREAD_QUEUE_DIR" not in thread_queue.__all__
-    for name in ("configure_paths", "_sessions_dir_override", "_ledger_dir_override"):
-        assert not hasattr(session_store, name)
-    assert "configure_paths" not in session_store.__all__
+    for mod in (thread_queue, session_store):
+        assert not [n for n in dir(mod) if n.endswith(("_DIR", "_dir_override")) or n.startswith("configure_")]
+        assert not [n for n in getattr(mod, "__all__", ()) if n.startswith("configure_") or n.endswith("_DIR")]
     for name in ("utc_now", "build_thread_tail", "SKILL_ESTIMATE_THREAD_TAIL_CHARS"):
         assert not hasattr(dispatch_preflight, name)
 
@@ -60,4 +58,4 @@ def test_unconfigured_hint_names_only_configure(monkeypatch):
     with pytest.raises(NotConfiguredError) as excinfo:
         session_store.sessions_dir()
     assert "mltgnt.conversation.configure(" in excinfo.value.hint
-    assert "configure_paths" not in excinfo.value.hint
+    assert "configure_" not in excinfo.value.hint
