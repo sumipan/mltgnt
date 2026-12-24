@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 import secrets
@@ -12,6 +11,8 @@ from collections.abc import Callable, Iterable, Mapping
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, NamedTuple
+
+from ghdag.io import append_jsonl
 
 __all__: list[str] = []
 
@@ -164,16 +165,9 @@ class JsonlMessageStore:
         return row
 
     def _write_row(self, day: date, row: dict[str, Any]) -> None:
-        line = json.dumps(row, ensure_ascii=False) + "\n"
         path = self.path_for(day)
         path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("a", encoding="utf-8") as f:
-            fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-            try:
-                f.write(line)
-                f.flush()
-            finally:
-                fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+        append_jsonl(path, row)
 
     def revise(self, message_id: str, kind: str, **changes: Any) -> dict[str, Any] | None:
         """Append a new snapshot of ``message_id`` with ``changes``; None when the id is unknown."""

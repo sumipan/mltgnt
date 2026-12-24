@@ -4,13 +4,14 @@ Keyed by conversation ID. LLM calls are injected callbacks. No external engine S
 """
 from __future__ import annotations
 
-import fcntl
 import json
 import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
+
+from ghdag.io import file_lock
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.interfaces import id_map
@@ -241,32 +242,28 @@ def compact(
 
     wrote_file = False
     if not dry_run:
-        with open(lock_path, "w") as lock_fd:
-            fcntl.flock(lock_fd, fcntl.LOCK_EX)
-            try:
-                turns_current, unreadable_now = _read_entries(path)
-                if unreadable_now:
-                    _log.warning(
-                        "session_compact: skipping compaction for %s in %s: "
-                        "unreadable lines %s; repair or remove the line(s)",
-                        conversation_id,
-                        path,
-                        unreadable_now,
-                    )
-                    return _no_op_compaction(turn_entries)
-
-                new_turns = turns_current[snapshot_len:]
-                final_entries = [compacted_entry] + middle + new_turns
-
-                atomic_write_text(
+        with file_lock(lock_path):
+            turns_current, unreadable_now = _read_entries(path)
+            if unreadable_now:
+                _log.warning(
+                    "session_compact: skipping compaction for %s in %s: "
+                    "unreadable lines %s; repair or remove the line(s)",
+                    conversation_id,
                     path,
-                    "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries)
-                    + "\n",
-                    encoding="utf-8",
+                    unreadable_now,
                 )
-                wrote_file = True
-            finally:
-                fcntl.flock(lock_fd, fcntl.LOCK_UN)
+                return _no_op_compaction(turn_entries)
+
+            new_turns = turns_current[snapshot_len:]
+            final_entries = [compacted_entry] + middle + new_turns
+
+            atomic_write_text(
+                path,
+                "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries)
+                + "\n",
+                encoding="utf-8",
+            )
+            wrote_file = True
     else:
         final_entries = [compacted_entry] + middle
 

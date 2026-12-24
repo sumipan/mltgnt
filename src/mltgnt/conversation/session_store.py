@@ -5,7 +5,6 @@ Storage is injected via ConversationConfig.
 """
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import logging
@@ -13,6 +12,8 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from ghdag.io import append_jsonl
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.exceptions import NotConfiguredError
@@ -148,11 +149,7 @@ def append_turn(
     }
     if entry["persona"] is None:
         del entry["persona"]
-    line = json.dumps(entry, ensure_ascii=False) + "\n"
-    with open(path, "a", encoding="utf-8") as f:
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
-        f.write(line)
-        f.flush()
+    append_jsonl(path, entry)
 
 
 def _read_entries(path: Path) -> tuple[list[dict], list[int]]:
