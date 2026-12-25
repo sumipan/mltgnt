@@ -24,12 +24,13 @@ from pathlib import Path
 from typing import Any, Literal, Protocol
 
 from mltgnt.interfaces import id_map
+from mltgnt.media._core.jsonl_store import parse_event_id
 from mltgnt.media._core.types import MediaEvent, MediaReaction
 from mltgnt.media.webchat.config import ResolvedWebChatChannel, WebChatMediaConfig
 from mltgnt.media.webchat.files import WebChatFiles
 from mltgnt.media.webchat.inbound import DEFAULT_AUTHOR, file_entries, to_media_event
 from mltgnt.media.webchat.pwa import manifest as pwa_manifest
-from mltgnt.media.webchat.pwa import resolve_pwa_icon, service_worker_source
+from mltgnt.media.webchat.pwa import resolve_pwa_icon, safe_asset_path, service_worker_source
 from mltgnt.media.webchat.push import PushSubscriptionStore, PushWorker, push_enabled, validate_delete_body, validate_subscription
 from mltgnt.media.webchat.store import WebChatStore
 from mltgnt.media.webchat.ui import INDEX_HTML
@@ -48,34 +49,6 @@ class EventHandler(Protocol):
     """What the app needs from ``MediaBridge``."""
 
     def handle_event(self, event: MediaEvent) -> Any: ...
-
-
-def parse_event_id(value: str | None) -> tuple[date, int] | None:
-    """``<YYYY-MM-DD>:<offset>`` -> ``(day, offset)``; None when missing or malformed."""
-    if not value:
-        return None
-    day_text, sep, offset_text = value.partition(":")
-    if not sep:
-        return None
-    try:
-        day = date.fromisoformat(day_text)
-        offset = int(offset_text)
-    except ValueError:
-        return None
-    if offset < 0:
-        return None
-    return day, offset
-
-
-def safe_asset_path(assets_dir: Path, name: str) -> Path | None:
-    """Return a regular file directly under ``assets_dir``, or None when unsafe."""
-    if not name or "/" in name or "\\" in name or name in (".", "..") or ".." in name:
-        return None
-    base = assets_dir.resolve()
-    candidate = (assets_dir / name).resolve()
-    if candidate.parent != base or not candidate.is_file():
-        return None
-    return candidate
 
 
 def _sse(row: dict[str, Any], event_id: str) -> str:

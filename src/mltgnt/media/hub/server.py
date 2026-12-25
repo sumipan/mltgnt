@@ -5,7 +5,6 @@ import difflib
 import json
 import logging
 import os
-import re
 import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
@@ -18,14 +17,13 @@ import yaml
 
 from mltgnt import __version__
 from mltgnt.exceptions import ConfigError
-from mltgnt.interfaces.hub import HubMessage, HubRevision, parse_author
-from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS
+from mltgnt.interfaces.hub import HubMessage, HubRevision, _validate_identifier, parse_author
+from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS, parse_event_id
 from mltgnt.media.hub.guard import GuardConfig, check
 
 __all__ = ["HubServerConfig", "load_server_config"]
 
 _log = logging.getLogger(__name__)
-_IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _EXTRA_HINT = "fastapi is not installed; install the extra: pip install 'mltgnt[hub]'"
 _SSE_KINDS = frozenset(MESSAGE_KINDS)
 _SCHEMA_HINT = "run 'mltgnt schema show hub-server-config' for the full shape"
@@ -39,31 +37,6 @@ _TOKEN_ENV_HINT = "token_env: a non-empty mapping of host id to environment vari
 _GUARD_HINT = (
     "guard: a mapping with hop_limit, max_agent_run, min_interval_sec, room_daily_limit"
 )
-
-
-def _validate_identifier(value: str, *, field: str) -> str:
-    if not _IDENTIFIER_RE.fullmatch(value):
-        raise ValueError(f"invalid {field}: {value!r}")
-    if ".." in value:
-        raise ValueError(f"invalid {field}: {value!r}")
-    return value
-
-
-def parse_cursor(value: str | None) -> tuple[date, int] | None:
-    """``<YYYY-MM-DD>:<offset>`` -> ``(day, offset)``; None when missing or malformed."""
-    if not value:
-        return None
-    day_text, sep, offset_text = value.partition(":")
-    if not sep:
-        return None
-    try:
-        day = date.fromisoformat(day_text)
-        offset = int(offset_text)
-    except ValueError:
-        return None
-    if offset < 0:
-        return None
-    return day, offset
 
 
 @dataclass(frozen=True)
@@ -368,7 +341,7 @@ def _memory_list_page(
         messages = [row for _seq, row in chunk]
         cursor = _memory_cursor(chunk[-1][0]) if chunk else None
         return {"messages": messages, "cursor": cursor}
-    _day, offset = parse_cursor(after) or (date.min, -1)
+    _day, offset = parse_event_id(after) or (date.min, -1)
     if offset < 0:
         raise ValueError("invalid cursor offset")
     page = store.read_after(offset)
@@ -652,7 +625,7 @@ def create_app(
         if room in config.memory_rooms:
             if not isinstance(store, MemoryMessageStore):
                 raise HTTPException(status_code=503, detail="store unavailable")
-            if after is not None and parse_cursor(after) is None:
+            if after is not None and parse_event_id(after) is None:
                 raise HTTPException(status_code=422, detail="invalid cursor")
             try:
                 return _memory_list_page(store, after, limit=limit)
@@ -662,7 +635,7 @@ def create_app(
             today = store.today()
             start = (today, 0)
         else:
-            parsed = parse_cursor(after)
+            parsed = parse_event_id(after)
             if parsed is None:
                 raise HTTPException(status_code=422, detail="invalid cursor")
             start = parsed
@@ -696,7 +669,7 @@ def create_app(
                 raise HTTPException(status_code=503, detail="store unavailable")
             header = request.headers.get("last-event-id")
             if header:
-                resume = parse_cursor(header)
+                resume = parse_event_id(header)
                 if resume is None:
                     raise HTTPException(status_code=422, detail="invalid cursor")
                 start_offset = resume[1]
@@ -709,7 +682,7 @@ def create_app(
             )
         header = request.headers.get("last-event-id")
         if header:
-            resume = parse_cursor(header)
+            resume = parse_event_id(header)
             if resume is None:
                 raise HTTPException(status_code=422, detail="invalid cursor")
         else:

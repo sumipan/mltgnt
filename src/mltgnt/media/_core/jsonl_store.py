@@ -49,6 +49,23 @@ _DERIVED_ROW_KEYS = frozenset(
 )
 
 
+def parse_event_id(value: str | None) -> tuple[date, int] | None:
+    """``<YYYY-MM-DD>:<offset>`` -> ``(day, offset)``; None when missing or malformed."""
+    if not value:
+        return None
+    day_text, sep, offset_text = value.partition(":")
+    if not sep:
+        return None
+    try:
+        day = date.fromisoformat(day_text)
+        offset = int(offset_text)
+    except ValueError:
+        return None
+    if offset < 0:
+        return None
+    return day, offset
+
+
 def _now() -> datetime:
     return datetime.now().astimezone()
 

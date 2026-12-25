@@ -13,7 +13,8 @@ __all__: list[str] = []
 _PWA_ICON_FIELD = {192: "pwa_icon_192", 512: "pwa_icon_512"}
 
 
-def _safe_asset_path(assets_dir: Path, name: str) -> Path | None:
+def safe_asset_path(assets_dir: Path, name: str) -> Path | None:
+    """Return a regular file directly under ``assets_dir``, or None when unsafe."""
     if not name or "/" in name or "\\" in name or name in (".", "..") or ".." in name:
         return None
     base = assets_dir.resolve()
@@ -86,7 +87,7 @@ def resolve_pwa_icon(config: WebChatMediaConfig, size: Literal[192, 512]) -> Pat
     if custom_name:
         if config.assets_dir is None:
             return None
-        path = _safe_asset_path(config.assets_dir, custom_name)
+        path = safe_asset_path(config.assets_dir, custom_name)
         return path
     builtin = _builtin_icon_path(size)
     return builtin if builtin.is_file() else None
