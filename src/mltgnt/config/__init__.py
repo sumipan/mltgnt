@@ -71,6 +71,31 @@ DEFAULT_WEIGHT_MAP = _CanonicalWeightMap(
 )
 
 
+_HINT_SKILL_REQUIRES_SKIP_CONFLICT = (
+    "Either drop requires_skip_message or keep notify_requires_skip=True."
+)
+_HINT_SKILL_CAPABILITY_TOOLS = (
+    'Example: capability_tools={"search": ("mcp__server__tool",)}; keys are non-empty '
+    "capability names, values are tuples of names of the form mcp__<server>__<tool>."
+)
+_HINT_SKILL_NAMED_COMMANDS = (
+    'Example: named_commands={"list-items": ("mytool", "list")}; keys use lowercase '
+    "letters, digits and hyphens and start with a letter; values are non-empty tuples "
+    "of non-empty strings."
+)
+_HINT_NOTES_COMMIT_CONFIG = (
+    'Example: NotesCommitConfig(subject_prefix="notes", pre_commit=(("make", "fmt"),)); '
+    "subject_prefix is not blank and each pre_commit entry is a non-empty argv tuple."
+)
+_HINT_HOST_ROOTS_INVALID = (
+    'Example: HostRoots(notes=Path("/srv/notes"), host=Path("/srv/host")); both paths '
+    "are existing directories, different, and neither inside the other."
+)
+_HINT_HOST_ROOTS_ALREADY_SET = (
+    "set_host_roots can be called only once per process with different roots "
+    "(repeating the same roots is a no-op); get_host_roots() returns the current ones."
+)
+
 @dataclass(frozen=True)
 class PersonaConfig:
     """Settings required for persona load and interpretation."""
@@ -183,6 +208,7 @@ class SkillConfig:
             raise ConfigError(
                 "requires_skip_message and notify_requires_skip=False are mutually exclusive",
                 code="SKILL_REQUIRES_SKIP_CONFLICT",
+                hint=_HINT_SKILL_REQUIRES_SKIP_CONFLICT,
             )
         value = self.passthrough_env
         if isinstance(value, str):
@@ -194,6 +220,7 @@ class SkillConfig:
             raise ConfigError(
                 "capability_tools must be a mapping of capability names to tool tuples",
                 code="SKILL_CAPABILITY_TOOLS_INVALID",
+                hint=_HINT_SKILL_CAPABILITY_TOOLS,
             )
         normalized: dict[str, tuple[str, ...]] = {}
         for key, tool_names in tools_raw.items():
@@ -201,11 +228,13 @@ class SkillConfig:
                 raise ConfigError(
                     f"capability_tools key must be a non-empty string: {key!r}",
                     code="SKILL_CAPABILITY_TOOLS_INVALID",
+                    hint=_HINT_SKILL_CAPABILITY_TOOLS,
                 )
             if isinstance(tool_names, str):
                 raise ConfigError(
                     f"capability_tools[{key!r}] must be a sequence of tool names, not str",
                     code="SKILL_CAPABILITY_TOOLS_INVALID",
+                    hint=_HINT_SKILL_CAPABILITY_TOOLS,
                 )
             try:
                 names_tuple = tuple(tool_names)
@@ -214,6 +243,7 @@ class SkillConfig:
                     f"capability_tools[{key!r}] must be a sequence of tool names: "
                     f"{tool_names!r}",
                     code="SKILL_CAPABILITY_TOOLS_INVALID",
+                    hint=_HINT_SKILL_CAPABILITY_TOOLS,
                 ) from exc
             for tool_name in names_tuple:
                 if (
@@ -224,6 +254,7 @@ class SkillConfig:
                     raise ConfigError(
                         f"capability_tools[{key!r}] invalid MCP tool name: {tool_name!r}",
                         code="SKILL_CAPABILITY_TOOLS_INVALID",
+                        hint=_HINT_SKILL_CAPABILITY_TOOLS,
                     )
             normalized[key] = names_tuple
         object.__setattr__(self, "capability_tools", MappingProxyType(normalized))
@@ -233,6 +264,7 @@ class SkillConfig:
             raise ConfigError(
                 "named_commands must be a mapping of names to argv tuples",
                 code="SKILL_NAMED_COMMANDS_INVALID",
+                hint=_HINT_SKILL_NAMED_COMMANDS,
             )
         named_normalized: dict[str, tuple[str, ...]] = {}
         for key, argv_raw in named_raw.items():
@@ -240,11 +272,13 @@ class SkillConfig:
                 raise ConfigError(
                     f"named_commands key must match ^[a-z][a-z0-9-]*$: {key!r}",
                     code="SKILL_NAMED_COMMANDS_INVALID",
+                    hint=_HINT_SKILL_NAMED_COMMANDS,
                 )
             if isinstance(argv_raw, str):
                 raise ConfigError(
                     f"named_commands[{key!r}] must be a sequence of strings, not str",
                     code="SKILL_NAMED_COMMANDS_INVALID",
+                    hint=_HINT_SKILL_NAMED_COMMANDS,
                 )
             try:
                 argv_tuple = tuple(argv_raw)
@@ -252,12 +286,14 @@ class SkillConfig:
                 raise ConfigError(
                     f"named_commands[{key!r}] must be a sequence of strings: {argv_raw!r}",
                     code="SKILL_NAMED_COMMANDS_INVALID",
+                    hint=_HINT_SKILL_NAMED_COMMANDS,
                 ) from exc
             if not argv_tuple or not all(isinstance(part, str) and part for part in argv_tuple):
                 raise ConfigError(
                     f"named_commands[{key!r}] must be a non-empty sequence of "
                     f"non-empty strings: {argv_raw!r}",
                     code="SKILL_NAMED_COMMANDS_INVALID",
+                    hint=_HINT_SKILL_NAMED_COMMANDS,
                 )
             named_normalized[key] = argv_tuple
         object.__setattr__(self, "named_commands", MappingProxyType(named_normalized))
@@ -300,6 +336,7 @@ class NotesCommitConfig:
             raise ConfigError(
                 "notes commit subject_prefix must not be blank",
                 code="NOTES_COMMIT_CONFIG_INVALID",
+                hint=_HINT_NOTES_COMMIT_CONFIG,
             )
         normalized: list[tuple[str, ...]] = []
         for entry in self.pre_commit:
@@ -307,12 +344,14 @@ class NotesCommitConfig:
                 raise ConfigError(
                     "notes commit pre_commit entries must be argv tuples",
                     code="NOTES_COMMIT_CONFIG_INVALID",
+                    hint=_HINT_NOTES_COMMIT_CONFIG,
                 )
             argv = tuple(entry)
             if not argv:
                 raise ConfigError(
                     "notes commit pre_commit argv must not be empty",
                     code="NOTES_COMMIT_CONFIG_INVALID",
+                    hint=_HINT_NOTES_COMMIT_CONFIG,
                 )
             normalized.append(argv)
         object.__setattr__(self, "pre_commit", tuple(normalized))
@@ -358,6 +397,7 @@ class HostRoots:
                 raise ConfigError(
                     f"host root path is not a directory: {label}={path!s}",
                     code="HOST_ROOTS_INVALID",
+                    hint=_HINT_HOST_ROOTS_INVALID,
                 )
         notes_resolved = self.notes.resolve()
         host_resolved = self.host.resolve()
@@ -365,11 +405,13 @@ class HostRoots:
             raise ConfigError(
                 "notes and host roots must not resolve to the same path",
                 code="HOST_ROOTS_INVALID",
+                hint=_HINT_HOST_ROOTS_INVALID,
             )
         if _paths_nested(notes_resolved, host_resolved):
             raise ConfigError(
                 "notes and host roots must not contain one another",
                 code="HOST_ROOTS_INVALID",
+                hint=_HINT_HOST_ROOTS_INVALID,
             )
 
 
@@ -392,4 +434,5 @@ def set_host_roots(roots: HostRoots) -> None:
     raise ConfigError(
         "host roots were already configured for this process",
         code="HOST_ROOTS_ALREADY_SET",
+        hint=_HINT_HOST_ROOTS_ALREADY_SET,
     )
