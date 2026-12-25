@@ -307,7 +307,7 @@ def _tool_setup(tmp_path, monkeypatch):
     notes.mkdir()
     host.mkdir()
     monkeypatch.setattr(mltgnt.config, "_host_roots", HostRoots(notes=notes, host=host))
-    return _meta(tmp_path, commands=[SkillCommand(name="say", run=("echo",))])
+    return _meta(tmp_path, commands=[SkillCommand(name="say", run=("printf", "result[%s]"))])
 
 
 TOOL_CALL = 'working\n```mltgnt-tool\n{"tool": "say", "args": ["fixture-token"]}\n```'
@@ -320,7 +320,7 @@ def test_command_tool_result_is_fed_back_to_the_engine(tmp_path, repo_root, fake
     assert out.outcome == "ok"
     assert out.body == "final answer"
     assert len(fake.steps) == 2
-    assert "fixture-token" in fake.steps[1].prompt
+    assert "result[fixture-token]" in fake.steps[1].prompt
 
 
 def test_command_tool_rounds_are_limited(tmp_path, repo_root, fake, monkeypatch):
