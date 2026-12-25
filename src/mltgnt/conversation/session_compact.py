@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Callable
 from ghdag.io import file_lock
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import (
     _KIND_COMPACTED,
@@ -84,7 +85,10 @@ def needs_compaction(
 def _make_llm_call() -> Callable[[str], str]:
     factory = _llm_factory
     if factory is None:
-        raise RuntimeError("session_compact LLM factory is not configured")
+        raise NotConfiguredError(
+            "session_compact LLM factory is not configured",
+            hint="call mltgnt.conversation.session_compact.configure_llm_factory(...) or pass llm_call= to compact()",
+        )
     return factory()
 
 
@@ -129,8 +133,9 @@ def audit_path() -> Path:
         return _active_config.audit_path
     if _active_config is not None:
         return _active_config.sessions_dir.parent / "audit.jsonl"
-    raise RuntimeError(
-        "session_compact is not configured; call mltgnt.conversation.configure() first"
+    raise NotConfiguredError(
+        "session_compact is not configured; call mltgnt.conversation.configure() first",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...))",
     )
 
 

@@ -60,7 +60,7 @@ class PatrolConfigError(ConfigError, ValueError):
 
 
 class NotConfiguredError(ConfigError, RuntimeError):
-    """A conversation-layer helper ran before mltgnt.conversation.configure()."""
+    """A conversation-layer helper ran before it was configured (mltgnt.conversation.configure() or session_compact.configure_llm_factory())."""
 
     code = "CONVERSATION_NOT_CONFIGURED"
 

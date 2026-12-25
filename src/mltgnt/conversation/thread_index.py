@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 
 if TYPE_CHECKING:
@@ -29,19 +30,22 @@ def configure(config: ConversationConfig) -> None:
     _active_config = config
 
 
+def _not_configured() -> NotConfiguredError:
+    return NotConfiguredError(
+        "thread_index is not configured; call mltgnt.conversation.configure() first",
+        hint="call mltgnt.conversation.configure(ConversationConfig(...))",
+    )
+
+
 def _thread_index_dir() -> Path:
     if _active_config is None:
-        raise RuntimeError(
-            "thread_index is not configured; call mltgnt.conversation.configure() first"
-        )
+        raise _not_configured()
     return _active_config.thread_index_dir
 
 
 def _posts_dir() -> Path:
     if _active_config is None:
-        raise RuntimeError(
-            "thread_index is not configured; call mltgnt.conversation.configure() first"
-        )
+        raise _not_configured()
     if _active_config.posts_dir is not None:
         return _active_config.posts_dir
     return _active_config.thread_index_dir.parent / "posts"

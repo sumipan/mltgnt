@@ -1,8 +1,14 @@
 import pytest
 
 from mltgnt.config import ConversationConfig
-from mltgnt.conversation import session_store, thread_persona_store, thread_queue
-from mltgnt.exceptions import ConfigError, EngineConfigError
+from mltgnt.conversation import (
+    session_compact,
+    session_store,
+    thread_index,
+    thread_persona_store,
+    thread_queue,
+)
+from mltgnt.exceptions import ConfigError, EngineConfigError, NotConfiguredError
 from mltgnt.persona.schema import VALID_ENGINES, system_default_engine
 
 
@@ -22,6 +28,9 @@ def test_invalid_default_engine_is_config_error(monkeypatch):
     session_store.sessions_dir,
     lambda: session_store.latest_session("s:t"),
     lambda: thread_queue.read_state("s:t"),
+    thread_index._thread_index_dir,
+    thread_index._posts_dir,
+    session_compact.audit_path,
 ])
 def test_unconfigured_conversation_helpers_raise_not_configured(monkeypatch, call):
     monkeypatch.delenv("THREAD_PERSONA_TTL_DAYS", raising=False)
@@ -31,6 +40,8 @@ def test_unconfigured_conversation_helpers_raise_not_configured(monkeypatch, cal
         monkeypatch.setattr(session_store, name, None)
     for name in ("_active_config",):
         monkeypatch.setattr(thread_queue, name, None)
+    monkeypatch.setattr(thread_index, "_active_config", None)
+    monkeypatch.setattr(session_compact, "_active_config", None)
     with pytest.raises(ConfigError) as excinfo:
         call()
     err = excinfo.value
@@ -38,6 +49,28 @@ def test_unconfigured_conversation_helpers_raise_not_configured(monkeypatch, cal
     assert err.code == "CONVERSATION_NOT_CONFIGURED"
     assert "mltgnt.conversation.configure(" in err.hint
     assert "configure_" not in err.hint
+
+
+def test_make_llm_call_without_factory_raises_not_configured(monkeypatch):
+    monkeypatch.setattr(session_compact, "_llm_factory", None)
+    with pytest.raises(NotConfiguredError) as excinfo:
+        session_compact._make_llm_call()
+    err = excinfo.value
+    assert isinstance(err, RuntimeError)
+    assert err.code == "CONVERSATION_NOT_CONFIGURED"
+    assert "configure_llm_factory" in err.hint
+
+
+def test_not_configured_is_caught_by_except_runtime_error(monkeypatch):
+    monkeypatch.setattr(thread_index, "_active_config", None)
+    monkeypatch.setattr(session_compact, "_llm_factory", None)
+    for call in (thread_index._thread_index_dir, session_compact._make_llm_call):
+        caught = None
+        try:
+            call()
+        except RuntimeError as e:
+            caught = e
+        assert isinstance(caught, NotConfiguredError)
 
 
 def test_thread_persona_ttl_days_env_removed(monkeypatch):
