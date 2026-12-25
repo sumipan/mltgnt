@@ -506,519 +506,190 @@ jobs:
 
 ## CLI Reference
 
-Subcommands match `argparse` in `src/mltgnt/cli/`. The CLI is defined in `src/mltgnt/cli/main.py` (`run`), `src/mltgnt/cli/memory.py` (`memory dream show`, `memory dream forget`, `memory migrate`), `src/mltgnt/cli/skill.py` (`skill lint`, `skill explain`, `skill catalog`), `src/mltgnt/cli/schedule.py` (`schedule run-once`), `src/mltgnt/cli/hub.py` (`hub serve`), and `src/mltgnt/cli/schema.py` (`schema show`). Running `mltgnt` with no subcommand prints help and exits with `0`. An unknown option or a missing required argument on any subcommand prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits with `2`.
+`mltgnt` with no subcommand prints help and exits `0`. An unknown option or a missing required argument prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits `2` (`_ContractParser.error` in `src/mltgnt/cli/main.py`). Every `MltgntError` is printed as `error[<CODE>]: <message>` (plus `hint:` when set) on stderr.
 
 | Command | Purpose |
 |---------|---------|
-| `mltgnt run` | Start host-provided daemon components under a PID lock |
-| `mltgnt schedule run-once` | Run one scheduled job once, the same way the scheduler runs it, without writing daemon state |
-| `mltgnt memory dream show` | Print a persona's dream summary |
+| `mltgnt run` | Start host-provided daemon components under a PID lock until SIGINT or SIGTERM |
+| `mltgnt schedule run-once` | Run one scheduled job once, the way the scheduler runs it, without writing daemon state |
+| `mltgnt memory dream show` | Print `<chat-dir>/<persona>/memory/dream.json` as `=== <category> (source_entries: N) ===` sections |
 | `mltgnt memory dream forget` | Delete one category from a persona's dream summary |
-| `mltgnt memory migrate` | Migrate a memory store to the current storage format |
+| `mltgnt memory migrate` | Migrate episodic and semantic JSONL under `--chat-dir` to the current storage format |
+| `mltgnt conversation migrate` | Rename queue, session and thread-index entries to reversible storage keys |
+| `mltgnt hub serve` | Run the hub relay server from a YAML config (`hub` extra) |
 | `mltgnt skill lint` | Validate `SKILL.md` files under a skills tree |
-| `mltgnt skill explain` | Parse a result file against a skill's declarations |
-| `mltgnt skill catalog` | Build a markdown table of skills from git history at a revision |
-| `mltgnt hub serve` | Run the multi-host hub relay server from a YAML config |
-| `mltgnt schema show` | Print a bundled JSON Schema (skill-frontmatter, hub-server-config, persona-frontmatter, schedule) |
+| `mltgnt skill explain` | Parse a result file against a skill's declarations and print JSON (`body`, `status`, `declarations`, `violations`) |
+| `mltgnt skill fence` | Check host code against the skill fence ledger |
+| `mltgnt skill import-fence` | Check which host modules skill scripts import |
+| `mltgnt skill portable` | Report each skill's portability stage and findings |
+| `mltgnt skill catalog` | Print a markdown table of skills read from git history at a revision |
+| `mltgnt persona fence` | Check host code against the persona fence ledger |
+| `mltgnt schema show` | Print a bundled JSON Schema |
 
-### `mltgnt run`
+#### Arguments
 
-Imports `MODULE` and calls `FUNCTION()`, which returns a list of `DaemonComponent` objects. `DaemonRunner` then runs them under a PID lock until SIGINT or SIGTERM arrives.
+`(repeatable)` options may be given more than once. Arguments without a default are required unless marked optional.
 
-| Option | Required | Default | Description |
-|--------|----------|---------|-------------|
-| `--components MODULE:FUNCTION` | yes | - | Component factory, for example `myhost.daemon:components` |
-| `--pid-file PATH` | no | `/tmp/mltgnt_daemon.pid` | PID lock file (held with an exclusive file lock while the daemon runs; a file left by a crashed daemon does not block a new start) |
+| Command | Arguments |
+|---------|-----------|
+| `run` | `--components MODULE:FUNCTION` (factory returning `DaemonComponent` objects, for example `myhost.daemon:components`); `--pid-file PATH` (default `/tmp/mltgnt_daemon.pid`) |
+| `schedule run-once` | `job_id`; `--scheduler MODULE:FUNCTION` (factory returning an unstarted `PersonaScheduler`); `--notify` (optional, post notifications); `--json` (optional, one JSON object on stdout) |
+| `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice and exits `0` |
+| `memory dream forget` | `persona`; `--category NAME`; `--chat-dir PATH`. Codes `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND` |
+| `memory migrate` | `--chat-dir PATH`; `--timezone NAME` (IANA zone for timestamps stored without one); `--dry-run` (optional); `--skip-unreadable` (optional, move unreadable lines to `<file>.unreadable.jsonl`) |
+| `conversation migrate` | `--queue-dir PATH`; `--sessions-dir PATH`; `--thread-index-dir PATH`; `--dry-run` (optional) |
+| `hub serve` | `config` (hub server YAML; `mltgnt schema show hub-server-config` lists the keys) |
+| `skill lint` | `skills_dir`; `--all` (optional); `--json` (optional) |
+| `skill explain` | `skill_dir`; `--result PATH` |
+| `skill fence` | `skills_dir`; `--ledger PATH`; `--code PATH` (repeatable); `--json` (optional) |
+| `skill import-fence` | `skills_dir`; `--tools PATH`; `--ledger PATH`; `--package NAME` (repeatable) |
+| `skill portable` | `skills_dir`; `--ledger PATH`; `--package NAME` (repeatable); `--root-env NAME` (repeatable, optional); `--json` (optional) |
+| `skill catalog` | `skills_dir` (relative to `--repo`); `--repo PATH` (default `.`); `--rev REV` (default `HEAD`); `--issue-repo OWNER/REPO` (optional); `--titles PATH` (optional, JSON map `OWNER/REPO#N` to title); `--out PATH` (optional, default stdout) |
+| `persona fence` | `persona_dir`; `--ledger PATH`; `--code PATH` (repeatable) |
+| `schema show` | `NAME`: `skill-frontmatter`, `hub-server-config`, `persona-frontmatter` or `schedule` |
 
-| Exit code | Meaning |
-|-----------|---------|
-| `0` | Normal shutdown |
-| `1` | Any other `MltgntError` |
-| `2` | `ConfigError`: `--components` is not in `module:function` form, the module cannot be imported, or the attribute is missing or not callable |
-| `3` | `DependencyError`: another process holds the PID lock |
+`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array. Only `error` lines make the exit code `1`; `skill lint` on a tree without any `SKILL.md` exits `2`.
 
-### `mltgnt schedule run-once`
+`conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`. A store directory it cannot read or write is reported with `CONVERSATION_STORE_READ_FAILED` or `CONVERSATION_STORE_WRITE_FAILED` and exits `2`.
 
-Imports `MODULE` and calls `FUNCTION()`, which returns an unstarted `PersonaScheduler` (not the list of `DaemonComponent` objects that `mltgnt run --components` returns). The command resolves the job by `job_id` from the same schedule definition the daemon uses and runs it once via `PersonaScheduler.run_once`. A malformed, unimportable, missing or non-callable `--scheduler` factory raises `ConfigError` (`CONFIG_INVALID`, exit `2`) whose message names `--scheduler`.
+#### Exit codes
 
-| Argument / option | Required | Description |
-|-------------------|----------|-------------|
-| `job_id` | yes | Job id from the schedule definition |
-| `--scheduler MODULE:FUNCTION` | yes | Factory returning an unstarted `PersonaScheduler` |
-| `--notify` | no | Post notifications the same way as the daemon scheduler |
-| `--json` | no | Print a single JSON object on stdout |
+| Exit code | Meaning | Commands |
+|-----------|---------|----------|
+| `0` | Success, normal shutdown, or nothing to report | all |
+| `1` | Findings reported (`skill lint` errors, `skill fence`, `skill import-fence`, `skill portable`, `persona fence`) | those commands |
+| `1` | Migration stopped (`memory migrate` without `--dry-run`), or unreadable entries or key collisions (`conversation migrate`) | `memory migrate`, `conversation migrate` |
+| `1` | Any `MltgntError` other than `ConfigError` and `DependencyError` (for example `DREAM_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `SCHEDULE_JOB_NOT_FOUND`) | all |
+| `1` | Job outcome `ok` with status `ALREADY_APPLIED` | `schedule run-once` |
+| `2` | `ConfigError` (`CONFIG_INVALID`): malformed or unimportable `--components` / `--scheduler`, non-IANA `--timezone`, unreadable `--titles`, bad YAML, no `SKILL.md` found | all |
+| `2` | `USAGE_INVALID` (see above) | all |
+| `2` | Job outcome `failed` with code `INVALID_STATE` | `schedule run-once` |
+| `3` | `DependencyError`: PID lock held, `hub` extra not installed, catalog build failure (`--repo` not a git work tree, `--rev` or `SKILLS_DIR` missing) | `run`, `hub serve`, `skill catalog` |
+| `3` | Job outcome `failed` with code `CONTRACT_VIOLATION` | `schedule run-once` |
+| `64` | Any other `failed` job outcome (`exit_code_for_outcome` in `src/mltgnt/scheduler/runner.py`) | `schedule run-once` |
 
-Jobs with `enabled: false` still run. The command does not write running markers (`running/`), daily outcome markers (`done/`, `failed/`, `skipped/`), `planned/`, or interval last-run state. It does not fire chained downstream jobs; `chain_every_run` jobs run without upstream output. Without `--notify`, nothing is posted and nothing is written to memory. Before running, the command applies the daemon's startup checks to this one job (missing declaration receivers and unchecked `requires`).
-
-Text output prints `outcome: <ok|skipped|failed>`, then optional `status:` and `code:` lines when set, a blank line, then the body on `ok` or `detail` otherwise. With `--json`, stdout is one object with `job_id`, `outcome`, `status`, `code`, `body`, `detail`, `declarations` (each entry has `name`, `mark`, `raw`), and `exit_code`.
-
-| Exit code | Meaning |
-|-----------|---------|
-| `0` | `ok` when status is not `ALREADY_APPLIED`, or `skipped` |
-| `1` | `ok` with status `ALREADY_APPLIED`. `MltgntError` codes `SCHEDULE_JOB_NOT_FOUND` (unknown job id) and `SCHEDULE_JOB_RUNNING` (running marker present). Missing declaration receivers (`DeclarationError`) |
-| `2` | `ConfigError`: invalid `--scheduler` form, import, attribute, or non-callable factory; factory return value is not a `PersonaScheduler`; `SKILL_REQUIRES_UNCHECKED`; schedule definition cannot be loaded. `failed` with code `INVALID_STATE` |
-| `3` | `failed` with code `CONTRACT_VIOLATION` |
-| `64` | Any other `failed` outcome |
-
-### `mltgnt memory dream show`
-
-Prints each section of `<chat-dir>/<persona>/memory/dream.json` as `=== <category> (source_entries: N) ===`, followed by the section content.
-
-| Argument / option | Required | Description |
-|-------------------|----------|-------------|
-| `persona` | yes | Persona name (a directory name under `--chat-dir`) |
-| `--chat-dir PATH` | yes | Parent directory of the persona directories |
-
-Exits with `0`. If no summary exists, it prints a notice and still exits with `0`.
-
-### `mltgnt memory dream forget`
-
-Deletes one category from the dream summary and rewrites `dream.json`.
-
-| Argument / option | Required | Description |
-|-------------------|----------|-------------|
-| `persona` | yes | Persona name (a directory name under `--chat-dir`) |
-| `--category NAME` | yes | Category to delete |
-| `--chat-dir PATH` | yes | Parent directory of the persona directories |
-
-Exits with `0` on success. Exits with `1` and prints `error[DREAM_NOT_FOUND]` if the summary does not exist, or `error[DREAM_CATEGORY_NOT_FOUND]` (the hint lists the existing categories) if the category does not exist.
-
-### `mltgnt memory migrate`
-
-Migrates episodic and semantic JSONL under `--chat-dir` to the current storage format.
-
-| Argument / option | Required | Description |
-|-------------------|----------|-------------|
-| `--chat-dir PATH` | yes | Memory store directory (parent of persona memory) |
-| `--timezone NAME` | yes | IANA timezone for timestamps stored without one (for example `Asia/Tokyo`) |
-| `--dry-run` | no | Report counts without writing |
-| `--skip-unreadable` | no | Move unreadable lines to `<file>.unreadable.jsonl` instead of stopping |
-
-Exits with `0` on success. An invalid timezone raises `ConfigError` and prints `error[CONFIG_INVALID]` (exit code `2`). A missing `--chat-dir` directory prints `error[MEMORY_STORE_NOT_FOUND]` (exit code `1`).
-
-### `mltgnt skill lint`
-
-Walks `SKILLS_DIR` for `SKILL.md` files, validates frontmatter, and prints one `error:` line per issue. Exit code `1` when any error line is printed, `0` when none. Rule V13 is not reported. V15 (`produces.status_markers` shape) and V16 (reserved name `PIPELINE_STATUS` in declarations) make a skill unloadable. When no `SKILL.md` is found, raises `ConfigError` (exit code `2`).
-
-| Argument | Required | Description |
-|----------|----------|-------------|
-| `SKILLS_DIR` | yes | Root directory to search for `SKILL.md` files |
-
-### `mltgnt skill explain`
-
-Reads `SKILL_DIR/SKILL.md` and parses `--result PATH` the way a scheduled skill run would, then prints JSON with `body`, `status`, `declarations` (`name`, `payload`, `mark`), and `violations`. Exit code stays `0` even when violations are present. Missing or unreadable `SKILL.md` or result file raises `ConfigError` (exit code `2`).
-
-| Argument / option | Required | Description |
-|-------------------|----------|-------------|
-| `SKILL_DIR` | yes | Skill directory containing `SKILL.md` |
-| `--result PATH` | yes | Path to a result markdown file |
-
-### `mltgnt skill catalog`
-
-Reads the skills under `SKILLS_DIR` from git history at `--rev` and prints a markdown table of them.
-
-| Argument / option | Required | Default | Description |
-|-------------------|----------|---------|-------------|
-| `SKILLS_DIR` | yes | - | Skills directory path relative to `--repo` |
-| `--repo PATH` | no | `.` | Git repository path |
-| `--rev REV` | no | `HEAD` | Revision to read |
-| `--issue-repo OWNER/REPO` | no | - | Repository for bare `#N` issue references |
-| `--titles PATH` | no | - | JSON object file mapping `OWNER/REPO#N` to issue titles |
-| `--out PATH` | no | - | Write markdown to this file instead of stdout |
-
-| Exit code | Meaning |
-|-----------|---------|
-| `0` | Success |
-| `2` | `ConfigError`: the `--titles` file cannot be read, is not valid JSON, or is not a JSON object |
-| `3` | `DependencyError` (`DEPENDENCY_FAILED`): catalog build failure, for example `--repo` is not a git work tree, `--rev` does not exist, or `SKILLS_DIR` does not exist at `--rev`; printed with a hint |
-
-### `mltgnt hub serve`
-
-Loads a hub server YAML config and runs the FastAPI relay (requires the `hub` extra).
-
-| Argument | Required | Description |
-|----------|----------|-------------|
-| `config` | yes | Path to hub server YAML (`store_dir`, `rooms`, `token_env`, optional `guard` / `ttl_days`) |
-
-Loads YAML via `load_server_config` (see `HubServerConfig`: `store_dir`, `host` default `127.0.0.1`, `port` default `8790`, `rooms`, `token_env` host→env-var map, optional `guard`, `ttl_days` default `7`). Bearer tokens are read from the environment variables named in `token_env` (values are never stored in the YAML). Run `mltgnt schema show hub-server-config` to print the JSON Schema with the allowed keys.
-
-| Exit code | Meaning |
-|-----------|---------|
-| `0` | Normal shutdown (SIGINT / SIGTERM) |
-| `2` | `ConfigError` (missing token env, invalid rooms, bad YAML, and similar) |
-| `3` | `ImportError` when `fastapi` / `uvicorn` are not installed, or `DependencyError` from the server (`pip install 'mltgnt[hub]'`) |
-
-### `mltgnt schema show`
-
-Prints a bundled JSON Schema to stdout as JSON and exits `0`.
-
-| Argument | Required | Description |
-|----------|----------|-------------|
-| `NAME` | yes | `skill-frontmatter` (SKILL.md frontmatter), `hub-server-config` (hub server YAML for `mltgnt hub serve`), `persona-frontmatter` (persona Markdown frontmatter), or `schedule` (schedule YAML for `PersonaScheduler`) |
+`schedule run-once` exits `0` for `ok` (other than `ALREADY_APPLIED`) and for `skipped`.
 
 ## Public API
 
-Symbols below are derived from package `__all__` lists under `src/mltgnt/`.
+Each table lists exactly the `__all__` of its module. Import every name from the module it is listed under. Signatures come from `inspect.signature`, dataclass fields from `dataclasses.fields`.
 
-### Top level: `mltgnt.__all__`
+### Top level and `mltgnt.agent`
 
-`mltgnt.__all__` is empty. The package root exports no public names. Import every name from its subpackage, as listed in the sections below.
+`mltgnt.__all__` is empty; `mltgnt.__version__` (`str`) is the installed distribution version (`"0.0.0"` without package metadata).
 
-`mltgnt.__version__` (`str`) is the installed distribution version, `"0.0.0"` when package metadata is unavailable.
+| `mltgnt.agent` name | Contract |
+|------|----------|
+| `run_work_loop` | `(order_text, *, llm_call, tools, cfg, events_sink=None, skill_runner=None, parent_correlation_id=None) -> WorkLoopOutcome`. Plans, then loops tool calls with Reflexion retries until the tool `finish` (`FINISH_TOOL`, in `mltgnt.agent.work_loop`) is called |
+| `WorkLoopConfig` | frozen dataclass: `max_iterations=40`, `max_reflexions=5`, `tool_skills=()` |
+| `WorkLoopOutcome` | frozen dataclass: `status`, `reason`, `message`, `artifacts`, `plan`, `trace` |
+| `WorkLoopStatus` | `StrEnum`: `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED` (reasons: `deadline_before_plan`, `deadline`, `max_iterations`, `reflexion_exhausted`, `unparseable_response`) |
+| `WorkLoopDeadline` | Exception the host's `llm_call` raises when the time budget is spent; the loop returns `BLOCKED` |
+| `LLMCaller`, `ToolExecutor`, `SkillRunner` | Protocols for the LLM call, tool execution and `run_skill` (`(skill_name, arguments, *, parent_correlation_id) -> Outcome`) |
+| `GhdagSkillRunner` | `(skills, persona, *, engine, model, jobs_dir, exec_done_dir, timeout, permission_by_skill=None, persona_dir=None, enqueue=...)`; a `SkillRunner` that submits through `run_job` |
+| `build_plan_prompt`, `is_plan_prompt`, `parse_plan` | Plan prompt helpers (`parse_plan(raw)` raises `ValueError`) |
+| `run_skill_contract` | `(skills) -> str`: prompt text for the `run_skill` tool, `""` for an empty list |
 
-### `mltgnt.agent`
-
-The names below make up the work loop.
-
-`run_work_loop` runs a multi-step task. It first asks the LLM for a plan, then loops: each step calls the LLM with the full tool trace, runs the chosen tool, and retries with Reflexion when results look like failures or repeats, up to `max_reflexions`. The loop ends when the LLM calls the terminal tool `FINISH_TOOL` (`"finish"`, import from `mltgnt.agent.work_loop`).
+`mltgnt.agent.persona_turn` (not in `mltgnt.agent.__all__`) holds `PersonaTurnConfig`, `PersonaTurnHandler` and `RewriteRequest` (`addendum`, `fallback`, `then=None`):
 
 ```python
-from mltgnt.agent import WorkLoopConfig, run_work_loop
-
-outcome = run_work_loop(
-    order_text,
-    llm_call=my_llm_call,                 # LLMCaller; may raise WorkLoopDeadline
-    tools=my_tools,                       # ToolExecutor
-    cfg=WorkLoopConfig(max_iterations=40, max_reflexions=5, tool_skills=("my-skill",)),
-    events_sink=print,                    # optional; receives event dicts
-    skill_runner=my_skill_runner,         # optional SkillRunner, e.g. GhdagSkillRunner
-    parent_correlation_id="loop-uuid",
-)
-print(outcome.status, outcome.reason, outcome.message, outcome.artifacts)
+PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec=300, history_turns=20,
+    core_max_bytes=4096, thread_tail_entries=0, recent_scope="thread", recent_hours=48, recent_entries=12,
+    recent_per_thread_entries=4, permission=None, max_rewrites=0, core_heading=None, thread_tail_heading=None,
+    recent_heading=None, session_mode="fresh", session_idle_max_sec=3300, session_turns_max=8,
+    persona=None, persona_by_space={})   # recent_scope: "thread" | "peer" | "persona"; session_mode: "fresh" | "resume"
+PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_prompt=None, postprocess=None,
+    before_llm=None, on_error=None, should_record=None, episode_id=None, resolve_space=None,
+    memory_dir=None, enqueue=<run_job default>, now=None, event_receivers=())
 ```
 
-| Name | Kind | Contract |
-|------|------|----------|
-| `run_work_loop` | function | `(order_text, *, llm_call, tools, cfg, events_sink=None, skill_runner=None, parent_correlation_id=None) -> WorkLoopOutcome` |
-| `WorkLoopConfig` | frozen dataclass | `max_iterations=40`, `max_reflexions=5`, `tool_skills=()` (skills that the `run_skill` tool may call) |
-| `WorkLoopOutcome` | frozen dataclass | Import from `mltgnt.agent`. `status` (a `WorkLoopStatus`), `reason`, `message`, `artifacts`, `plan`, `trace` |
-| `WorkLoopStatus` | `StrEnum` | Import from `mltgnt.agent`. `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED`; each member equals its plain string |
-| `WorkLoopDeadline` | exception | The host's `llm_call` raises it when the time budget runs out. The loop then returns `BLOCKED` |
-| `FINISH_TOOL` | constant | `"finish"`. Import from `mltgnt.agent.work_loop`. Its args `message` and `artifacts` become `WorkLoopOutcome.message` and `WorkLoopOutcome.artifacts` |
-| `SkillRunner` | Protocol | `(skill_name, arguments, *, parent_correlation_id) -> Outcome` |
-| `GhdagSkillRunner` | class | `(skills, persona, *, engine, model, jobs_dir, exec_done_dir, timeout, permission_by_skill=None, persona_dir=None, enqueue=...)`. A `SkillRunner` that renders the skill with `mltgnt.skill.run` and submits it through an `Outcome`-returning callable; the default calls `run_job` |
-| `run_skill_contract` | function | `(skills) -> str`. Prompt text that describes the `run_skill` tool. Returns `""` for an empty list |
-| `is_plan_prompt` | function | `(prompt) -> bool`. `True` for the planning prompt that `build_plan_prompt` produces |
-
-| `status` | `reason` |
-|----------|----------|
-| `IMPL_DONE` | `finished` |
-| `IMPL_FAILED` | `llm_failed` |
-| `BLOCKED` | `deadline_before_plan`, `deadline`, `max_iterations`, `reflexion_exhausted`, `unparseable_response` |
-
-`events_sink` receives `work_loop_plan_failed` and `work_loop_step` events (`step`, `tool`, `args` and `result_head` truncated to 200 characters, `plan` progress). If the sink raises, the error is logged and ignored.
-
-Other names exported from `mltgnt.agent`:
-
-| Names | Purpose |
-|-------|---------|
-| `LLMCaller`, `ToolExecutor`, `parse_plan`, `build_plan_prompt` | Callable types for LLM and tool execution, and plan JSON helpers (`parse_plan` raises `ValueError`) |
-
-The persona turn handler is a separate module.
-
-Import from `mltgnt.agent.persona_turn` (not re-exported from `mltgnt.agent.__all__`):
-
-| Names | Purpose |
-|-------|---------|
-| `PersonaTurnConfig`, `PersonaTurnHandler`, `RewriteRequest` | One-turn persona flow: load persona, assemble memory and history, run the LLM via `run_job` (through the `enqueue` hook), optionally record episodes, return `TurnResult` |
-
-`PersonaTurnConfig` fields: `persona_dir`, `jobs_dir`, `exec_done_dir`, optional `memory` (`MemoryConfig`), `timeout_sec` (default `300`), `history_turns` (`20`), `core_max_bytes` (`4096`), `thread_tail_entries` (`0`), `recent_scope` (`"thread"` \| `"peer"` \| `"persona"`), `recent_hours` (`48`), `recent_entries` (`12`), `recent_per_thread_entries` (`4`), optional `permission`, `max_rewrites` (`0`), optional `core_heading`, `thread_tail_heading`, `recent_heading`.
-
-`PersonaTurnHandler` hooks include `resolve_persona`, `instruction`, `extend_prompt`, `postprocess`, `before_llm`, `on_error`, `should_record`, `episode_id`, `resolve_space`, `memory_dir`, `enqueue`, and `now`; each `RewriteRequest` carries `fallback` and optional `then`.
-
-`resolve_persona(turn)` may return a persona stem (`str`) or a path to a persona Markdown file (`pathlib.Path`). `memory_dir(persona_stem) -> Path | None` overrides where episodic memory is read and written for that turn.
-
-`postprocess` may return a `TurnResult`, text, or `RewriteRequest(addendum, fallback, then=...)`. Rewrites run at most `PersonaTurnConfig.max_rewrites` times; the default `0` skips rewrites and uses `fallback` immediately when a `RewriteRequest` is returned. On LLM failure during a rewrite, `fallback` is used as well. `fallback` may be a `TurnResult`, text, or a callable returning either. When `then` is set, a successful rewrite applies `then(turn, content)` instead of `postprocess`.
-
-### `mltgnt.bridges`
-
-| Names | Purpose |
-|-------|---------|
-| `run_job`, `run_job_with_reply` | Import from `mltgnt.bridges.ghdag_bridge`. Enqueue one ghdag order, wait, and return a structured `Outcome` (and optional ghdag reply metadata) |
-| `call_llm` | Import from `mltgnt.bridges.llm_adapter`. `(prompt, *, engine="", model="", timeout=120)`. One text call through ghdag |
-| `md_read`, `md_write` | Import from `mltgnt.bridges.files_adapter`. Wrappers around `ghdag.files` |
-| `ghdag_bridge`, `llm_adapter`, `files_adapter`, `audit_adapter` | Submodules. `mltgnt.bridges.__all__` is exactly `ghdag_bridge`. `files_adapter.commit(paths, message, *, sink="memory", trailers=None)` commits through a ghdag VCS sink |
-
-| Name | Kind | Signature / fields | Defined in |
-|------|------|--------------------|------------|
-| `run_job` | function | `(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome` | `mltgnt.bridges.ghdag_bridge` |
-| `run_job_with_reply` | function | Same arguments as `run_job` plus `env_passthrough` and `skip_if_paused`; returns `(Outcome, reply)` with the same `Outcome` as `run_job` | `mltgnt.bridges.ghdag_bridge` |
-
-`run_job`, `run_job_with_reply` and `wait_job` strip trailing `PIPELINE_STATUS` lines from a successful body and map the status word onto `Outcome` (see [`mltgnt.skill.signals`](#mltgntskillsignals)); `run_job(...)` equals `run_job_with_reply(...)[0]`. On duplicate `idempotency_key`, both return `Outcome.skipped("DUPLICATE")`. Other `Outcome.skipped` codes include `SKIPPED` from reserved status lines. `Outcome.failed` codes from ghdag tasks include `TIMEOUT`, `FAILED_EXIT`, `EMPTY_RESULT`, `ENGINE_ERROR`, `REJECTED` (ghdag rejected the task), `INVALID_STATE`, and `OTHER`. When `timeout` expires, `run_job` / `run_job_with_reply` return `failed("TIMEOUT", detail)` where `detail` is `timeout (<N>s)` and may append `; cancel failed: <error>` after mltgnt asks ghdag to cancel via `<jobs>/cancel/<uuid>` (`<jobs>` is the parent of `exec_done_dir`). `task_timeout_sec` is passed to ghdag as the per-task execution limit; `None` keeps the host default.
-
-### `mltgnt.persona`
-
-| Names | Purpose |
-|-------|---------|
-| `Persona`, `list_personas`, `load_persona`, `run_persona_prompt` | `mltgnt.persona.__all__` |
-| `PersonaValidationError` | See [Error Reference](#error-reference) |
-
-| Name | Kind | Signature / fields | Defined in |
-|------|------|--------------------|------------|
-| `Persona` | dataclass | `name`, `fm`, `sections`, `body`, `path`, `weight_map` | `mltgnt.persona` |
-| `load_persona` | function | `(name, *, persona_dir=None, config=None) -> Persona` | `mltgnt.persona` |
-| `list_personas` | function | `(persona_dir, exclude_stems=None) -> list[str]` | `mltgnt.persona` |
-| `run_persona_prompt` | function | `(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` | `mltgnt.persona` |
-
-`run_persona_prompt` uses the persona's `engine`. If the persona does not set one, it uses `mltgnt.persona.schema.system_default_engine()`.
-
-Persona section headings are canonical English (`Background`, `Values`, `Reaction patterns`, `Tone`, `Output format`, `Light`, `Heavy`, `Reference`, `Triage`). Localized legacy headings are recognized only through `LanguagePack.persona_section_aliases`. The default `EN` pack defines no aliases. See [LanguagePack](#languagepack).
-
-### `mltgnt.memory`
-
-`mltgnt.memory.__all__` (10 names):
-
-| Group | Names |
-|-------|-------|
-| Episodic log | `append_memory_entry`, `append_turn_episodes`, `read_memory_tail_text`, `memory_file_path`, `persona_memory_lock`. Optional `at` (`datetime` with timezone) sets the stored timestamp on `append_memory_entry` and `append_turn_episodes` instead of `now`. Optional `peer` on append marks the conversational counterparty on both user and assistant lines |
-| Context | `build_memory_context` |
-| Entries | `MemoryEntry`, `parse_jsonl`, `serialize_entry` |
-| Tools | `MemoryToolExecutor` |
-
-Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits`, `format_timestamp`, `entry_to_json`, `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC` (`mltgnt.memory`); `score_entries`, `ScoredEntry` (`mltgnt.memory.scoring`; loads numpy); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
-
-Memory submodules that declare their own `__all__`:
-
-| Module | Names | Purpose |
-|--------|-------|---------|
-| `mltgnt.memory.semantic` | `SemanticStore`, `KINDS` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)` over `semantic.jsonl`. Kinds: `fact`, `preference`, `commitment`, `caveat`, `self`, `reflection` |
-| `mltgnt.memory.context` | (empty `__all__`; import names from the module) | Deterministic assembly of semantic core plus episodic tail / cross-thread recent text (no LLM) |
-| `mltgnt.memory.turn_records` | (no `__all__`; import from the module) | Dedupe keys and tool-trace formatting for turn records |
-| `mltgnt.memory.scoring` | `ScoredEntry`, `score_entries` | Relevance scoring; importing it loads numpy |
-| `mltgnt.memory.tools` | `MigrationGuardedMemoryToolExecutor`, `build_memory_gate` | `mltgnt.memory.tools.__all__` |
-| `mltgnt.memory.reflect_job` | `load_reflect_state` | `.reflect-state.json` loader for the reflection job (no LLM) |
-| `mltgnt.memory.core_render` | `render_core` | `render_core(entries, *, max_bytes=4096, heading="## Memory")` |
-
-The cross-thread section of `build_memory_context` accepts optional `recent_peer` (only episodic lines whose `MemoryEntry.peer` matches) and `recent_per_thread_entries` (cap how many lines per thread before the global `recent_entries` tail). The same knobs exist on `recent_episodes_text` as `peer` and `per_thread_entries`.
-
-| What the prompt gets | Arguments | When to use |
-|---|---|---|
-| Core + this thread | `recent_hours=0` (default) | Default. Nothing from other threads |
-| + other threads with the same participant | `recent_hours>0`, `recent_entries>0`, `recent_peer=<turn.author_id>` | Several people talk to the same persona |
-| + all other threads | `recent_hours>0`, `recent_entries>0`, `recent_peer=None` | A single person uses the persona |
-
-When `recent_peer` is omitted, every other thread within the time window is eligible. Hosts shared by multiple people should pass `recent_entries=0` when `author_id` is missing on a turn, so unrelated peers do not leak into the prompt.
-
-### `mltgnt.skill`
-
-`mltgnt.skill.__all__`: `discover`, `load`, `missing_requires`, `run`, `SkillMeta`.
-
-| Names | Purpose |
-|-------|---------|
-| `discover`, `load` | Find and parse skill files |
-| `missing_requires` | `(skills: dict[str, SkillMeta], *, provided: Collection[str]) -> dict[str, list[str]]`. Skills whose `SkillMeta.requires` capabilities are not in `provided` |
-| `run` | `(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult`. Substitutes `$ARGUMENTS`, `$PERSONA`, `$SKILL_DIR`, `$REPO_ROOT`, `$0`, `$1`, ..., plus `$KEY` for each name in `get_skill_config().passthrough_env` (environment value, empty when unset; built-ins win). Other `$KEY` stay as is. `$REPO_ROOT` is replaced with `get_host_roots().host` (empty when host roots are not set); `ConfigError` `ENV_REMOVED` is raised when host roots are not set, the body uses `$REPO_ROOT`, and the `REPO_ROOT` environment variable is non-blank |
-| `SkillMeta` | Import from `mltgnt.skill` |
-
-SKILL.md frontmatter `requires` lists the host capabilities a skill needs, as a list of non-empty strings (for example `requires: [slack_post, web_fetch]`). Duplicates are dropped in order. A missing or `null` value becomes `[]`. Any other shape (a string, a mapping, an empty string item) raises `ValueError` while parsing the frontmatter, and `discover` logs a warning and skips that skill. The parsed list is `SkillMeta.requires`. `mltgnt.skill.missing_requires(skills, *, provided)` returns, for each skill with unmet needs, the names not in `provided`; skills whose needs are all met are omitted. Hosts call it after `discover` to refuse or hide skills they cannot serve.
-
-Scheduled and delegated skill execution goes through `run_skill` in `mltgnt.scheduler.actions.skill` (not re-exported from `mltgnt.skill`); it returns `Outcome`.
-
-### `mltgnt.skill.outcome`
-
-Import from `mltgnt.skill.outcome`; it is the only import path for `Outcome`.
-
-`Outcome` is a frozen dataclass with fields `outcome`, `body`, `status`, `code`, `detail`, and `declarations`. Build instances with `Outcome.ok(body, status=..., declarations=...)`, `Outcome.skipped(code)`, and `Outcome.failed(code, detail)`. Invalid field combinations raise `ValueError`. `code` values match `[A-Z][A-Z0-9_]*`.
-
-| `outcome` | Fields set | Meaning |
-|-----------|------------|---------|
-| `ok` | `body`, `status`, `declarations` (no `code`) | Finished. `status` is the trailing status word when present, else `None` |
-| `skipped` | `code` only (no `body`) | Nothing to do |
-| `failed` | `code`, `detail` (no `body`) | Failed |
-
-`Outcome` is returned by `run_job`, scheduled `run_skill`, `PersonaScheduler` custom `actions`, and `SkillRunner`.
-
-### `mltgnt.skill.signals`
-
-Import from `mltgnt.skill.signals`.
-
-| Name | Signature | Returns |
-|------|-----------|---------|
-| `split_signals` | `(text, meta) -> SignalSplit` | `body`, `status`, `declarations`, `violations` |
-| `split_status_lines` | `(text, status_markers) -> StatusSplit` | `body`, `status`, `violation` |
-
-Status lines are trailing `PIPELINE_STATUS: <WORD>` rows (blank lines before them are skipped). When several appear, the last word wins; prose after the word is moved onto the body tail. Lines in the middle of the body stay in the body.
-
-Declaration lines are `<NAME>: <payload>` for names declared in `SKILL.md` `declarations`; they are stripped wherever they appear in the text. For `payload: none` the colon may be omitted.
-
-When `produces.status_markers` lists words, P3 applies if no status line is present and P4 if the word is not declared (reserved words count). With no markers declared, these checks are skipped.
-
-Reserved status words work without a declaration:
-
-| Line | `Outcome` |
-|------|-----------|
-| `PIPELINE_STATUS: SKIPPED` | `skipped("SKIPPED")` (body discarded) |
-| `PIPELINE_STATUS: INVALID_STATE` | `failed("INVALID_STATE", body)` |
-| `PIPELINE_STATUS: REJECTED` | `ok(body, status="REJECTED")` (not a failure; distinct from ghdag `failed("REJECTED")`) |
-| `PIPELINE_STATUS: ALREADY_APPLIED` | `ok(body, status="ALREADY_APPLIED")` |
-
-In `run_skill`, declaration lines on output that ends with a reserved status word are stripped and not executed.
-
-### `mltgnt.skill.declarations`
-
-Not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations` for SKILL.md declaration lines (split, validate, and run handler scripts).
-
-| Names | Purpose |
-|-------|---------|
-| `DeclaredLine`, `DeclarationResult`, `DeclarationError` | Parsed declaration rows, run outcome, and validation errors (`DeclarationError` is a `MltgntError`) |
-| `split_declarations`, `check_declarations`, `run_declaration` | Split prompt text into declarations, lint them, and execute one declaration |
-| `parse_declaration_item`, `parse_declarations_frontmatter` | Parse `Declaration` entries from skill frontmatter |
-| `resolve_run_argv`, `is_path_like_arg` | Resolve handler argv relative to the skill directory |
-
-Declarations with a `run` command are executed by mltgnt; handler stdout is appended to the skill body. Declarations without `run` stay on `Outcome.declarations` and, for scheduled jobs, are delivered to `PersonaScheduler(declaration_receivers={name: fn})` as `fn(job, line)` before daily state is written. Declarations without `run` cannot set `approval: true` or `needs`.
-
-A declaration with `approval: true` (it needs `run`) is not executed until it is approved: `run_declaration` returns `needs_approval` unless `approved=True`. The `patrol` action asks for the approval in its post; see [Scheduler jobs](#scheduler-jobs).
-
-### `mltgnt.routing`
-
-| Names | Purpose |
-|-------|---------|
-| `SpacePersonaEntry`, `load_channel_persona_map` | `mltgnt.routing.__all__` — persona roles per space from persona frontmatter |
-| `resolve_persona`, `find_observers_in_space`, `detect_nickname` | `mltgnt.routing.channel_router` |
-| `extract_triage_section`, `prepare_profile_for_triage`, `TRIAGE_PROFILE_MAX_CHARS` (`6000`) | `mltgnt.routing.triage` |
-
-### `mltgnt.conversation`
-
-| Names | Purpose |
-|-------|---------|
-| `configure` | `(ConversationConfig)`. The only supported way to inject conversation-layer storage paths and thresholds. It forwards to `thread_queue`, `session_store`, `thread_index`, `thread_persona_store`, and `session_compact` |
-| `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage` | Import from `mltgnt.interfaces.turn`. `TurnInput.author_id` is the medium-specific id of whoever wrote this turn's text (from `MediaEvent.author` or the drained inbox) |
-| `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` | Submodules: per-conversation queue (`drained_attachments` collects image metadata; `drained_author` picks a single inbox author for `author_id`), session ledger, log compaction, thread index, and persona bindings |
-
-### `mltgnt.scheduler`
-
-| Names | Purpose |
-|-------|---------|
-| `PersonaScheduler`, `ScheduleJob`, `atomic_write_text`, `load_schedule_jobs` | `mltgnt.scheduler.__all__`. `PersonaScheduler` runs YAML-defined jobs. See [Scheduler jobs](#scheduler-jobs) |
-
-| Name | Kind | Signature / fields | Defined in |
-|------|------|--------------------|------------|
-| `PersonaScheduler` | class | `(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None, notify_channel_resolver=None, default_slack_post_kwargs=None, default_post_kwargs=None, persona_post_kwargs_resolver=None, persona_post_display=False, repo_root=None, persona_dir=None, append_memory_fn=None, actions=None, memory_config=None, turn_handler=None, state_keep_days=30, declaration_context=None, declaration_receivers=None)`. `slack` is a `MediaClient`. Unless you pass `config=SchedulerConfig(...)`, you must pass `state_dir` (or get it from `config.state_dir`). You must pass `yaml_path`, `config.schedule_yaml`, or `jobs=[...]`; when `jobs` is set, `yaml_path` may stay unset. Missing required paths raise `ConfigError` at construction time (there are no default state or schedule file paths). The scheduler uses `timezone`, otherwise `config.timezone`; when neither is given, or the name is empty or not an IANA zone, it raises `ConfigError` at construction. `turn_handler` runs `action: turn` jobs. `declaration_context` supplies context keys for `run` declarations; `declaration_receivers` handles declarations without `run`. Every post goes through `MediaClient.post`. Display options resolved by the scheduler (`persona_post_kwargs_resolver`, `persona_post_display`, `default_slack_post_kwargs`, `default_post_kwargs`) are passed as `extra`; `thread_ts` becomes the `thread` argument; `notify_silent: true` adds `"silent": True`. The client must accept those keys (`SlackClient` accepts `username`, `icon_emoji`, `icon_url`; `HubClient` rejects them and the post fails). | `mltgnt.scheduler` |
-| `ScheduleJob` | dataclass | See [Scheduler jobs](#scheduler-jobs). Build one with `ScheduleJob.from_dict(raw, default_timezone=...)` (`default_timezone` is required; `timezone` is a required keyword when you call `ScheduleJob(...)` directly) | `mltgnt.scheduler` |
-| `load_schedule_jobs` | function | `(yaml_path, *, default_timezone) -> list[ScheduleJob]`, with `default_timezone` required. Raises `ScheduleConfigError` | `mltgnt.scheduler` |
-
-Once per calendar day, `PersonaScheduler(state_keep_days=30)` deletes state files named `<job_id>_<YYYY-MM-DD>.<ext>` whose date is older than `state_keep_days` days. Files whose date does not parse, and the interval directory, are left alone. A `state_keep_days` below `1`, or any other prune failure, is logged as a warning and does not stop the tick.
-
-### `mltgnt.daemon` and `mltgnt.config`
-
-| Package | Names |
-|---------|-------|
-| `mltgnt.daemon` | `DaemonComponent` (`mltgnt.daemon.__all__`). Long-running processes use the CLI `mltgnt run` |
-| `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config` (`__all__`); `DEFAULT_WEIGHT_MAP`, `get_host_roots`, `get_notes_commit_config`, and `get_skill_config` are also importable |
-| `mltgnt.config.language` | `LanguagePack`, `EN`, `get_language_pack`, `set_language_pack`. The last three can also be imported from `mltgnt.config` |
-
-### `mltgnt.interfaces`
-
-Dependency-free DTOs and Protocols that every layer shares.
+### `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.daemon`
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.interfaces` | `PersonaProtocol` |
-| `mltgnt.interfaces.types` | `ChatInput`, `ChatOutput`, `Message` |
-| `mltgnt.interfaces.turn` | `TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage` |
-| `mltgnt.interfaces.hub` | `HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport` |
-| `mltgnt.interfaces.id_map` | `resolve`, `storage_key`, `to_conversation_id` |
-| `mltgnt.interfaces.media` | `Status`, `MediaClient` |
+| `mltgnt.ask` | `Ask`, `AskOption` (`key`, `label`), `AskStatus`, `AskStore(directory)`, `AskStoreError`, `AskReceiver`, `post_ask(client, store, *, space, thread, text, options, now, expires_at, audience=(), payload=None, language=None) -> Ask \| None`, `answer_from_reaction(reaction, *, client, store, receivers, now, language=None) -> Ask \| None`, `expire_asks(*, client, store, receivers, now, language=None) -> tuple[Ask, ...]` |
+| `mltgnt.bridges` | `ghdag_bridge` (submodule). `mltgnt.bridges.ghdag_bridge` provides `run_job(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome` and `run_job_with_reply` (same arguments plus `env_passthrough`, `skip_if_paused`; returns `(Outcome, reply)`) |
+| `mltgnt.daemon` | `DaemonComponent` (Protocol; run components with `mltgnt run`) |
 
-| Name | Kind | Signature / fields | Defined in |
-|------|------|--------------------|------------|
-| `ChatInput` | dataclass | `source`, `session_key`, `messages`, `persona_name=""`, `model=None`, `context_files=[]`, `context_memory_excerpt=None`, `context_memory_preferences=None` | `mltgnt.interfaces.types` |
-| `ChatOutput` | dataclass | `content`, `persona_name`, `timestamp`, `session_key` | `mltgnt.interfaces.types` |
-| `Message` | TypedDict | `role`, `content` | `mltgnt.interfaces.types` |
-| `PersonaProtocol` | Protocol | Structural persona type. `Persona` satisfies it | `mltgnt.interfaces.persona` |
+### `mltgnt.persona`, `mltgnt.routing`, `mltgnt.interfaces`, `mltgnt.config`, `mltgnt.conversation`
 
-| Name | Contract |
-|------|----------|
-| `Status` | `str` Enum: `RECEIVED`, `WORKING`, `DONE`, `FAILED`, `CANCELLED`. The values are the lowercase names |
-| `MediaClient` | `post(text, space, thread=None, *, extra=None) -> str \| None`, `update(message_id, text) -> bool`, `set_status(message_id, status) -> bool`, `upload(path, space, thread=None) -> bool`, `react(message_id, name) -> bool`. Failures return `None` or `False` instead of raising |
-| `HubDisplay` | `name`, `icon_url` (optional). Self-declared sender presentation on hub envelopes; not used for routing or auth. `from_mapping` / `to_mapping` round-trip JSON |
-| `HubMessage` | Envelope with `display: HubDisplay \| None` on outbound rows |
+| Module | Names |
+|--------|-------|
+| `mltgnt.persona` | `Persona` (`name`, `fm`, `sections`, `body`, `path`, `weight_map`, ...), `PersonaValidationError`, `list_personas(persona_dir, exclude_stems=None) -> list[str]`, `load_persona(name, *, persona_dir=None, config=None) -> Persona`, `run_persona_prompt(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` |
+| `mltgnt.routing` | `SpacePersonaEntry` (`name`, `role`, `nickname`), `load_channel_persona_map(persona_loader) -> dict[str, list[SpacePersonaEntry]]` |
+| `mltgnt.interfaces` | `PersonaProtocol` (structural persona type). DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) and `mltgnt.interfaces.turn` (`TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage`) |
+| `mltgnt.interfaces.media` | `Status` (`RECEIVED`, `WORKING`, `DONE`, `FAILED`, `CANCELLED`), `MediaClient` (`post(text, space, thread=None, *, extra=None) -> str \| None`, `update`, `set_status`, `upload`, `react`; failures return `None` or `False`) |
+| `mltgnt.interfaces.events` | `EventReceiver`, `RunEvent` (`kind`, `phase`, `run_id`, `conversation_id`, `persona`, `at`, `text=""`, `code=None`, `jobs_dir=None`), `emit_event(receivers, event) -> None` |
+| `mltgnt.interfaces.hub` | `HubAddress` (`host`, `persona`), `HubDisplay` (`name`, `icon_url`), `HubMessage`, `HubTransport`, `format_author(address)`, `parse_author(author)`, `split_sender_prefix(text)` |
+| `mltgnt.interfaces.id_map` | `resolve(conversation_id) -> (space, thread)`, `resolve_message_id`, `storage_key`, `to_conversation_id(space, thread)`, `to_message_id(space, native_id)` |
+| `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`. Also importable: `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP` |
+| `mltgnt.config.language` | `LanguagePack`, `get_language_pack`, `set_language_pack` (see [LanguagePack](#languagepack)) |
+| `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), and the submodules `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` |
+| `.thread_queue` | `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
+| `.session_store` | `SessionRecord` (`engine`, `session_id`, `created_at`, `parent_session_id`, `is_compacted`, `summary_tokens`), `append_turn(conversation_id, role, content, persona_id=None)`, `latest_session(conversation_id)`, `sessions_dir()` |
+| `.session_compact` | `CompactionResult` (`before_turns`, `after_turns`, `before_chars`, `after_chars`, `summary_chars`, `personas`), `compact(conversation_id, *, dry_run=False, llm_call=None)`, `needs_compaction(conversation_id, *, threshold_tokens=16000) -> bool`, `configure_llm_factory(factory)` |
+| `.thread_index` | `register_bot_post(conversation_id, posted_ts, uid, *, content=None, result_path=None, order_path="")` |
+| `.thread_persona_store` | `load() -> dict[str, str]`, `set_persona(conversation_id, persona)`, `configure_on_set(callback)` |
+
+### `mltgnt.memory`
+
+| Module | Names |
+|--------|-------|
+| `mltgnt.memory` | `MemoryEntry` (`ts`, `role`, `content`, `source`, `key`, `ref`, `peer`, `tool_trace`), `MemoryToolExecutor`, `append_memory_entry(config, persona_stem, role, content, timestamp=None, *, at=None, source_tag, dedupe_key=None, under_lock=False, peer=None, tool_trace=None, ref=None) -> bool`, `append_turn_episodes(config, persona_stem, *, user_text, assistant_text, space_id, thread_key, message_id, ...) -> bool`, `build_memory_context(persona_dir, *, persona_stem, space_id, thread_key, core_max_bytes=4096, thread_tail_entries=5, recent_hours=0, recent_entries=0, recent_peer=None, recent_per_thread_entries=0, ...) -> str`, `memory_file_path`, `parse_jsonl`, `persona_memory_lock`, `read_memory_tail_text`, `serialize_entry` |
+| `mltgnt.memory.semantic` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)`, `KINDS` (`fact`, `preference`, `commitment`, `caveat`, `self`, `reflection`) |
+| `mltgnt.memory.tools` | `MigrationGuardedMemoryToolExecutor`, `build_memory_gate(*, max_per_turn, max_chars, secret_patterns=(), allowed_subject_prefixes=None)` |
+| `mltgnt.memory.scoring` | `ScoredEntry` (`text`, `score`), `score_entries(query, entries, *, chroma_collection=None)` (loads numpy) |
+
+Also public: `format_timestamp`, `flush_memory_commits` (`mltgnt.memory`), `read_memory_preferences` (`mltgnt.memory.api`), `render_core` (`mltgnt.memory.core_render`).
+
+### `mltgnt.skill`
+
+| Module | Names |
+|--------|-------|
+| `mltgnt.skill` | `SkillMeta`, `discover(paths, entry_file="SKILL.md", *, diagnostics_dir=None) -> dict[str, SkillMeta]`, `load(meta) -> SkillFile`, `missing_requires(skills, *, provided) -> dict[str, list[str]]`, `run(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult` |
+
+`Outcome` (`ok`, `skipped`, `failed`) is only importable from `mltgnt.skill.outcome`; Scheduled skill runs use `run_skill` in `mltgnt.scheduler.actions.skill`.
+
+### `mltgnt.skill.declarations`
+
+No `__all__`. Public names: `DeclaredLine`, `DeclarationResult`, `DeclarationError`, `split_declarations`, `check_declarations`, `run_declaration`, `parse_declaration_item`, `parse_declarations_frontmatter`, `parse_run_frontmatter`, `build_run_command`, `resolve_run_argv`, `is_path_like_arg`, `declaration_line_re`.
+
+### `mltgnt.scheduler`
+
+| Module | Names |
+|--------|-------|
+| `mltgnt.scheduler` | `PersonaScheduler`, `ScheduleJob` (`ScheduleJob.from_dict(raw, default_timezone=...)`), `atomic_write_text(path, text)`, `load_schedule_jobs(yaml_path, *, default_timezone) -> list[ScheduleJob]` |
+| `mltgnt.patrol` | `ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`, `ack_reply_result(state_dir, job_id, space, thread, now, *, text=None) -> AckReplyResult` (`target_ids`, `approval_id`) |
+| `mltgnt.patrol.asks` | `apply_patrol_ask_answer(state_dir, ask, now)`, `patrol_ask_store(state_dir) -> AskStore`, `patrol_reaction_hook(state_dir, client, *, clock=None)` |
+
+```python
+PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None,
+    notify_channel_resolver=None, persona_channels=None, default_channel=None, record_memory=False,
+    default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None,
+    append_memory_fn=None, actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
+    declaration_context=None, declaration_values=None, persona_post_display=False, default_post_kwargs=None,
+    declaration_receivers=None, patrol_inbox_dir=None)
+```
+
+`slack` is a `MediaClient` or `None`. State and schedule paths come from `state_dir` / `yaml_path` / `jobs` or `config`, and a missing path or a non-IANA `timezone` raises `ConfigError`. See [Scheduler jobs](#scheduler-jobs).
 
 ### `mltgnt.media`
 
-`mltgnt.media` re-exports the names in `mltgnt.media.__all__` (does not import `media.slack` / `media.webchat` at package import time). Slack and WebChat adapters are still imported from their subpackages below.
+| Module | Names |
+|--------|-------|
+| `mltgnt.media` | `MediaEvent`, `MediaConfig` (see [Media settings](#media-settings)), `MediaBridge`, `MediaBridgeComponent(start, *, mode, backoff_sec, on_exit=None)`, `HookRegistry`, `id_map` (`mltgnt.interfaces.id_map`), `is_cancel_request(text, language=None)`, `record_thread_replies(inbox_dir)`, `sanitize_result_body`, `strip_leading_paragraphs(body, is_noise)`, `dedupe_trailing_repeated_block(body, min_repeat_chars=80)`, `extract_final_assistant_text(events_jsonl)` |
 
-Import these names from `mltgnt.media`:
+```python
+MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None, from_bot=False)
+MediaBridge(client, handler, config, hooks=None, *, pending_prefix="pending-")
+MediaBridge.handle_event(event, *, auto_reply=True) -> TurnResult | None
+MediaBridge.handle_reaction(reaction: MediaReaction) -> None   # runs the HookRegistry.on_reaction hooks
+MediaBridge.deliver_result(uid, body, *, post_options=None) -> str | None
+MediaBridge.release(space, conversation_id) -> None            # drain a conversation left running after a restart
+HookRegistry.on_reaction(fn: OnReaction) -> OnReaction         # also on_inbound, before_dispatch, after_post, on_result
+```
 
-| Name | Purpose |
-|------|---------|
-| `MediaEvent` | `MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None)` |
-| `MediaConfig` | See [Media settings](#media-settings) |
-| `MediaBridge` | `MediaBridge(client, handler, config, hooks=None, *, pending_prefix="pending-")`. `handle_event(event, *, auto_reply=True)` runs one turn and either posts a reply or records a pending task. With `auto_reply=False` only the `on_inbound` hooks run and no turn starts. `deliver_result(uid, body, *, post_options=None)` posts the result of a delegated task. `MediaBridge.release(space, conversation_id) -> None` releases a conversation left `running` after the host process restarted: it drains the messages queued for it and runs them as the next turn. Do not call it while a turn is running on that conversation |
-| `MediaBridgeComponent` | `(start, *, mode, backoff_sec, on_exit=None)`. Runs `start` in a process or a thread and restarts it with backoff |
-| `HookRegistry` | Turn hooks, run in registration order. A hook that raises is logged and skipped. Callbacks: `on_inbound(event) -> bool` (`True` stops the turn), `before_dispatch(turn) -> TurnInput`, `after_post(result, message_id)`, `on_result(uid, body)` |
-| `is_cancel_request` | Cancel-word detection. Defined in `mltgnt.config.language`. |
-| `id_map` | The module `mltgnt.interfaces.id_map`: `to_conversation_id`, `resolve`, `storage_key`. Converts between a conversation id and `(space, thread)` |
-| `record_thread_replies` | `record_thread_replies(inbox_dir) -> OnInbound`. Returns an inbound hook that appends human thread replies under `inbox_dir`. |
-| `sanitize_result_body` | Cleans a result before it is posted |
-| `strip_leading_paragraphs` | Cleans a result before it is posted |
-| `dedupe_trailing_repeated_block` | Cleans a result before it is posted |
-| `extract_final_assistant_text` | Cleans a result before it is posted |
-
-`MediaClient` and `Status` are imported from `mltgnt.interfaces.media`.
-
-`MediaBridge` passes `TurnResult.post_options` to `MediaClient.post(extra=...)`, both for immediate replies and in `deliver_result`.
-
-`mltgnt.media.slack` (requires the `slack` extra):
-
-| Module | Main names | Purpose |
-|--------|------------|---------|
-| `config` | `SlackMediaConfig`, `DEFAULT_STATUS_REACTIONS` | See [Media settings](#media-settings) |
-| `client` | `SlackClient` | `SlackClient(web_client, config)`. Statuses become reactions. Long text is split at `chunk_max_chars`. A fixed set of `extra` keys is forwarded on post and update (`username`, `icon_emoji`, `icon_url`, `blocks`, `reply_broadcast` on post; `blocks` on update). Any other `extra` key raises `ValueError` before the API call. Also provides `upload(..., *, title=None)`, `react`, and `unreact` |
-| `app` | `build_app`, `start_socket_mode` | `build_app(config)` creates a Bolt app. `start_socket_mode(app, config)` blocks in Socket Mode |
-| `inbound` | `to_media_event`, `strip_mentions`, `thread_ts_from_event`, `files_to_attachments` | Converts a Slack event to a `MediaEvent` |
-| `history` | `extract_text_from_message` | Extracts display text from a Slack message dict |
-| `media_store` | `save_images(...) -> SaveImagesResult`, `SavedMedia`, `SkippedMedia`, `SaveImagesResult`, `safe_filename` | Downloads image attachments |
-| `mrkdwn` | `markdown_to_mrkdwn` | Converts Markdown to Slack mrkdwn |
-
-`mltgnt.media.webchat` (the app requires the `webchat` extra):
-
-| Module | Main names | Purpose |
-|--------|------------|---------|
-| `config` | `WebChatMediaConfig`, `WebChatChannel`, `ResolvedWebChatChannel`, `WebPushConfig` | See [Media settings](#media-settings) |
-| `pwa` | `manifest`, `service_worker_source`, `resolve_pwa_icon` | PWA manifest (`start_url` is `/`), service worker source, and icon paths |
-| `push` | `PushSubscriptionStore`, `PushWorker`, `push_enabled` | Web Push subscription JSONL store and tail worker over all channel stores |
-| `client` | `WebChatClient` | `WebChatClient(config, *, store=None, files=None, author="assistant")`. `store_for(space)` returns the per-channel `WebChatStore` (or `None`). `post` / `upload` choose the channel store by `space`; unknown `space` returns `None` / `False`. `upload(path, space, thread)` posts a PNG / JPEG / GIF / WebP image as a message |
-| `files` | `WebChatFiles`, `CONTENT_TYPES`, `content_type_for` | Message images under `<files_dir>/<YYYY-MM-DD>/<hex>.<ext>`; the relative path is the file id |
-| `store` | `WebChatStore`, `KINDS`, `MESSAGE_KINDS` | `WebChatStore` subclasses `JsonlMessageStore` (the JSONL message store shared with the hub). Daily JSONL of message snapshots. `KINDS = ("message", "update", "status", "bookmark", "reaction")` |
-| `app` | `create_app`, `serve`, `EventHandler`, `parse_event_id` | `create_app(config, bridge, *, store=None, files=None, poll_interval_sec=0.5, stream_timeout_sec=None)` serves `GET /` (redirects to the default channel), slug routes `GET /c/{slug}`, `GET /c/{slug}/t/{message_id}` (thread permalink), `GET /c/{slug}/p/{message_id}` (message permalink), `GET /c/{slug}/bookmarks`, `GET /config` (includes `push_enabled`, `channels`, and `default_channel`), `GET /api/channels`, per-channel API under `GET /api/c/{slug}/messages` (`?day=`, or `?limit=` with optional `&before=<ISO ts>`), `POST /api/c/{slug}/messages`, `GET /api/c/{slug}/threads/{thread_id}`, `POST /api/c/{slug}/messages/{message_id}/bookmark`, `GET /api/c/{slug}/bookmarks`, `GET /api/c/{slug}/stream` (SSE), PWA routes (`/manifest.webmanifest`, `/sw.js`, `/pwa/icon-192.png`, `/pwa/icon-512.png`), optional push routes when enabled (`/push/vapid-public-key`, `POST /push/subscriptions`, `DELETE /push/subscriptions`), `GET /assets/{name}`, `POST /files?name=` (raw image body), `GET /files/{day}/{name}`. `PushWorker` tails all channel stores when push is enabled. `serve(app, config)` listens on `config.host:config.port` |
-| `inbound` | `to_media_event`, `file_entries`, `DEFAULT_AUTHOR`, `MAX_FILES` | Converts a `POST /api/c/{slug}/messages` body to a `MediaEvent` |
-| `ui` | `INDEX_HTML` | Single-page UI served at `GET /`: dark, Slack-like single channel with a thread pane, image attach (button / drag and drop / paste) and a lightbox |
-
-
-`mltgnt.media.hub` (requires the `hub` extra):
-
-| Module | Main names | Purpose |
-|--------|------------|---------|
-| `config` | `HubMediaConfig` | Remote hub client settings: `hub_url`, `host_id`, `token_env`, `rooms` (each item is a room name or `{"name": ..., "auto_reply": bool}`, default `True`; `rooms` is normalized to names and the `auto_reply: false` ones are in `no_reply_rooms`), `cursor_dir`, `poll_interval_sec`, `space_prefix`, `guard`, optional `outbound_filter` |
-| `guard` | `GuardConfig`, `GuardVerdict`, `check` | Pure hop / rate / agent-run limits before posting (`hop_limit`, `max_agent_run`, `min_interval_sec`, `room_daily_limit`). **`too_fast` applies only within an existing thread**; root posts are not subject to the room-wide interval check. |
-| `client` | `HubClient`, `UrllibTransport` | `HubClient(config, *, persona, transport=None, display=None)` is a `MediaClient` over the hub HTTP API; optional `display` sets `HubMessage.display` on outbound posts. `UrllibTransport` implements `HubTransport`. Both expose **`HubClient.last_error`** and **`UrllibTransport.last_error`** (`str | None`) with structured reasons such as **`http:<status>:<reason>`** on HTTP API rejection; transport return types are unchanged. |
-| `inbound` | `to_media_event` | Hub poll payload → `MediaEvent` (uses `space_prefix` + room id) |
-| `subscriber` | `HubSubscriber` | `DaemonComponent` that polls rooms, persists cursors under `cursor_dir`, and calls `handle_event` |
-| `server` | `HubServerConfig`, `load_server_config` | Hub server settings YAML (`load_server_config` raises `ConfigError` with a hint on invalid YAML, a non-UTF-8 file, invalid values or missing tokens; unknown keys raise `ConfigError` with code `HUB_UNKNOWN_KEY` and a hint listing the allowed keys). Run the relay with the CLI `mltgnt hub serve` |
-
-Hub envelopes live in `mltgnt.interfaces.hub` (`HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport`) so core layers never import `mltgnt.media.hub`.
-
-### Submodule export index (`__all__` supplement)
-
-Names exported from submodule `__all__` lists that are not repeated in the tables above.
-
-| Name | Kind | Signature / fields | Defined in |
-|------|------|--------------------|------------|
-| `ack_reply` | | see source | `mltgnt.patrol` |
-| `apply_patrol_ask_answer` | | see source | `mltgnt.patrol.asks` |
-| `patrol_ask_store` | | see source | `mltgnt.patrol.asks` |
-| `patrol_reaction_hook` | | see source | `mltgnt.patrol.asks` |
-| `append_turn` | | see source | `mltgnt.conversation.session_store` |
-| `configure_llm_factory` | | see source | `mltgnt.conversation.session_compact` |
-| `configure_on_set` | | see source | `mltgnt.conversation.thread_persona_store` |
-| `latest_session` | | see source | `mltgnt.conversation.session_store` |
-| `read_state` | | see source | `mltgnt.conversation.thread_queue` |
-| `register_bot_post` | | see source | `mltgnt.conversation.thread_index` |
-| `save_images` | | see source | `mltgnt.media.slack.media_store` |
-| `SessionRecord` | | see source | `mltgnt.conversation.session_store` |
-| `sessions_dir` | | see source | `mltgnt.conversation.session_store` |
-| `set_persona` | | see source | `mltgnt.conversation.thread_persona_store` |
+Adapters, imported from their submodules: `mltgnt.media.slack.client.SlackClient` and `mltgnt.media.slack.app.build_app` (`slack` extra), `mltgnt.media.webchat.client.WebChatClient` and `mltgnt.media.webchat.app.create_app` (`webchat` extra), `mltgnt.media.hub.client.HubClient` and `mltgnt.media.hub.subscriber.HubSubscriber` (`hub` extra).
 
 ## Error Reference
 
@@ -1041,8 +712,6 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `check_declarations` or declaration frontmatter validation fails |
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `parse_reflection` gets no JSON object, invalid JSON, or fields of the wrong type |
 | `WorkLoopDeadline` | `mltgnt.agent.work_loop` (exported by `mltgnt.agent`) | `Exception` | — | For the host's `llm_call` to raise when the time budget is spent. `run_work_loop` catches it and returns `BLOCKED` (`deadline_before_plan` or `deadline`) |
-
-`mltgnt conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`. A store directory it cannot read or write is reported with `CONVERSATION_STORE_READ_FAILED` or `CONVERSATION_STORE_WRITE_FAILED` and exits `2`.
 
 Built-in exceptions raised by the public API:
 
