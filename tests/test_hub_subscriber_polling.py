@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import threading
-import time
 from pathlib import Path
 from typing import Any, Callable, Iterator
 
@@ -12,6 +11,7 @@ import pytest
 
 from mltgnt.interfaces.hub import HubAddress, HubMessage
 from mltgnt.media.hub.config import HubMediaConfig
+from mltgnt.media.hub import subscriber
 from mltgnt.media.hub.subscriber import HubSubscriber
 
 WAIT = 5.0
@@ -170,13 +170,24 @@ def test_corrupt_cursor_is_renamed_and_rewritten(
 def test_failed_poll_waits_and_stop_interrupts_the_wait(make_sub: Callable[..., HubSubscriber]) -> None:
     transport = ScriptedTransport([None])
     sub = make_sub(transport, RecordingHandler())
+    delays: list[float] = []
+    waiting = threading.Event()
+    original = sub._interruptible_sleep
+
+    def recording_sleep(seconds: float) -> bool:
+        delays.append(seconds)
+        waiting.set()
+        return original(seconds)
+
+    sub._interruptible_sleep = recording_sleep  # type: ignore[method-assign]
     sub.start()
-    assert transport.reached.wait(WAIT)
-    time.sleep(0.3)
+    assert waiting.wait(WAIT)
+    assert delays == [subscriber._BACKOFF_SCHEDULE[0]]
     assert len(transport.calls) == 1
-    began = time.monotonic()
+    thread = sub._thread
+    assert thread is not None
     sub.stop()
-    assert time.monotonic() - began < 2.0
+    assert not thread.is_alive()
     assert len(transport.calls) == 1
 
 

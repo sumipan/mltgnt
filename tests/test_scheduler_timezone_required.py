@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import dataclasses
-import time
+import threading
 from datetime import datetime, timezone
 
 import pytest
@@ -90,9 +90,11 @@ def test_scheduled_job_runs_in_scheduler_timezone(tmp_path):
         encoding="utf-8",
     )
     calls = []
+    ran = threading.Event()
 
     def rec(job):
         calls.append(job.id)
+        ran.set()
         return Outcome.ok("done")
 
     sched = PersonaScheduler(
@@ -104,7 +106,5 @@ def test_scheduled_job_runs_in_scheduler_timezone(tmp_path):
     )
     sched.reload_jobs()
     sched.tick(datetime(2030, 1, 1, 9, 0, tzinfo=timezone.utc))
-    deadline = time.monotonic() + 5
-    while not calls and time.monotonic() < deadline:
-        time.sleep(0.02)
+    assert ran.wait(5)
     assert calls == ["daily"]

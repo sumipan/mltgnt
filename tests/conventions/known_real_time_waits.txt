@@ -1,0 +1,3 @@
+# Test files that still wait on real time. This list must not grow.
+# Format: <relative path>  # <reason>
+tests/test_scheduler_posting_startup_checks.py  # polls scheduler worker threads; PersonaScheduler exposes no completion signal
