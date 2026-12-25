@@ -477,7 +477,6 @@ When a skill's `requires` are not met, the scheduler skips without calling `run_
 | `permission` | `null` | Passed to ghdag |
 | `task_timeout_sec` | `null` | Positive number of seconds, sent to ghdag as the task execution limit. Invalid values are ignored with a warning |
 | `knowledge_count`, `memory_max_bytes`, `memory_exclude_source_tags` | `0`, `0`, `null` | Opt-in context from skill knowledge files and persona memory |
-| `enable_pipeline` | `false` | Match a skill pipeline, compose and type-check it, then run it with `run_dag`. A failing intermediate step yields `PIPELINE_FAILED` |
 | `enable_fanout` | `false` | Append `fanout_prompt_suffix` to the skill prompt so the engine may return a ghdag reply block with `children`; `fanout_children_count` in `mltgnt.bridges.ghdag_bridge` parses how many child tasks were emitted |
 | `enforce_status_markers` | `true` | When `true`, P3 and P4 violations become `failed("CONTRACT_VIOLATION")`. LLM skills get at most one repair prompt that may change only the status word (body and declarations stay from the first reply). Script skills and `enable_pipeline` do not get a repair attempt. When `false`, status marker checks are skipped |
 
@@ -1070,7 +1069,6 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
 | `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |
 | `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `check_declarations` or declaration frontmatter validation fails |
-| `SkillIOTypeError` | `mltgnt.bridges.ghdag_bridge` | `MltgntError`, `TypeError` | `SKILL_IO_TYPE_MISMATCH` | `run_dag` or `compose_pipeline` finds a skill I/O type mismatch between steps (turn the check off with `SKILL_IO_TYPECHECK=0`) |
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `parse_reflection` gets no JSON object, invalid JSON, or fields of the wrong type |
 | `WorkLoopDeadline` | `mltgnt.agent.work_loop` (exported by `mltgnt.agent`) | `Exception` | — | For the host's `llm_call` to raise when the time budget is spent. `run_work_loop` catches it and returns `BLOCKED` (`deadline_before_plan` or `deadline`) |
 
