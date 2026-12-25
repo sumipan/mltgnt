@@ -1,6 +1,7 @@
 import pytest
 
 from mltgnt.cli.main import main
+from mltgnt.cli.run import _FACTORY_USAGE_HINT
 from mltgnt.memory.dream import DreamSection, DreamSummary, write_dream
 
 def _run(capsys, *argv):
@@ -39,3 +40,24 @@ def test_catalog_bad_titles(tmp_path, capsys, content):
 def test_catalog_build_failure(tmp_path, capsys):
     code, _, err = _run(capsys, "skill", "catalog", "skills", "--repo", tmp_path)
     assert code == 1 and err.startswith("error[MLTGNT_ERROR]: ")
+
+
+def test_scheduler_badformat(capsys):
+    code, _, err = _run(capsys, "schedule", "run-once", "job1", "--scheduler", "badformat")
+    assert code == 2 and err.startswith("error[CONFIG_INVALID]: ")
+    assert "--scheduler" in err and "--components" not in err
+    assert f"\nhint: {_FACTORY_USAGE_HINT}" in err
+
+
+def test_components_badformat(capsys):
+    code, _, err = _run(capsys, "run", "--components", "badformat")
+    assert code == 2
+    assert err.startswith(
+        "error[CONFIG_INVALID]: --components must be in 'module:function' format, got: 'badformat'\n"
+    )
+    assert f"\nhint: {_FACTORY_USAGE_HINT}" in err
+
+
+def test_scheduler_module_not_found(capsys):
+    code, _, err = _run(capsys, "schedule", "run-once", "job1", "--scheduler", "no_such_module_xyz:make")
+    assert code == 2 and "--scheduler" in err and "--components" not in err

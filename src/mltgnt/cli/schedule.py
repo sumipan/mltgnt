@@ -80,7 +80,7 @@ def execute(args: argparse.Namespace) -> int:
     if args.schedule_cmd != "run-once":
         raise ConfigError(f"unknown schedule subcommand: {args.schedule_cmd!r}")
 
-    factory = run_module.resolve_factory(args.scheduler)
+    factory = run_module.resolve_factory(args.scheduler, "--scheduler")
     scheduler = factory()
     if not isinstance(scheduler, PersonaScheduler):
         raise ConfigError(

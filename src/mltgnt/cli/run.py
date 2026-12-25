@@ -12,10 +12,10 @@ _FACTORY_USAGE_HINT = (
 )
 
 
-def resolve_factory(spec: str) -> Callable[[], object]:
+def resolve_factory(spec: str, flag: str = "--components") -> Callable[[], object]:
     if ":" not in spec:
         raise ConfigError(
-            f"--components must be in 'module:function' format, got: {spec!r}",
+            f"{flag} must be in 'module:function' format, got: {spec!r}",
             hint=_FACTORY_USAGE_HINT,
         )
 
@@ -23,7 +23,7 @@ def resolve_factory(spec: str) -> Callable[[], object]:
 
     if not module_path or not func_name:
         raise ConfigError(
-            f"--components must be in 'module:function' format, got: {spec!r}",
+            f"{flag} must be in 'module:function' format, got: {spec!r}",
             hint=_FACTORY_USAGE_HINT,
         )
 
@@ -31,7 +31,7 @@ def resolve_factory(spec: str) -> Callable[[], object]:
         module = importlib.import_module(module_path)
     except ModuleNotFoundError as exc:
         raise ConfigError(
-            f"module not found: {module_path}",
+            f"{flag}: module not found: {module_path}",
             hint=_FACTORY_USAGE_HINT,
         ) from exc
 
@@ -39,13 +39,13 @@ def resolve_factory(spec: str) -> Callable[[], object]:
         factory: object = getattr(module, func_name)
     except AttributeError as exc:
         raise ConfigError(
-            f"function {func_name!r} not found in module {module_path!r}",
+            f"{flag}: function {func_name!r} not found in module {module_path!r}",
             hint=_FACTORY_USAGE_HINT,
         ) from exc
 
     if not callable(factory):
         raise ConfigError(
-            f"'{func_name}' in module '{module_path}' is not callable",
+            f"{flag}: '{func_name}' in module '{module_path}' is not callable",
             hint=_FACTORY_USAGE_HINT,
         )
 

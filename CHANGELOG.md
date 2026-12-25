@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- `mltgnt schedule run-once` errors for a bad `--scheduler` factory now name `--scheduler` instead of `--components`; the import, attribute and callable errors of both commands now start with the flag name.
+
 ## v0.157.0 - 2026-12-25
 
 ### Breaking changes
