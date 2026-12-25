@@ -534,7 +534,7 @@ jobs:
 |---------|-----------|
 | `run` | `--components MODULE:FUNCTION` (factory returning `DaemonComponent` objects, for example `myhost.daemon:components`); `--pid-file PATH` (default `/tmp/mltgnt_daemon.pid`) |
 | `schedule run-once` | `job_id`; `--scheduler MODULE:FUNCTION` (factory returning an unstarted `PersonaScheduler`); `--notify` (optional, post notifications); `--json` (optional, one JSON object on stdout) |
-| `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice and exits `0` |
+| `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice |
 | `memory dream forget` | `persona`; `--category NAME`; `--chat-dir PATH`. Codes `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND` |
 | `memory migrate` | `--chat-dir PATH`; `--timezone NAME` (IANA zone for timestamps stored without one); `--dry-run` (optional); `--skip-unreadable` (optional, move unreadable lines to `<file>.unreadable.jsonl`) |
 | `conversation migrate` | `--queue-dir PATH`; `--sessions-dir PATH`; `--thread-index-dir PATH`; `--dry-run` (optional) |
@@ -548,9 +548,9 @@ jobs:
 | `persona fence` | `persona_dir`; `--ledger PATH`; `--code PATH` (repeatable) |
 | `schema show` | `NAME`: `skill-frontmatter`, `hub-server-config`, `persona-frontmatter` or `schedule` |
 
-`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array. Only `error` lines make the exit code `1`; `skill lint` on a tree without any `SKILL.md` exits `2`.
+`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array..
 
-`conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`. A store directory it cannot read or write is reported with `CONVERSATION_STORE_READ_FAILED` or `CONVERSATION_STORE_WRITE_FAILED` and exits `2`.
+`conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`.
 
 #### Exit codes
 
@@ -561,14 +561,13 @@ jobs:
 | `1` | Migration stopped (`memory migrate` without `--dry-run`), or unreadable entries or key collisions (`conversation migrate`) | `memory migrate`, `conversation migrate` |
 | `1` | Any `MltgntError` other than `ConfigError` and `DependencyError` (for example `DREAM_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `SCHEDULE_JOB_NOT_FOUND`) | all |
 | `1` | Job outcome `ok` with status `ALREADY_APPLIED` | `schedule run-once` |
-| `2` | `ConfigError` (`CONFIG_INVALID`): malformed or unimportable `--components` / `--scheduler`, non-IANA `--timezone`, unreadable `--titles`, bad YAML, no `SKILL.md` found | all |
+| `2` | `ConfigError` (`CONFIG_INVALID`): malformed or unimportable `--components` / `--scheduler`, non-IANA `--timezone`, unreadable `--titles`, bad YAML, no `SKILL.md` found (`skill lint`), unreadable or unwritable store directory (`CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED`) | all |
 | `2` | `USAGE_INVALID` (see above) | all |
 | `2` | Job outcome `failed` with code `INVALID_STATE` | `schedule run-once` |
 | `3` | `DependencyError`: PID lock held, `hub` extra not installed, catalog build failure (`--repo` not a git work tree, `--rev` or `SKILLS_DIR` missing) | `run`, `hub serve`, `skill catalog` |
 | `3` | Job outcome `failed` with code `CONTRACT_VIOLATION` | `schedule run-once` |
+| `0` | Job outcome `ok` (other than `ALREADY_APPLIED`) or `skipped` | `schedule run-once` |
 | `64` | Any other `failed` job outcome (`exit_code_for_outcome` in `src/mltgnt/scheduler/runner.py`) | `schedule run-once` |
-
-`schedule run-once` exits `0` for `ok` (other than `ALREADY_APPLIED`) and for `skipped`.
 
 ## Public API
 
@@ -592,7 +591,7 @@ Each table lists exactly the `__all__` of its module. Import every name from the
 
 `mltgnt.agent.persona_turn` (not in `mltgnt.agent.__all__`) holds `PersonaTurnConfig`, `PersonaTurnHandler` and `RewriteRequest` (`addendum`, `fallback`, `then=None`):
 
-```python
+```text
 PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec=300, history_turns=20,
     core_max_bytes=4096, thread_tail_entries=0, recent_scope="thread", recent_hours=48, recent_entries=12,
     recent_per_thread_entries=4, permission=None, max_rewrites=0, core_heading=None, thread_tail_heading=None,
@@ -662,7 +661,7 @@ No `__all__`. Public names: `DeclaredLine`, `DeclarationResult`, `DeclarationErr
 | `mltgnt.patrol` | `ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`, `ack_reply_result(state_dir, job_id, space, thread, now, *, text=None) -> AckReplyResult` (`target_ids`, `approval_id`) |
 | `mltgnt.patrol.asks` | `apply_patrol_ask_answer(state_dir, ask, now)`, `patrol_ask_store(state_dir) -> AskStore`, `patrol_reaction_hook(state_dir, client, *, clock=None)` |
 
-```python
+```text
 PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None,
     notify_channel_resolver=None, persona_channels=None, default_channel=None, record_memory=False,
     default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None,
@@ -679,7 +678,7 @@ PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="",
 |--------|-------|
 | `mltgnt.media` | `MediaEvent`, `MediaConfig` (see [Media settings](#media-settings)), `MediaBridge`, `MediaBridgeComponent(start, *, mode, backoff_sec, on_exit=None)`, `HookRegistry`, `id_map` (`mltgnt.interfaces.id_map`), `is_cancel_request(text, language=None)`, `record_thread_replies(inbox_dir)`, `sanitize_result_body`, `strip_leading_paragraphs(body, is_noise)`, `dedupe_trailing_repeated_block(body, min_repeat_chars=80)`, `extract_final_assistant_text(events_jsonl)` |
 
-```python
+```text
 MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None, from_bot=False)
 MediaBridge(client, handler, config, hooks=None, *, pending_prefix="pending-")
 MediaBridge.handle_event(event, *, auto_reply=True) -> TurnResult | None
