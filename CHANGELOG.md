@@ -3,6 +3,9 @@
 ## Unreleased
 
 - `mltgnt schedule run-once` errors for a bad `--scheduler` factory now name `--scheduler` instead of `--components`; the import, attribute and callable errors of both commands now start with the flag name.
+### Internal
+
+- Environment reads outside `media` go through `mltgnt.env`. A convention test rejects new `os.environ` / `os.getenv` reads elsewhere. Behavior does not change.
 
 ## v0.157.0 - 2026-12-25
 

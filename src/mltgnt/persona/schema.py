@@ -23,11 +23,11 @@ FM structure:
 
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass, field
 from typing import Any
 
 from mltgnt.config.language import get_language_pack
+from mltgnt.env import read_env
 from mltgnt.exceptions import EngineConfigError
 
 # ---------------------------------------------------------------------------
@@ -266,7 +266,7 @@ def system_default_engine() -> str:
     A value in VALID_ENGINES (after strip) -> that value.
     Anything else -> EngineConfigError (a ConfigError and a ValueError) naming the bad value and VALID_ENGINES.
     """
-    raw = os.environ.get(_DEFAULT_ENGINE_ENV, "")
+    raw = read_env(_DEFAULT_ENGINE_ENV)
     value = raw.strip()
     if not value:
         return SYSTEM_DEFAULT_ENGINE

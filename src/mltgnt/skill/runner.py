@@ -5,12 +5,12 @@ Design: Issue #124 §6.4
 """
 from __future__ import annotations
 
-import os
 import re
 from copy import deepcopy
 
 
 from mltgnt.config import get_host_roots, get_skill_config
+from mltgnt.env import read_env
 from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.persona import PersonaProtocol
 from mltgnt.interfaces.types import ChatInput, Message
@@ -51,7 +51,7 @@ def _substitute(
     if (
         roots is None
         and any(m.group(1) == "REPO_ROOT" for m in _VAR_PATTERN.finditer(body))
-        and os.environ.get("REPO_ROOT", "").strip()
+        and read_env("REPO_ROOT").strip()
     ):
         raise ConfigError(
             "REPO_ROOT is no longer read",
@@ -76,7 +76,7 @@ def _substitute(
             idx = int(key)
             return args[idx] if idx < len(args) else ""
         if key in passthrough_env:
-            return os.environ.get(key, "")
+            return read_env(key)
         return m.group(0)
 
     return _VAR_PATTERN.sub(replacer, body)

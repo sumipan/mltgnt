@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import os
 import threading
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -15,6 +14,7 @@ from typing import TYPE_CHECKING, Callable
 
 from ghdag.io import atomic_write_text, read_jsonl
 
+from mltgnt.env import env_is_set
 from mltgnt.exceptions import ConfigError, NotConfiguredError
 
 if TYPE_CHECKING:
@@ -64,7 +64,7 @@ def _store_path() -> Path:
 
 
 def ttl_days() -> int:
-    if "THREAD_PERSONA_TTL_DAYS" in os.environ:
+    if env_is_set("THREAD_PERSONA_TTL_DAYS"):
         raise ConfigError(
             "THREAD_PERSONA_TTL_DAYS is no longer read",
             code="ENV_REMOVED",

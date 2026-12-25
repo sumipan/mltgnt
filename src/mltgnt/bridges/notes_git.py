@@ -2,13 +2,13 @@
 from __future__ import annotations
 
 import logging
-import os
 import subprocess
 import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 from mltgnt.config import NotesCommitConfig
+from mltgnt.env import env_snapshot
 
 __all__: list[str] = []
 
@@ -115,7 +115,7 @@ def run_pre_commit(
     Hooks receive the notes tree root via ``MLTGNT_NOTES_DIR``.
     """
     cwd = host if host is not None else root
-    env = {**os.environ, "MLTGNT_NOTES_DIR": str(root)}
+    env = {**env_snapshot(), "MLTGNT_NOTES_DIR": str(root)}
     path_args = list(paths)
     for argv in commands:
         cmd = [*argv, *path_args]

@@ -9,12 +9,12 @@ Design: Issue #9034 (requires), Issue #10333 (env_passthrough, bin).
 """
 from __future__ import annotations
 
-import os
 import re
 import shutil
 from collections.abc import Collection
 
 from mltgnt.config import get_skill_config
+from mltgnt.env import env_is_set
 from mltgnt.skill.models import SkillMeta
 
 _ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
@@ -113,7 +113,7 @@ def unmet_requires(meta: SkillMeta) -> list[str]:
             ).get(meta.name, [])
             missing.extend(cap_missing)
     for name in meta.env_passthrough:
-        if name not in os.environ:
+        if not env_is_set(name):
             missing.append(f"env:{name}")
     for name in meta.bin:
         if shutil.which(name) is None:
