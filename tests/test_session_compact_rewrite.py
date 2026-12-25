@@ -1,0 +1,236 @@
+"""Compaction rewrites the stored conversation log without losing data."""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+
+import mltgnt.conversation as conv
+from mltgnt.config import ConversationConfig
+from mltgnt.conversation import (
+    session_compact,
+    session_store,
+    thread_index,
+    thread_persona_store,
+    thread_queue,
+)
+from mltgnt.conversation.session_compact import (
+    compact,
+    configure_llm_factory,
+    needs_compaction,
+)
+from mltgnt.conversation.session_store import append_turn, load_turns, session_path
+
+CID = "space:thread-1"
+SUMMARY = "summary of the early talk"
+
+
+@pytest.fixture(autouse=True)
+def _storage(tmp_path, monkeypatch):
+    for mod in (conv, thread_queue, session_store, thread_index, thread_persona_store, session_compact):
+        monkeypatch.setattr(mod, "_active_config", None)
+    monkeypatch.setattr(thread_persona_store, "_store_path_override", None)
+    monkeypatch.setattr(session_compact, "_llm_factory", None)
+    conv.configure(
+        ConversationConfig(
+            queue_dir=tmp_path / "queue",
+            sessions_dir=tmp_path / "sessions",
+            ledger_dir=tmp_path / "ledger",
+            thread_index_dir=tmp_path / "thread_index",
+            thread_persona_path=tmp_path / "thread_persona.jsonl",
+            audit_path=tmp_path / "audit" / "audit.jsonl",
+        )
+    )
+    return tmp_path
+
+
+def _write_turns(count: int, start: int = 0) -> list[str]:
+    """Append turns with mixed roles; return their contents in order."""
+    contents = []
+    for i in range(start, start + count):
+        content = f"message {i}"
+        kind = i % 3
+        if kind == 0:
+            append_turn(CID, "user", content)
+        elif kind == 1:
+            append_turn(CID, "assistant", content, persona_id="persona-a")
+        else:
+            append_turn(CID, "bot", content, persona_id="persona-b")
+        contents.append(content)
+    return contents
+
+
+def _append_raw(line: str) -> None:
+    with session_path(CID).open("a", encoding="utf-8") as f:
+        f.write(line + "\n")
+
+
+def _file_bytes() -> bytes:
+    return session_path(CID).read_bytes()
+
+
+def _entries() -> list[dict]:
+    return [json.loads(line) for line in _file_bytes().decode("utf-8").splitlines()]
+
+
+def _audit_file(base):
+    return base / "audit" / "audit.jsonl"
+
+
+def _llm(text: str = SUMMARY):
+    prompts: list[str] = []
+
+    def call(prompt: str) -> str:
+        prompts.append(prompt)
+        return text
+
+    call.prompts = prompts  # type: ignore[attr-defined]
+    return call
+
+
+def test_needs_compaction_false_for_empty_conversation():
+    assert needs_compaction(CID, threshold_tokens=0) is False
+
+
+def test_needs_compaction_compares_size_to_threshold():
+    _write_turns(3)
+    assert needs_compaction(CID, threshold_tokens=10**9) is False
+    assert needs_compaction(CID, threshold_tokens=0) is True
+
+
+def test_compact_leaves_short_conversation_unchanged():
+    _write_turns(5)
+    before = _file_bytes()
+    result = compact(CID, llm_call=_llm())
+    assert _file_bytes() == before
+    assert result.before_turns == result.after_turns == 5
+
+
+def test_compact_replaces_old_turns_with_summary_and_keeps_newest():
+    contents = _write_turns(12)
+    _append_raw(json.dumps({"kind": "note", "content": "keep me"}))
+    result = compact(CID, llm_call=_llm())
+
+    entries = _entries()
+    assert entries[0]["kind"] == "compacted"
+    assert entries[0]["content"] == SUMMARY
+    assert len([e for e in entries if e["kind"] == "compacted"]) == 1
+    assert [e["content"] for e in entries if e["kind"] == "turn"] == contents[-5:]
+    assert {"kind": "note", "content": "keep me"} in entries
+    assert result.after_turns < result.before_turns
+
+
+def test_second_compaction_folds_in_previous_summary():
+    _write_turns(12)
+    compact(CID, llm_call=_llm("first summary"))
+    first = _entries()[0]["covered_turns"]
+    kept_before = [e for e in _entries() if e["kind"] == "turn"]
+    _write_turns(10, start=12)
+
+    llm = _llm("second summary")
+    compact(CID, llm_call=llm)
+
+    assert "first summary" in llm.prompts[0]
+    entries = _entries()
+    compacted = [e for e in entries if e["kind"] == "compacted"]
+    assert len(compacted) == 1
+    assert compacted[0]["content"] == "second summary"
+    turns_after = [e for e in entries if e["kind"] == "turn"]
+    total_turns = len(kept_before) + 10
+    assert compacted[0]["covered_turns"] == first + (total_turns - len(turns_after))
+
+
+def test_dry_run_changes_neither_log_nor_audit(_storage):
+    _write_turns(12)
+    before = _file_bytes()
+    result = compact(CID, dry_run=True, llm_call=_llm())
+    assert _file_bytes() == before
+    assert not _audit_file(_storage).exists()
+    assert result.after_turns < result.before_turns
+
+
+def test_llm_failure_propagates_and_leaves_log_unchanged():
+    _write_turns(12)
+    before = _file_bytes()
+
+    def boom(prompt: str) -> str:
+        raise ValueError("engine down")
+
+    with pytest.raises(ValueError, match="engine down"):
+        compact(CID, llm_call=boom)
+    assert _file_bytes() == before
+
+
+@pytest.mark.parametrize("text", ["", "   \n"])
+@pytest.mark.xfail(
+    strict=True,
+    reason="compact writes an empty summary and drops the old turns when the LLM returns blank text",
+)
+def test_blank_summary_does_not_lose_old_turns(text):
+    contents = _write_turns(12)
+    compact(CID, llm_call=_llm(text))
+    raw = _file_bytes().decode("utf-8")
+    assert all(c in raw for c in contents[:-5])
+
+
+def test_turn_appended_during_llm_call_stays_last():
+    _write_turns(12)
+
+    def call(prompt: str) -> str:
+        append_turn(CID, "user", "late arrival")
+        return SUMMARY
+
+    compact(CID, llm_call=call)
+    entries = _entries()
+    assert entries[-1]["content"] == "late arrival"
+    assert entries[0]["kind"] == "compacted"
+
+
+def test_unreadable_line_before_call_prevents_rewrite():
+    _write_turns(12)
+    _append_raw("{bad")
+    before = _file_bytes()
+    compact(CID, llm_call=_llm())
+    assert _file_bytes() == before
+
+
+def test_unreadable_line_appended_during_call_prevents_rewrite():
+    _write_turns(12)
+    before = _file_bytes()
+
+    def call(prompt: str) -> str:
+        _append_raw("{bad")
+        return SUMMARY
+
+    compact(CID, llm_call=call)
+    assert _file_bytes() == before + b"{bad\n"
+
+
+def test_successful_compaction_appends_one_audit_record(_storage):
+    _write_turns(12)
+    result = compact(CID, llm_call=_llm())
+    lines = _audit_file(_storage).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["conversation_id"] == CID
+    assert record["original_turns"] == result.before_turns
+    assert record["remaining_turns"] == result.after_turns
+
+
+def test_compact_uses_configured_llm_factory():
+    _write_turns(12)
+    llm = _llm("from factory")
+    configure_llm_factory(lambda: llm)
+    compact(CID)
+    assert _entries()[0]["content"] == "from factory"
+    assert len(llm.prompts) == 1
+
+
+def test_compact_without_factory_raises_runtime_error():
+    _write_turns(12)
+    before = _file_bytes()
+    with pytest.raises(RuntimeError):
+        compact(CID)
+    assert _file_bytes() == before
+    assert len(load_turns(CID)) == 12
