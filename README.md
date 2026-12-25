@@ -112,26 +112,38 @@ See `## CLI Reference` and `## Protocols / Extension Points` for more.
 
 ## Architecture
 
+### Concepts
+
+- **Persona**: a Markdown file that defines a character (name, sections, phrases); `mltgnt.persona` loads and validates it, and the turn flow uses it to build prompts.
+- **Memory**: per-persona episodic log, semantic store, and dream summaries (`mltgnt.memory`); a reflection job updates it from recent episodes.
+- **Skill and `Outcome`**: a skill is a `SKILL.md` file (frontmatter plus prompt) that a persona or job can run; every skill and scheduler action returns an `Outcome` (ok, failed with a code, and so on).
+- **Scheduler and job**: a YAML file lists jobs; each job names an action and a schedule, and the scheduler fires due jobs and records the run in a state ledger.
+- **Conversation and turn**: a conversation is a media-agnostic thread with a queue, session ledger and persona binding; a turn is one `TurnInput` handled by a `TurnHandler` into a `TurnResult`.
+- **Media**: a chat medium (Slack, WebChat, hub) behind the `MediaClient` Protocol; `MediaBridge` turns each inbound `MediaEvent` into one turn and posts the result.
+- **Bridges**: adapters to ghdag (LLM calls, DAG jobs, file I/O, git commits, audit hooks) and notes-tree git helpers.
+
 ### Packages
 
 All packages live under `src/mltgnt/`.
 
 | Package | Role |
 |---------|------|
-| `agent` | Tool-calling loop, work loop with `run_skill`, dispatch decision, Reflexion, plan tracking |
+| `agent` | Tool-calling loop, work loop with `run_skill`, persona turn flow, Reflexion, plan tracking |
+| `ask` | Stamp-based questions posted to chat media, with file-backed state and receivers |
 | `bridges` | ghdag integration: LLM calls, DAG submission and cancel requests, file I/O, VCS commits, audit hooks |
-| `cli` | `mltgnt` console entry point (`run`, `memory dream`, `memory migrate`, `skill lint`, `skill explain`, `hub serve`) |
+| `cli` | `mltgnt` entry point: `run`, `memory` (`dream show`, `dream forget`, `migrate`), `skill` (`lint`, `explain`, `fence`, `import-fence`, `portable`, `catalog`), `hub serve`, `schedule run-once`, `conversation migrate`, `persona fence`, `schema show` |
 | `config` | Frozen config dataclasses and `LanguagePack` |
-| `conversation` | Per-conversation queue, session ledger, thread index, persona bindings |
+| `conversation` | Per-conversation queue, session ledger, thread index, persona bindings, store migration |
 | `daemon` | `DaemonComponent` contract for long-lived media and scheduler processes (`mltgnt run` supervises them) |
-| `interfaces` | Dependency-free DTOs and Protocols (`media`, `turn`, `hub` envelopes) |
+| `interfaces` | Dependency-free DTOs and Protocols (`media`, `turn`, `hub`, `events`) |
 | `media` | `MediaBridge` core (`_core`, shared `jsonl_store`) plus `slack`, `webchat`, and `hub` adapters |
-| `memory` | Episodic log, semantic store, dream summaries (`dream`), search |
+| `memory` | Episodic log, semantic store, dream summaries, reflection, search, migration |
+| `patrol` | Quiet-hours patrol gate, observation/speak skill pair, post targets, reply inbox, and `ack_reply` state helpers |
 | `persona` | Markdown persona loading, validation, compression, prompt execution |
 | `routing` | Space-to-persona resolution, triage helpers, agentic skill discovery |
-| `scheduler` | YAML-driven jobs with built-in `noop`, `skill`, `patrol`, optional `memory_dream` and `turn`, plus custom `actions` and state pruning |
-| `patrol` | Quiet-hours patrol gate, observation/speak skill pair, post targets, and `ack_reply` state helpers |
-| `skill` | Skill discovery, matching, variable substitution, execution |
+| `scheduler` | YAML-driven jobs. Always on: `noop`, `skill`, `patrol`. Optional: `memory_dream` (a memory config is given), `memory_reflect` (a memory config with `chat_memory_dir`), `turn` (a `turn_handler` is given). Custom `actions` and state pruning |
+| `schemas` | Bundled JSON Schema documents (shown by `mltgnt schema show`) |
+| `skill` | Skill discovery, matching, lint rules, variable substitution, execution, catalog |
 
 `exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `ScheduleConfigError`, `MediaConfigError`, `PatrolConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
 
@@ -139,149 +151,177 @@ All packages live under `src/mltgnt/`.
 
 Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 
-| Module | Responsibility | Depends toward |
-|--------|----------------|----------------|
-| `mltgnt.__init__` | mltgnt — building blocks for persona agents that live in chat (persona, memory, skills, scheduler and loop, media). | entry |
-| `mltgnt.__main__` | Console-script entry: calls `mltgnt.cli.main.main` for `python -m mltgnt`. | entry |
-| `mltgnt._llm_reply` | Normalize line-oriented LLM replies for strict token checks. | shared |
-| `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. | shared |
-| `mltgnt.env` | Single owner of process environment reads for src/mltgnt (media still reads directly). | shared |
-| `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. | shared |
-| `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop. | L2 → L3–L5 |
-| `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. | L2 → L3–L5 |
-| `mltgnt.agent._runner` | mltgnt.agent._runner — generic agent loop. | L2 → L3–L5 |
-| `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow. | L2 → L3–L5 |
-| `mltgnt.agent.plan` | mltgnt.agent.plan — work plan data structure and JSON contract. | L2 → L3–L5 |
-| `mltgnt.agent.reflexion` | mltgnt.agent.reflexion — deterministic default Reflexion evaluator. | L2 → L3–L5 |
-| `mltgnt.agent.work_loop` | mltgnt.agent.work_loop — generic work loop with optional skill delegation. | L2 → L3–L5 |
-| `mltgnt.bridges.__init__` | Re-exports the `ghdag_bridge` submodule. | L4 → L5 (+ ghdag) |
-| `mltgnt.bridges.audit_adapter` | Maps mltgnt audit records onto ghdag `DagHooks` callbacks. | L4 → L5 (+ ghdag) |
-| `mltgnt.bridges.files_adapter` | mltgnt.bridges.files_adapter | L4 → L5 (+ ghdag) |
-| `mltgnt.bridges.ghdag_bridge` | mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + wait_for_result. | L4 → L5 (+ ghdag) |
-| `mltgnt.bridges.llm_adapter` | mltgnt.bridges.llm_adapter | L4 → L5 (+ ghdag) |
-| `mltgnt.cli.__init__` | CLI package root (`run`, `memory`, `hub` subcommand modules). | entry (CLI) |
-| `mltgnt.cli.hub` | mltgnt.cli.hub — hub serve subcommand. | entry (CLI) |
-| `mltgnt.cli.main` | Builds the root `argparse` tree and routes to subcommand handlers. | entry (CLI) |
-| `mltgnt.cli.memory` | mltgnt.cli.memory — memory dream show/forget and migrate subcommands. | entry (CLI) |
-| `mltgnt.cli.skill` | mltgnt.cli.skill — skill lint and explain subcommands. | entry (CLI) |
-| `mltgnt.cli.run` | `mltgnt run` implementation: host factory, daemon components, process lifecycle. | entry (CLI) |
-| `mltgnt.cli.schedule` | `mltgnt schedule run-once`: run one scheduled job via a host scheduler factory. | entry (CLI) |
-| `mltgnt.config.__init__` | mltgnt.config — host-independent configuration dataclasses. | cross-cutting (any layer) |
-| `mltgnt.config.language` | mltgnt.config.language — language-pack dataclass for locale-specific vocabulary. | cross-cutting (any layer) |
-| `mltgnt.conversation.__init__` | mltgnt.conversation — media-agnostic conversation layer. | L3 → L4–L5 |
-| `mltgnt.conversation.session_compact` | Automatic compaction of conversation logs. | L3 → L4–L5 |
-| `mltgnt.conversation.session_store` | Conversation-layer session ledger and turn log. | L3 → L4–L5 |
-| `mltgnt.conversation.thread_index` | Conversation-layer thread index. | L3 → L4–L5 |
-| `mltgnt.conversation.thread_persona_store` | JSONL persistence for conversation-bound personas. | L3 → L4–L5 |
-| `mltgnt.conversation.thread_queue` | Conversation-layer wait queue. | L3 → L4–L5 |
-| `mltgnt.daemon.__init__` | Re-exports `DaemonComponent`. | L1 → L2–L5 |
-| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only. Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. | L1 → L2–L5 |
-| `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. | L1 → L2–L5 |
-| `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. | shared |
-| `mltgnt.interfaces.__init__` | Re-exports `PersonaProtocol`. | L5 (no inward deps) |
-| `mltgnt.interfaces.hub` | Hub envelope types and transport boundary (no media-layer imports). | L5 (no inward deps) |
-| `mltgnt.interfaces.id_map` | Opaque conversation id <-> (space, thread) mapping. | L5 (no inward deps) |
-| `mltgnt.interfaces.media` | Media-agnostic client contract (MediaClient / Status) and the legacy adapter. | L5 (no inward deps) |
-| `mltgnt.interfaces.persona` | Persona-related DTOs shared across layers (no upward imports). | L5 (no inward deps) |
-| `mltgnt.interfaces.turn` | Conversation-layer boundary types (neck: TurnInput / TurnResult) and TurnHandler Protocol. | L5 (no inward deps) |
-| `mltgnt.interfaces.types` | L1 DTO — type definitions for the interfaces layer. | L5 (no inward deps) |
-| `mltgnt.media.__init__` | Media layer (Slack / WebChat implementations live in submodules). | L1 → L2–L5 |
-| `mltgnt.media._core.__init__` | Media-agnostic core shared by media implementations. | L1 → L2–L5 |
-| `mltgnt.media._core.bridge` | Media-agnostic flow of one turn: MediaEvent -> admit -> TurnHandler -> post -> finalize. | L1 → L2–L5 |
-| `mltgnt.media._core.cancel` | Cancel a conversation's jobs from the thread. | L1 → L2–L5 |
-| `mltgnt.media._core.component` | Supervise a media bridge: run it, report each exit, restart with backoff. | L1 → L2–L5 |
-| `mltgnt.media._core.config` | Settings shared by media implementations. Implementations subclass MediaConfig. | L1 → L2–L5 |
-| `mltgnt.media._core.hooks` | Host hook points around one media turn. | L1 → L2–L5 |
-| `mltgnt.media._core.jsonl_store` | Append-only JSONL message store (one file per day). Shared by webchat and hub. | L1 → L2–L5 |
-| `mltgnt.media._core.pending` | Pending-request metadata store (one JSON file per request id). | L1 → L2–L5 |
-| `mltgnt.media._core.sanitizer` | Pure helpers that strip internal markers from an agent result before posting. | L1 → L2–L5 |
-| `mltgnt.media._core.thread_reactions` | Reaction layer of the conversation wait queue: admit result -> message status. | L1 → L2–L5 |
-| `mltgnt.media._core.types` | Media-agnostic inbound / outbound message types. | L1 → L2–L5 |
-| `mltgnt.media.hub.__init__` | Hub medium: multi-host JSONL message relay (no slack/webchat imports). | L1 → L2–L5 |
-| `mltgnt.media.hub.client` | HubClient (MediaClient) and urllib-based HubTransport. | L1 → L2–L5 |
-| `mltgnt.media.hub.config` | Hub media client / subscriber settings (stdlib only; no FastAPI import). | L1 → L2–L5 |
-| `mltgnt.media.hub.guard` | Pure guard checks for hub message posting (no I/O). | L1 → L2–L5 |
-| `mltgnt.media.hub.inbound` | Hub envelope rows -> MediaEvent (no FastAPI). | L1 → L2–L5 |
-| `mltgnt.media.hub.server` | FastAPI hub server: per-room JSONL stores and bearer auth. | L1 → L2–L5 |
-| `mltgnt.media.hub.subscriber` | Poll hub rooms and deliver inbound messages to a host handler. | L1 → L2–L5 |
-| `mltgnt.media.slack.__init__` | Slack media implementation. Import from the submodules (requires the ``slack`` extra at runtime). | L1 → L2–L5 |
-| `mltgnt.media.slack.app` | Slack Bolt App factory and Socket Mode start-up. Bolt is imported lazily. | L1 → L2–L5 |
-| `mltgnt.media.slack.client` | SlackClient: MediaClient implementation over a Slack WebClient. | L1 → L2–L5 |
-| `mltgnt.media.slack.config` | Slack-specific media settings. | L1 → L2–L5 |
-| `mltgnt.media.slack.history` | Text extraction from Slack messages (blocks / attachments / tables) and thread fetch. | L1 → L2–L5 |
-| `mltgnt.media.slack.inbound` | Slack event dict -> MediaEvent. | L1 → L2–L5 |
-| `mltgnt.media.slack.media_store` | Download image files attached to a Slack event and store them locally. | L1 → L2–L5 |
-| `mltgnt.media.slack.mrkdwn` | Markdown -> Slack mrkdwn conversion. | L1 → L2–L5 |
-| `mltgnt.media.webchat.__init__` | WebChat media implementation. Import from the submodules (the app requires the ``webchat`` extra). | L1 → L2–L5 |
-| `mltgnt.media.webchat.app` | FastAPI app of the WebChat medium. FastAPI / uvicorn are imported lazily. | L1 → L2–L5 |
-| `mltgnt.media.webchat.client` | WebChatClient: MediaClient implementation over the WebChat store. | L1 → L2–L5 |
-| `mltgnt.media.webchat.config` | WebChat-specific media settings. | L1 → L2–L5 |
-| `mltgnt.media.webchat.files` | Image files attached to WebChat messages. | L1 → L2–L5 |
-| `mltgnt.media.webchat.inbound` | WebChat ``POST /messages`` body -> MediaEvent. | L1 → L2–L5 |
-| `mltgnt.media.webchat.push` | Web Push subscription store, validation, and tail worker for WebChat. | L1 → L2–L5 |
-| `mltgnt.media.webchat.pwa` | PWA manifest, service worker source, and icon resolution for WebChat. | L1 → L2–L5 |
-| `mltgnt.media.webchat.store` | Append-only message store: one ``YYYY-MM-DD.jsonl`` file per day, one JSON row per line. | L1 → L2–L5 |
-| `mltgnt.media.webchat.ui` | Static single-page UI of the WebChat medium (served by ``GET /``). | L1 → L2–L5 |
-| `mltgnt.memory.__init__` | mltgnt.memory — re-export hub. | L3 → L4–L5 |
-| `mltgnt.memory._chroma` | Semantic search backend using a Chroma vector DB. | L3 → L4–L5 |
-| `mltgnt.memory._commit` | mltgnt.memory._commit — debounced git commits of memory files. | L3 → L4–L5 |
-| `mltgnt.memory._format` | mltgnt.memory._format — parse and format memory files. | L3 → L4–L5 |
-| `mltgnt.memory._scoring` | Scoring via cosine similarity. | L3 → L4–L5 |
-| `mltgnt.memory._tfidf` | TF-IDF-based text vectorization. | L3 → L4–L5 |
-| `mltgnt.memory.api` | mltgnt.memory.api — path resolve, lock, append, read (CRUD). | L3 → L4–L5 |
-| `mltgnt.memory.archive` | mltgnt.memory.archive — move old episodes to monthly archive files. | L3 → L4–L5 |
-| `mltgnt.memory.context` | mltgnt.memory.context — deterministic memory context assembly. | L3 → L4–L5 |
-| `mltgnt.memory.core_render` | mltgnt.memory.core_render — render the always-loaded memory core. | L3 → L4–L5 |
-| `mltgnt.memory.dream.__init__` | mltgnt.memory.dream — dream.json synthesis API. | L3 → L4–L5 |
-| `mltgnt.memory.dream._format` | mltgnt.memory.dream._format — DreamSection / DreamSummary and JSON conversion. | L3 → L4–L5 |
-| `mltgnt.memory.dream.api` | mltgnt.memory.dream.api — read/write dream.json. | L3 → L4–L5 |
-| `mltgnt.memory.dream.selector` | mltgnt.memory.dream.selector — select personas for synthesis. | L3 → L4–L5 |
-| `mltgnt.memory.dream.synthesizer` | mltgnt.memory.dream.synthesizer — synthesize DreamSummary via LLM. | L3 → L4–L5 |
-| `mltgnt.memory.episodes` | mltgnt.memory.episodes — append user/assistant turn pairs to episodic memory. | L3 → L4–L5 |
-| `mltgnt.memory.reflect_job` | mltgnt.memory.reflect_job — deterministic collect / validate / apply steps of the reflection job. | L3 → L4–L5 |
-| `mltgnt.memory.reflection` | mltgnt.memory.reflection — reflection prompt, parser and applier. | L3 → L4–L5 |
-| `mltgnt.memory.scoring` | mltgnt.memory.scoring — public access to `score_entries` / `ScoredEntry` (loads numpy). | L3 → L4–L5 |
-| `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). | L3 → L4–L5 |
-| `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. | L3 → L4–L5 |
-| `mltgnt.persona.__init__` | mltgnt.persona — persona management module | L3 → L4–L5 |
-| `mltgnt.persona.extractor` | mltgnt.persona.extractor — H2 section parse and light/heavy text extract. | L3 → L4–L5 |
-| `mltgnt.persona.frontmatter` | mltgnt.persona.frontmatter | L3 → L4–L5 |
-| `mltgnt.persona.loader` | mltgnt.persona.loader | L3 → L4–L5 |
-| `mltgnt.persona.phrases` | mltgnt.persona.phrases — read ops.phrases. | L3 → L4–L5 |
-| `mltgnt.persona.registry` | mltgnt.persona.registry | L3 → L4–L5 |
-| `mltgnt.persona.runner` | mltgnt.persona.runner | L3 → L4–L5 |
-| `mltgnt.persona.schema` | mltgnt.persona.schema | L3 → L4–L5 |
-| `mltgnt.persona.types` | mltgnt.persona.types — persona-layer boundary data. | L3 → L4–L5 |
-| `mltgnt.routing.__init__` | mltgnt.routing — space → persona routing (media-agnostic). | L2 → L3–L5 |
-| `mltgnt.routing.channel_router` | Resolves a channel or space id to a persona via routing tables. | L2 → L3–L5 |
-| `mltgnt.routing.triage` | mltgnt.routing.triage | L2 → L3–L5 |
-| `mltgnt.scheduler.__init__` | mltgnt.scheduler — job dispatch core + YAML parser. | L2 → L3–L5 |
-| `mltgnt.scheduler.actions.__init__` | Built-in scheduler actions: `noop`, `skill`, `patrol`, optional `memory_dream` and `turn`. | L2 → L3–L5 |
-| `mltgnt.scheduler.actions.patrol` | Patrol observe/decide/speak/post action. | L2 → L3–L5 |
-| `mltgnt.patrol.__init__` | Host helper `ack_reply` for patrol post acknowledgements. | L2 → L3–L5 |
-| `mltgnt.patrol.contract` | Patrol speak reply parsing (`Reply`, `Violation`, `parse_reply`). | L2 → L3–L5 |
-| `mltgnt.patrol.rules` | Pure patrol gate rules (`QuietConfig`, `Observation`, `decide`). | L2 → L3–L5 |
-| `mltgnt.patrol.asks` | Patrol stamp asks (`patrol_ask_store`, `apply_patrol_ask_answer`, `patrol_reaction_hook` for `HookRegistry.on_reaction`). | L2 → L3–L5 |
-| `mltgnt.patrol.state` | Per-job patrol post and ack state under `<state_dir>/patrol/<job_id>/`. | L2 → L3–L5 |
-| `mltgnt.skill.requires` | SKILL.md `requires` frontmatter parsing and `missing_requires` checks. | L3 → L4–L5 |
-| `mltgnt.scheduler.actions.dream` | mltgnt.scheduler.actions.dream — memory_dream schedule action. | L2 → L3–L5 |
-| `mltgnt.scheduler.actions.skill` | Runs a scheduled skill step; optional fan-out uses ghdag reply blocks. | L2 → L3–L5 |
-| `mltgnt.scheduler.actions.turn` | `turn` schedule action: runs a `TurnHandler` for a scheduled job. | L2 → L3–L5 |
-| `mltgnt.scheduler.base_runner` | mltgnt.scheduler.base_runner — shared ABC for the tick loop. | L2 → L3–L5 |
-| `mltgnt.scheduler.fanout` | `fanout_prompt_suffix`: prompt appendix for ghdag `children` reply blocks. | L2 → L3–L5 |
-| `mltgnt.scheduler.loader` | Parses scheduler YAML into validated job definitions. | L2 → L3–L5 |
-| `mltgnt.scheduler.models` | Scheduler job, schedule, and action dataclasses. | L2 → L3–L5 |
-| `mltgnt.scheduler.runner` | Tick loop: fire due jobs and invoke registered actions. | L2 → L3–L5 |
-| `mltgnt.scheduler.state` | Persisted run ledger, pruning, and idempotency keys. | L2 → L3–L5 |
-| `mltgnt.skill.__init__` | mltgnt.skill — load and run Markdown-based skill files. | L3 → L4–L5 |
-| `mltgnt.skill.context` | mltgnt.skill.context — build extra_context from knowledge + memory. | L3 → L4–L5 |
-| `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (V1–V16). | L3 → L4–L5 |
-| `mltgnt.skill.outcome` | Structured `Outcome` for skill and scheduler boundaries. | L3 → L4–L5 |
-| `mltgnt.skill.signals` | Split skill output into body, status lines, and declarations. | L3 → L4–L5 |
-| `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. | L3 → L4–L5 |
-| `mltgnt.skill.declarations` | mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run. | L3 → L4–L5 |
-| `mltgnt.skill.models` | mltgnt.skill.models — SkillMeta / SkillFile dataclass definitions. | L3 → L4–L5 |
-| `mltgnt.skill.runner` | mltgnt.skill.runner — variable substitution and prompt composition. | L3 → L4–L5 |
+
+| Module | Responsibility |
+|--------|----------------|
+| `mltgnt.__init__` | mltgnt — building blocks for persona agents that live in chat (persona, memory, skills, scheduler and loop, media). |
+| `mltgnt.__main__` | Console-script entry: calls `mltgnt.cli.main.main` for `python -m mltgnt`. |
+| `mltgnt._atomic_write` | Atomic text write that keeps the mode of an existing file (wraps `ghdag.io.atomic_write_text`). |
+| `mltgnt._fence_common` | Shared fence scan helpers (outside importlinter layers). |
+| `mltgnt._llm_reply` | Normalize line-oriented LLM replies for strict token checks. |
+| `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. |
+| `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. |
+| `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop. |
+| `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. |
+| `mltgnt.agent._runner` | mltgnt.agent._runner — generic agent loop. |
+| `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow. |
+| `mltgnt.agent.plan` | mltgnt.agent.plan — work plan data structure and JSON contract. |
+| `mltgnt.agent.reflexion` | mltgnt.agent.reflexion — deterministic default Reflexion evaluator. |
+| `mltgnt.agent.turn_session` | Session resume decisions for persona turns. |
+| `mltgnt.agent.work_loop` | mltgnt.agent.work_loop — generic work loop with optional skill delegation. |
+| `mltgnt.ask.__init__` | Stamp-based questions for chat media. |
+| `mltgnt.ask.service` | Ask posting and reaction handling (`post_ask`, `answer_from_reaction`, `expire_asks`). |
+| `mltgnt.ask.store` | Persistent ask state (file-backed). |
+| `mltgnt.bridges.__init__` | Re-exports the `ghdag_bridge` submodule. |
+| `mltgnt.bridges.audit_adapter` | Maps mltgnt audit records onto ghdag `DagHooks` callbacks. |
+| `mltgnt.bridges.files_adapter` | mltgnt.bridges.files_adapter |
+| `mltgnt.bridges.ghdag_bridge` | mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + wait_for_result. |
+| `mltgnt.bridges.llm_adapter` | mltgnt.bridges.llm_adapter |
+| `mltgnt.bridges.notes_git` | Git snapshot and path-scoped commits for the notes tree (internal). |
+| `mltgnt.bridges.permission` | Assemble persona job permissions from host skills. |
+| `mltgnt.cli.__init__` | CLI package root (`run`, `memory`, `hub` subcommand modules). |
+| `mltgnt.cli.conversation` | mltgnt.cli.conversation — conversation store migration subcommands. |
+| `mltgnt.cli.hub` | mltgnt.cli.hub — hub serve subcommand. |
+| `mltgnt.cli.main` | Builds the root `argparse` tree and routes to subcommand handlers. |
+| `mltgnt.cli.memory` | mltgnt.cli.memory — memory dream show/forget and migrate subcommands. |
+| `mltgnt.cli.persona` | mltgnt.cli.persona — persona fence subcommand. |
+| `mltgnt.cli.run` | `mltgnt run` implementation: host factory, daemon components, process lifecycle. |
+| `mltgnt.cli.schedule` | `mltgnt schedule run-once`: run one scheduled job via a host scheduler factory. |
+| `mltgnt.cli.schema` | mltgnt.cli.schema — show bundled JSON Schema documents. |
+| `mltgnt.cli.skill` | mltgnt.cli.skill — skill lint and explain subcommands. |
+| `mltgnt.config.__init__` | mltgnt.config — host-independent configuration dataclasses. |
+| `mltgnt.config.language` | mltgnt.config.language — language-pack dataclass for locale-specific vocabulary. |
+| `mltgnt.conversation.__init__` | mltgnt.conversation — media-agnostic conversation layer. |
+| `mltgnt.conversation.migrate` | Conversation store format version and migration. |
+| `mltgnt.conversation.session_compact` | Automatic compaction of conversation logs. |
+| `mltgnt.conversation.session_store` | Conversation-layer session ledger and turn log. |
+| `mltgnt.conversation.thread_index` | Conversation-layer thread index. |
+| `mltgnt.conversation.thread_persona_store` | JSONL persistence for conversation-bound personas. |
+| `mltgnt.conversation.thread_queue` | Conversation-layer wait queue. |
+| `mltgnt.daemon.__init__` | Re-exports `DaemonComponent`. |
+| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only. Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. |
+| `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. |
+| `mltgnt.env` | Single owner of process environment reads for src/mltgnt (media still reads directly). |
+| `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. |
+| `mltgnt.interfaces.__init__` | Re-exports `PersonaProtocol`. |
+| `mltgnt.interfaces.events` | Run events (`RunEvent`), the `EventReceiver` callable type and `emit_event`. |
+| `mltgnt.interfaces.hub` | Hub envelope types and transport boundary (no media-layer imports). |
+| `mltgnt.interfaces.id_map` | Opaque conversation id <-> (space, thread) mapping. |
+| `mltgnt.interfaces.media` | Media-agnostic client contract (`MediaClient` / `Status`). |
+| `mltgnt.interfaces.persona` | Persona-related DTOs shared across layers (no upward imports). |
+| `mltgnt.interfaces.turn` | Conversation-layer boundary types (neck: TurnInput / TurnResult) and TurnHandler Protocol. |
+| `mltgnt.interfaces.types` | L1 DTO — type definitions for the interfaces layer. |
+| `mltgnt.media.__init__` | Media layer (Slack / WebChat implementations live in submodules). |
+| `mltgnt.media._core.__init__` | Media-agnostic core shared by media implementations. |
+| `mltgnt.media._core.bridge` | Media-agnostic flow of one turn: MediaEvent -> admit -> TurnHandler -> post -> finalize. |
+| `mltgnt.media._core.component` | Supervise a media bridge: run it, report each exit, restart with backoff. |
+| `mltgnt.media._core.config` | Settings shared by media implementations. Implementations subclass MediaConfig. |
+| `mltgnt.media._core.hooks` | Host hook points around one media turn. |
+| `mltgnt.media._core.jsonl_store` | Append-only JSONL message store (one file per day). Shared by webchat and hub. |
+| `mltgnt.media._core.pending` | Pending-request metadata store (one JSON file per request id). |
+| `mltgnt.media._core.reply_recorder` | Inbound hook that records human thread replies into the patrol inbox. |
+| `mltgnt.media._core.sanitizer` | Pure helpers that strip internal markers from an agent result before posting. |
+| `mltgnt.media._core.thread_reactions` | Reaction layer of the conversation wait queue: admit result -> message status. |
+| `mltgnt.media._core.types` | Media-agnostic inbound / outbound message types. |
+| `mltgnt.media.hub.__init__` | Hub medium: multi-host JSONL message relay (no slack/webchat imports). |
+| `mltgnt.media.hub.client` | HubClient (MediaClient) and urllib-based HubTransport. |
+| `mltgnt.media.hub.config` | Hub media client / subscriber settings (stdlib only; no FastAPI import). |
+| `mltgnt.media.hub.guard` | Pure guard checks for hub message posting (no I/O). |
+| `mltgnt.media.hub.inbound` | Hub envelope rows -> MediaEvent (no FastAPI). |
+| `mltgnt.media.hub.server` | FastAPI hub server: per-room JSONL stores and bearer auth. |
+| `mltgnt.media.hub.subscriber` | Poll hub rooms and deliver inbound messages to a host handler. |
+| `mltgnt.media.slack.__init__` | Slack media implementation. Import from the submodules (requires the ``slack`` extra at runtime). |
+| `mltgnt.media.slack.app` | Slack Bolt App factory and Socket Mode start-up. Bolt is imported lazily. |
+| `mltgnt.media.slack.client` | SlackClient: MediaClient implementation over a Slack WebClient. |
+| `mltgnt.media.slack.config` | Slack-specific media settings. |
+| `mltgnt.media.slack.history` | Text extraction from Slack messages (blocks / attachments / tables) and thread fetch. |
+| `mltgnt.media.slack.inbound` | Slack event dict -> MediaEvent. |
+| `mltgnt.media.slack.media_store` | Download image files attached to a Slack event and store them locally. |
+| `mltgnt.media.slack.mrkdwn` | Markdown -> Slack mrkdwn conversion. |
+| `mltgnt.media.webchat.__init__` | WebChat media implementation. Import from the submodules (the app requires the ``webchat`` extra). |
+| `mltgnt.media.webchat.app` | FastAPI app of the WebChat medium. FastAPI / uvicorn are imported lazily. |
+| `mltgnt.media.webchat.client` | WebChatClient: MediaClient implementation over the WebChat store. |
+| `mltgnt.media.webchat.config` | WebChat-specific media settings. |
+| `mltgnt.media.webchat.files` | Image files attached to WebChat messages. |
+| `mltgnt.media.webchat.inbound` | WebChat ``POST /messages`` body -> MediaEvent. |
+| `mltgnt.media.webchat.push` | Web Push subscription store, validation, and tail worker for WebChat. |
+| `mltgnt.media.webchat.pwa` | PWA manifest, service worker source, and icon resolution for WebChat. |
+| `mltgnt.media.webchat.store` | Append-only message store: one ``YYYY-MM-DD.jsonl`` file per day, one JSON row per line. |
+| `mltgnt.media.webchat.ui` | Static single-page UI of the WebChat medium (served by ``GET /``). |
+| `mltgnt.memory.__init__` | mltgnt.memory — re-export hub. |
+| `mltgnt.memory._chroma` | Semantic search backend using a Chroma vector DB. |
+| `mltgnt.memory._commit` | mltgnt.memory._commit — debounced git commits of memory files. |
+| `mltgnt.memory._format` | mltgnt.memory._format — parse and format memory files. |
+| `mltgnt.memory._scoring` | Scoring via cosine similarity. |
+| `mltgnt.memory._tfidf` | TF-IDF-based text vectorization. |
+| `mltgnt.memory.api` | mltgnt.memory.api — path resolve, lock, append, read (CRUD). |
+| `mltgnt.memory.archive` | mltgnt.memory.archive — move old episodes to monthly archive files. |
+| `mltgnt.memory.context` | mltgnt.memory.context — deterministic memory context assembly. |
+| `mltgnt.memory.core_render` | mltgnt.memory.core_render — render the always-loaded memory core. |
+| `mltgnt.memory.dream.__init__` | mltgnt.memory.dream — dream.json synthesis API. |
+| `mltgnt.memory.dream._format` | mltgnt.memory.dream._format — DreamSection / DreamSummary and JSON conversion. |
+| `mltgnt.memory.dream.api` | mltgnt.memory.dream.api — read/write dream.json. |
+| `mltgnt.memory.dream.selector` | mltgnt.memory.dream.selector — select personas for synthesis. |
+| `mltgnt.memory.dream.synthesizer` | mltgnt.memory.dream.synthesizer — synthesize DreamSummary via LLM. |
+| `mltgnt.memory.episodes` | mltgnt.memory.episodes — append user/assistant turn pairs to episodic memory. |
+| `mltgnt.memory.migrate` | mltgnt.memory.migrate — move a memory store to format version 2. |
+| `mltgnt.memory.reflect_job` | mltgnt.memory.reflect_job — deterministic collect / validate / apply steps of the reflection job. |
+| `mltgnt.memory.reflection` | mltgnt.memory.reflection — reflection prompt, parser and applier. |
+| `mltgnt.memory.scoring` | mltgnt.memory.scoring — public access to `score_entries` / `ScoredEntry` (loads numpy). |
+| `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). |
+| `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. |
+| `mltgnt.memory.turn_records` | Episode dedupe keys and tool trace formatting for turn records. |
+| `mltgnt.patrol.__init__` | Host helper `ack_reply` for patrol post acknowledgements. |
+| `mltgnt.patrol.asks` | Patrol stamp asks (`patrol_ask_store`, `apply_patrol_ask_answer`, `patrol_reaction_hook` for `HookRegistry.on_reaction`). |
+| `mltgnt.patrol.contract` | Patrol speak reply parsing (`Reply`, `Violation`, `parse_reply`). |
+| `mltgnt.patrol.replies` | JSONL inbox for human thread replies (patrol ack pipeline). |
+| `mltgnt.patrol.rules` | Pure patrol gate rules (`QuietConfig`, `Observation`, `decide`). |
+| `mltgnt.patrol.state` | Per-job patrol post and ack state under `<state_dir>/patrol/<job_id>/`. |
+| `mltgnt.persona.__init__` | mltgnt.persona — persona management module |
+| `mltgnt.persona._fence` | Host persona-name fence checks (private). |
+| `mltgnt.persona.extractor` | mltgnt.persona.extractor — H2 section parse and light/heavy text extract. |
+| `mltgnt.persona.frontmatter` | mltgnt.persona.frontmatter |
+| `mltgnt.persona.loader` | mltgnt.persona.loader |
+| `mltgnt.persona.phrases` | mltgnt.persona.phrases — read ops.phrases. |
+| `mltgnt.persona.registry` | mltgnt.persona.registry |
+| `mltgnt.persona.runner` | mltgnt.persona.runner |
+| `mltgnt.persona.schema` | mltgnt.persona.schema |
+| `mltgnt.persona.types` | mltgnt.persona.types — persona-layer boundary data. |
+| `mltgnt.routing.__init__` | mltgnt.routing — space → persona routing (media-agnostic). |
+| `mltgnt.routing.channel_router` | Resolves a channel or space id to a persona via routing tables. |
+| `mltgnt.routing.triage` | mltgnt.routing.triage |
+| `mltgnt.scheduler.__init__` | mltgnt.scheduler — job dispatch core + YAML parser. |
+| `mltgnt.scheduler.actions.__init__` | Built-in scheduler actions: `noop`, `skill`, `patrol`, optional `memory_dream`, `memory_reflect` and `turn`. |
+| `mltgnt.scheduler.actions.dream` | mltgnt.scheduler.actions.dream — memory_dream schedule action. |
+| `mltgnt.scheduler.actions.patrol` | Patrol observe/decide/speak/post action. |
+| `mltgnt.scheduler.actions.reflect` | Scheduler `memory_reflect` action: per-persona reflection via DAG jobs. |
+| `mltgnt.scheduler.actions.skill` | Runs a scheduled skill step; optional fan-out uses ghdag reply blocks. |
+| `mltgnt.scheduler.actions.turn` | `turn` schedule action: runs a `TurnHandler` for a scheduled job. |
+| `mltgnt.scheduler.base_runner` | mltgnt.scheduler.base_runner — shared ABC for the tick loop. |
+| `mltgnt.scheduler.fanout` | `fanout_prompt_suffix`: prompt appendix for ghdag `children` reply blocks. |
+| `mltgnt.scheduler.loader` | Parses scheduler YAML into validated job definitions. |
+| `mltgnt.scheduler.models` | Scheduler job, schedule, and action dataclasses. |
+| `mltgnt.scheduler.runner` | Tick loop: fire due jobs and invoke registered actions. |
+| `mltgnt.scheduler.state` | Persisted run ledger, pruning, and idempotency keys. |
+| `mltgnt.schemas.__init__` | Bundled JSON Schema documents for mltgnt metadata. |
+| `mltgnt.skill.__init__` | mltgnt.skill — load and run Markdown-based skill files. |
+| `mltgnt.skill._fence` | Host skill-name fence checks (private). |
+| `mltgnt.skill._import_fence` | Skill script import fence checks (private). |
+| `mltgnt.skill._portable` | Portable skill stage checks (private). |
+| `mltgnt.skill.catalog` | Build a skills catalog from git history and SKILL.md at a fixed revision. |
+| `mltgnt.skill.command_tools` | Skill command declarations as LLM-invoked tools. |
+| `mltgnt.skill.commands` | mltgnt.skill.commands — SKILL.md commands frontmatter parse and argv resolution. |
+| `mltgnt.skill.context` | mltgnt.skill.context — build extra_context from knowledge + memory. |
+| `mltgnt.skill.declarations` | mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run. |
+| `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (rules V1-V29 in `mltgnt.skill.rules`). |
+| `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. |
+| `mltgnt.skill.models` | mltgnt.skill.models — SkillMeta / SkillFile dataclass definitions. |
+| `mltgnt.skill.outcome` | Structured `Outcome` for skill and scheduler boundaries. |
+| `mltgnt.skill.requires` | SKILL.md `requires` frontmatter parsing and `missing_requires` checks. |
+| `mltgnt.skill.rules` | Skill lint rules table (shape-external checks). |
+| `mltgnt.skill.runner` | mltgnt.skill.runner — variable substitution and prompt composition. |
+| `mltgnt.skill.schema` | JSON Schema validation for SKILL.md frontmatter. |
+| `mltgnt.skill.signals` | Split skill output into body, status lines, and declarations. |
 
 ## Configuration
 
@@ -1077,13 +1117,15 @@ Built-in exceptions raised by the public API:
 
 | Extension point | Module | Contract | Consumed by |
 |-----------------|--------|----------|-------------|
-| `MediaClient` | `mltgnt.interfaces.media` | `post` / `update` / `set_status` / `upload` / `react` | `PersonaScheduler`, `MediaBridge`. Implemented by `SlackClient` and `WebChatClient` |
+| `MediaClient` | `mltgnt.interfaces.media` | `post` / `update` / `set_status` / `upload` / `react` | `PersonaScheduler`, `MediaBridge`. Implemented by `SlackClient`, `WebChatClient`, `HubClient` |
 | `TurnHandler` | `mltgnt.interfaces.turn` | `handle(turn: TurnInput) -> TurnResult`. `TurnInput` may carry `author_id` (optional). `TurnResult.kind` is `"reply"` or `"task"`; it also carries `text`, `task_ref`, `reaction`, and `post_options` | `MediaBridge` |
-| `HookRegistry` hooks | `mltgnt.media` | `OnInbound(event) -> bool` (`True` stops the turn), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)` | `MediaBridge` |
+| `HookRegistry` hooks | `mltgnt.media` | `OnInbound(event) -> bool` (`True` stops the turn), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)`, `OnReaction(reaction)` | `MediaBridge` |
 | `EventHandler` | `mltgnt.media.webchat.app` | `handle_event(event: MediaEvent)` | `create_app`. `MediaBridge` satisfies it |
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
 | `HubTransport` | `mltgnt.interfaces.hub` | `send`, `poll`, `revise`, `guard_context` for hub HTTP relay | `HubClient`, `UrllibTransport`, `HubSubscriber` |
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
+| `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `persona_turn(event_receivers=...)` |
+| `AskReceiver` | `mltgnt.ask` | `Callable[[Ask], None]` | `post_ask`, `answer_from_reaction`, `expire_asks` (`receivers=`) |
 | `LLMCaller` | `mltgnt.agent._runner` | `(prompt, *, tool_result=None) -> str \| None` | `run_work_loop(llm_call=...)` |
 | `ToolExecutor` | `mltgnt.agent._runner` | `(tool_name, tool_args) -> str`. `MemoryToolExecutor` is a built-in implementation | `run_work_loop(tools=...)` |
 | `SkillRunner` | `mltgnt.agent.work_loop` | `(skill_name, arguments, *, parent_correlation_id) -> Outcome`. `GhdagSkillRunner` is the built-in implementation | `run_work_loop(skill_runner=...)` |
@@ -1094,39 +1136,29 @@ Built-in exceptions raised by the public API:
 A custom chat medium only needs to satisfy the `MediaClient` Protocol:
 
 ```python
-from collections.abc import Mapping
-from typing import Any
-
 from mltgnt.interfaces.media import MediaClient, Status
 
 
 class ConsoleMedia:
-    def post(
-        self,
-        text: str,
-        space: str,
-        thread: str | None = None,
-        *,
-        extra: Mapping[str, Any] | None = None,
-    ) -> str | None:
+    def post(self, text, space, thread=None, *, extra=None):
         print(f"[{space}] {text}")
         return "m-1"
 
-    def update(self, message_id: str, text: str) -> bool:
+    def update(self, message_id, text):
         return True
 
-    def set_status(self, message_id: str, status: Status) -> bool:
+    def set_status(self, message_id, status):
         return True
 
-    def upload(self, path: str, space: str, thread: str | None = None) -> bool:
+    def upload(self, path, space, thread=None):
         return False
 
-    def react(self, message_id: str, name: str) -> bool:
+    def react(self, message_id, name):
         return False
 
 
 media = ConsoleMedia()
-assert isinstance(media, MediaClient)            # runtime-checkable
+assert isinstance(media, MediaClient)  # runtime-checkable
 media.set_status(media.post("hello", "general"), Status.DONE)
 ```
 
