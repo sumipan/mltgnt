@@ -70,7 +70,10 @@ def read_ledger(
     try:
         raw = ledger.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        raise ConfigError(f"cannot read ledger: {ledger}") from exc
+        raise ConfigError(
+            f"cannot read ledger: {ledger}",
+            hint="check that the ledger is a readable UTF-8 text file",
+        ) from exc
 
     issues: list[LedgerIssue] = []
     rows: list[LedgerRow] = []

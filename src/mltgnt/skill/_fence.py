@@ -37,18 +37,33 @@ def check_fence(
     refs = code_refs if code_refs is not None else [p.as_posix() for p in code_paths]
 
     if not skills_dir.is_dir():
-        raise ConfigError(f"skills directory not found: {skills_dir}")
+        raise ConfigError(
+            f"skills directory not found: {skills_dir}",
+            hint="pass an existing skills directory as the first argument",
+        )
     if not ledger.is_file():
-        raise ConfigError(f"ledger file not found: {ledger}")
+        raise ConfigError(
+            f"ledger file not found: {ledger}",
+            hint="pass an existing ledger file with --ledger",
+        )
     if len(code_paths) != len(refs):
-        raise ConfigError("code_refs length must match code_paths")
+        raise ConfigError(
+            "code_refs length must match code_paths",
+            hint="pass one code_refs entry for each code path",
+        )
     for code_path in code_paths:
         if not Path(code_path).exists():
-            raise ConfigError(f"code path not found: {code_path}")
+            raise ConfigError(
+                f"code path not found: {code_path}",
+                hint="pass existing files or directories with --code",
+            )
 
     skill_names = _collect_skill_names(skills_dir)
     if not skill_names:
-        raise ConfigError(f"no skills under {skills_dir}")
+        raise ConfigError(
+            f"no skills under {skills_dir}",
+            hint="pass a skills directory that contains skill subdirectories with SKILL.md",
+        )
 
     parse_findings: list[tuple[str, Finding]] = []
     composed_findings: list[tuple[str, Finding]] = []

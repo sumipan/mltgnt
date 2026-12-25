@@ -55,13 +55,22 @@ def check_portable(
     root_env_set = set(root_envs)
 
     if not skills_dir.is_dir():
-        raise ConfigError(f"skills directory not found: {skills_dir}")
+        raise ConfigError(
+            f"skills directory not found: {skills_dir}",
+            hint="pass an existing skills directory as the first argument",
+        )
     if not ledger.is_file():
-        raise ConfigError(f"ledger file not found: {ledger}")
+        raise ConfigError(
+            f"ledger file not found: {ledger}",
+            hint="pass an existing ledger file with --ledger",
+        )
 
     skill_names = _collect_skill_names(skills_dir)
     if not skill_names:
-        raise ConfigError(f"no skills under {skills_dir}")
+        raise ConfigError(
+            f"no skills under {skills_dir}",
+            hint="pass a skills directory that contains skill subdirectories with SKILL.md",
+        )
 
     parse_findings: list[tuple[str, Finding]] = []
     skill_reasons: dict[str, set[str]] = {name: set() for name in skill_names}
@@ -445,7 +454,10 @@ def _read_ledger(
     try:
         raw = ledger.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        raise ConfigError(f"cannot read ledger: {ledger}") from exc
+        raise ConfigError(
+            f"cannot read ledger: {ledger}",
+            hint="check that the ledger is a readable UTF-8 text file",
+        ) from exc
 
     issues: list[tuple[int, tuple[str, Finding]]] = []
     rows: list[_LedgerRow] = []

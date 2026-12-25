@@ -37,15 +37,27 @@ def check_import_fence(
     package_set = set(packages)
 
     if not skills_dir.is_dir():
-        raise ConfigError(f"skills directory not found: {skills_dir}")
+        raise ConfigError(
+            f"skills directory not found: {skills_dir}",
+            hint="pass an existing skills directory as the first argument",
+        )
     if not tools_ledger.is_file():
-        raise ConfigError(f"tools ledger file not found: {tools_ledger}")
+        raise ConfigError(
+            f"tools ledger file not found: {tools_ledger}",
+            hint="pass an existing tools ledger file with --tools",
+        )
     if not ledger.is_file():
-        raise ConfigError(f"ledger file not found: {ledger}")
+        raise ConfigError(
+            f"ledger file not found: {ledger}",
+            hint="pass an existing ledger file with --ledger",
+        )
 
     skill_names = _collect_skill_names(skills_dir)
     if not skill_names:
-        raise ConfigError(f"no skills under {skills_dir}")
+        raise ConfigError(
+            f"no skills under {skills_dir}",
+            hint="pass a skills directory that contains skill subdirectories with SKILL.md",
+        )
 
     skills_prefix = skills_dir.as_posix()
     parse_errors: list[str] = []
@@ -209,7 +221,10 @@ def _read_tools_ledger(
     try:
         raw = ledger.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        raise ConfigError(f"cannot read tools ledger: {ledger}") from exc
+        raise ConfigError(
+            f"cannot read tools ledger: {ledger}",
+            hint="check that the tools ledger is a readable UTF-8 text file",
+        ) from exc
 
     issues: list[tuple[int, str]] = []
     rows: list[tuple[int, str]] = []
@@ -247,7 +262,10 @@ def _read_violation_ledger(
     try:
         raw = ledger.read_text(encoding="utf-8", errors="replace")
     except OSError as exc:
-        raise ConfigError(f"cannot read ledger: {ledger}") from exc
+        raise ConfigError(
+            f"cannot read ledger: {ledger}",
+            hint="check that the ledger is a readable UTF-8 text file",
+        ) from exc
 
     issues: list[tuple[int, str]] = []
     rows: list[_ViolationRow] = []

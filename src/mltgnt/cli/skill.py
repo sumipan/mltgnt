@@ -229,7 +229,10 @@ def _lint(args: argparse.Namespace) -> int:
     base = Path(args.skills_dir)
     skill_files = iter_skill_files(base)
     if not skill_files:
-        raise ConfigError(f"no SKILL.md files under {base}")
+        raise ConfigError(
+            f"no SKILL.md files under {base}",
+            hint="pass a directory that contains SKILL.md files",
+        )
 
     show_notes = bool(args.all)
     as_json = bool(args.json)
@@ -396,22 +399,34 @@ def _explain(args: argparse.Namespace) -> int:
     skill_dir = Path(args.skill_dir)
     skill_md = skill_dir / "SKILL.md"
     if not skill_md.is_file():
-        raise ConfigError(f"SKILL.md not found: {skill_md}")
+        raise ConfigError(
+            f"SKILL.md not found: {skill_md}",
+            hint="pass a skill directory that contains SKILL.md",
+        )
 
     result_path = Path(args.result)
     if not result_path.is_file():
-        raise ConfigError(f"result file not found: {result_path}")
+        raise ConfigError(
+            f"result file not found: {result_path}",
+            hint="pass an existing result file with --result",
+        )
 
     try:
         md = md_read(skill_md.name, repo_root=skill_dir)
         meta = build_meta(md.frontmatter, skill_md)
     except Exception as exc:
-        raise ConfigError(f"cannot load skill: {exc}") from exc
+        raise ConfigError(
+            f"cannot load skill: {exc}",
+            hint="fix the SKILL.md frontmatter, then run 'mltgnt skill lint' on the skill directory",
+        ) from exc
 
     try:
         raw = result_path.read_text(encoding="utf-8")
-    except OSError as exc:
-        raise ConfigError(f"cannot read result file: {exc}") from exc
+    except (OSError, UnicodeDecodeError) as exc:
+        raise ConfigError(
+            f"cannot read result file {result_path}: {exc}",
+            hint="pass a readable UTF-8 text file with --result",
+        ) from exc
 
     split = split_signals(strip_reply_block(raw), meta)
     payload = {

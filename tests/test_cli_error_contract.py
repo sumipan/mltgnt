@@ -61,3 +61,25 @@ def test_components_badformat(capsys):
 def test_scheduler_module_not_found(capsys):
     code, _, err = _run(capsys, "schedule", "run-once", "job1", "--scheduler", "no_such_module_xyz:make")
     assert code == 2 and "--scheduler" in err and "--components" not in err
+
+
+@pytest.mark.parametrize("argv", [
+    ["skill", "lint", "{p}/none"],
+    ["skill", "explain", "{p}/none", "--result", "{p}/r.md"],
+    ["skill", "fence", "{p}/none", "--ledger", "{p}/l", "--code", "{p}"],
+    ["skill", "import-fence", "{p}/none", "--tools", "{p}/t", "--ledger", "{p}/l", "--package", "x"],
+    ["skill", "portable", "{p}/none", "--ledger", "{p}/l", "--package", "x"],
+    ["persona", "fence", "{p}/none", "--ledger", "{p}/l", "--code", "{p}"],
+])
+def test_missing_path_has_hint(tmp_path, capsys, argv):
+    code, _, err = _run(capsys, *[a.format(p=tmp_path) for a in argv])
+    assert code == 2 and err.startswith("error[CONFIG_INVALID]: ") and "\nhint: " in err
+
+
+def test_explain_non_utf8_result(tmp_path, capsys):
+    (tmp_path / "SKILL.md").write_text("---\nname: x\ndescription: d\n---\nbody\n")
+    bad = tmp_path / "r.md"
+    bad.write_bytes(b"\xff\xfe\x00bad")
+    code, _, err = _run(capsys, "skill", "explain", tmp_path, "--result", bad)
+    assert code == 2 and err.startswith("error[CONFIG_INVALID]: ")
+    assert str(bad) in err and "\nhint: " in err

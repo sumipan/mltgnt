@@ -4,7 +4,16 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
-CONFIG_SOURCE = Path(__file__).resolve().parents[2] / "src" / "mltgnt" / "config" / "__init__.py"
+SRC = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
+CONFIG_SOURCE = SRC / "config" / "__init__.py"
+FENCE_SOURCES = [
+    SRC / "cli" / "skill.py",
+    SRC / "skill" / "_fence.py",
+    SRC / "skill" / "_import_fence.py",
+    SRC / "skill" / "_portable.py",
+    SRC / "persona" / "_fence.py",
+    SRC / "_fence_common.py",
+]
 
 
 def find_hintless_config_errors(source: str) -> list[int]:
@@ -38,3 +47,18 @@ def test_scan_reports_injected_hintless_raise() -> None:
     found = find_hintless_config_errors(injected)
     assert len(found) == 1
     assert found[0] > base_lines
+
+
+def test_skill_and_fence_modules_have_no_hintless_config_error() -> None:
+    for path in FENCE_SOURCES:
+        assert find_hintless_config_errors(path.read_text(encoding="utf-8")) == [], path
+
+
+def test_scan_flags_only_the_raise_without_hint() -> None:
+    source = (
+        "def f():\n"
+        '    raise ConfigError("a")\n'
+        "def g():\n"
+        '    raise ConfigError("b", hint="fix it")\n'
+    )
+    assert find_hintless_config_errors(source) == [2]
