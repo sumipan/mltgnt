@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `mltgnt.persona` exports `check_persona_fence` and `mltgnt.skill` exports `check_fence`, `check_import_fence` and `check_portable`; the CLI imports them from there. The skill frontmatter schema now has `examples`, and `examples` is accepted as a schema annotation.
 - Schedule files with a non-bool `enabled`, a non-list `depends_on`, an `on_chain_failure` other than `abort_notify` or `silent`, or `id: null` now raise `ScheduleConfigError` (`SCHEDULE_INVALID`) instead of being read as something else, and every schedule error carries a `hint`. Existing schedules that used other values must be corrected; there is no migration code.
 - `README.md` and `llms.txt` were rewritten to match the source: the Error Reference lists every exception class and error code, `README.md` has a Troubleshooting section, and `llms.txt` lists all 15 CLI commands.
 - Schedule files with a non-integer `timeout_seconds` or `interval_minutes`, and schedule files that are not UTF-8 text, now raise `ScheduleConfigError` (`SCHEDULE_INVALID`) with a `hint` naming the job and key or the file path, instead of a bare `ValueError` or `UnicodeDecodeError`.

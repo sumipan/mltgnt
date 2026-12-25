@@ -596,7 +596,7 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.persona` | `Persona` (`name`, `fm`, `sections`, `body`, `path`, `weight_map`, ...), `PersonaValidationError`, `list_personas(persona_dir, exclude_stems=None) -> list[str]`, `load_persona(name, *, persona_dir=None, config=None) -> Persona`, `run_persona_prompt(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` |
+| `mltgnt.persona` | `Persona` (`name`, `fm`, `sections`, `body`, `path`, `weight_map`, ...), `PersonaValidationError`, `check_persona_fence(persona_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[str]`, `list_personas(persona_dir, exclude_stems=None) -> list[str]`, `load_persona(name, *, persona_dir=None, config=None) -> Persona`, `run_persona_prompt(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` |
 | `mltgnt.routing` | `SpacePersonaEntry` (`name`, `role`, `nickname`), `load_channel_persona_map(persona_loader) -> dict[str, list[SpacePersonaEntry]]` |
 | `mltgnt.interfaces` | `PersonaProtocol` (structural persona type). DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) and `mltgnt.interfaces.turn` (`TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage`) |
 | `mltgnt.interfaces.media` | `Status` (`RECEIVED`, `WORKING`, `DONE`, `FAILED`, `CANCELLED`), `MediaClient` (`post(text, space, thread=None, *, extra=None) -> str \| None`, `update`, `set_status`, `upload`, `react`; failures return `None` or `False`) |
@@ -627,7 +627,7 @@ Also public: `format_timestamp`, `flush_memory_commits` (`mltgnt.memory`), `read
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.skill` | `SkillMeta`, `discover(paths, entry_file="SKILL.md", *, diagnostics_dir=None) -> dict[str, SkillMeta]`, `load(meta) -> SkillFile`, `missing_requires(skills, *, provided) -> dict[str, list[str]]`, `run(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult` |
+| `mltgnt.skill` | `SkillMeta`, `check_fence(skills_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[tuple[str, Finding]]`, `check_import_fence(skills_dir, tools_ledger, ledger, packages, *, tools_ref=None, ledger_ref=None) -> list[str]`, `check_portable(skills_dir, ledger, packages, root_envs, *, ledger_ref=None) -> tuple[list[SkillStage], list[tuple[str, Finding]]]`, `discover(paths, entry_file="SKILL.md", *, diagnostics_dir=None) -> dict[str, SkillMeta]`, `load(meta) -> SkillFile`, `missing_requires(skills, *, provided) -> dict[str, list[str]]`, `run(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult` |
 
 `Outcome` (`ok`, `skipped`, `failed`) is only importable from `mltgnt.skill.outcome`; Scheduled skill runs use `run_skill` in `mltgnt.scheduler.actions.skill`.
 

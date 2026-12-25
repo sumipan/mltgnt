@@ -12,7 +12,7 @@ from typing import Any
 from mltgnt.exceptions import ConfigError
 
 _SUPPORTED_TYPES = frozenset({"object", "array", "string", "boolean", "null"})
-_SCHEMA_ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "default"})
+_SCHEMA_ANNOTATIONS = frozenset({"$schema", "$id", "title", "description", "default", "examples"})
 _SCHEMA_KEYWORDS = frozenset(
     {
         "type",

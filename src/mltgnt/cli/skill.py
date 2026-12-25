@@ -10,9 +10,7 @@ from pathlib import Path
 from mltgnt.bridges.ghdag_bridge import strip_reply_block
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.exceptions import ConfigError
-from mltgnt.skill._fence import check_fence
-from mltgnt.skill._import_fence import check_import_fence
-from mltgnt.skill._portable import check_portable
+from mltgnt.skill import check_fence, check_import_fence, check_portable
 from mltgnt.skill.lint import lint_skill_meta, lint_skill_set
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.schema import Finding

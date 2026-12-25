@@ -414,5 +414,21 @@
         "minLength": 1
       }
     }
-  }
+  },
+  "examples": [
+    {"description": "Summarize the given text."},
+    {
+      "name": "daily-report",
+      "description": "Write a daily report from the notes the user provides.",
+      "argument_hint": "<date>",
+      "triggers": ["daily report", "write the report"],
+      "skill_io": "v1",
+      "produces": {
+        "content_type": "text/markdown",
+        "artifacts": [{"path": "report.md", "role": "primary"}]
+      },
+      "requires": ["notes"],
+      "side_effects": {"writes": ["report.md"]}
+    }
+  ]
 }

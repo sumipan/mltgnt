@@ -4,6 +4,7 @@ Public API:
     load_persona(name, *, persona_dir) -> Persona
     list_personas(persona_dir, exclude_stems=None) -> list[str]
     run_persona_prompt(persona_name, prompt, persona_dir, ..) -> str
+    check_persona_fence(persona_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[str]
     PersonaValidationError (exception class)
 """
 
@@ -13,6 +14,7 @@ from pathlib import Path
 
 from mltgnt.config import PersonaConfig
 from mltgnt.exceptions import MltgntError
+from mltgnt.persona._fence import check_persona_fence
 from mltgnt.persona.loader import Persona, load
 from mltgnt.persona.registry import list_personas, resolve_with_alias
 from mltgnt.persona.runner import run_persona_prompt
@@ -20,6 +22,7 @@ from mltgnt.persona.runner import run_persona_prompt
 __all__ = [
     "Persona",
     "PersonaValidationError",
+    "check_persona_fence",
     "list_personas",
     "load_persona",
     "run_persona_prompt",
