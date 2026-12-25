@@ -13,7 +13,12 @@ from typing import Any
 import yaml
 
 from mltgnt._punctuation import is_full_stop
-from mltgnt.exceptions import MltgntError
+from mltgnt.exceptions import DependencyError, MltgntError
+
+_HINT_GIT = "check that git is installed and that the git command works in --repo"
+_HINT_REPO = "pass a git work tree with --repo"
+_HINT_REV = "pass an existing revision with --rev (for example HEAD or a branch name)"
+_HINT_PATH = "pass a skills directory that exists at --rev, relative to --repo"
 
 __all__ = ["CatalogEntry", "IssueRef", "build_catalog", "render_markdown"]
 
@@ -89,7 +94,9 @@ def _git(repo: Path, *args: str) -> str:
         )
     except subprocess.CalledProcessError as exc:
         message = (exc.stderr or exc.stdout or str(exc)).strip().splitlines()
-        raise MltgntError(message[0] if message else "git command failed") from exc
+        raise DependencyError(
+            message[0] if message else "git command failed", hint=_HINT_GIT
+        ) from exc
     return result.stdout
 
 
@@ -274,16 +281,20 @@ def _list_skill_folders(repo: Path, rev: str, skills_dir: str) -> dict[str, str]
     try:
         _git(repo, "rev-parse", "--verify", f"{rev}^{{commit}}")
     except MltgntError as exc:
-        raise MltgntError(str(exc)) from exc
+        raise DependencyError(str(exc), hint=_HINT_REV) from exc
 
     tree_ref = f"{rev}:{skills_dir}"
     try:
         tree_out = _git(repo, "ls-tree", tree_ref)
     except MltgntError as exc:
-        raise MltgntError(f"path not found at {rev}: {skills_dir}") from exc
+        raise DependencyError(
+            f"path not found at {rev}: {skills_dir}", hint=_HINT_PATH
+        ) from exc
 
     if not tree_out.strip():
-        raise MltgntError(f"path not found at {rev}: {skills_dir}")
+        raise DependencyError(
+            f"path not found at {rev}: {skills_dir}", hint=_HINT_PATH
+        )
 
     folders: dict[str, str] = {}
     for line in tree_out.splitlines():
@@ -317,7 +328,7 @@ def build_catalog(
     try:
         _git(repo, "rev-parse", "--is-inside-work-tree")
     except MltgntError as exc:
-        raise MltgntError(str(exc)) from exc
+        raise DependencyError(str(exc), hint=_HINT_REPO) from exc
 
     folder_to_md = _list_skill_folders(repo, rev, skills_dir)
     if not folder_to_md:

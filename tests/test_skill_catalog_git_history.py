@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mltgnt.exceptions import MltgntError
+from mltgnt.exceptions import DependencyError, MltgntError
 from mltgnt.skill.catalog import (
     CatalogEntry,
     IssueRef,
@@ -321,8 +321,13 @@ def test_missing_skills_dir_raises(repo: GitRepo) -> None:
     repo.skill("alpha")
     repo.commit("add alpha")
 
-    with pytest.raises(MltgntError):
+    with pytest.raises(DependencyError) as info:
         build_catalog(repo.path, "missing")
+    exc = info.value
+    assert isinstance(exc, MltgntError)
+    assert exc.code == "DEPENDENCY_FAILED"
+    assert exc.hint == "pass a skills directory that exists at --rev, relative to --repo"
+    assert str(exc).startswith("path not found at")
 
 
 def test_skills_dir_without_valid_folders_returns_empty(repo: GitRepo) -> None:
@@ -337,5 +342,21 @@ def test_unknown_revision_raises(repo: GitRepo) -> None:
     repo.skill("alpha")
     repo.commit("add alpha")
 
-    with pytest.raises(MltgntError):
+    with pytest.raises(DependencyError) as info:
         build_catalog(repo.path, "skills", rev="no-such-rev")
+    exc = info.value
+    assert isinstance(exc, MltgntError)
+    assert exc.code == "DEPENDENCY_FAILED"
+    assert exc.hint == "pass an existing revision with --rev (for example HEAD or a branch name)"
+
+
+def test_non_git_directory_raises(tmp_path: Path) -> None:
+    plain = tmp_path / "plain"
+    plain.mkdir()
+
+    with pytest.raises(DependencyError) as info:
+        build_catalog(plain, "skills")
+    exc = info.value
+    assert isinstance(exc, MltgntError)
+    assert exc.code == "DEPENDENCY_FAILED"
+    assert exc.hint == "pass a git work tree with --repo"

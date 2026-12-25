@@ -39,7 +39,8 @@ def test_catalog_bad_titles(tmp_path, capsys, content):
 
 def test_catalog_build_failure(tmp_path, capsys):
     code, _, err = _run(capsys, "skill", "catalog", "skills", "--repo", tmp_path)
-    assert code == 1 and err.startswith("error[MLTGNT_ERROR]: ")
+    assert code == 3 and err.startswith("error[DEPENDENCY_FAILED]: ")
+    assert "\nhint: pass a git work tree with --repo" in err
 
 
 def test_scheduler_badformat(capsys):
