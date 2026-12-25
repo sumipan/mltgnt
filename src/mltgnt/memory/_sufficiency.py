@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Literal
 
 from mltgnt._llm_reply import reply_lines
@@ -19,10 +19,6 @@ INSUFFICIENT_TOKEN = "INSUFFICIENT"
 MEMORY_TOKEN = "MEMORY"
 SKILL_TOKEN = "SKILL"
 
-SELECTED_TOKEN = "SELECTED"
-NEED_MORE_TOKEN = "NEED_MORE"
-UNRESOLVED_TOKEN = "UNRESOLVED"
-
 __all__: list[str] = []
 
 
@@ -32,17 +28,6 @@ class SearchAction:
 
     source: Literal["memory", "skill"]
     query: str
-
-
-@dataclass(frozen=True)
-class DiscoverVerdict:
-    """Three-way verdict for skill discovery."""
-
-    kind: Literal["selected", "need_more", "unresolved"]
-    skill_name: str | None = None  # non-None only when selected
-    next_query: str | None = None  # non-None only when need_more
-    reason: str | None = None  # non-None only when unresolved
-    top_candidates: list[tuple[str, float]] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -146,80 +131,3 @@ def judge_sufficiency(
         action=SearchAction(source=source, query=requery),
     )
 
-
-def _build_discover_prompt(
-    query: str,
-    collected_text: str,
-    skill_names: list[str],
-) -> str:
-    skills_list = ", ".join(skill_names)
-    return f"""You are an assistant that picks the single skill that best matches the user intent.
-
-User input: {query}
-
-Candidate skills:
-{collected_text}
-
-Candidate skill names: {skills_list}
-
-Choose the best skill, ask for more information, or decide none apply.
-
-When narrowed to one:
-Line 1: SELECTED
-Line 2: skill name
-
-When more search is needed:
-Line 1: NEED_MORE
-Line 2: a refining search query
-
-When none apply or undecidable:
-Line 1: UNRESOLVED"""
-
-
-def judge_for_discover(
-    query: str,
-    collected_text: str,
-    skill_names: list[str],
-    llm_call: Callable[[str], str],
-) -> DiscoverVerdict:
-    """Three-way verdict over skill candidates using an LLM.
-
-    On parse failure, return unresolved (safe side).
-    If the LLM call itself raises, propagate to the caller.
-    """
-    prompt = _build_discover_prompt(query, collected_text, skill_names)
-    response = llm_call(prompt)
-
-    lines = [line.strip() for line in response.strip().splitlines()]
-    if not lines:
-        _log.debug("judge_for_discover: empty response, treating as UNRESOLVED")
-        return DiscoverVerdict(kind="unresolved", reason="parse_error")
-
-    first = lines[0]
-
-    if first == SELECTED_TOKEN:
-        if len(lines) < 2 or not lines[1]:
-            _log.debug(
-                "judge_for_discover: SELECTED response missing skill name, "
-                "treating as UNRESOLVED"
-            )
-            return DiscoverVerdict(kind="unresolved", reason="parse_error")
-        return DiscoverVerdict(kind="selected", skill_name=lines[1])
-
-    if first == NEED_MORE_TOKEN:
-        if len(lines) < 2 or not lines[1]:
-            _log.debug(
-                "judge_for_discover: NEED_MORE response missing query, "
-                "treating as UNRESOLVED"
-            )
-            return DiscoverVerdict(kind="unresolved", reason="parse_error")
-        return DiscoverVerdict(kind="need_more", next_query=lines[1])
-
-    if first == UNRESOLVED_TOKEN:
-        return DiscoverVerdict(kind="unresolved", reason="no_match")
-
-    _log.debug(
-        "judge_for_discover: unexpected response format '%s', treating as UNRESOLVED",
-        first,
-    )
-    return DiscoverVerdict(kind="unresolved", reason="parse_error")

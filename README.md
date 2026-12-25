@@ -449,7 +449,7 @@ Persona section headings are canonical English (`Background`, `Values`, `Reactio
 | Entries | `MemoryEntry`, `parse_jsonl`, `serialize_entry` |
 | Tools | `MemoryToolExecutor` |
 
-Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `read_memory_with_sufficiency_check`, `read_memory_iterative` (`mltgnt.memory.search`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits`, `format_timestamp`, `entry_to_json`, `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC`, `judge_for_discover` (`mltgnt.memory`); `score_entries`, `ScoredEntry` (`mltgnt.memory.scoring`; loads numpy); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
+Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `read_memory_with_sufficiency_check`, `read_memory_iterative` (`mltgnt.memory.search`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits`, `format_timestamp`, `entry_to_json`, `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC` (`mltgnt.memory`); `score_entries`, `ScoredEntry` (`mltgnt.memory.scoring`; loads numpy); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
 
 Memory submodules that declare their own `__all__`:
 
@@ -550,7 +550,6 @@ A declaration with `approval: true` (it needs `run`) is not executed until it is
 | `SpacePersonaEntry`, `load_channel_persona_map` | `mltgnt.routing.__all__` — persona roles per space from persona frontmatter |
 | `resolve_persona`, `find_observers_in_space`, `detect_nickname` | `mltgnt.routing.channel_router` |
 | `extract_triage_section`, `prepare_profile_for_triage`, `TRIAGE_PROFILE_MAX_CHARS` (`6000`) | `mltgnt.routing.triage` |
-| `AgenticSkillDiscoverer`, `DiscoverResult` | `mltgnt.routing.agentic_discover` |
 
 ### `mltgnt.conversation`
 
@@ -861,7 +860,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.persona.schema` | mltgnt.persona.schema | L3 → L4–L5 |
 | `mltgnt.persona.types` | mltgnt.persona.types — persona-layer boundary data (#3318). | L3 → L4–L5 |
 | `mltgnt.routing.__init__` | mltgnt.routing — space → persona routing (media-agnostic). | L2 → L3–L5 |
-| `mltgnt.routing.agentic_discover` | mltgnt.routing.agentic_discover — skill discovery via AgenticSkillDiscoverer. | L2 → L3–L5 |
 | `mltgnt.routing.channel_router` | Resolves a channel or space id to a persona via routing tables. | L2 → L3–L5 |
 | `mltgnt.routing.triage` | mltgnt.routing.triage | L2 → L3–L5 |
 | `mltgnt.scheduler.__init__` | mltgnt.scheduler — job dispatch core + YAML parser. | L2 → L3–L5 |

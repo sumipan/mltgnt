@@ -2,8 +2,8 @@
 
 ``MemoryFormatError``, ``MemoryRef``, ``entry_to_json``, ``entry_from_json``,
 ``format_timestamp``, ``to_storage_datetime``, ``parse_jsonl``,
-``read_memory_entries``, ``DEFAULT_COMMIT_DEBOUNCE_SEC``,
-``flush_memory_commits`` and ``judge_for_discover`` are importable from here.
+``read_memory_entries``, ``DEFAULT_COMMIT_DEBOUNCE_SEC`` and
+``flush_memory_commits`` are importable from here.
 ``score_entries`` and ``ScoredEntry`` live in ``mltgnt.memory.scoring`` so that
 importing this package does not load numpy.
 """
@@ -19,7 +19,6 @@ from mltgnt.memory._format import (
     to_storage_datetime,
 )
 from mltgnt.memory._commit import DEFAULT_COMMIT_DEBOUNCE_SEC, flush_memory_commits
-from mltgnt.memory._sufficiency import judge_for_discover
 from mltgnt.memory.api import (
     MEMORY_DEDUPE_SCAN_LINES,
     append_memory_entry,
