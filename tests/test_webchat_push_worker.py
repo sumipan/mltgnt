@@ -61,8 +61,10 @@ class _Recorder:
             raise _SendFailure(self.fail[endpoint])
 
     def wait_for_tag(self, tag: str) -> None:
-        while not any(p["tag"] == tag for _, p in list(self.sent)):
+        while True:
             self.event.clear()
+            if any(p["tag"] == tag for _, p in list(self.sent)):
+                return
             if not self.event.wait(WAIT):
                 raise AssertionError(f"no notification with tag {tag!r}")
 
