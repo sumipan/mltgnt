@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v0.157.0 - 2026-12-25
+
 ### Breaking changes
 
 - `run_job_with_reply` now strips trailing `PIPELINE_STATUS` lines from a successful body and maps the status word like `run_job` and `wait_job`: `SKIPPED` gives `Outcome.skipped("SKIPPED")`, `INVALID_STATE` gives `Outcome.failed("INVALID_STATE", body)`, and other words go to `Outcome.status`. `PIPELINE_STATUS` lines are no longer in `Outcome.body`. Migration: callers of `run_job_with_reply` read `Outcome.status` (or the `SKIPPED` / `INVALID_STATE` code) and must not expect status lines in `Outcome.body`; test doubles that replace `run_job_with_reply` must return the status on `Outcome.status` with a body that has no status lines. Known differences for output outside the documented reply layout (body, declaration lines, trailing status line): a reply with a reason after the status word and blank lines directly before the declaration lines keeps one more blank line before the reason text; when a status line has reason text or a trailing newline, the `CONTRACT_VIOLATION` detail of a scheduled skill shows the rebuilt line `PIPELINE_STATUS: <word>` and not the raw line; a declaration line placed after a status line no longer counts as part of the status run.
