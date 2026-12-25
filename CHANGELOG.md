@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- `PersonaTurnHandler` has a `memory_dir(persona_stem) -> Path | None` hook, `resolve_persona` may return a `pathlib.Path`, `RewriteRequest` has an optional `then`, and `fallback` may be a callable.
+- `append_memory_entry` and `append_turn_episodes` accept an optional `at` (timezone-aware `datetime`) for the stored timestamp.
+- Script-only skills run by the scheduler get upstream output through the `MLTGNT_UPSTREAM_FILE` environment variable.
+- `thread_queue`, `session_store`, `thread_index`, `thread_persona_store` and `session_compact` no longer export `configure` in `__all__`; use `mltgnt.conversation.configure`.
+- With the ghdag version mltgnt requires, setting `GHDAG_VCS_CONFIG` stops any ghdag command with `ENV_MOVED`, and `ENABLE_GIT` is not read.
+- `mltgnt.__all__` has been empty since 0.150.0, and 0.125.0 added the keyword-only `pack` parameter to `extract_triage_section` and moved the legacy heading aliases into `LanguagePack.persona_section_aliases` (these notes moved here from `README.md`).
 - `session_compact.compact` no longer rewrites the conversation log when the LLM returns an empty or whitespace-only summary; it logs a warning, appends a `session_compaction_skipped` audit record with `reason: "empty_summary"`, and returns the no-op result (nothing is written with `dry_run=True`).
 - Removed the modules `mltgnt.agent.deterministic_gate`, `mltgnt.agent.dispatch_decision` and `mltgnt.agent.dispatch_preflight`; they were not exported and nothing in mltgnt used them. The `LanguagePack` fields `work_request_markers`, `create_request_markers` and `deferred_patterns` stay.
 - Unrecognized arguments on a subcommand (for example `mltgnt hub serve --config x.yml`) now end with `hint: run 'mltgnt <command> --help'` for the command that was called instead of `hint: run 'mltgnt --help'`; messages, the `USAGE_INVALID` code and exit code `2` are unchanged.
