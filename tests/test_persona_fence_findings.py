@@ -117,28 +117,31 @@ def test_ledger_problems(env, capsys):
 def test_output_order(env, capsys):
     _write(env, "code/bad.py", "def (:\n")
     _write(env, "code/b.py", 'A = "bob"\nB = "alice"\n')
-    _write(env, "code/a.py", 'A = "bob"\n')
+    _write(env, "code/a.py", 'A = "bob"\nB = "alice"\n')
     _ledger(
         env,
         "code/zzz.py bob",  # 1 stale
-        "code/a.py bob",  # 2 ok
+        "code/a.py alice",  # 2 ok
         "one two three",  # 3 malformed
-        "code/a.py bob",  # 4 duplicate
+        "code/a.py alice",  # 4 duplicate
         "code/gone.py alice",  # 5 stale
     )
     status, out, _ = _fence(capsys)
     lines = out.splitlines()
     assert status == 1
-    assert len(lines) == 7
+    assert len(lines) == 8
     assert lines[0].startswith("code/bad.py: error: cannot parse: ")
     assert lines[1:5] == [
         "ledger.txt:1: stale: code/zzz.py bob",
         "ledger.txt:3: malformed: one two three",
-        "ledger.txt:4: duplicate: code/a.py bob",
+        "ledger.txt:4: duplicate: code/a.py alice",
         "ledger.txt:5: stale: code/gone.py alice",
     ]
-    assert lines[5] == "ledger.txt: unlisted: code/b.py alice"
-    assert lines[6] == "ledger.txt: unlisted: code/b.py bob"
+    assert lines[5:] == [
+        "ledger.txt: unlisted: code/a.py bob",
+        "ledger.txt: unlisted: code/b.py alice",
+        "ledger.txt: unlisted: code/b.py bob",
+    ]
 
 
 # --- configuration errors -----------------------------------------------------
