@@ -548,7 +548,7 @@ jobs:
 | `persona fence` | `persona_dir`; `--ledger PATH`; `--code PATH` (repeatable) |
 | `schema show` | `NAME`: `skill-frontmatter`, `hub-server-config`, `persona-frontmatter` or `schedule` |
 
-`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array..
+`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array.
 
 `conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`.
 
