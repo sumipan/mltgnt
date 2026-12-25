@@ -9,7 +9,6 @@ OWNER = "env.py"
 
 ALLOWED: dict[str, str] = {
     "media/slack/app.py": "media config loading, moved in a later request",
-    "media/matrix/client.py": "media config loading, moved in a later request",
     "media/hub/client.py": "media config loading, moved in a later request",
     "media/hub/server.py": "media config loading, moved in a later request",
 }

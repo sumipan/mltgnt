@@ -10,6 +10,10 @@
 - mltgnt now requires `ghdag>=0.168.0` and uses ghdag's public cancel (`request_cancel`), engine-paused (`EnginePausedError`) and done-code (`DONE_RESUME_*`, `DONE_FANOUT_CHILD_FAILED`) names instead of private copies.
 - `mltgnt conversation migrate` now reports a store directory it cannot read (for example a path under a regular file, or a permission error) as `error[CONVERSATION_STORE_READ_FAILED]` with a hint and exit code `2`, instead of a traceback. `read_store_version` and `write_store_marker` raise `ConfigError` for `OSError`; `mltgnt.conversation.configure` (`require_conversation_stores`) now raises `ConfigError` instead of a bare `OSError` for these read and write failures; a missing store directory is still treated as empty.
 - `mltgnt schedule run-once` errors for a bad `--scheduler` factory now name `--scheduler` instead of `--components`; the import, attribute and callable errors of both commands now start with the flag name.
+### Breaking changes
+
+- Removed the Matrix medium. `mltgnt.media.matrix` no longer exists, including `MatrixClient`, `MatrixMediaConfig`, `MatrixSubscriber`, `MatrixTransport` and `UrllibMatrixTransport`. Migration: build a Matrix medium outside the package on the `MediaClient` protocol (`mltgnt.interfaces.media`).
+
 ### Changed
 
 - `ConfigError` raised by `SkillConfig`, `NotesCommitConfig`, `HostRoots` and `set_host_roots` now carries a `hint` with a correct example; codes and messages are unchanged.
@@ -18,7 +22,7 @@
 
 - Removed unused code that nothing in mltgnt called: `validate_tool_refs` and `_get_available_tools` (`mltgnt.skill.loader`), `slack_post_kwargs_from_meta` (`mltgnt.persona.frontmatter`), `is_name_shape` and `_NAME_SHAPE_RE` (`mltgnt.skill.signals`), `Synthesizer.synthesize_global`, `read_interval_last_fired` (scheduler state), `Persona.build_review_prompt`, `PersonaScheduler._find_job` and `MemoryEntry.same_thread`. Behavior does not change.
 - Environment reads outside `media` go through `mltgnt.env`. A convention test rejects new `os.environ` / `os.getenv` reads elsewhere. Behavior does not change.
-- `HubMediaConfig`, `MatrixMediaConfig` and `WebChatMediaConfig` now raise `MediaConfigError` (a `ConfigError` and `ValueError`, code `MEDIA_CONFIG_INVALID`, hint `field: <name>`) for invalid field values, instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.
+- `HubMediaConfig` and `WebChatMediaConfig` now raise `MediaConfigError` (a `ConfigError` and `ValueError`, code `MEDIA_CONFIG_INVALID`, hint `field: <name>`) for invalid field values, instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.
 - Patrol `quiet` settings and observations now raise `PatrolConfigError` (a `ConfigError` and `ValueError`, code `PATROL_CONFIG_INVALID`, hint `field: <name>`) instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.
 
 ## v0.157.0 - 2026-12-25
