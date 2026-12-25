@@ -121,14 +121,6 @@ class Persona:
                 return text if text else None
         return None
 
-    def build_review_prompt(self, op_mode: str = "critique") -> str:
-        """Return a prompt fragment for the review system."""
-        output_fmt = self.extract_output_format(op_mode)
-        parts = [self.body]
-        if output_fmt:
-            parts.append(f"## Output format\n{output_fmt}")
-        return "\n\n".join(parts)
-
 
 def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
     """Load a Persona from a file path.

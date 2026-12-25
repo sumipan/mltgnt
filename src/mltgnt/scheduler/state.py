@@ -3,7 +3,6 @@ from __future__ import annotations
 import hashlib
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from typing import Optional
 
 from mltgnt._atomic_write import atomic_write_text as _atomic_write_text
 
@@ -52,15 +51,6 @@ class SchedulePaths:
 
     def interval_last_fired_path(self, job_id: str) -> Path:
         return self.interval_dir / f"{job_id}.last"
-
-    def read_interval_last_fired(self, job_id: str) -> Optional[datetime]:
-        p = self.interval_last_fired_path(job_id)
-        if not p.exists():
-            return None
-        try:
-            return datetime.fromisoformat(p.read_text(encoding="utf-8").strip())
-        except (ValueError, OSError):
-            return None
 
     def write_interval_last_fired(self, job_id: str, dt: datetime) -> None:
         atomic_write_text(self.interval_last_fired_path(job_id), dt.isoformat())

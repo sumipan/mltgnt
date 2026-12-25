@@ -125,10 +125,6 @@ class MemoryEntry:
     peer: str | None = None
     tool_trace: str | None = None
 
-    def same_thread(self, space: str, thread: str) -> bool:
-        """True when this entry belongs to the thread ``thread`` in ``space``."""
-        return self.ref is not None and self.ref.space == space and self.ref.thread == thread
-
 
 def entry_to_json(entry: MemoryEntry) -> str:
     """Convert a MemoryEntry to one JSON line. Omit null fields."""

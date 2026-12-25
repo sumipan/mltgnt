@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 
@@ -22,7 +21,6 @@ PIPELINE_STATUS_PLAIN_TOKEN_HINT = (
     "Do not rewrite the reply body."
 )
 
-_NAME_SHAPE_RE = re.compile(r"^[A-Z][A-Z0-9_]*$")
 _PIPELINE_STATUS_LINE_RE = declaration_line_re([PIPELINE_STATUS])
 
 RESERVED_STATUS_WORDS = frozenset(
@@ -120,10 +118,6 @@ def status_markers_of(meta: SkillMeta) -> list[str]:
             continue
         out.append(marker)
     return out
-
-
-def is_name_shape(word: str) -> bool:
-    return bool(_NAME_SHAPE_RE.match(word))
 
 
 def status_violation(status: str | None, markers: Sequence[str]) -> str:

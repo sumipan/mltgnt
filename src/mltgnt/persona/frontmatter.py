@@ -39,20 +39,3 @@ def split_yaml_frontmatter(text: str) -> tuple[dict[str, Any], str]:
     if not isinstance(meta, dict):
         return {}, text
     return meta, body
-
-
-def slack_post_kwargs_from_meta(meta: dict[str, Any]) -> dict[str, str]:
-    """Build chat.postMessage kwargs from frontmatter `slack:`."""
-    slack = meta.get("slack")
-    if not isinstance(slack, dict):
-        return {}
-    out: dict[str, str] = {}
-    for key in ("username", "icon_emoji", "icon_url"):
-        val = slack.get(key)
-        if val is None:
-            continue
-        s = str(val).strip()
-        if s:
-            out[key] = s
-    return out
-

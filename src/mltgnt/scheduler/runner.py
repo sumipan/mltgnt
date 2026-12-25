@@ -717,13 +717,6 @@ class PersonaScheduler(BaseRunner):
         except OSError:
             return ""
 
-    def _find_job(self, job_id: str) -> Optional[ScheduleJob]:
-        with self._jobs_lock:
-            for j in self._jobs:
-                if j.id == job_id:
-                    return j
-        return None
-
     def _check_depends(self, job: ScheduleJob, d: date) -> str:
         """Returns: 'ok' | 'pending' | 'failed' | 'skipped'"""
         for dep_id in job.depends_on:

@@ -7,7 +7,6 @@ from __future__ import annotations
 
 import json
 import logging
-import subprocess
 from pathlib import Path
 
 from mltgnt.bridges.files_adapter import md_read
@@ -29,7 +28,6 @@ from mltgnt.skill.models import (
     ProducesSpec,
     SideEffectsSpec,
     SkillFile,
-    SkillLoadError,
     SkillMeta,
 )
 
@@ -277,67 +275,6 @@ def discover(
             result[meta.name] = meta
 
     return result
-
-
-def _get_available_tools(tools_path: Path) -> set[str]:
-    """Call `ghdag tools list --path <path> --json` via subprocess; return Tool name set.
-
-    Raises:
-        SkillLoadError: On subprocess failure or JSON parse error
-    """
-    try:
-        result = subprocess.run(
-            ["ghdag", "tools", "list", "--path", str(tools_path), "--json"],
-            capture_output=True,
-            text=True,
-            timeout=10,
-        )
-    except subprocess.TimeoutExpired as e:
-        raise SkillLoadError(f"ghdag tools list timed out: {tools_path}") from e
-
-    if result.returncode != 0:
-        raise SkillLoadError(
-            f"ghdag tools list failed (exit {result.returncode}): {result.stderr}"
-        )
-
-    try:
-        data = json.loads(result.stdout)
-    except json.JSONDecodeError as e:
-        raise SkillLoadError(f"Failed to parse ghdag tools list JSON: {e}") from e
-
-    tools_list = data.get("tools", [])
-    return {
-        t["name"]
-        for t in tools_list
-        if isinstance(t, dict) and "name" in t
-    }
-
-
-def validate_tool_refs(
-    skills: dict[str, SkillMeta],
-    tools_path: Path,
-) -> None:
-    """Cross-check each skill tools field against available Tools.
-
-    - Skip skills with empty tools
-    - Collect all unknown-Tool errors and raise one SkillLoadError
-    - Error form: "skill '<name>': unknown Tool ['x', 'y']"
-
-    Raises:
-        SkillLoadError: On unknown Tool refs or ghdag tools list failure
-    """
-    skills_with_tools = {name: meta for name, meta in skills.items() if meta.tools}
-    if not skills_with_tools:
-        return
-
-    available = _get_available_tools(tools_path)
-    errors: list[str] = []
-    for name, meta in skills_with_tools.items():
-        unknown = [t for t in meta.tools if t not in available]
-        if unknown:
-            errors.append(f"skill '{name}': unknown Tool {unknown!r}")
-    if errors:
-        raise SkillLoadError("\n".join(errors))
 
 
 def load(meta: SkillMeta) -> SkillFile:
