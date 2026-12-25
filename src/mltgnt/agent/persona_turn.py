@@ -15,8 +15,10 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from ghdag.dag import DONE_RESUME_FAILED
+
 from mltgnt.agent import turn_session
-from mltgnt.bridges.ghdag_bridge import Permission, ResumeRun
+from mltgnt.bridges.ghdag_bridge import RESUME_UNAVAILABLE, Permission, ResumeRun
 from mltgnt.bridges import ghdag_bridge
 from mltgnt.conversation.session_store import (
     TurnSessionRecord,
@@ -541,7 +543,7 @@ class PersonaTurnHandler:
 
         if (
             resume_from is not None
-            and run.resume_error in ("RESUME_UNAVAILABLE", "RESUME_FAILED")
+            and run.resume_error in (RESUME_UNAVAILABLE, DONE_RESUME_FAILED)
         ):
             drop_turn_session(turn.conversation_id, persona.name, engine, model)
             prompt = self._build_prompt(persona, turn, memory_context)

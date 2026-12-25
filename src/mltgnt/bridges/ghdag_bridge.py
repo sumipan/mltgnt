@@ -15,6 +15,11 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from ghdag.dag import (
+    DONE_RESUME_FAILED,
+    DONE_RESUME_UNAVAILABLE_PREFIX,
+    request_cancel,
+)
 from ghdag.llm import Permission
 from ghdag.pipeline import OrderBuilder
 
@@ -72,11 +77,14 @@ def resume_context(from_task: str | None) -> Iterator[ResumeRun]:
         _resume_run_var.reset(token)
 
 
+RESUME_UNAVAILABLE = DONE_RESUME_UNAVAILABLE_PREFIX.rstrip(":")
+
+
 def _resume_error_from_done(done: str) -> str | None:
-    if done.startswith("RESUME_UNAVAILABLE"):
-        return "RESUME_UNAVAILABLE"
-    if done.startswith("RESUME_FAILED"):
-        return "RESUME_FAILED"
+    if done.startswith(DONE_RESUME_UNAVAILABLE_PREFIX) or done == RESUME_UNAVAILABLE:
+        return RESUME_UNAVAILABLE
+    if done.startswith(DONE_RESUME_FAILED):
+        return DONE_RESUME_FAILED
     return None
 
 
@@ -153,15 +161,13 @@ def _task_timeout_submit_kwargs(task_timeout_sec: float | None) -> dict:
 
 
 def _request_cancel(exec_done_dir: Path, step_uuid: str) -> str | None:
-    """Ask ghdag to cancel a task by writing ``<jobs>/cancel/<uuid>``.
+    """Ask ghdag to cancel a task; ghdag writes the ``<jobs>/cancel/<uuid>`` marker.
 
     The DAG engine picks the marker up on each loop (also after a queued task
     starts). Return None on success, or the error text on OSError.
     """
     try:
-        cancel_dir = Path(exec_done_dir).parent / "cancel"
-        cancel_dir.mkdir(parents=True, exist_ok=True)
-        (cancel_dir / step_uuid).write_text("", encoding="utf-8")
+        request_cancel(Path(exec_done_dir).parent, step_uuid)
     except OSError as exc:
         return str(exc)
     return None
@@ -276,7 +282,7 @@ def run_job_with_reply(
     Trailing ``PIPELINE_STATUS`` lines are stripped and mapped onto the Outcome
     exactly as in ``run_job`` and ``wait_job``.
     """
-    from ghdag import GhdagError
+    from ghdag import EnginePausedError
     from ghdag.io import extract_uuid
     from ghdag.pipeline import TaskQueue
     from ghdag.workflow import StepConfig
@@ -341,12 +347,10 @@ def run_job_with_reply(
             ),
             **_task_timeout_submit_kwargs(task_timeout_sec),
         )
-    except GhdagError as err:
-        if err.code != "ENGINE_PAUSED":
-            raise
-        engines = getattr(err, "engines", ())
-        reason = getattr(err, "reason", None)
-        resume_at = getattr(err, "resume_at", None)
+    except EnginePausedError as err:
+        engines = err.engines
+        reason = err.reason
+        resume_at = err.resume_at
         _log.warning(
             "[ghdag_bridge] skip enqueue: engine paused engines=%s reason=%s resume_at=%s",
             engines,

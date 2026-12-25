@@ -16,6 +16,8 @@ from typing import Any
 
 from zoneinfo import ZoneInfo
 
+from ghdag.dag import DONE_FANOUT_CHILD_FAILED
+
 from mltgnt.bridges import notes_git
 from mltgnt.config import get_host_roots, get_notes_commit_config
 from mltgnt.scheduler.fanout import fanout_prompt_suffix
@@ -1100,7 +1102,7 @@ def _run_skill_job(
         if job_outcome.outcome == "skipped":
             return job_outcome
         _write_llm_skill_post_run_audits(**audit_ctx, outcome=job_outcome, diagnostics=[])
-        if aa.get("enable_fanout", False) and "FANOUT_CHILD_FAILED" in (
+        if aa.get("enable_fanout", False) and DONE_FANOUT_CHILD_FAILED in (
             job_outcome.detail or ""
         ):
             _write_fanout_audit(

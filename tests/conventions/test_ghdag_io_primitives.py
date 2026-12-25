@@ -5,7 +5,6 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
 
 ALLOWED: dict[tuple[str, str], str] = {
-    ("bridges/ghdag_bridge.py", "write_text"): "empty cancel marker file read by the DAG engine",
     ("bridges/ghdag_bridge.py", "open-write"): "result file inside a TemporaryDirectory handed to parse_fanout_spec",
     ("cli/skill.py", "write_text"): "user-chosen --out file of a CLI command",
     ("conversation/thread_index.py", "write_text"): "reply body file, not yet migrated",
