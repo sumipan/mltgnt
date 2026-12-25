@@ -2,10 +2,10 @@
 
 from __future__ import annotations
 
-import os
 from collections.abc import Callable, Mapping
 from typing import Any
 
+from mltgnt.env import live_environ
 from mltgnt.media.slack.config import SlackMediaConfig
 
 __all__ = ["build_app", "start_socket_mode"]
@@ -14,7 +14,7 @@ _EXTRA_HINT = "slack_bolt is not installed; install the extra: pip install 'mltg
 
 
 def _token(environ: Mapping[str, str] | None, name: str) -> str:
-    env = os.environ if environ is None else environ
+    env = live_environ() if environ is None else environ
     token = env.get(name, "")
     if not token:
         raise RuntimeError(f"environment variable {name} is not set")

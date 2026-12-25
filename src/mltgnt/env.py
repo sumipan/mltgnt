@@ -1,7 +1,9 @@
-"""Single owner of process environment reads for ``src/mltgnt`` (media still reads directly)."""
+"""Single owner of process environment reads for ``src/mltgnt``."""
 import os
 
-__all__ = ["env_snapshot", "env_is_set", "read_env"]
+from collections.abc import Mapping
+
+__all__ = ["env_snapshot", "env_is_set", "read_env", "live_environ"]
 
 
 def read_env(name: str, default: str = "") -> str:
@@ -17,3 +19,8 @@ def env_is_set(name: str) -> bool:
 def env_snapshot() -> dict[str, str]:
     """Return a new copy of the current environment."""
     return dict(os.environ)
+
+
+def live_environ() -> Mapping[str, str]:
+    """Return the live process environment itself (not a copy)."""
+    return os.environ

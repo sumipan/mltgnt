@@ -201,7 +201,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.daemon.__init__` | Re-exports `DaemonComponent`. |
 | `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only. Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. |
 | `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. |
-| `mltgnt.env` | Single owner of process environment reads for src/mltgnt (media still reads directly). |
+| `mltgnt.env` | Single owner of process environment reads for src/mltgnt. |
 | `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. |
 | `mltgnt.interfaces.__init__` | Re-exports `PersonaProtocol`. |
 | `mltgnt.interfaces.events` | Run events (`RunEvent`), the `EventReceiver` callable type and `emit_event`. |

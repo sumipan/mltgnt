@@ -5,6 +5,7 @@
 - Schedule files with a non-integer `timeout_seconds` or `interval_minutes`, and schedule files that are not UTF-8 text, now raise `ScheduleConfigError` (`SCHEDULE_INVALID`) with a `hint` naming the job and key or the file path, instead of a bare `ValueError` or `UnicodeDecodeError`.
 - `mltgnt skill catalog` build failures now report `error[DEPENDENCY_FAILED]` with a hint and exit code `3` instead of `error[MLTGNT_ERROR]` and exit code `1`; `build_catalog` raises `DependencyError`, still a subclass of `MltgntError`.
 - `thread_index` (`_thread_index_dir`, `_posts_dir`) and `session_compact` (`audit_path`, the LLM factory check in `compact`) now raise `NotConfiguredError` (code `CONVERSATION_NOT_CONFIGURED`) with a hint instead of a plain `RuntimeError`; it still subclasses `RuntimeError`.
+- Unknown keys in a hub server room mapping now raise `ConfigError` with code `HUB_UNKNOWN_KEY` and an `Allowed: ...` hint (was `CONFIG_INVALID` with message `unexpected room fields`); media modules read the environment through `mltgnt.env`.
 - `PersonaTurnHandler` has a `memory_dir(persona_stem) -> Path | None` hook, `resolve_persona` may return a `pathlib.Path`, `RewriteRequest` has an optional `then`, and `fallback` may be a callable.
 - `append_memory_entry` and `append_turn_episodes` accept an optional `at` (timezone-aware `datetime`) for the stored timestamp.
 - Script-only skills run by the scheduler get upstream output through the `MLTGNT_UPSTREAM_FILE` environment variable.

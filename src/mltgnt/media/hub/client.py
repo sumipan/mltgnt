@@ -5,7 +5,6 @@ from __future__ import annotations
 import json
 import logging
 import math
-import os
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -14,6 +13,7 @@ from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
 
+from mltgnt.env import live_environ
 from mltgnt.interfaces.hub import HubAddress, HubDisplay, HubMessage, HubRevision, HubTransport
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import Status
@@ -54,7 +54,7 @@ class UrllibTransport:
             raise ValueError("timeout_sec must be a positive finite number")
         self._config = config
         self._timeout_sec = timeout_sec
-        self._environ = environ if environ is not None else os.environ
+        self._environ = environ if environ is not None else live_environ()
         self.last_error: str | None = None
 
     def _http_error_reason(self, exc: urllib.error.HTTPError) -> str:

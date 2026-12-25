@@ -1,4 +1,5 @@
-"""src/mltgnt reads the process environment through mltgnt.env, except for the listed sites."""
+"""src/mltgnt reads the process environment only through mltgnt.env."""
+from collections.abc import Mapping
 import ast
 import shutil
 from pathlib import Path
@@ -7,11 +8,7 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
 
 OWNER = "env.py"
 
-ALLOWED: dict[str, str] = {
-    "media/slack/app.py": "media config loading, moved in a later request",
-    "media/hub/client.py": "media config loading, moved in a later request",
-    "media/hub/server.py": "media config loading, moved in a later request",
-}
+ALLOWED: dict[str, str] = {}
 
 _NAMES = {"environ", "getenv"}
 
@@ -45,9 +42,9 @@ def scan(root: Path) -> list[str]:
     return out
 
 
-def stale_allow_rows(root: Path) -> list[str]:
+def stale_allow_rows(root: Path, *, allowed: Mapping[str, str] = ALLOWED) -> list[str]:
     stale: list[str] = []
-    for rel in ALLOWED:
+    for rel in allowed:
         path = root / rel
         if not path.is_file() or not env_read_hits(path.read_text(encoding="utf-8")):
             stale.append(rel)
@@ -75,8 +72,9 @@ def test_scan_reports_extra_read(tmp_path):
 
 
 def test_allow_list_row_without_read_fails(tmp_path):
-    for rel in ALLOWED:
+    rows = {"media/a.py": "sample", "media/b.py": "sample"}
+    for rel in rows:
         p = tmp_path / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text("X = 1\n", encoding="utf-8")
-    assert sorted(stale_allow_rows(tmp_path)) == sorted(ALLOWED)
+    assert sorted(stale_allow_rows(tmp_path, allowed=rows)) == sorted(rows)

@@ -1,6 +1,6 @@
 import os
 
-from mltgnt.env import env_is_set, env_snapshot, read_env
+from mltgnt.env import env_is_set, env_snapshot, live_environ, read_env
 
 
 def test_read_env_value_and_default(monkeypatch):
@@ -26,3 +26,10 @@ def test_env_snapshot_is_copy(monkeypatch):
     monkeypatch.setenv("MLTGNT_T_VAR", "1")
     assert "MLTGNT_T_VAR" not in snap
     assert env_snapshot()["MLTGNT_T_VAR"] == "1"
+
+
+def test_live_environ_is_live(monkeypatch):
+    env = live_environ()
+    assert env is os.environ
+    monkeypatch.setenv("MLTGNT_T_LIVE", "1")
+    assert env["MLTGNT_T_LIVE"] == "1"

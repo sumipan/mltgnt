@@ -4,7 +4,6 @@ import asyncio
 import difflib
 import json
 import logging
-import os
 import secrets
 import time
 from collections.abc import AsyncIterator, Callable, Mapping, MutableMapping
@@ -16,6 +15,7 @@ from typing import Any
 import yaml
 
 from mltgnt import __version__
+from mltgnt.env import live_environ
 from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces.hub import HubMessage, HubRevision, _validate_identifier, parse_author
 from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS, parse_event_id
@@ -102,11 +102,7 @@ def _validate_rooms(
         if isinstance(room, str):
             name = room
         elif isinstance(room, dict):
-            extra = set(room) - _ROOM_MAPPING_KEYS
-            if extra:
-                raise ConfigError(
-                    f"unexpected room fields: {sorted(extra)!r}", hint=_ROOM_KEYS_HINT
-                )
+            _reject_unknown_keys(room, _ROOM_MAPPING_KEYS, where="room")
             if "name" not in room:
                 raise ConfigError("room mapping requires name", hint=_ROOM_KEYS_HINT)
             name = room["name"]
@@ -181,7 +177,7 @@ def load_server_config(
     environ: Mapping[str, str] | None = None,
 ) -> HubServerConfig:
     """Load YAML config and verify token env vars are set (values are not stored in config)."""
-    env = environ if environ is not None else os.environ
+    env = environ if environ is not None else live_environ()
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
     except UnicodeDecodeError as exc:
@@ -459,7 +455,7 @@ def create_app(
     except ImportError as exc:
         raise ImportError(_EXTRA_HINT) from exc
 
-    env = environ if environ is not None else os.environ
+    env = environ if environ is not None else live_environ()
     token_to_host = _resolve_tokens(config, env)
     stores: MutableMapping[str, JsonlMessageStore] = {}
     for room in config.rooms:

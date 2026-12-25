@@ -83,8 +83,12 @@ def test_server_room_mapping_rejects_auto_reply(tmp_path: Path) -> None:
         encoding="utf-8",
     )
 
-    with pytest.raises(ConfigError, match="unexpected room fields"):
+    with pytest.raises(ConfigError) as exc_info:
         load_server_config(config_path, environ={"HUB_TOKEN": "secret"})
+    assert exc_info.value.code == "HUB_UNKNOWN_KEY"
+    hint = exc_info.value.hint or ""
+    for key in ("guard", "name", "persist"):
+        assert key in hint
 
 
 _VALID_HEAD = "store_dir: /tmp/hub\nrooms:\n  - general\ntoken_env:\n  host1: HUB_TOKEN\n"
