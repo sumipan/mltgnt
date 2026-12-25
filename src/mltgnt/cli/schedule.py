@@ -78,14 +78,18 @@ def _print_outcome(job_id: str, outcome: Outcome, exit_code: int, *, as_json: bo
 
 def execute(args: argparse.Namespace) -> int:
     if args.schedule_cmd != "run-once":
-        raise ConfigError(f"unknown schedule subcommand: {args.schedule_cmd!r}")
+        raise ConfigError(
+            f"unknown schedule subcommand: {args.schedule_cmd!r}",
+            hint="Use: mltgnt schedule run-once <job_id> --scheduler MODULE:FUNCTION.",
+        )
 
     factory = run_module.resolve_factory(args.scheduler, "--scheduler")
     scheduler = factory()
     if not isinstance(scheduler, PersonaScheduler):
         raise ConfigError(
             f"scheduler factory must return PersonaScheduler, "
-            f"got {type(scheduler).__name__}"
+            f"got {type(scheduler).__name__}",
+            hint="The --scheduler function must return an unstarted PersonaScheduler.",
         )
 
     outcome = scheduler.run_once(args.job_id, notify=args.notify)

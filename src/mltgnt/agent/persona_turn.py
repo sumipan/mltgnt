@@ -204,12 +204,20 @@ class PersonaTurnHandler:
         if has_fn and has_value:
             raise ConfigError(
                 "cannot set both resolve_persona and persona "
-                "(or persona_by_space)"
+                "(or persona_by_space)",
+                hint=(
+                    "Pass either resolve_persona=... or "
+                    "PersonaTurnConfig(persona=... / persona_by_space=...), not both."
+                ),
             )
         if not has_fn and not has_value:
             raise ConfigError(
                 "PersonaTurnHandler needs resolve_persona or persona "
-                "(or persona_by_space)"
+                "(or persona_by_space)",
+                hint=(
+                    "Pass resolve_persona=... or set PersonaTurnConfig(persona=...) "
+                    "or persona_by_space={...}."
+                ),
             )
         self._config = config
         self._resolve_persona = resolve_persona
@@ -229,11 +237,13 @@ class PersonaTurnHandler:
     def handle(self, turn: TurnInput) -> TurnResult:
         if self._should_record is not None and not turn.record:
             raise ConfigError(
-                "cannot set both should_record and record=False on TurnInput"
+                "cannot set both should_record and record=False on TurnInput",
+                hint="Drop should_record= from PersonaTurnHandler or pass TurnInput(record=True).",
             )
         if self._episode_id is not None and turn.message_id is not None:
             raise ConfigError(
-                "cannot set both episode_id and message_id on TurnInput"
+                "cannot set both episode_id and message_id on TurnInput",
+                hint="Drop episode_id= from PersonaTurnHandler or pass TurnInput(message_id=None).",
             )
         if self._before_llm is not None:
             early = self._before_llm(turn)
@@ -334,7 +344,11 @@ class PersonaTurnHandler:
                 space_id, _thread_key = self._resolve_space_ids(turn)
                 raise ConfigError(
                     f"no persona for space {space_id!r}: set persona or "
-                    "persona_by_space"
+                    "persona_by_space",
+                    hint=(
+                        f"Add space_id {space_id!r} to "
+                        "PersonaTurnConfig(persona_by_space={...}) or set persona=."
+                    ),
                 )
         if isinstance(persona_ref, Path):
             persona = load_persona_path(persona_ref)

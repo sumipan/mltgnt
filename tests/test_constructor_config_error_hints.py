@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+import pytest
+
+from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
+from mltgnt.cli.main import main
+from mltgnt.exceptions import ConfigError
+from mltgnt.scheduler import PersonaScheduler
+
+
+def _hint(exc: ConfigError) -> str:
+    assert exc.code == "CONFIG_INVALID"
+    assert exc.hint
+    return exc.hint
+
+
+def test_scheduler_without_state_dir(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(None, jobs=[], timezone="UTC")
+    assert "needs a state directory" in str(ei.value)
+    assert "state_dir=" in _hint(ei.value)
+
+
+def test_scheduler_without_schedule(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(None, state_dir=tmp_path, timezone="UTC")
+    assert "needs a schedule" in str(ei.value)
+    hint = _hint(ei.value)
+    assert "yaml_path=" in hint and "jobs=" in hint
+
+
+def test_scheduler_without_timezone(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(None, state_dir=tmp_path, jobs=[])
+    assert "needs a time zone" in str(ei.value)
+    assert "timezone=" in _hint(ei.value)
+
+
+def test_scheduler_invalid_timezone(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(None, state_dir=tmp_path, jobs=[], timezone="No/Such_Zone")
+    assert "invalid time zone" in str(ei.value)
+    assert "UTC" in _hint(ei.value)
+
+
+def test_scheduler_record_memory_without_memory_config(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(
+            None, state_dir=tmp_path, jobs=[], timezone="UTC", record_memory=True
+        )
+    assert str(ei.value) == "record_memory requires memory_config"
+    assert "memory_config=" in _hint(ei.value)
+
+
+def test_scheduler_declaration_conflict(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(
+            None,
+            state_dir=tmp_path,
+            jobs=[],
+            timezone="UTC",
+            declaration_context=object(),
+            declaration_values={},
+        )
+    assert "declaration_context" in _hint(ei.value)
+
+
+def _turn_config(tmp_path, **kw):
+    return PersonaTurnConfig(
+        persona_dir=tmp_path, jobs_dir=tmp_path, exec_done_dir=tmp_path, **kw
+    )
+
+
+def test_persona_turn_none_given(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaTurnHandler(_turn_config(tmp_path))
+    assert "resolve_persona=" in _hint(ei.value)
+
+
+def test_persona_turn_both_given(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaTurnHandler(
+            _turn_config(tmp_path, persona="p"), resolve_persona=lambda turn: "p"
+        )
+    assert "resolve_persona=" in _hint(ei.value)
+
+
+def test_cli_factory_wrong_type(tmp_path, monkeypatch, capsys):
+    (tmp_path / "bad_factory_mod.py").write_text(
+        "def make():\n    return object()\n", encoding="utf-8"
+    )
+    monkeypatch.syspath_prepend(str(tmp_path))
+    with pytest.raises(SystemExit) as ei:
+        main(["schedule", "run-once", "x", "--scheduler", "bad_factory_mod:make"])
+    assert ei.value.code == 2
+    err = capsys.readouterr().err
+    assert err.startswith(
+        "error[CONFIG_INVALID]: scheduler factory must return PersonaScheduler, got object"
+    )
+    _, _, hint = err.partition("\nhint: ")
+    assert "PersonaScheduler" in hint

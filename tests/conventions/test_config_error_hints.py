@@ -14,6 +14,11 @@ FENCE_SOURCES = [
     SRC / "persona" / "_fence.py",
     SRC / "_fence_common.py",
 ]
+CONSTRUCTOR_SOURCES = [
+    SRC / "scheduler" / "runner.py",
+    SRC / "agent" / "persona_turn.py",
+    SRC / "cli" / "schedule.py",
+]
 
 
 def find_hintless_config_errors(source: str) -> list[int]:
@@ -62,3 +67,8 @@ def test_scan_flags_only_the_raise_without_hint() -> None:
         '    raise ConfigError("b", hint="fix it")\n'
     )
     assert find_hintless_config_errors(source) == [2]
+
+
+def test_constructor_and_cli_modules_have_no_hintless_config_error() -> None:
+    for path in CONSTRUCTOR_SOURCES:
+        assert find_hintless_config_errors(path.read_text(encoding="utf-8")) == [], path

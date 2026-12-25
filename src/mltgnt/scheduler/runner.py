@@ -97,7 +97,8 @@ class PersonaScheduler(BaseRunner):
         if resolved_state_dir is None:
             raise ConfigError(
                 "PersonaScheduler needs a state directory: pass "
-                "config=SchedulerConfig(...) or state_dir=..."
+                "config=SchedulerConfig(...) or state_dir=...",
+                hint="Pass state_dir=Path(...) or config=SchedulerConfig(state_dir=...).",
             )
 
         if yaml_path is not None:
@@ -110,7 +111,11 @@ class PersonaScheduler(BaseRunner):
         if resolved_yaml_path is None and jobs is None:
             raise ConfigError(
                 "PersonaScheduler needs a schedule: pass config=SchedulerConfig(...), "
-                "yaml_path=..., or jobs=[...]"
+                "yaml_path=..., or jobs=[...]",
+                hint=(
+                    "Pass yaml_path=Path(...), jobs=[...], or "
+                    "config=SchedulerConfig(schedule_yaml=...)."
+                ),
             )
 
         if timezone is not None:
@@ -120,7 +125,11 @@ class PersonaScheduler(BaseRunner):
         else:
             raise ConfigError(
                 "PersonaScheduler needs a time zone (SchedulerConfig.timezone): pass "
-                "config=SchedulerConfig(..., timezone=...) or timezone=..."
+                "config=SchedulerConfig(..., timezone=...) or timezone=...",
+                hint=(
+                    'Pass timezone="UTC" (an IANA time zone name) or '
+                    "config=SchedulerConfig(..., timezone=...)."
+                ),
             )
         try:
             if not resolved_tz:
@@ -128,7 +137,8 @@ class PersonaScheduler(BaseRunner):
             ZoneInfo(resolved_tz)
         except (ValueError, KeyError) as exc:
             raise ConfigError(
-                f"PersonaScheduler: invalid time zone {resolved_tz!r} (SchedulerConfig.timezone)"
+                f"PersonaScheduler: invalid time zone {resolved_tz!r} (SchedulerConfig.timezone)",
+                hint='Use an IANA time zone name such as "UTC" or "Asia/Tokyo" for timezone=.',
             ) from exc
 
         self._state_dir = resolved_state_dir
@@ -167,15 +177,21 @@ class PersonaScheduler(BaseRunner):
         ):
             raise ConfigError(
                 "cannot set both notify_channel_resolver and "
-                "persona_channels or default_channel"
+                "persona_channels or default_channel",
+                hint=(
+                    "Pass either notify_channel_resolver=... or "
+                    "persona_channels=/default_channel=, not both."
+                ),
             )
         if record_memory and append_memory_fn is not None:
             raise ConfigError(
-                "cannot set both record_memory and append_memory_fn"
+                "cannot set both record_memory and append_memory_fn",
+                hint="Drop append_memory_fn= when record_memory=True, or drop record_memory=True.",
             )
         if record_memory and memory_config is None:
             raise ConfigError(
-                "record_memory requires memory_config"
+                "record_memory requires memory_config",
+                hint="Pass memory_config=MemoryConfig(...) together with record_memory=True.",
             )
 
         self._memory_config = memory_config
@@ -186,17 +202,26 @@ class PersonaScheduler(BaseRunner):
         self._record_memory = record_memory
         if declaration_context is not None and declaration_values is not None:
             raise ConfigError(
-                "cannot set both declaration_context and declaration_values"
+                "cannot set both declaration_context and declaration_values",
+                hint="Pass either declaration_context=... or declaration_values=..., not both.",
             )
         if persona_post_display and persona_post_kwargs_resolver is not None:
             raise ConfigError(
                 "cannot set both persona_post_display and "
-                "persona_post_kwargs_resolver"
+                "persona_post_kwargs_resolver",
+                hint=(
+                    "Pass either persona_post_display=True or "
+                    "persona_post_kwargs_resolver=..., not both."
+                ),
             )
         if default_post_kwargs is not None and default_slack_post_kwargs is not None:
             raise ConfigError(
                 "cannot set both default_post_kwargs and "
-                "default_slack_post_kwargs"
+                "default_slack_post_kwargs",
+                hint=(
+                    "Pass default_post_kwargs=... only; "
+                    "default_slack_post_kwargs= is the older form."
+                ),
             )
         self._default_slack_post_kwargs = default_slack_post_kwargs
         self._persona_post_kwargs_resolver = persona_post_kwargs_resolver
@@ -346,7 +371,10 @@ class PersonaScheduler(BaseRunner):
         except MltgntError:
             raise
         except Exception as e:
-            raise ConfigError(f"YAML load error: {e}") from e
+            raise ConfigError(
+                f"YAML load error: {e}",
+                hint=f"Fix the YAML syntax in {self._yaml_path}.",
+            ) from e
 
     def _load_jobs(self) -> list[ScheduleJob]:
         return [j for j in self._load_all_jobs() if j.enabled]
