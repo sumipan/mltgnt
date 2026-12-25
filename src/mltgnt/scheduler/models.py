@@ -90,6 +90,16 @@ def _parse_job_hhmm(jid: str, field_name: str, value: Any) -> tuple[int, int]:
         raise ScheduleConfigError(f"job {jid}: {field_name}: {e}") from e
 
 
+def _parse_job_int(jid: str, key: str, value: Any, example: str) -> int:
+    try:
+        return int(value)
+    except (ValueError, TypeError) as e:
+        raise ScheduleConfigError(
+            f"job {jid}: {key} must be an integer, got {value!r}",
+            hint=f"use {key}: {example}",
+        ) from e
+
+
 def _to_minutes_since_midnight(h: int, m: int) -> int:
     return h * 60 + m
 
@@ -223,7 +233,12 @@ class ScheduleJob:
                 "Chain skills with a separate job using mode: chained and "
                 "chain_every_run: true."
             )
-        timeout = int(args.get("timeout_seconds", raw.get("timeout_seconds", 600)))
+        timeout = _parse_job_int(
+            jid,
+            "timeout_seconds",
+            args.get("timeout_seconds", raw.get("timeout_seconds", 600)),
+            "600",
+        )
 
         every = raw.get("every_day_at")
         interval_min = raw.get("interval_minutes")
@@ -252,7 +267,7 @@ class ScheduleJob:
                 raise ScheduleConfigError(f"job {jid}: scheduled requires every_day_at")
             _parse_job_hhmm(jid, "every_day_at", every)
         elif mode == "interval":
-            if not interval_min or int(interval_min) <= 0:
+            if not interval_min or _parse_job_int(jid, "interval_minutes", interval_min, "30") <= 0:
                 raise ScheduleConfigError(f"job {jid}: interval requires interval_minutes > 0")
         elif mode == "fuzzy_window":
             if not ws or not we:
@@ -306,7 +321,9 @@ class ScheduleJob:
             enabled=enabled,
             action_args=args,
             every_day_at=str(every) if every else None,
-            interval_minutes=int(interval_min) if interval_min else None,
+            interval_minutes=(
+                _parse_job_int(jid, "interval_minutes", interval_min, "30") if interval_min else None
+            ),
             window_start=str(ws) if ws else None,
             window_end=str(we) if we else None,
             fuzzy_method=fuzzy_method,

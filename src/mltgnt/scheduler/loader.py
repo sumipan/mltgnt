@@ -28,6 +28,11 @@ def load_schedule_jobs(
         return []
     try:
         data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as e:
+        raise ScheduleConfigError(
+            f"schedule.yaml: file is not UTF-8 text: {yaml_path}",
+            hint="save the schedule file as UTF-8",
+        ) from e
     except yaml.YAMLError as e:
         raise ScheduleConfigError(f"schedule.yaml: invalid YAML: {e}") from e
     if data is None:

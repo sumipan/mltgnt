@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Schedule files with a non-integer `timeout_seconds` or `interval_minutes`, and schedule files that are not UTF-8 text, now raise `ScheduleConfigError` (`SCHEDULE_INVALID`) with a `hint` naming the job and key or the file path, instead of a bare `ValueError` or `UnicodeDecodeError`.
 - `PersonaTurnHandler` has a `memory_dir(persona_stem) -> Path | None` hook, `resolve_persona` may return a `pathlib.Path`, `RewriteRequest` has an optional `then`, and `fallback` may be a callable.
 - `append_memory_entry` and `append_turn_episodes` accept an optional `at` (timezone-aware `datetime`) for the stored timestamp.
 - Script-only skills run by the scheduler get upstream output through the `MLTGNT_UPSTREAM_FILE` environment variable.

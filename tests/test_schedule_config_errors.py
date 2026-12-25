@@ -190,3 +190,82 @@ def test_cli_run_once_slack_secretary(tmp_path, monkeypatch, capsys):
     assert ei.value.code == 2
     assert err.startswith("error[SCHEDULE_INVALID]: ")
     assert "hint: use notify: post" in err
+
+
+def _job_yaml(extra: str, mode: str = "interval") -> str:
+    return f"jobs:\n  - id: a\n    mode: {mode}\n    action: x\n{extra}"
+
+
+def _bad_cases(tmp_path):
+    cases = []
+
+    def _write_case(text: str) -> Path:
+        d = tmp_path / f"case{len(cases)}"
+        d.mkdir()
+        return _write(d, text)
+
+    cases.append(
+        (_write_case(_job_yaml("    interval_minutes: 5\n    timeout_seconds: abc\n")),
+         "timeout_seconds", "timeout_seconds: 600")
+    )
+    cases.append(
+        (_write_case(_job_yaml("    interval_minutes: 5\n    action_args:\n      timeout_seconds: abc\n")),
+         "timeout_seconds", "timeout_seconds: 600")
+    )
+    cases.append(
+        (_write_case(_job_yaml("    interval_minutes: abc\n")),
+         "interval_minutes", "interval_minutes: 30")
+    )
+    return cases
+
+
+def test_non_integer_values_raise_schedule_error(tmp_path):
+    for path, key, hint in _bad_cases(tmp_path):
+        with pytest.raises(ScheduleConfigError) as ei:
+            load_schedule_jobs(path, default_timezone="UTC")
+        _assert_compat(ei.value)
+        assert ei.value.code == "SCHEDULE_INVALID"
+        assert "job a" in str(ei.value)
+        assert key in str(ei.value)
+        assert hint in ei.value.hint
+
+
+def test_non_utf8_file(tmp_path):
+    p = tmp_path / "schedule.yaml"
+    p.write_bytes(b"\xff\xfe")
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(p, default_timezone="UTC")
+    _assert_compat(ei.value)
+    assert ei.value.code == "SCHEDULE_INVALID"
+    assert str(p) in str(ei.value)
+
+
+def test_errors_caught_as_value_error(tmp_path):
+    paths = [c[0] for c in _bad_cases(tmp_path)]
+    bad = tmp_path / "bad"
+    bad.mkdir()
+    p = bad / "schedule.yaml"
+    p.write_bytes(b"\xff\xfe")
+    paths.append(p)
+    for path in paths:
+        try:
+            load_schedule_jobs(path, default_timezone="UTC")
+        except ValueError:
+            pass
+        else:
+            raise AssertionError("expected ValueError")
+
+
+@pytest.mark.parametrize("t", ["600", '"600"'])
+@pytest.mark.parametrize("i", ["30", '"30"'])
+def test_accepted_integer_values_unchanged(tmp_path, t, i):
+    p = _write(tmp_path, _job_yaml(f"    interval_minutes: {i}\n    timeout_seconds: {t}\n"))
+    (job,) = load_schedule_jobs(p, default_timezone="UTC")
+    assert job.timeout_seconds == 600
+    assert job.interval_minutes == 30
+
+
+def test_interval_zero_message_unchanged(tmp_path):
+    p = _write(tmp_path, _job_yaml("    interval_minutes: 0\n"))
+    with pytest.raises(ScheduleConfigError, match="interval requires interval_minutes > 0"):
+        load_schedule_jobs(p, default_timezone="UTC")
