@@ -36,6 +36,19 @@ def _report_mltgnt_error(exc: MltgntError) -> None:
         print(f"hint: {exc.hint}", file=sys.stderr)
 
 
+def _selected_parser(parser: argparse.ArgumentParser, args: argparse.Namespace) -> argparse.ArgumentParser:
+    """Return the deepest subparser selected in ``args`` (or ``parser`` itself)."""
+    current = parser
+    while True:
+        action = next((a for a in current._actions if isinstance(a, argparse._SubParsersAction)), None)
+        if action is None:
+            return current
+        value = getattr(args, action.dest, None)
+        if not isinstance(value, str) or value not in action.choices:
+            return current
+        current = action.choices[value]
+
+
 def main(argv: Optional[list[str]] = None) -> None:
     """CLI entry point. Dispatches subcommands via argparse."""
     parser = _ContractParser(
@@ -68,7 +81,9 @@ def main(argv: Optional[list[str]] = None) -> None:
     schema_module.register(subparsers)
     schedule_module.register(subparsers)
 
-    args = parser.parse_args(argv)
+    args, extras = parser.parse_known_args(argv)
+    if extras:
+        _selected_parser(parser, args).error(f"unrecognized arguments: {' '.join(extras)}")
 
     if args.subcommand is None:
         parser.print_help()

@@ -83,3 +83,24 @@ def test_explain_non_utf8_result(tmp_path, capsys):
     code, _, err = _run(capsys, "skill", "explain", tmp_path, "--result", bad)
     assert code == 2 and err.startswith("error[CONFIG_INVALID]: ")
     assert str(bad) in err and "\nhint: " in err
+
+@pytest.mark.parametrize("argv, msg, hint", [
+    (["hub", "serve", "x.yml", "--config", "y.yml"], "--config", "mltgnt hub serve"),
+    (["memory", "migrate", "--bogus"], None, "mltgnt memory migrate"),
+    (["nosuch"], None, "mltgnt"),
+    (["--no-such-option"], None, "mltgnt"),
+])
+def test_usage_hint_names_command(capsys, argv, msg, hint):
+    code, _, err = _run(capsys, *argv)
+    assert code == 2 and err.startswith("error[USAGE_INVALID]: ")
+    assert (msg is None) or err.startswith(f"error[USAGE_INVALID]: unrecognized arguments: {msg}")
+    assert f"hint: run '{hint} --help'" in err
+
+@pytest.mark.parametrize("extra, hint", [
+    (["memory", "migrate", "--timezone", "UTC"], "mltgnt memory migrate"),
+    (["memory", "dream", "show", "p"], "mltgnt memory dream show"),
+])
+def test_unrecognized_hint_nested(tmp_path, capsys, extra, hint):
+    code, _, err = _run(capsys, *extra, "--chat-dir", tmp_path, "--bogus")
+    assert code == 2 and err.startswith("error[USAGE_INVALID]: unrecognized arguments: --bogus")
+    assert f"hint: run '{hint} --help'" in err
