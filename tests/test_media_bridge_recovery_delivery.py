@@ -1,0 +1,248 @@
+"""MediaBridge: in-flight recovery, delegated result delivery, release and handler failure."""
+from __future__ import annotations
+
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+import mltgnt.conversation as conv
+from mltgnt.config import ConversationConfig
+from mltgnt.conversation import session_compact, session_store, thread_index, thread_persona_store, thread_queue
+from mltgnt.interfaces import id_map
+from mltgnt.interfaces.media import Status
+from mltgnt.interfaces.turn import TurnInput, TurnResult
+from mltgnt.media._core.bridge import MediaBridge
+from mltgnt.media._core.config import MediaConfig
+from mltgnt.media._core.hooks import HookRegistry
+from mltgnt.media._core.pending import PendingStore
+from mltgnt.media._core.types import MediaEvent
+
+SPACE = "space-a"
+THREAD = "thread-1"
+CONV = id_map.to_conversation_id(SPACE, THREAD)
+
+
+class RecordingClient:
+    def __init__(self) -> None:
+        self.posts: list[tuple[str, str, str | None]] = []
+        self.statuses: list[tuple[str, Status]] = []
+        self.fail_post = False
+
+    def post(self, text: str, space: str, thread: str | None = None, *, extra: Any = None) -> str | None:
+        if self.fail_post:
+            return None
+        self.posts.append((text, space, thread))
+        return f"{space}:posted-{len(self.posts)}"
+
+    def update(self, message_id: str, text: str) -> bool:
+        return True
+
+    def set_status(self, message_id: str, status: Status) -> bool:
+        self.statuses.append((message_id, status))
+        return True
+
+    def upload(self, path: str, space: str, thread: str | None = None) -> bool:
+        return False
+
+    def react(self, message_id: str, name: str) -> bool:
+        return False
+
+
+class ScriptedHandler:
+    def __init__(self, *results: TurnResult | Exception) -> None:
+        self._results = list(results)
+        self.calls: list[TurnInput] = []
+
+    def handle(self, turn: TurnInput) -> TurnResult:
+        self.calls.append(turn)
+        item = self._results.pop(0) if self._results else TurnResult(kind="reply", text="ok")
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+
+@pytest.fixture
+def config(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> MediaConfig:
+    for mod in (conv, thread_queue, session_store, thread_index, thread_persona_store, session_compact):
+        monkeypatch.setattr(mod, "_active_config", None)
+    monkeypatch.setattr(thread_persona_store, "_store_path_override", None)
+    conv.configure(
+        ConversationConfig(
+            queue_dir=tmp_path / "queue",
+            sessions_dir=tmp_path / "sessions",
+            ledger_dir=tmp_path / "ledger",
+            thread_index_dir=tmp_path / "thread_index",
+            thread_persona_path=tmp_path / "thread_persona.jsonl",
+        )
+    )
+    return MediaConfig(state_dir=tmp_path / "state", pending_dir=tmp_path / "pending", events_dir=tmp_path / "events")
+
+
+def _bridge(client: RecordingClient, handler: ScriptedHandler, config: MediaConfig, hooks: HookRegistry | None = None) -> MediaBridge:
+    bridge = MediaBridge(client, handler, config, hooks)
+    for t in threading.enumerate():
+        if t.name == "media-bridge-recovery":
+            t.join(timeout=10)
+    return bridge
+
+
+def _event(text: str = "hello", message_id: str = "m1") -> MediaEvent:
+    return MediaEvent(space_id=SPACE, conversation_id=CONV, message_id=message_id, author="u", text=text)
+
+
+def _record(pid: int, task: dict[str, Any] | None = None) -> dict[str, Any]:
+    rec: dict[str, Any] = {
+        "state": "in_flight",
+        "space": SPACE,
+        "thread": THREAD,
+        "conversation_id": CONV,
+        "message_ids": ["m1", "m2"],
+        "persona_id": None,
+        "pid": pid,
+    }
+    if task is not None:
+        rec["task"] = task
+    return rec
+
+
+def _task(tmp_path: Path) -> dict[str, Any]:
+    return {
+        "uuid": "job-1",
+        "jobs_dir": str(tmp_path / "jobs"),
+        "exec_done_dir": str(tmp_path / "done"),
+        "deadline": time.time() + 3600,
+    }
+
+
+@pytest.fixture
+def dead_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+@pytest.fixture
+def live_pid():
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    yield proc.pid
+    proc.terminate()
+    proc.wait()
+
+
+def _fake_wait(monkeypatch: pytest.MonkeyPatch, outcome: str, body: str = "") -> None:
+    result = SimpleNamespace(
+        outcome=outcome, final_body=body, reply=None, output_tail="", done="", stderr_path=None, resumed=False
+    )
+    monkeypatch.setattr("ghdag.pipeline.wait_result", lambda *a, **k: result)
+
+
+def _make_running() -> None:
+    thread_queue.admit(CONV, "stuck", message_ts="m0")
+    assert thread_queue.read_state(CONV)["status"] == "running"
+
+
+def test_recovery_posts_finished_job_result_and_releases(config, tmp_path, dead_pid, monkeypatch) -> None:
+    store = PendingStore(config.pending_dir)
+    store.save("turn-x", _record(dead_pid, _task(tmp_path)))
+    _make_running()
+    _fake_wait(monkeypatch, "success", "job result body")
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    assert client.posts == [("job result body", SPACE, THREAD)]
+    assert store.load("turn-x") is None
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+@pytest.mark.parametrize("with_task", [False, True])
+def test_recovery_posts_interrupted_text_when_job_missing_or_failed(
+    config, tmp_path, dead_pid, monkeypatch, with_task
+) -> None:
+    store = PendingStore(config.pending_dir)
+    store.save("turn-x", _record(dead_pid, _task(tmp_path) if with_task else None))
+    _make_running()
+    _fake_wait(monkeypatch, "failed_exit")
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    assert client.posts == [(config.language.turn_interrupted_text, SPACE, THREAD)]
+    assert [s for _, s in client.statuses] == [Status.FAILED, Status.FAILED]
+    assert {m for m, _ in client.statuses} == {"m1", "m2"}
+    assert store.load("turn-x") is None
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_recovery_leaves_record_of_live_process(config, live_pid) -> None:
+    store = PendingStore(config.pending_dir)
+    store.save("turn-x", _record(live_pid))
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    assert client.posts == []
+    assert store.load("turn-x") is not None
+
+
+def _delegate(client: RecordingClient, hooks: HookRegistry | None = None, config: MediaConfig | None = None) -> MediaBridge:
+    handler = ScriptedHandler(TurnResult(kind="task", task_ref="uid-1"))
+    bridge = _bridge(client, handler, config, hooks)
+    result = bridge.handle_event(_event())
+    assert result is not None and result.kind == "task"
+    return bridge
+
+
+def test_delegated_turn_keeps_conversation_running_until_result_delivered(config) -> None:
+    client = RecordingClient()
+    results: list[tuple[str, str]] = []
+    hooks = HookRegistry()
+    hooks.on_result(lambda uid, body: results.append((uid, body)))
+    bridge = _delegate(client, hooks, config)
+    assert thread_queue.read_state(CONV)["status"] == "running"
+    posted = bridge.deliver_result("uid-1", "the answer")
+    assert posted is not None
+    assert client.posts == [("the answer", SPACE, THREAD)]
+    assert results == [("uid-1", "the answer")]
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_deliver_result_can_be_retried_after_failed_post(config) -> None:
+    client = RecordingClient()
+    bridge = _delegate(client, None, config)
+    client.fail_post = True
+    assert bridge.deliver_result("uid-1", "the answer") is None
+    assert thread_queue.read_state(CONV)["status"] == "running"
+    client.fail_post = False
+    assert bridge.deliver_result("uid-1", "the answer") is not None
+    assert client.posts == [("the answer", SPACE, THREAD)]
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_deliver_result_for_unknown_uid_posts_nothing(config) -> None:
+    client = RecordingClient()
+    bridge = _bridge(client, ScriptedHandler(), config)
+    assert bridge.deliver_result("unknown", "body") is None
+    assert client.posts == []
+
+
+def test_release_runs_queued_message_as_next_turn(config) -> None:
+    client = RecordingClient()
+    handler = ScriptedHandler(TurnResult(kind="reply", text="second reply"))
+    bridge = _bridge(client, handler, config)
+    _make_running()
+    thread_queue.admit(CONV, "queued question", message_ts="m2")
+    bridge.release(SPACE, CONV)
+    assert len(handler.calls) == 1
+    assert "queued question" in handler.calls[0].text
+    assert client.posts == [("second reply", SPACE, THREAD)]
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_handler_failure_marks_message_failed_and_leaves_conversation_idle(config) -> None:
+    client = RecordingClient()
+    bridge = _bridge(client, ScriptedHandler(RuntimeError("boom")), config)
+    assert bridge.handle_event(_event()) is None
+    assert ("m1", Status.FAILED) in client.statuses
+    assert client.posts == []
+    assert thread_queue.read_state(CONV)["status"] == "idle"
