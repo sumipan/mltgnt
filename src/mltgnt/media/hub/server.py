@@ -28,6 +28,17 @@ _log = logging.getLogger(__name__)
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _EXTRA_HINT = "fastapi is not installed; install the extra: pip install 'mltgnt[hub]'"
 _SSE_KINDS = frozenset(MESSAGE_KINDS)
+_SCHEMA_HINT = "run 'mltgnt schema show hub-server-config' for the full shape"
+_PORT_HINT = "port: an integer from 1 to 65535"
+_ROOMS_HINT = (
+    "rooms: a non-empty list of unique room names (letters, digits, '.', '_', '-'; "
+    "up to 64 characters) or mappings with name, persist, guard"
+)
+_ROOM_KEYS_HINT = "rooms[] mapping keys: name (required), persist, guard"
+_TOKEN_ENV_HINT = "token_env: a non-empty mapping of host id to environment variable name"
+_GUARD_HINT = (
+    "guard: a mapping with hop_limit, max_agent_run, min_interval_sec, room_daily_limit"
+)
 
 
 def _validate_identifier(value: str, *, field: str) -> str:
@@ -70,7 +81,7 @@ class HubServerConfig:
 
 def _validate_port(port: int) -> None:
     if port < 1 or port > 65535:
-        raise ConfigError(f"invalid port: {port}")
+        raise ConfigError(f"invalid port: {port}", hint=_PORT_HINT)
 
 
 _ROOM_MAPPING_KEYS = frozenset({"name", "persist", "guard"})
@@ -107,7 +118,7 @@ def _validate_rooms(
     rooms: list[Any],
 ) -> tuple[tuple[str, ...], frozenset[str], frozenset[str]]:
     if not rooms:
-        raise ConfigError("rooms must not be empty")
+        raise ConfigError("rooms must not be empty", hint=_ROOMS_HINT)
     seen: set[str] = set()
     out: list[str] = []
     memory: set[str] = set()
@@ -120,28 +131,34 @@ def _validate_rooms(
         elif isinstance(room, dict):
             extra = set(room) - _ROOM_MAPPING_KEYS
             if extra:
-                raise ConfigError(f"unexpected room fields: {sorted(extra)!r}")
+                raise ConfigError(
+                    f"unexpected room fields: {sorted(extra)!r}", hint=_ROOM_KEYS_HINT
+                )
             if "name" not in room:
-                raise ConfigError("room mapping requires name")
+                raise ConfigError("room mapping requires name", hint=_ROOM_KEYS_HINT)
             name = room["name"]
             if not isinstance(name, str):
-                raise ConfigError(f"invalid room name: {name!r}")
+                raise ConfigError(f"invalid room name: {name!r}", hint=_ROOMS_HINT)
             if "persist" in room:
                 persist = room["persist"]
                 if not isinstance(persist, bool):
-                    raise ConfigError("room.persist must be a boolean")
+                    raise ConfigError(
+                        "room.persist must be a boolean", hint="room.persist: true or false"
+                    )
             if "guard" in room:
                 guard = room["guard"]
                 if not isinstance(guard, bool):
-                    raise ConfigError("room.guard must be a boolean")
+                    raise ConfigError(
+                        "room.guard must be a boolean", hint="room.guard: true or false"
+                    )
         else:
-            raise ConfigError(f"invalid room: {room!r}")
+            raise ConfigError(f"invalid room: {room!r}", hint=_ROOMS_HINT)
         try:
             _validate_identifier(name, field="room")
         except ValueError as exc:
-            raise ConfigError(str(exc)) from exc
+            raise ConfigError(str(exc), hint=_ROOMS_HINT) from exc
         if name in seen:
-            raise ConfigError(f"duplicate room: {name!r}")
+            raise ConfigError(f"duplicate room: {name!r}", hint=_ROOMS_HINT)
         seen.add(name)
         out.append(name)
         if not persist:
@@ -155,7 +172,7 @@ def _guard_from_mapping(data: Any) -> GuardConfig:
     if data is None:
         return GuardConfig()
     if not isinstance(data, dict):
-        raise ConfigError("guard must be a mapping")
+        raise ConfigError("guard must be a mapping", hint=_GUARD_HINT)
     _reject_unknown_keys(data, _GUARD_KEYS, where="guard")
     try:
         config = GuardConfig(
@@ -165,15 +182,23 @@ def _guard_from_mapping(data: Any) -> GuardConfig:
             room_daily_limit=int(data.get("room_daily_limit", 200)),
         )
     except (TypeError, ValueError) as exc:
-        raise ConfigError(f"invalid guard: {exc}") from exc
+        raise ConfigError(f"invalid guard: {exc}", hint=_GUARD_HINT) from exc
     if config.hop_limit < 0:
-        raise ConfigError("guard.hop_limit must be >= 0")
+        raise ConfigError(
+            "guard.hop_limit must be >= 0", hint="guard.hop_limit: an integer >= 0"
+        )
     if config.max_agent_run < 1:
-        raise ConfigError("guard.max_agent_run must be >= 1")
+        raise ConfigError(
+            "guard.max_agent_run must be >= 1", hint="guard.max_agent_run: an integer >= 1"
+        )
     if config.min_interval_sec < 0:
-        raise ConfigError("guard.min_interval_sec must be >= 0")
+        raise ConfigError(
+            "guard.min_interval_sec must be >= 0", hint="guard.min_interval_sec: a number >= 0"
+        )
     if config.room_daily_limit < 1:
-        raise ConfigError("guard.room_daily_limit must be >= 1")
+        raise ConfigError(
+            "guard.room_daily_limit must be >= 1", hint="guard.room_daily_limit: an integer >= 1"
+        )
     return config
 
 
@@ -186,43 +211,81 @@ def load_server_config(
     env = environ if environ is not None else os.environ
     try:
         raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    except UnicodeDecodeError as exc:
+        raise ConfigError(
+            f"config is not UTF-8 text: {path}", hint="save the file as UTF-8 text"
+        ) from exc
     except OSError as exc:
-        raise ConfigError(f"cannot read config: {path}") from exc
+        raise ConfigError(
+            f"cannot read config: {path}",
+            hint=(
+                "pass the path of a readable hub server YAML file; "
+                "run 'mltgnt schema show hub-server-config' for the allowed keys"
+            ),
+        ) from exc
     except yaml.YAMLError as exc:
-        raise ConfigError(f"invalid YAML: {exc}") from exc
+        raise ConfigError(
+            f"invalid YAML: {exc}",
+            hint="fix the YAML syntax at the line and column shown in the message",
+        ) from exc
     if not isinstance(raw, dict):
-        raise ConfigError("config root must be a mapping")
+        raise ConfigError(
+            "config root must be a mapping",
+            hint=(
+                "the config root must be a YAML mapping with store_dir, rooms and "
+                f"token_env; {_SCHEMA_HINT}"
+            ),
+        )
     _reject_unknown_keys(raw, _SERVER_CONFIG_KEYS, where="top-level")
     store_dir = raw.get("store_dir")
     if not isinstance(store_dir, str) or not store_dir:
-        raise ConfigError("store_dir is required")
+        raise ConfigError(
+            "store_dir is required",
+            hint=f"store_dir: a non-empty directory path string; {_SCHEMA_HINT}",
+        )
     host = raw.get("host", "127.0.0.1")
     if not isinstance(host, str):
-        raise ConfigError("host must be a string")
+        raise ConfigError(
+            "host must be a string", hint="host: a string such as 127.0.0.1"
+        )
     port = raw.get("port", 8790)
     if not isinstance(port, int):
-        raise ConfigError("port must be an integer")
+        raise ConfigError("port must be an integer", hint=_PORT_HINT)
     _validate_port(port)
     rooms_raw = raw.get("rooms")
     if not isinstance(rooms_raw, list):
-        raise ConfigError("rooms must be a list")
+        raise ConfigError(
+            "rooms must be a list", hint=f"{_ROOMS_HINT}; {_SCHEMA_HINT}"
+        )
     rooms, memory_rooms, unguarded_rooms = _validate_rooms(rooms_raw)
     ttl_days = raw.get("ttl_days", 7)
     if not isinstance(ttl_days, int) or ttl_days < 1:
-        raise ConfigError("ttl_days must be an integer >= 1")
+        raise ConfigError(
+            "ttl_days must be an integer >= 1", hint="ttl_days: an integer >= 1"
+        )
     token_env_raw = raw.get("token_env")
     if not isinstance(token_env_raw, dict) or not token_env_raw:
-        raise ConfigError("token_env must be a non-empty mapping")
+        raise ConfigError(
+            "token_env must be a non-empty mapping", hint=_TOKEN_ENV_HINT
+        )
     token_env: dict[str, str] = {}
     for host_id, var_name in token_env_raw.items():
         if not isinstance(host_id, str) or not isinstance(var_name, str):
-            raise ConfigError("token_env keys and values must be strings")
+            raise ConfigError(
+                "token_env keys and values must be strings", hint=_TOKEN_ENV_HINT
+            )
         try:
             _validate_identifier(host_id, field="host")
         except ValueError as exc:
-            raise ConfigError(str(exc)) from exc
+            raise ConfigError(str(exc), hint=_TOKEN_ENV_HINT) from exc
         if var_name not in env or not env[var_name]:
-            raise ConfigError(f"missing environment variable: {var_name}")
+            raise ConfigError(
+                f"missing environment variable: {var_name}",
+                hint=(
+                    f"set the environment variable {var_name} to the bearer token "
+                    f"for host {host_id}"
+                ),
+            )
         token_env[host_id] = var_name
     guard = _guard_from_mapping(raw.get("guard"))
     return HubServerConfig(

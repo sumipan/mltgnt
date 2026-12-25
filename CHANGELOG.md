@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `mltgnt hub serve` config errors from `load_server_config` now carry a `hint:` that names the key and its correct shape (messages and the `CONFIG_INVALID` code are unchanged), and a config file that is not valid UTF-8 now ends in `error[CONFIG_INVALID]: config is not UTF-8 text: <path>` with exit code `2` instead of a traceback. Hints never contain token values.
 - mltgnt now requires `ghdag>=0.168.0` and uses ghdag's public cancel (`request_cancel`), engine-paused (`EnginePausedError`) and done-code (`DONE_RESUME_*`, `DONE_FANOUT_CHILD_FAILED`) names instead of private copies.
 - `mltgnt conversation migrate` now reports a store directory it cannot read (for example a path under a regular file, or a permission error) as `error[CONVERSATION_STORE_READ_FAILED]` with a hint and exit code `2`, instead of a traceback. `read_store_version` and `write_store_marker` raise `ConfigError` for `OSError`; `mltgnt.conversation.configure` (`require_conversation_stores`) now raises `ConfigError` instead of a bare `OSError` for these read and write failures; a missing store directory is still treated as empty.
 - `mltgnt schedule run-once` errors for a bad `--scheduler` factory now name `--scheduler` instead of `--components`; the import, attribute and callable errors of both commands now start with the flag name.
