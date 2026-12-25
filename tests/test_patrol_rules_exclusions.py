@@ -367,8 +367,8 @@ def test_all_candidates_excluded_by_same_reason_reports_it():
 
 def test_candidates_excluded_by_different_reasons_are_all_refused():
     acks = [PatrolAck("a", NOW + timedelta(hours=1))]
-    got = run(cand("a"), cand("b"), cand("c"), acks=acks, approvals=[approval("pending", target="b")], busy=True)
-    assert (got.allowed, got.eligible_ids) == (False, ())
+    got = run(cand("a"), cand("b"), acks=acks, approvals=[approval("pending", target="b")])
+    assert (got.allowed, got.reason, got.eligible_ids) == (False, "not_in_speak_window", ())
 
 
 def test_no_candidates_reports_no_candidates():
