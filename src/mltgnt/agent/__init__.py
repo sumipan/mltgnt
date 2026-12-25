@@ -1,4 +1,4 @@
-"""mltgnt.agent — generic agent loop + decision-layer skeleton (#3318).
+"""mltgnt.agent — generic agent loop.
 
 Design: Issue #287 / #3318
 """

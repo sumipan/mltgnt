@@ -752,12 +752,9 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. | shared |
 | `mltgnt.env` | Single owner of process environment reads for src/mltgnt (media still reads directly). | shared |
 | `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. | shared |
-| `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop + decision-layer skeleton (#3318). | L2 → L3–L5 |
+| `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop. | L2 → L3–L5 |
 | `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. | L2 → L3–L5 |
 | `mltgnt.agent._runner` | mltgnt.agent._runner — generic agent loop. | L2 → L3–L5 |
-| `mltgnt.agent.deterministic_gate` | Deterministic gate (no side effects, medium-agnostic) (#3318). | L2 → L3–L5 |
-| `mltgnt.agent.dispatch_decision` | Dispatch decision skeleton (#3318). | L2 → L3–L5 |
-| `mltgnt.agent.dispatch_preflight` | Preflight skeleton before dispatch (#3318). | L2 → L3–L5 |
 | `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow (#7434). | L2 → L3–L5 |
 | `mltgnt.agent.plan` | mltgnt.agent.plan — work plan data structure and JSON contract (#3855). | L2 → L3–L5 |
 | `mltgnt.agent.reflexion` | mltgnt.agent.reflexion — deterministic default Reflexion evaluator (#3855). | L2 → L3–L5 |
@@ -1021,7 +1018,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 
 | Group | Fields | Used by |
 |-------|--------|---------|
-| Request gates | `work_request_markers`, `create_request_markers`, `deferred_patterns` | `mltgnt.agent.deterministic_gate` |
+| Request gates | `work_request_markers`, `create_request_markers`, `deferred_patterns` | Not read by mltgnt; kept for custom packs and callers |
 | Persona text | `compress_prompt_template`, `v21_required_sections`, `v21_example_section`, `meta_header_needles`, `dedupe_opener_re`, `persona_cut_re`, `persona_end_re`, `exclude_stems` | `mltgnt.persona`, persona listing |
 | Persona headings | `persona_section_aliases` (default `{}`) | Maps localized legacy headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
 | Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |

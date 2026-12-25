@@ -7,7 +7,6 @@ from mltgnt._punctuation import (
     is_middle_dot,
     is_open_bracket,
 )
-from mltgnt.agent.deterministic_gate import extract_artifact_references
 from mltgnt.patrol.contract import Reply, parse_reply
 from mltgnt.skill.catalog import _first_sentence
 from mltgnt.skill.declarations import _match_declaration_line, declaration_line_re
@@ -45,15 +44,6 @@ def test_patrol_separator(sep):
 )
 def test_first_sentence(text, want):
     assert _first_sentence(text) == want
-
-
-@pytest.mark.parametrize("tail", ["\uff08x", "\u300cx", "\u3002", "\u060c"])
-def test_url_cut(tail):
-    assert extract_artifact_references(f"see https://h/p{tail}") == ("https://h/p",)
-
-
-def test_url_keeps_ascii_braces():
-    assert extract_artifact_references("https://h/{id}/x") == ("https://h/{id}/x",)
 
 
 @pytest.mark.parametrize(

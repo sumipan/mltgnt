@@ -5,7 +5,6 @@ from __future__ import annotations
 import pytest
 
 import mltgnt.conversation as conv
-from mltgnt.agent import dispatch_preflight
 from mltgnt.config import ConversationConfig
 from mltgnt.conversation import (
     session_compact,
@@ -37,8 +36,6 @@ def test_removed_names_are_absent():
     for mod in (thread_queue, session_store):
         assert not [n for n in dir(mod) if n.endswith(("_DIR", "_dir_override")) or n.startswith("configure_")]
         assert not [n for n in getattr(mod, "__all__", ()) if n.startswith("configure_") or n.endswith("_DIR")]
-    for name in ("utc_now", "build_thread_tail", "SKILL_ESTIMATE_THREAD_TAIL_CHARS"):
-        assert not hasattr(dispatch_preflight, name)
 
 
 def test_second_configure_replaces_first(tmp_path, monkeypatch):

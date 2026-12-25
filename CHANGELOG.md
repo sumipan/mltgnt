@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Removed the modules `mltgnt.agent.deterministic_gate`, `mltgnt.agent.dispatch_decision` and `mltgnt.agent.dispatch_preflight`; they were not exported and nothing in mltgnt used them. The `LanguagePack` fields `work_request_markers`, `create_request_markers` and `deferred_patterns` stay.
 - Unrecognized arguments on a subcommand (for example `mltgnt hub serve --config x.yml`) now end with `hint: run 'mltgnt <command> --help'` for the command that was called instead of `hint: run 'mltgnt --help'`; messages, the `USAGE_INVALID` code and exit code `2` are unchanged.
 - `ConfigError` raised for argument errors in `PersonaScheduler`, `PersonaTurnHandler` and `mltgnt schedule run-once` now carries a `hint` naming the argument to pass or drop; messages and codes are unchanged.
 - `ConfigError` raised by `mltgnt skill lint/explain/fence/import-fence/portable` and `mltgnt persona fence` (missing directories, ledgers and code paths, unreadable ledgers) now carries a `hint`; messages and codes are unchanged. `mltgnt skill explain` now reports a non-UTF-8 `--result` file as `error[CONFIG_INVALID]` with the path and exit code `2` instead of a traceback.
