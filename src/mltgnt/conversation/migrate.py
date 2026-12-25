@@ -20,6 +20,7 @@ STORE_VERSION = 2
 STORE_MARKER_NAME = ".conversation-format.json"
 CODE_OUTDATED = "CONVERSATION_FORMAT_OUTDATED"
 CODE_WRITE_FAILED = "CONVERSATION_STORE_WRITE_FAILED"
+CODE_READ_FAILED = "CONVERSATION_STORE_READ_FAILED"
 CODE_KEY_UNREADABLE = "CONVERSATION_KEY_UNREADABLE"
 CODE_KEY_COLLISION = "CONVERSATION_KEY_COLLISION"
 
@@ -47,9 +48,12 @@ def migrate_hint(
 
 def write_store_marker(directory: Path) -> None:
     """Write ``.conversation-format.json`` with the current version."""
-    directory.mkdir(parents=True, exist_ok=True)
     marker = directory / STORE_MARKER_NAME
-    atomic_write_text(marker, json.dumps({"version": STORE_VERSION}) + "\n", encoding="utf-8")
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        atomic_write_text(marker, json.dumps({"version": STORE_VERSION}) + "\n", encoding="utf-8")
+    except OSError as exc:
+        raise _write_failed(directory, exc) from exc
 
 
 def read_store_version(directory: Path) -> int | None:
@@ -58,6 +62,8 @@ def read_store_version(directory: Path) -> int | None:
         data = json.loads(marker.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
+    except OSError as exc:
+        raise _read_failed(directory, exc) from exc
     except json.JSONDecodeError:
         return -1
     version = data.get("version") if isinstance(data, dict) else None
@@ -247,6 +253,17 @@ def migrate_stores(
                 raise _write_failed(directory, exc) from exc
 
     return plan
+
+
+def _read_failed(directory: Path, exc: OSError) -> ConfigError:
+    return ConfigError(
+        f"cannot read conversation store {directory}: {exc}",
+        code=CODE_READ_FAILED,
+        hint=(
+            f"check that {directory} and its parent directories are directories "
+            "you can read, then rerun the command"
+        ),
+    )
 
 
 def _write_failed(directory: Path, exc: OSError) -> ConfigError:
