@@ -325,21 +325,24 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 
 ## Configuration
 
-Environment variables and config dataclass fields are taken from `os.getenv` / `os.environ` usage and public frozen dataclasses in the source tree. mltgnt hardcodes no host paths. Every directory comes from a config object or a function argument.
+mltgnt hardcodes no host paths; every directory comes from a config object or a function argument. When a setting has several sources, an explicit function argument wins over the config object, and the config object wins over the built-in default.
 
 ### Environment variables
 
 | Variable | Read by | Default | Effect |
 |----------|---------|---------|--------|
-| names in `get_skill_config().passthrough_env` | `mltgnt.skill.runner` | empty | Replaces `$KEY` in skill bodies. Declare at startup with `from mltgnt.config import SkillConfig, set_skill_config` and `set_skill_config(SkillConfig(passthrough_env=("NOTES_ROOT", ...)))`. Undeclared `$KEY` stay as is. Built-in keys win over passthrough |
-| `SKILL_IO_TYPECHECK` | `mltgnt.bridges.ghdag_bridge.run_dag` | enabled | `0` turns off the skill I/O type check between DAG steps |
+| names in `SkillConfig.passthrough_env` | `mltgnt.skill.runner` | empty | Replaces `$KEY` in skill bodies. Undeclared `$KEY` stay as is. Built-in keys win over passthrough |
+| names in a skill's `env_passthrough` frontmatter | `mltgnt.skill.requires` | - | Each unset name is added to the missing requirements as `env:<NAME>` |
 | `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | `claude` | Engine used when neither the persona nor the caller names one. Read on every call. Must be `claude`, `codex`, or `cursor`; any other value raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`, also a `ValueError`) |
-| `SLACK_BOT_TOKEN` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. The variable name comes from `SlackMediaConfig.bot_token_env`. If unset, `RuntimeError` is raised |
-| `SLACK_APP_TOKEN` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. The variable name comes from `SlackMediaConfig.app_token_env`. If unset, `RuntimeError` is raised |
+| name in `SlackMediaConfig.bot_token_env` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. If unset or empty, `RuntimeError` is raised |
+| name in `SlackMediaConfig.app_token_env` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. If unset or empty, `RuntimeError` is raised |
+| name in `HubMediaConfig.token_env` | `mltgnt.media.hub.client` | - | Bearer token the hub client sends |
+| names in the `token_env` mapping (host id to variable name) of the hub server YAML | `mltgnt.media.hub.server.load_server_config`, `create_app` | - | Bearer token for each host id. Each variable must be set and non-empty |
+| `THREAD_PERSONA_TTL_DAYS` | `mltgnt.conversation.thread_persona_store.ttl_days` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `ConversationConfig.thread_persona_ttl_days` |
+| `REPO_ROOT` | `mltgnt.skill.runner` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `HostRoots.host` |
 
-Whether memory files are committed is determined by ghdag's git sink configuration, not by environment variables. Put the configuration in `.ghdag/vcs.yml` in the process's current working directory (or point `.ghdag/config.yml`'s `vcs` key at another file). ghdag does not search parent directories. If that file is missing, the sink does nothing (`get_sink` returns a `NullSink`). If the file exists but does not define `sinks.memory`, ghdag raises `ConfigError` (`VCS_CONFIG_INVALID`); mltgnt logs that as a warning and does not fail memory writes, so no commit is made. See [ghdag project settings](https://github.com/sumipan/ghdag#project-settings-ghdag) and [VCS sink config (`vcs.yml`)](https://github.com/sumipan/ghdag#vcs-sink-config-vcsyml) for details.
-
-Memory appends and `dream.json` / `global.json` writes schedule a commit on the ghdag `memory` sink. Commits are debounced per path by `MemoryConfig.commit_debounce_sec` (`<= 0` commits immediately). Commit failures are logged and never raised. `mltgnt.memory.flush_memory_commits()` commits pending paths right away, and it also runs at process exit.
+ghdag's sink configuration (`.ghdag/vcs.yml`, `sinks.memory`) decides whether memory files are committed; see [ghdag project settings](https://github.com/sumipan/ghdag#project-settings-ghdag).
+Commits are debounced per path by `MemoryConfig.commit_debounce_sec`; `mltgnt.memory.flush_memory_commits()` commits pending paths.
 
 ### Config dataclasses (`mltgnt.config`)
 
@@ -348,53 +351,33 @@ All of them are frozen dataclasses.
 | Class | Required fields | Optional fields (default) |
 |-------|-----------------|---------------------------|
 | `PersonaConfig` | - | `weight_map` (copy of `DEFAULT_WEIGHT_MAP`), `section_aliases` (copy of `get_language_pack().persona_section_aliases` when the config is built; empty with `EN`), `exclude_stems` (`frozenset()`) |
-| `MemoryConfig` | `chat_dir` | `chat_memory_dir` (`None`), `inject_max_bytes` (`10240`), `inject_max_entries` (`12`), `preferences_max_bytes` (`5120`), `lock_timeout_sec` (`30.0`), `lock_stale_threshold_sec` (`300.0`), `raw_days` (`7`), `mid_weeks` (`3`), `compact_threshold_bytes` (`40960`), `compact_target_bytes` (`25600`), `preferences_section_name`, `protected_layers` (`("caveat",)`), `dream_model` (`""`), `dream_engine` (`"claude"`), `use_dream_summary` (`False`), `dream_dir_name` (`"memory"`), `commit_debounce_sec` (`300.0`), `global_dream_exclude_personas` (`()`) |
+| `MemoryConfig` | `chat_dir` | `chat_memory_dir` (`None`), `inject_max_bytes` (`10240`), `inject_max_entries` (`12`), `preferences_max_bytes` (`5120`), `lock_timeout_sec` (`30.0`), `lock_stale_threshold_sec` (`300.0`), `raw_days` (`7`), `mid_weeks` (`3`), `compact_threshold_bytes` (`40960`), `compact_target_bytes` (`25600`), `preferences_section_name` (`"User’s preferences and tendencies"`), `protected_layers` (`("caveat",)`), `dream_model` (`""`), `dream_engine` (`""`), `use_dream_summary` (`False`), `dream_dir_name` (`"memory"`), `commit_debounce_sec` (`300.0`), `global_dream_exclude_personas` (`()`) |
 | `SchedulerConfig` | `schedule_yaml`, `state_dir`, `timezone` | `salt` (`""`) |
-| `SkillConfig` | - | `passthrough_env` (`()`). Part of `mltgnt.config.__all__` with `set_skill_config`; read with `get_skill_config()` (also importable from `mltgnt.config`) |
+| `SkillConfig` | - | `passthrough_env` (`()`), `provided_capabilities` (`None`), `requires_skip_message` (`None`), `notify_requires_skip` (`True`), `capability_tools` (`{}`), `named_commands` (`{}`). Set with `set_skill_config(...)`; read with `get_skill_config()` |
 | `NotesCommitConfig` | - | `subject_prefix` (`"notes"`), `pre_commit` (`()`). Enable with `set_notes_commit_config(...)`; read with `get_notes_commit_config()`. See [Notes commit](#notes-commit) |
 | `ConversationConfig` | `queue_dir`, `sessions_dir`, `ledger_dir`, `thread_index_dir`, `thread_persona_path` | `posts_dir` (`None`), `audit_path` (`None`), `stale_after_sec` (`3600`), `max_queued` (`20`), `cleanup_ttl_days` (`14`), `thread_persona_ttl_days` (`30`) |
+| `HostRoots` | `notes`, `host` | - (set with `set_host_roots(...)`; read with `get_host_roots()`, which returns `None` when not set) |
 
 `DEFAULT_WEIGHT_MAP` maps `Background`, `Values`, `Reaction patterns`, and `Tone` to `heavy`, `Output format` to `reference`, and `Light` to `light`. Its `get` also resolves alias keys through the current `LanguagePack.persona_section_aliases`.
 
-`dream_engine` and `dream_model` choose the LLM for the `memory_dream` action. An empty model means the engine default; for `claude` that is `claude-haiku-4-5-20251001`. The `memory_dream` action is registered only when `use_dream_summary` is true.
+`dream_engine` and `dream_model` choose the LLM for the `memory_dream` action. An empty `dream_engine` means `system_default_engine()`; an empty `dream_model` means the engine's default model. The action is registered only when `use_dream_summary` is true.
 
 ### Notes commit
 
-Notes commits are off by default. They run only when the process calls both `set_host_roots(HostRoots(notes=..., host=...))` and `set_notes_commit_config(NotesCommitConfig(...))` once at startup. Call `set_notes_commit_config(None)` to turn them off again.
-
-`HostRoots` requires `notes` and `host` to be existing directories that are not the same path and do not contain one another (otherwise `ConfigError`). `set_host_roots` may run only once per process; calling it again with the same value is a no-op, and a different value raises `ConfigError`.
-
-Two call sites share the same commit machinery:
-
-- **Conversation turns** (`PersonaTurnHandler.handle`): snapshot `git status` on the notes tree before and after the turn, then commit only paths that became dirty during the turn. Paths under the persona memory directory inside the notes tree are excluded (ghdag's `memory` sink commits those). Subject: `<subject_prefix>: turn <persona> <first 12 chars of conversation id> (<n> files)`.
-- **Scheduled skills with declared writes** (`run_skill`): runs when `side_effects.writes` includes a line starting with `${NOTES_ROOT}/`. After the skill finishes (success, skipped, or error), commit changed paths that match those lines: strip the `${NOTES_ROOT}/` prefix and use `fnmatch` against each declaration, or treat a trailing `/` as a directory prefix. Subject: `<subject_prefix>: skill <skill> job <job id> (<n> files)`.
-
-If nothing changed, no commit is made.
-
-Declaration matching uses `fnmatch`, so a literal date segment such as `${NOTES_ROOT}/diary/YYYY-MM-DD.md` will not match real files. Use globs instead, for example `${NOTES_ROOT}/diary/*.md`.
-
-Commits use `git add -A -- <paths>` followed by `git commit --only -- <paths>` so unrelated staged files are not included. The commit body lists each path on its own line. On `index.lock` failures, the operation retries up to two times after a one-second pause.
-
-mltgnt does not `push`, `fetch`, `pull`, or `rebase`; the host synchronizes the notes repository.
-
-`pre_commit` holds argv tuples run before each commit. Each command is invoked as `[*argv, *paths]` with working directory set to the host root and `MLTGNT_NOTES_ROOT=<notes root>` added to the environment. Commands time out after 60 seconds. Exit codes do not block the commit; only trailing stdout/stderr is logged. If a hook restores a file to its pre-turn state, that path is omitted from the commit (for example a guard that reverts writes to forbidden locations).
-
-All failures are logged as warnings; turns and jobs are not aborted. If the notes root is not a git repository, notes commits are skipped.
-
+Notes commits are off by default. Enable them once at startup with `set_host_roots(HostRoots(notes=..., host=...))` and `set_notes_commit_config(NotesCommitConfig(...))`; `set_notes_commit_config(None)` turns them off. `notes` and `host` must be existing directories that differ and do not contain one another, and a second `set_host_roots` call with different roots fails (otherwise `ConfigError`).
+Two call sites share one commit path; if nothing changed, no commit is made:
+- **Conversation turns** (`PersonaTurnHandler.handle`): commit the notes-tree paths that became dirty during the turn, except the persona memory directory (ghdag's `memory` sink commits it). Subject: `<subject_prefix>: turn <persona> <first 12 chars of conversation id> (<n> files)`.
+- **Skills with `${NOTES_ROOT}/` writes** (`run_skill`): after the skill finishes (success, skipped, or error), commit changed paths that match `side_effects.writes` lines starting with `${NOTES_ROOT}/`. Subject: `<subject_prefix>: skill <skill> job <job id> (<n> files)`.
+Matching strips the `${NOTES_ROOT}/` prefix and uses `fnmatch` (a trailing `/` is a directory prefix), so write globs such as `${NOTES_ROOT}/diary/*.md`, not `diary/YYYY-MM-DD.md`.
+Commits use `git add -A -- <paths>` then `git commit --only -- <paths>`. mltgnt does not `push`, `fetch`, `pull`, or `rebase`. Failures are logged as warnings and never raised; a notes root that is not a git repository is skipped.
+`pre_commit` holds argv tuples run before each commit as `[*argv, *paths]`, with the host root as working directory and `MLTGNT_NOTES_DIR=<notes root>` in the environment. A command times out after 60 seconds, and its exit code does not block the commit. A path a hook restores to its pre-turn state is omitted from the commit.
 Invalid settings raise `ConfigError` with code `NOTES_COMMIT_CONFIG_INVALID`: blank `subject_prefix`, a `pre_commit` entry that is a bare string, or an empty argv tuple.
-
-Example:
 
 ```python
 from mltgnt.config import HostRoots, NotesCommitConfig, set_host_roots, set_notes_commit_config
 
 set_host_roots(HostRoots(notes=..., host=...))
-set_notes_commit_config(
-    NotesCommitConfig(
-        subject_prefix="notes",
-        pre_commit=(("python3", "-m", "my_guard"),),
-    ),
-)
+set_notes_commit_config(NotesCommitConfig(pre_commit=(("python3", "-m", "example_guard"),)))
 ```
 
 ### Media settings
@@ -405,57 +388,46 @@ set_notes_commit_config(
 |-------|---------|---------|
 | `state_dir` | required | Medium state directory |
 | `pending_dir` | required | Pending records for delegated tasks |
-| `events_dir` | required | Not read by mltgnt (hosts may still set it when constructing `MediaConfig`) |
+| `events_dir` | required | Not read by mltgnt |
 | `language` | `get_language_pack()` when the config is built | `LanguagePack` for words, labels, and messages |
 | `progress_min_interval_sec` | `5.0` | Not read by mltgnt |
 
-| Subclass | Extra fields (default) |
-|----------|------------------------|
-| `SlackMediaConfig` | `bot_token_env` (`"SLACK_BOT_TOKEN"`), `app_token_env` (`"SLACK_APP_TOKEN"`), `status_reactions` (`DEFAULT_STATUS_REACTIONS`), `chunk_max_chars` (`3000`, must be positive) |
-| `WebChatMediaConfig` | `store_dir` (required, keyword-only), `host` (`"127.0.0.1"`), `port` (`8765`), `space_id` (`"webchat"`), `assets_dir` (`None`), `avatars` (`{}`; author -> file under `assets_dir` or an `http(s)://` URL), `display_names` (`{}`; author -> name. The browser user posts as `"user"`), `channel_name` (`"general"`), `channel_slug` (`"general"`; URL segment under `/c/<slug>/`), `files_dir` (`None` = `<store_dir>/../files`), `max_upload_bytes` (20 MiB), `push` (`WebPushConfig`; VAPID keys and `enabled` flag), `pwa_icon_192` / `pwa_icon_512` (optional basename under `assets_dir` for PWA icons), `header_meters_url` (`None`; when set, a same-origin absolute path such as `/meters.json` that the UI fetches with `cache: no-store`), `channels` (`()`; tuple of `WebChatChannel`. Additional channel `space_id` is `<space_id>.<slug>`; default `store_dir` is `<store_dir>/../channels/<slug>`) |
-| `WebPushConfig` | `enabled` (`False`), `vapid_public_key` / `vapid_private_key` (`None`), `vapid_subject` (`mailto:admin@example.invalid`), `body_text` (fixed notification body; message text is never sent). Requires `pip install mltgnt[webchat-push]` and a valid subject (`mailto:` or `https://`) for `push_enabled` |
-| `HubMediaConfig` | `hub_url`, `host_id`, `token_env`, `rooms` (required, keyword-only; each item a name or `{"name": ..., "auto_reply": bool}`, `auto_reply` defaults to `True`; derived `no_reply_rooms`), `cursor_dir` (`None`), `poll_interval_sec` (`2.0`), `space_prefix` (`"hub."`), `guard` (`GuardConfig()`), `outbound_filter` (`None`) |
+| Subclass (import from) | Extra fields (default) |
+|------------------------|------------------------|
+| `SlackMediaConfig` (`mltgnt.media.slack.config`) | `bot_token_env` (`"SLACK_BOT_TOKEN"`), `app_token_env` (`"SLACK_APP_TOKEN"`), `status_reactions` (`DEFAULT_STATUS_REACTIONS`), `chunk_max_chars` (`3000`, must be positive) |
+| `WebChatMediaConfig` (`mltgnt.media.webchat.config`) | `store_dir` (required, keyword-only), `host` (`"127.0.0.1"`), `port` (`8765`), `space_id` (`"webchat"`), `assets_dir` (`None`), `avatars` (`{}`; author -> file under `assets_dir` or an `http(s)://` URL), `display_names` (`{}`; author -> name. The browser user posts as `"user"`), `channel_name` (`"general"`), `channel_slug` (`"general"`; URL segment under `/c/<slug>/`), `files_dir` (`None` = `<store_dir>/../files`), `max_upload_bytes` (20 MiB), `push` (`WebPushConfig()`), `pwa_icon_192` / `pwa_icon_512` (`None`; basename under `assets_dir`), `header_meters_url` (`None`; same-origin absolute path such as `/meters.json`, see below), `channels` (`()`; tuple of `WebChatChannel`. Additional channel `space_id` is `<space_id>.<slug>`; default `store_dir` is `<store_dir>/../channels/<slug>`) |
+| `WebPushConfig` (`mltgnt.media.webchat.config`) | `enabled` (`False`), `vapid_public_key` / `vapid_private_key` (`None`), `vapid_subject` (`"mailto:admin@example.invalid"`), `body_text` (fixed notification body; message text is never sent). Requires `pip install mltgnt[webchat-push]` and a valid subject (`mailto:` or `https://`) for `push_enabled` |
+| `HubMediaConfig` (`mltgnt.media.hub.config`) | `hub_url`, `host_id`, `token_env`, `rooms` (all required, keyword-only; each room a name or `{"name": ..., "auto_reply": bool}`, `auto_reply` defaults to `True`), `no_reply_rooms` (`frozenset()`; derived from `rooms`), `cursor_dir` (`None`), `poll_interval_sec` (`2.0`), `space_prefix` (`"hub."`), `guard` (`GuardConfig()`), `outbound_filter` (`None`) |
 
 #### WebChat header meters
 
-When `header_meters_url` is set (for example `/meters.json`), the single-page UI loads that path on the same origin with `fetch(..., { cache: "no-store" })`. The host serves JSON shaped like:
+When `header_meters_url` is set, the UI fetches it from the same origin with `cache: "no-store"` and expects JSON like this (`used` is clamped to 0–1; `resets_at`, `window_seconds` and `badges` are optional):
 
 ```json
-{
-  "fetched_at": "2026-11-05T12:21:00+09:00",
-  "groups": [
-    {
-      "name": "Example",
-      "meters": [
-        {"name": "weekly", "used": 0.41, "resets_at": "2026-11-08T04:00:00+09:00", "window_seconds": 604800}
-      ]
-    }
-  ],
-  "badges": [
-    {"text": "AC 71%", "title": "battery"}
-  ]
-}
+{"fetched_at": "2026-11-05T12:21:00+09:00",
+ "groups": [{"name": "Example", "meters": [{"name": "weekly", "used": 0.41, "resets_at": "2026-11-08T04:00:00+09:00", "window_seconds": 604800}]}],
+ "badges": [{"text": "AC 71%", "title": "battery"}]}
 ```
 
-Optional `badges` is a list of short status texts the host chooses (each needs a non-empty string `text`; optional `title` becomes the tooltip). They render compactly at the right end of the header, next to the search icon; entries without `text` are skipped. Each meter requires a string `name` and finite `used` (clamped to 0–1 for display). Optional `resets_at` (ISO 8601) and positive `window_seconds` together enable a progress marker and footer text. Invalid JSON, HTTP errors, or malformed payloads hide the header meter region (`console.warn` once); chat and SSE continue unchanged. When `header_meters_url` is unset, `GET /config` returns `"header_meters_url": null` and the UI does not fetch meter data.
+Invalid JSON, HTTP errors, or malformed payloads hide the meter region and leave chat unaffected.
 
 ### LanguagePack
 
-`mltgnt.config.language.LanguagePack` is a frozen dataclass that holds locale vocabulary. `EN` is the only pack that ships with mltgnt, and it is the default. Functions that take `pack=None`, and configs that leave out `language`, use the current pack from `get_language_pack()`.
+`mltgnt.config.language.LanguagePack` is a frozen dataclass that holds locale vocabulary. `EN` is the only pack that ships with mltgnt and the default; import it with `from mltgnt.config.language import EN`. Functions that take `pack=None`, and configs that leave out `language`, use the current pack from `get_language_pack()`.
 
 To use another locale, define your own `LanguagePack` and call `set_language_pack(pack)` once at startup, before you build any `MediaConfig` or `PersonaConfig`. Passing anything other than a `LanguagePack` raises `TypeError`.
 
 | Group | Fields | Used by |
 |-------|--------|---------|
-| Request gates | `work_request_markers`, `create_request_markers`, `deferred_patterns` | Not read by mltgnt; kept for custom packs and callers |
 | Persona text | `compress_prompt_template`, `v21_required_sections`, `v21_example_section`, `meta_header_needles`, `dedupe_opener_re`, `persona_cut_re`, `persona_end_re`, `exclude_stems` | `mltgnt.persona`, persona listing |
-| Persona headings | `persona_section_aliases` (default `{}`) | Maps localized legacy headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
+| Persona headings | `persona_section_aliases` (default `{}`) | Maps localized headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
 | Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |
-| Media | `approval_words` | `approval_words` is read by patrol approval replies via `mltgnt.config.language.is_approval` |
+| Media | `approval_words` | Patrol approval replies via `mltgnt.config.language.is_approval` |
 | Memory tools | `memory_core_heading`, `memory_thread_tail_heading`, `memory_recent_heading` | `mltgnt.memory.context` |
-| Accepted but not read by mltgnt | `remember_trigger_words`, `forget_trigger_words`, `phase1_meta_prefixes`, `phase1_meta_markers`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | Still on `LanguagePack` for host compatibility; mltgnt does not read these fields |
+| Prompts | `patrol_approval_hint`, `patrol_ask_text`, `patrol_ask_approve_label`; `ask_option_line`, `ask_cancel_label`, `ask_answered_line`, `ask_expired_line`, `ask_unsupported_text`; `turn_interrupted_text` | `mltgnt.scheduler.actions.patrol`; `mltgnt.ask.service`; `mltgnt.media._core.bridge` |
+| Not read by mltgnt | `work_request_markers`, `create_request_markers`, `deferred_patterns`, `remember_trigger_words`, `forget_trigger_words`, `phase1_meta_prefixes`, `phase1_meta_markers`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | Not read by mltgnt |
 
-The first ten fields (request gates, persona text up to `persona_cut_re`, and `exclude_stems`) are required. All other fields have English defaults or empty defaults.
+The first ten fields in the dataclass (`work_request_markers` through `exclude_stems`) are required. All other fields have English defaults or empty defaults.
 
 ### Scheduler jobs
 
