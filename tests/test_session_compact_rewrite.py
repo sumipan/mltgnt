@@ -16,6 +16,7 @@ from mltgnt.conversation import (
     thread_queue,
 )
 from mltgnt.conversation.session_compact import (
+    CompactionResult,
     compact,
     configure_llm_factory,
     needs_compaction,
@@ -163,10 +164,6 @@ def test_llm_failure_propagates_and_leaves_log_unchanged():
 
 
 @pytest.mark.parametrize("text", ["", "   \n"])
-@pytest.mark.xfail(
-    strict=True,
-    reason="compact writes an empty summary and drops the old turns when the LLM returns blank text",
-)
 def test_blank_summary_does_not_lose_old_turns(text):
     contents = _write_turns(12)
     compact(CID, llm_call=_llm(text))
@@ -234,3 +231,37 @@ def test_compact_without_factory_raises_runtime_error():
         compact(CID)
     assert _file_bytes() == before
     assert len(load_turns(CID)) == 12
+
+
+@pytest.mark.parametrize("text", ["", "   \n"])
+def test_blank_summary_from_factory_leaves_log_unchanged_and_audits_skip(_storage, text):
+    _write_turns(12)
+    before = _file_bytes()
+    configure_llm_factory(lambda: _llm(text))
+    result = compact(CID)
+    assert _file_bytes() == before
+    assert result == CompactionResult(
+        before_turns=12,
+        after_turns=12,
+        before_chars=result.before_chars,
+        after_chars=result.after_chars,
+        summary_chars=0,
+        personas=[],
+    )
+    lines = _audit_file(_storage).read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    record = json.loads(lines[0])
+    assert record["source"] == "session_compact"
+    assert record["event_type"] == "session_compaction_skipped"
+    assert record["conversation_id"] == CID
+    assert record["reason"] == "empty_summary"
+
+
+def test_blank_summary_dry_run_writes_nothing(_storage):
+    _write_turns(12)
+    before = _file_bytes()
+    result = compact(CID, dry_run=True, llm_call=_llm(""))
+    assert _file_bytes() == before
+    assert not _audit_file(_storage).exists()
+    assert result.after_turns == result.before_turns
+    assert result.summary_chars == 0

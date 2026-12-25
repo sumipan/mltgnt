@@ -134,6 +134,13 @@ def audit_path() -> Path:
     )
 
 
+def _append_audit(record: dict) -> None:
+    audit = audit_path()
+    audit.parent.mkdir(parents=True, exist_ok=True)
+    with open(audit, "a", encoding="utf-8") as f:
+        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+
+
 def _no_op_compaction(turn_entries: list[dict]) -> CompactionResult:
     before_turns = len(turn_entries)
     before_chars = sum(len(t.get("content", "")) for t in turn_entries)
@@ -226,6 +233,25 @@ def compact(
     prompt = build_prompt(to_compact, existing_compacted)
     summary = call(prompt).strip()
 
+    if not summary:
+        if dry_run:
+            return _no_op_compaction(turn_entries)
+        _log.warning(
+            "session_compact: skipping compaction for %s in %s: "
+            "LLM returned an empty summary",
+            conversation_id,
+            path,
+        )
+        _append_audit({
+            "source": "session_compact",
+            "event_type": "session_compaction_skipped",
+            "conversation_id": conversation_id,
+            "reason": "empty_summary",
+            "original_turns": before_turns,
+            "ts": datetime.now(_JST).isoformat(),
+        })
+        return _no_op_compaction(turn_entries)
+
     now_ts = datetime.now(_JST).isoformat()
     compacted_entry = {
         "kind": _KIND_COMPACTED,
@@ -296,9 +322,6 @@ def compact(
             "kept_other_lines": kept_other_lines,
             "ts": now_ts,
         }
-        audit = audit_path()
-        audit.parent.mkdir(parents=True, exist_ok=True)
-        with open(audit, "a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        _append_audit(record)
 
     return result

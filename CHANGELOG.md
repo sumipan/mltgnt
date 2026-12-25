@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `session_compact.compact` no longer rewrites the conversation log when the LLM returns an empty or whitespace-only summary; it logs a warning, appends a `session_compaction_skipped` audit record with `reason: "empty_summary"`, and returns the no-op result (nothing is written with `dry_run=True`).
 - Removed the modules `mltgnt.agent.deterministic_gate`, `mltgnt.agent.dispatch_decision` and `mltgnt.agent.dispatch_preflight`; they were not exported and nothing in mltgnt used them. The `LanguagePack` fields `work_request_markers`, `create_request_markers` and `deferred_patterns` stay.
 - Unrecognized arguments on a subcommand (for example `mltgnt hub serve --config x.yml`) now end with `hint: run 'mltgnt <command> --help'` for the command that was called instead of `hint: run 'mltgnt --help'`; messages, the `USAGE_INVALID` code and exit code `2` are unchanged.
 - `ConfigError` raised for argument errors in `PersonaScheduler`, `PersonaTurnHandler` and `mltgnt schedule run-once` now carries a `hint` naming the argument to pass or drop; messages and codes are unchanged.
