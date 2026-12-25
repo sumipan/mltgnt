@@ -7,6 +7,7 @@ __all__ = [
     "EngineConfigError",
     "ScheduleConfigError",
     "MediaConfigError",
+    "PatrolConfigError",
     "NotConfiguredError",
     "DependencyError",
 ]
@@ -50,6 +51,12 @@ class MediaConfigError(ConfigError, ValueError):
     """HubMediaConfig, MatrixMediaConfig or WebChatMediaConfig got an invalid field value."""
 
     code = "MEDIA_CONFIG_INVALID"
+
+
+class PatrolConfigError(ConfigError, ValueError):
+    """Patrol quiet settings or an observation got an invalid value."""
+
+    code = "PATROL_CONFIG_INVALID"
 
 
 class NotConfiguredError(ConfigError, RuntimeError):

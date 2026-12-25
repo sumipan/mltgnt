@@ -7,6 +7,8 @@ from datetime import datetime, time, timedelta
 from typing import Any, Mapping
 from zoneinfo import ZoneInfo
 
+from mltgnt.exceptions import PatrolConfigError
+
 _UNIVERSAL_SILENCE_REASONS = (
     "acked",
     "per_target_daily_cap_reached",
@@ -51,7 +53,10 @@ class QuietConfig:
         if raw is None:
             return base
         if not isinstance(raw, Mapping):
-            raise ValueError("quiet must be a mapping")
+            raise PatrolConfigError(
+                "quiet must be a mapping",
+                hint="field: quiet",
+            )
         unknown = set(raw.keys()) - {
             "active_hours",
             "active_weekdays",
@@ -64,7 +69,10 @@ class QuietConfig:
             "text_max_chars",
         }
         if unknown:
-            raise ValueError(f"unknown quiet keys: {sorted(unknown)}")
+            raise PatrolConfigError(
+                f"unknown quiet keys: {sorted(unknown)}",
+                hint="field: quiet; allowed keys: active_hours, active_weekdays, after_user_min, between_posts_min, daily_cap, per_target_daily_cap, speak_windows, speak_window_minutes, text_max_chars",
+            )
 
         def _pair_hours(value: Any, default: tuple[int, int]) -> tuple[int, int]:
             if value is None:
@@ -74,10 +82,16 @@ class QuietConfig:
                 or len(value) != 2
                 or not all(isinstance(x, int) and not isinstance(x, bool) for x in value)
             ):
-                raise ValueError("active_hours must be a list of two integers")
+                raise PatrolConfigError(
+                    "active_hours must be a list of two integers",
+                    hint="field: quiet.active_hours; expected [start, end] with 0 <= start < end <= 24 and start <= 23",
+                )
             start, end = value
             if not (0 <= start <= 23 and 0 <= end <= 24 and start < end):
-                raise ValueError("active_hours out of range")
+                raise PatrolConfigError(
+                    "active_hours out of range",
+                    hint="field: quiet.active_hours; expected [start, end] with 0 <= start < end <= 24 and start <= 23",
+                )
             return start, end
 
         def _positive_int(key: str, default: int) -> int:
@@ -85,14 +99,20 @@ class QuietConfig:
                 return default
             val = raw[key]
             if not isinstance(val, int) or isinstance(val, bool) or val < 0:
-                raise ValueError(f"{key} must be a non-negative integer")
+                raise PatrolConfigError(
+                    f"{key} must be a non-negative integer",
+                    hint=f"field: quiet.{key}",
+                )
             return val
 
         def _weekdays(value: Any, default: frozenset[int]) -> frozenset[int]:
             if value is None:
                 return default
             if not isinstance(value, list) or not value:
-                raise ValueError("active_weekdays must be a non-empty list")
+                raise PatrolConfigError(
+                    "active_weekdays must be a non-empty list",
+                    hint="field: quiet.active_weekdays; expected ISO weekdays 1-7",
+                )
             out: set[int] = set()
             for item in value:
                 if (
@@ -100,7 +120,10 @@ class QuietConfig:
                     or isinstance(item, bool)
                     or not (1 <= item <= 7)
                 ):
-                    raise ValueError("active_weekdays entries must be integers 1-7")
+                    raise PatrolConfigError(
+                        "active_weekdays entries must be integers 1-7",
+                        hint="field: quiet.active_weekdays; expected ISO weekdays 1-7",
+                    )
                 out.add(item)
             return frozenset(out)
 
@@ -108,11 +131,17 @@ class QuietConfig:
             if value is None:
                 return default
             if not isinstance(value, list) or not value:
-                raise ValueError("speak_windows must be a non-empty list")
+                raise PatrolConfigError(
+                    "speak_windows must be a non-empty list",
+                    hint="field: quiet.speak_windows; expected a list of HH:MM strings such as \"13:00\"",
+                )
             parsed: list[str] = []
             for w in value:
                 if not isinstance(w, str):
-                    raise ValueError("speak_windows entries must be HH:MM strings")
+                    raise PatrolConfigError(
+                        "speak_windows entries must be HH:MM strings",
+                        hint="field: quiet.speak_windows; expected a list of HH:MM strings such as \"13:00\"",
+                    )
                 _parse_hhmm(w)
                 parsed.append(w)
             return tuple(parsed)
@@ -120,7 +149,10 @@ class QuietConfig:
         daily_cap = _positive_int("daily_cap", base.daily_cap)
         per_cap = _positive_int("per_target_daily_cap", base.per_target_daily_cap)
         if daily_cap == 0 or per_cap == 0:
-            raise ValueError("daily_cap and per_target_daily_cap must be positive")
+            raise PatrolConfigError(
+                "daily_cap and per_target_daily_cap must be positive",
+                hint="field: quiet.daily_cap, quiet.per_target_daily_cap; expected an integer >= 1",
+            )
 
         return cls(
             active_hours=_pair_hours(raw.get("active_hours"), base.active_hours),
@@ -165,9 +197,15 @@ class Observation:
             try:
                 loaded = json.loads(raw)
             except json.JSONDecodeError as exc:
-                raise ValueError("observation is not valid JSON") from exc
+                raise PatrolConfigError(
+                    "observation is not valid JSON",
+                    hint="field: observation",
+                ) from exc
             if not isinstance(loaded, dict):
-                raise ValueError("observation root must be an object")
+                raise PatrolConfigError(
+                    "observation root must be an object",
+                    hint="field: observation",
+                )
             data = loaded
         else:
             data = raw
@@ -175,10 +213,16 @@ class Observation:
         if "error" in data:
             err_val = data["error"]
             if not isinstance(err_val, str):
-                raise ValueError("error must be a string")
+                raise PatrolConfigError(
+                    "error must be a string",
+                    hint="field: observation.error",
+                )
             err_stripped = err_val.strip()
             if not err_stripped:
-                raise ValueError("error must be a non-empty string")
+                raise PatrolConfigError(
+                    "error must be a non-empty string",
+                    hint="field: observation.error",
+                )
             return cls(
                 busy=False,
                 last_user_at=None,
@@ -188,48 +232,87 @@ class Observation:
             )
 
         if "busy" not in data or not isinstance(data["busy"], bool):
-            raise ValueError("busy must be a bool")
+            raise PatrolConfigError(
+                "busy must be a bool",
+                hint="field: observation.busy",
+            )
         if "candidates" not in data or not isinstance(data["candidates"], list):
-            raise ValueError("candidates must be a list")
+            raise PatrolConfigError(
+                "candidates must be a list",
+                hint="field: observation.candidates",
+            )
         context = data.get("context", {})
         if not isinstance(context, dict):
-            raise ValueError("context must be an object")
+            raise PatrolConfigError(
+                "context must be an object",
+                hint="field: observation.context",
+            )
 
         last_user_at: datetime | None = None
         if "last_user_at" in data and data["last_user_at"] is not None:
             if not isinstance(data["last_user_at"], str):
-                raise ValueError("last_user_at must be a string or null")
+                raise PatrolConfigError(
+                    "last_user_at must be a string or null",
+                    hint="field: observation.last_user_at",
+                )
             try:
                 dt = datetime.fromisoformat(data["last_user_at"])
             except ValueError as exc:
-                raise ValueError("last_user_at must be ISO 8601") from exc
+                raise PatrolConfigError(
+                    "last_user_at must be ISO 8601",
+                    hint="field: observation.last_user_at; expected ISO 8601 with offset, e.g. 2026-01-01T09:00:00+09:00",
+                ) from exc
             if dt.tzinfo is None:
-                raise ValueError("last_user_at must include timezone")
+                raise PatrolConfigError(
+                    "last_user_at must include timezone",
+                    hint="field: observation.last_user_at; expected ISO 8601 with offset, e.g. 2026-01-01T09:00:00+09:00",
+                )
             last_user_at = dt.astimezone(tz)
 
         candidates: list[Candidate] = []
         seen: set[str] = set()
         for item in data["candidates"]:
             if not isinstance(item, dict):
-                raise ValueError("candidate must be an object")
+                raise PatrolConfigError(
+                    "candidate must be an object",
+                    hint="field: observation.candidates[]",
+                )
             cid = item.get("id")
             sig = item.get("signature")
             urgent = item.get("urgent")
             if not isinstance(cid, str) or not cid.strip():
-                raise ValueError("candidate id must be a non-empty string")
+                raise PatrolConfigError(
+                    "candidate id must be a non-empty string",
+                    hint="field: observation.candidates[].id",
+                )
             if not isinstance(sig, str) or not sig.strip():
-                raise ValueError("candidate signature must be a non-empty string")
+                raise PatrolConfigError(
+                    "candidate signature must be a non-empty string",
+                    hint="field: observation.candidates[].signature",
+                )
             if not isinstance(urgent, bool):
-                raise ValueError("candidate urgent must be a bool")
+                raise PatrolConfigError(
+                    "candidate urgent must be a bool",
+                    hint="field: observation.candidates[].urgent",
+                )
             if cid in seen:
-                raise ValueError("duplicate candidate id")
+                raise PatrolConfigError(
+                    "duplicate candidate id",
+                    hint="field: observation.candidates[].id",
+                )
             seen.add(cid)
             title = item.get("title", "")
             if not isinstance(title, str):
-                raise ValueError("candidate title must be a string")
+                raise PatrolConfigError(
+                    "candidate title must be a string",
+                    hint="field: observation.candidates[].title",
+                )
             detail = item.get("detail", {})
             if not isinstance(detail, dict):
-                raise ValueError("candidate detail must be an object")
+                raise PatrolConfigError(
+                    "candidate detail must be an object",
+                    hint="field: observation.candidates[].detail",
+                )
             candidates.append(
                 Candidate(
                     id=cid,
@@ -306,14 +389,23 @@ class Decision:
 def _parse_hhmm(hhmm: str) -> tuple[int, int]:
     parts = hhmm.split(":")
     if len(parts) != 2:
-        raise ValueError("speak_windows entries must be HH:MM")
+        raise PatrolConfigError(
+            "speak_windows entries must be HH:MM",
+            hint="field: quiet.speak_windows; expected HH:MM such as \"13:00\"",
+        )
     try:
         hour = int(parts[0])
         minute = int(parts[1])
     except ValueError as exc:
-        raise ValueError("speak_windows entries must be HH:MM") from exc
+        raise PatrolConfigError(
+            "speak_windows entries must be HH:MM",
+            hint="field: quiet.speak_windows; expected HH:MM such as \"13:00\"",
+        ) from exc
     if not (0 <= hour <= 23 and 0 <= minute <= 59):
-        raise ValueError("speak_windows entries must be HH:MM")
+        raise PatrolConfigError(
+            "speak_windows entries must be HH:MM",
+            hint="field: quiet.speak_windows; expected HH:MM such as \"13:00\"",
+        )
     return hour, minute
 
 

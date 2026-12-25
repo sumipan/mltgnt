@@ -751,7 +751,7 @@ All packages live under `src/mltgnt/`.
 | `patrol` | Quiet-hours patrol gate, observation/speak skill pair, post targets, and `ack_reply` state helpers |
 | `skill` | Skill discovery, matching, variable substitution, execution |
 
-`exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `ScheduleConfigError`, `MediaConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
+`exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `ScheduleConfigError`, `MediaConfigError`, `PatrolConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
 
 ### Modules
 
@@ -1172,6 +1172,7 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` | `system_default_engine` finds a non-blank `MLTGNT_DEFAULT_ENGINE` that is not a valid engine. The hint lists the valid engines |
 | `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY` | `load_schedule_jobs` or `ScheduleJob.from_dict` rejects the schedule YAML: broken YAML, wrong types, missing required keys or invalid values (`SCHEDULE_INVALID`); unknown top-level or job keys (`SCHEDULE_UNKNOWN_KEY`, the hint lists the allowed keys) |
 | `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` | `HubMediaConfig`, `MatrixMediaConfig` or `WebChatMediaConfig` gets an invalid field value; the hint names the field (`field: <name>`) |
+| `PatrolConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `PATROL_CONFIG_INVALID` | `QuietConfig.from_mapping` (the patrol `quiet` setting) or `Observation.from_json` gets an invalid value; the hint names the field (`field: <name>`) |
 | `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` | `thread_queue`, `session_store`, or `thread_persona_store` storage is used before `mltgnt.conversation.configure()` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
