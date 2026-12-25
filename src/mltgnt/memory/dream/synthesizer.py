@@ -80,6 +80,7 @@ class Synthesizer:
         updated_at = datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")
         return DreamSummary(persona=persona, sections=merged, updated_at=updated_at)
 
+
 def _list_chat_persona_stems(
     chat_dir: Path,
     exclude_stems: frozenset[str] | None = None,
