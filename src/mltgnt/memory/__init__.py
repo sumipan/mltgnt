@@ -29,7 +29,6 @@ from mltgnt.memory.api import (
 )
 from mltgnt.memory.context import build_memory_context
 from mltgnt.memory.episodes import append_turn_episodes
-from mltgnt.memory.search import read_memory_by_relevance
 from mltgnt.memory.semantic import SemanticStore
 from mltgnt.memory.tools import (
     MEMORY_TOOL_SPECS,

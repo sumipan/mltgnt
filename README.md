@@ -77,7 +77,7 @@ See [TESTING.md](./TESTING.md) for what tests should and should not pin.
 | Extra `dev` | `pytest>=7.0`, `pytest-timeout>=2.3.1`, `pytest-asyncio>=0.21`, `pytest-cov>=4.0`, `freezegun>=1.2`, `import-linter>=2.0`, `mypy>=1.10`, `ruff>=0.4` |
 | Console script | `mltgnt` -> `mltgnt.cli.main:main` (`python -m mltgnt` does the same) |
 | Typing | Ships `py.typed` |
-| Optional, undeclared | `chromadb`: if it can be imported, memory search also queries a Chroma collection. Without it, search uses TF-IDF only |
+| Optional, undeclared | `chromadb`: if it can be imported, appending a memory entry also upserts it into a Chroma collection, and `score_entries` (`mltgnt.memory.scoring`) can query a collection passed to it. Without it, scoring uses TF-IDF only |
 
 The Slack and WebChat apps import their third-party packages lazily. The rest of `mltgnt.media` imports without the extras.
 
@@ -449,7 +449,7 @@ Persona section headings are canonical English (`Background`, `Values`, `Reactio
 | Entries | `MemoryEntry`, `parse_jsonl`, `serialize_entry` |
 | Tools | `MemoryToolExecutor` |
 
-Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `read_memory_with_sufficiency_check`, `read_memory_iterative` (`mltgnt.memory.search`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits`, `format_timestamp`, `entry_to_json`, `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC` (`mltgnt.memory`); `score_entries`, `ScoredEntry` (`mltgnt.memory.scoring`; loads numpy); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
+Import elsewhere when needed: `read_memory_preferences` (`mltgnt.memory.api`); `thread_tail_text`, `recent_episodes_text` (`mltgnt.memory.context`); `flush_memory_commits`, `format_timestamp`, `entry_to_json`, `to_storage_datetime`, `DEFAULT_COMMIT_DEBOUNCE_SEC` (`mltgnt.memory`); `score_entries`, `ScoredEntry` (`mltgnt.memory.scoring`; loads numpy); optional Chroma helpers `get_collection`, `query_similar`, `upsert_entry` (`mltgnt.memory._chroma`; `get_collection` returns `None` when `chromadb` is not installed); `MEMORY_CORRUPT_THRESHOLD_BYTES` (`mltgnt.memory.api`).
 
 Memory submodules that declare their own `__all__`:
 
@@ -830,9 +830,7 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.memory._chroma` | Semantic search backend using a Chroma vector DB. | L3 → L4–L5 |
 | `mltgnt.memory._commit` | mltgnt.memory._commit — debounced git commits of memory files. | L3 → L4–L5 |
 | `mltgnt.memory._format` | mltgnt.memory._format — parse and format memory files. | L3 → L4–L5 |
-| `mltgnt.memory._iterative` | mltgnt.memory._iterative — iterative retrieval using judge_sufficiency. | L3 → L4–L5 |
 | `mltgnt.memory._scoring` | Scoring via cosine similarity. | L3 → L4–L5 |
-| `mltgnt.memory._sufficiency` | mltgnt.memory._sufficiency — LLM-based sufficiency judgment. | L3 → L4–L5 |
 | `mltgnt.memory._tfidf` | TF-IDF-based text vectorization. | L3 → L4–L5 |
 | `mltgnt.memory.api` | mltgnt.memory.api — path resolve, lock, append, read (CRUD). | L3 → L4–L5 |
 | `mltgnt.memory.archive` | mltgnt.memory.archive — move old episodes to monthly archive files. | L3 → L4–L5 |
@@ -846,7 +844,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.memory.episodes` | mltgnt.memory.episodes — append user/assistant turn pairs to episodic memory. | L3 → L4–L5 |
 | `mltgnt.memory.reflect_job` | mltgnt.memory.reflect_job — deterministic collect / validate / apply steps of the reflection job. | L3 → L4–L5 |
 | `mltgnt.memory.reflection` | mltgnt.memory.reflection — reflection prompt, parser and applier. | L3 → L4–L5 |
-| `mltgnt.memory.search` | mltgnt.memory.search — relevance search, sufficiency, iterative retrieval. | L3 → L4–L5 |
 | `mltgnt.memory.scoring` | mltgnt.memory.scoring — public access to `score_entries` / `ScoredEntry` (loads numpy). | L3 → L4–L5 |
 | `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). | L3 → L4–L5 |
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. | L3 → L4–L5 |

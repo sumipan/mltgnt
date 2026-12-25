@@ -12,6 +12,7 @@
 - `mltgnt schedule run-once` errors for a bad `--scheduler` factory now name `--scheduler` instead of `--components`; the import, attribute and callable errors of both commands now start with the flag name.
 ### Breaking changes
 
+- Removed the modules `mltgnt.memory.search`, `mltgnt.memory._iterative` and `mltgnt.memory._sufficiency`, with `read_memory_by_relevance` (also removed from `mltgnt.memory`), `read_memory_with_sufficiency_check`, `read_memory_iterative`, `IterativeRetriever`, `judge_sufficiency`, `SufficiencyResult` and `SearchAction`, and removed `mltgnt.skill.discover_bodies`. Nothing in mltgnt used them. Migration: read memory with `build_memory_context` or `read_memory_tail_text`. To rank entries, pass the texts from `read_memory_entries` to `score_entries` (`mltgnt.memory.scoring`). Instead of `discover_bodies`, call `mltgnt.skill.discover` and read the file at each `SkillMeta.path`.
 - Removed the module `mltgnt.routing.agentic_discover` with `AgenticSkillDiscoverer` and `DiscoverResult`, and `judge_for_discover` / `DiscoverVerdict` (`mltgnt.memory`, `mltgnt.memory._sufficiency`). Nothing in mltgnt used them; there is no replacement.
 - Removed the Matrix medium. `mltgnt.media.matrix` no longer exists, including `MatrixClient`, `MatrixMediaConfig`, `MatrixSubscriber`, `MatrixTransport` and `UrllibMatrixTransport`. Migration: build a Matrix medium outside the package on the `MediaClient` protocol (`mltgnt.interfaces.media`).
 
