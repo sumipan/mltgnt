@@ -431,107 +431,77 @@ The first ten fields in the dataclass (`work_request_markers` through `exclude_s
 
 ### Scheduler jobs
 
-`PersonaScheduler` loads jobs from `yaml_path` or `SchedulerConfig.schedule_yaml`, or from the `jobs=` argument when you do not want a YAML file. Construction raises `ConfigError` when no state directory and no schedule source are provided (there is no default directory or file name). A YAML error raises `ConfigError`. `load_schedule_jobs` and `ScheduleJob.from_dict` raise `ScheduleConfigError` (a `ConfigError` and `ValueError`): code `SCHEDULE_UNKNOWN_KEY` for unknown top-level or job keys (the message includes `unknown keys` and close-match hints, and the hint lists the allowed keys), and `SCHEDULE_INVALID` for broken YAML, wrong types, missing required job keys, and every other invalid value. `mltgnt schema show schedule` prints the JSON Schema with the allowed keys; combination rules stay in the loader.
+The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgnt schema show schedule` prints its JSON Schema.
+Load errors raise `ScheduleConfigError` with `SCHEDULE_UNKNOWN_KEY` (unknown key) or `SCHEDULE_INVALID` (anything else).
 
-If an action raises an exception, the job is marked failed with `<ExceptionType>: <message>`, a failure notice is posted, and the result is recorded to memory.
+| Key | Default | Rule |
+|-----|---------|------|
+| `id`, `mode`, `action` | required | `mode`: `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; overnight windows are rejected), `chained` (runs once every `depends_on` job is done) |
+| `notify`, `notify_silent` | `silent`, `false` | `silent` or `post` (sends to `space`, else the scheduler's channel); `notify_silent` must be a bool and adds `silent: True` to posts |
+| `timezone`, `enabled`, `persona`, `space` | scheduler time zone, `true`, `null`, `null` | IANA name; `space` is the post channel and needs `notify: post` |
+| `every_day_at`, `window_start`, `window_end`, `interval_minutes` | `null` | `HH:MM`; minutes for `interval_minutes` |
+| `every_week_on` | `null` | One day name (`monday` to `sunday`) or a list of them; only for `scheduled` and `fuzzy_window` |
+| `fuzzy_method`, `on_window_missed` | `hash`, `notify` | `hash` or `random`; `notify`, `silent`, or `mark_done` |
+| `action_args`, `timeout_seconds`, `memory` | `{}`, `600`, `false` | Mapping; wait timeout (`action_args.timeout_seconds` wins); `memory` records results to persona memory |
+| `depends_on`, `on_chain_failure` | `[]`, `abort_notify` | Upstream job ids. `abort_notify` posts a chain failure notice; any other value (for example `silent`) does not |
+| `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`; fires after every successful upstream run and passes its body as `upstream_output` |
 
-Built-in actions return `Outcome`. For jobs that write daily state (`mode` other than `interval`, and not `chain_every_run`):
+Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Custom actions come from `actions=` or `register_action` and must return `Outcome` (otherwise `CONTRACT_VIOLATION`).
 
-| Outcome | Daily state | Post | Memory | `depends_on` downstream | `chain_every_run` downstream |
-|---------|-------------|------|--------|---------------------------|------------------------------|
-| `ok` | done | body when non-empty | recorded | runs | passes body as `upstream_output` |
-| `skipped` | skipped | no | not recorded | marked skipped | not fired |
-| `failed` | failed (reason: first 400 chars of `detail`) | `code` and last 400 chars of `detail` | recorded | marked failed (`on_chain_failure` controls notify) | not fired |
-
-`mode: interval` and `chain_every_run` jobs skip daily state marks. They post only when `notify` is not `silent`. Memory recording additionally requires `memory: true`, a `persona`, and for `ok` outcomes a non-empty body.
-
-When a skill's `requires` are not met, the scheduler skips without calling `run_skill` and posts the skip reason (unlike `Outcome.skipped` from skill output). Custom `actions` must return `Outcome`; any other return becomes `failed("CONTRACT_VIOLATION")`. On `ok`, run-less declarations are passed to `declaration_receivers` before state is written; receiver exceptions become `DECLARATION_FAILED` and stop downstream chains. Missing receivers for run-less declarations make `start_background` raise `DeclarationError`. `run_skill` may also return `USAGE_ERROR`, `CONTRACT_VIOLATION`, `DECLARATION_FAILED`, and `PIPELINE_FAILED`.
-
-| Field | Default | Notes |
-|-------|---------|-------|
-| `id`, `mode`, `action` | required | `mode` is `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; windows that cross midnight are rejected), or `chained` (runs once every `depends_on` job is done) |
-| `notify` | `silent` | `silent` or `post`. `post` sends the result to the job's notify channel (`space`, else the scheduler's channel resolution) |
-| `timezone` | scheduler time zone | IANA name; an unknown name raises `ScheduleConfigError` |
-| `enabled` | `true` | |
-| `action_args` | `{}` | Must be a mapping. See below |
-| `every_day_at`, `window_start`, `window_end` | `null` | `HH:MM` |
-| `every_week_on` | `null` | `monday` to `sunday` |
-| `interval_minutes` | `null` | |
-| `fuzzy_method` | `hash` | `hash` or `random` |
-| `on_window_missed` | `notify` | `notify`, `silent`, or `mark_done` |
-| `persona` | `null` | |
-| `space` | `null` | Channel to post to. Needs `notify: post` |
-| `timeout_seconds` | `600` | Wait timeout. `action_args.timeout_seconds` takes precedence |
-| `memory` | `false` | |
-| `depends_on` | `[]` | Upstream job ids |
-| `on_chain_failure` | `abort_notify` | |
-| `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`. Fires after every successful upstream run and passes the upstream output on as `upstream_output`. If the job is still running, the new upstream output is dropped with a warning |
-
-`action_args` of the built-in `skill` action:
+`skill` action_args:
 
 | Key | Default | Effect |
 |-----|---------|--------|
 | `skill`, `persona` | required | Skill name and persona name |
-| `argv` | `[]` | Arguments joined into `$ARGUMENTS`. For LLM skills whose body has no `$ARGUMENTS` and no `$0`, `$1`, ... placeholder, the joined arguments are appended to the prompt in an `## Arguments` section, before the upstream output section. `upstream_output` from chained jobs is appended for LLM skills; for script-only skills (`SkillMeta.run`), upstream bytes are written under `jobs/upstream/` and the path is passed in the `MLTGNT_UPSTREAM_FILE` environment variable prepended to the shell command |
-| `engine`, `model` | persona frontmatter | LLM engine and model |
-| `permission` | `null` | Passed to ghdag |
-| `task_timeout_sec` | `null` | Positive number of seconds, sent to ghdag as the task execution limit. Invalid values are ignored with a warning |
+| `argv` | `[]` | Joined into `$ARGUMENTS`; without a placeholder, LLM skills get an `## Arguments` section. Upstream output is appended for LLM skills; script skills get its path in `MLTGNT_UPSTREAM_FILE` |
+| `engine`, `model`, `permission` | persona frontmatter, same, `null` | LLM engine and model; ghdag permission |
+| `task_timeout_sec`, `enable_fanout` | `null`, `false` | Positive seconds as the ghdag task limit (invalid values ignored with a warning); `enable_fanout` appends `fanout_prompt_suffix` so the engine may return a reply block with `children` |
 | `knowledge_count`, `memory_max_bytes`, `memory_exclude_source_tags` | `0`, `0`, `null` | Opt-in context from skill knowledge files and persona memory |
-| `enable_fanout` | `false` | Append `fanout_prompt_suffix` to the skill prompt so the engine may return a ghdag reply block with `children`; `fanout_children_count` in `mltgnt.bridges.ghdag_bridge` parses how many child tasks were emitted |
-| `enforce_status_markers` | `true` | When `true`, P3 and P4 violations become `failed("CONTRACT_VIOLATION")`. LLM skills get at most one repair prompt that may change only the status word (body and declarations stay from the first reply). Script skills and `enable_pipeline` do not get a repair attempt. When `false`, status marker checks are skipped |
+| `enforce_status_markers` | `true` | P3/P4 violations become `CONTRACT_VIOLATION`; LLM skills get at most one repair prompt that may change only the status word, script skills get none. `false` skips the check |
 
-`action_args` of the built-in `patrol` action:
+`patrol` action_args:
 
 | Key | Default | Effect |
 |-----|---------|--------|
-| `observe_skill` | required | Registered skill that observes. It must be a `run`-type skill (its `run` handler prints the observation JSON) |
-| `speak_skill` | required | Registered skill that writes the post. It must not be a `run`-type skill |
-| `quiet` | defaults below | Mapping read by `mltgnt.patrol.rules.QuietConfig.from_mapping`. Keys: `active_hours` (`[start, end]`, default `[7, 23]`), `active_weekdays` (ISO weekdays 1-7, default all), `after_user_min` (`30`), `between_posts_min` (`120`), `daily_cap` (`3`), `per_target_daily_cap` (`2`), `speak_windows` (`HH:MM` list, default `["13:00", "17:00", "21:00"]`), `speak_window_minutes` (`30`), `text_max_chars` (`400`). Unknown keys or bad values fail the job |
-| `cover_all` | `false` | Boolean. When `true`, the speak reply must target every eligible candidate id |
-| `engine`, `model` | unset | Non-empty strings. Applied to the speak skill only; they are removed from the observe step |
-| `permission` | `text_only` | Non-empty string. ghdag permission for the speak skill only when omitted in `action_args` (patrol default). Audit lines record the effective value |
+| `observe_skill`, `speak_skill` | required | `run`-type skill that prints the observation JSON; non-`run` skill that writes the post |
+| `quiet` | see right | Keys: `active_hours` `[7, 23]`, `active_weekdays` 1-7 (all), `after_user_min` `30`, `between_posts_min` `120`, `daily_cap` `3`, `per_target_daily_cap` `2`, `speak_windows` `["13:00", "17:00", "21:00"]`, `speak_window_minutes` `30`, `text_max_chars` `400`; unknown keys give `USAGE_ERROR` |
+| `cover_all`, `engine`, `model`, `permission` | `false`, unset, unset, `text_only` | `cover_all`: the speak reply must target every eligible candidate; `engine`, `model`, `permission`: speak skill only; other keys (such as `persona`) go to both skills |
 
-Other `action_args` (for example `persona`) are passed to both skills as in the `skill` action.
+| Outcome | Daily state | Post | Memory | Downstream |
+|---------|-------------|------|--------|------------|
+| `ok` | done | body when non-empty | recorded | `depends_on` runs; `chain_every_run` gets the body |
+| `skipped` | skipped | no | not recorded | marked skipped; `chain_every_run` not fired |
+| `failed` | failed (first 400 chars of `detail`) | `code` and last 400 chars of `detail` | recorded | marked failed; `chain_every_run` not fired |
 
-One patrol run: outside `active_hours` / `active_weekdays` it only writes an audit line. Otherwise it runs `observe_skill`, parses its output as an observation, applies the quiet rules (`mltgnt.patrol.rules.decide`), and, when allowed, runs `speak_skill` with the eligible candidates as upstream input. An invalid reply is retried once with `PATROL_VIOLATION: <code>` (and `PATROL_MISSING_TARGETS: [...]` for `cover_all`) appended. A valid reply is posted, in the thread of the last post about the same target when the reply has exactly one target. Every decision appends one JSON line to `<repo_root>/jobs/audit.jsonl`.
+`interval` and `chain_every_run` jobs write no daily state, post only when `notify` is not `silent`, and record memory only with `memory: true` and a `persona`.
+Failure codes: `USAGE_ERROR`, `CONTRACT_VIOLATION`, `DECLARATION_FAILED`, `UNHANDLED_EXCEPTION`, `COMMAND_TOOL_ROUNDS_EXCEEDED`, `POST_FAILED`, `DREAM_FAILED`, `REFLECT_FAILED`, and from `skill`: `TIMEOUT`, `FAILED_EXIT`, `EMPTY_RESULT`, `ENGINE_ERROR`, `REJECTED`, `OTHER`, `INVALID_STATE`. Skip codes: `SKIPPED`, `REQUIRES_UNMET`.
 
-Observation JSON printed by `observe_skill` (`mltgnt.patrol.rules.Observation`):
+Patrol observation (`mltgnt.patrol.rules.Observation`):
 
-```json
-{
-  "busy": false,
-  "last_user_at": "2026-01-05T09:30:00+09:00",
-  "context": {"any": "object passed through to the speak skill"},
-  "candidates": [
-    {"id": "inbox-3", "signature": "v1", "urgent": false, "title": "Unread mail", "detail": {}}
-  ]
-}
+| Key | Type | Note |
+|-----|------|------|
+| `busy`, `candidates` | bool, list | required |
+| `last_user_at`, `context` | ISO 8601 with timezone or `null`, object | optional; `context` goes to the speak skill |
+| candidate `id`, `signature`, `urgent`, `title`, `detail` | non-empty unique string, non-empty string, bool, string, object | first three required; `urgent` skips busy, recent-user, spacing, cap and window rules |
+
+```
+observe_skill prints: {"busy": false, "last_user_at": null, "context": {}, "candidates": [{"id": "inbox-3", "signature": "v1", "urgent": false, "title": "Unread mail", "detail": {}}]}
+speak_skill replies:  PATROL_TARGETS: ["inbox-3"] / newline / post text   (PATROL_TARGETS: [] with no text stays silent)
 ```
 
-`busy` (bool) and `candidates` (list) are required. `last_user_at` is an ISO 8601 time with a timezone, or `null`. Each candidate needs a non-empty `id` (unique) and `signature`, and a bool `urgent`. `title` (string) and `detail` (object) are optional. Outside `speak_windows`, a non-urgent target already mentioned today is eligible again only when its `signature` changed. `urgent` targets skip the busy, recent-user, spacing, daily-cap, and speak-window rules, but not acknowledgements or `per_target_daily_cap`. The speak skill receives `{"candidates": [...], "context": {...}}` with only the eligible candidates.
-
-Speak reply (`mltgnt.patrol.contract.parse_reply`): the first line is `PATROL_TARGETS: ["inbox-3"]` (a JSON list of eligible ids, no duplicates), and the rest is the post text (non-empty, at most `text_max_chars`). `PATROL_TARGETS: []` with no text means stay silent.
-
-When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`. It marks that post's targets as acknowledged until the end of `active_hours` that day and returns their ids (empty when no post of that job in `space` matches; with `thread=None` the latest post in `space` is used). State lives under `<state_dir>/patrol/<job_id>/`.
-
-When the speak reply contains a declaration with `approval: true`, the post ends with a short approval id and the declaration is stored as pending. Pass the user's reply as `text` to `ack_reply`: an approval word approves it and a cancel word rejects it. The next patrol run executes an approved declaration and posts the result in the same thread. A pending one expires at the end of `active_hours` that day.
-
-When the scheduler has a media client, the patrol post also gets a stamp question in its thread (white_check_mark to approve, `x` to cancel). Register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` so stamp answers update the same pending approval row. Text replies in the thread still work. When the medium cannot take reactions, the patrol post text is the only approval request.
+A run outside `active_hours` / `active_weekdays` only writes an audit line; otherwise it observes, applies `mltgnt.patrol.rules.decide`, and speaks. An invalid reply is retried once with `PATROL_VIOLATION: <code>` appended; every decision appends a line to `<repo_root>/jobs/audit.jsonl`.
+When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None)`; it acknowledges that post's targets until the end of `active_hours` and returns their ids.
+A speak reply with an `approval: true` declaration is stored as pending; pass the user's reply as `text` to approve or cancel it, or register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` for stamp answers.
 
 ```yaml
-- id: health-check
-  mode: interval
-  interval_minutes: 30
-  action: health_check        # custom action registered with PersonaScheduler(actions=...)
-- id: health-followup
-  mode: chained
-  depends_on: [health-check]
-  chain_every_run: true
-  action: skill
-  action_args:
-    skill: triage-health
-    persona: guide
-    task_timeout_sec: 900
+jobs:
+  - {id: health-check, mode: interval, interval_minutes: 30, action: health_check}  # registered with actions=
+  - id: health-followup
+    mode: chained
+    depends_on: [health-check]
+    chain_every_run: true
+    action: skill
+    action_args: {skill: triage-health, persona: guide, task_timeout_sec: 900}
 ```
 
 ## CLI Reference
