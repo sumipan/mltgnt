@@ -12,6 +12,11 @@ if TYPE_CHECKING:
     from mltgnt.skill.outcome import Outcome
 
 
+_CHAIN_FAILURE_VALUES = ("abort_notify", "silent")
+_FUZZY_METHODS = ("hash", "random")
+_WINDOW_MISSED_VALUES = ("notify", "silent", "mark_done")
+_NOTIFY_VALUES = ("silent", "post")
+
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 _SCHEDULE_TOP_KEYS: frozenset[str] = frozenset({"jobs"})
@@ -40,6 +45,9 @@ _JOB_KEYS: frozenset[str] = frozenset({
     "every_week_on",
     "chain_every_run",
 })
+
+
+_REQUIRED_EXAMPLES = {"id": "morning", "mode": "scheduled", "action": "noop"}
 
 
 def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[str]) -> str:
@@ -87,7 +95,10 @@ def _parse_job_hhmm(jid: str, field_name: str, value: Any) -> tuple[int, int]:
     try:
         return _parse_hhmm(str(value))
     except ValueError as e:
-        raise ScheduleConfigError(f"job {jid}: {field_name}: {e}") from e
+        raise ScheduleConfigError(
+            f"job {jid}: {field_name}: {e}",
+            hint=f'use {field_name}: "09:00" (HH:MM, 00:00-23:59)',
+        ) from e
 
 
 def _parse_job_int(jid: str, key: str, value: Any, example: str) -> int:
@@ -104,6 +115,13 @@ def _to_minutes_since_midnight(h: int, m: int) -> int:
     return h * 60 + m
 
 
+def _week_hint() -> str:
+    return (
+        "use every_week_on: monday or every_week_on: [monday, friday]; "
+        f"days: {', '.join(DAY_NAMES)}"
+    )
+
+
 def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
     if raw_value is None:
         return None
@@ -113,26 +131,36 @@ def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
             return None
         if day not in DAY_NAMES:
             raise ScheduleConfigError(
-                f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
+                f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}",
+                hint=_week_hint(),
             )
         return (day,)
     if isinstance(raw_value, list):
         if not raw_value:
-            raise ScheduleConfigError(f"job {jid}: every_week_on must not be empty")
+            raise ScheduleConfigError(
+                f"job {jid}: every_week_on must not be empty", hint=_week_hint()
+            )
         seen: set[str] = set()
         days: list[str] = []
         for elem in raw_value:
             day = str(elem).strip().lower()
             if day not in DAY_NAMES:
                 raise ScheduleConfigError(
-                    f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}"
+                    f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}",
+                    hint=_week_hint(),
                 )
             if day in seen:
-                raise ScheduleConfigError(f"job {jid}: every_week_on must not contain duplicate days")
+                raise ScheduleConfigError(
+                    f"job {jid}: every_week_on must not contain duplicate days",
+                    hint=_week_hint(),
+                )
             seen.add(day)
             days.append(day)
         return tuple(sorted(days, key=DAY_NAMES.index))
-    raise ScheduleConfigError(f"job {jid}: every_week_on must be a string or list of day names")
+    raise ScheduleConfigError(
+        f"job {jid}: every_week_on must be a string or list of day names",
+        hint=_week_hint(),
+    )
 
 
 def _check_timezone(jid: str, name: str) -> str:
@@ -142,7 +170,8 @@ def _check_timezone(jid: str, name: str) -> str:
         zoneinfo.ZoneInfo(name)
     except (ValueError, KeyError) as exc:
         raise ScheduleConfigError(
-            f"job {jid}: timezone {name!r} is not a valid IANA time zone"
+            f"job {jid}: timezone {name!r} is not a valid IANA time zone",
+            hint="use an IANA time zone name, for example timezone: UTC or timezone: Europe/Paris",
         ) from exc
     return name
 
@@ -181,13 +210,25 @@ class ScheduleJob:
     @classmethod
     def from_dict(cls, raw: dict[str, Any], *, default_timezone: str) -> "ScheduleJob":
         if not isinstance(raw, dict):
-            raise ScheduleConfigError(f"job entry must be a dict, got {type(raw).__name__}")
+            raise ScheduleConfigError(
+                f"job entry must be a dict, got {type(raw).__name__}",
+                hint="write each job as a mapping with id, mode and action",
+            )
+        if "id" in raw and raw["id"] is None:
+            raise ScheduleConfigError(
+                "job <unknown>: id must not be null",
+                hint="set id to a job name, for example id: morning",
+            )
         if "on_exit" in raw:
             jid_for_msg = raw.get("id", "<unknown>")
             raise ScheduleConfigError(
                 f"job {jid_for_msg}: on_exit was removed. Remove the key; "
                 f'when there is nothing to do, print "{format_status_line("SKIPPED")}" '
-                "and exit 0."
+                "and exit 0.",
+                hint=(
+                    "remove the on_exit key; when there is nothing to do, print "
+                    f'"{format_status_line("SKIPPED")}" and exit 0'
+                ),
             )
         removed_notify = raw.get("notify")
         if removed_notify in ("slack_secretary", "slack_custom") or "slack_channel" in raw:
@@ -216,22 +257,38 @@ class ScheduleJob:
         for required in ("id", "mode", "action"):
             if required not in raw:
                 prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
-                raise ScheduleConfigError(f"{prefix}: missing required key '{required}'")
+                raise ScheduleConfigError(
+                    f"{prefix}: missing required key '{required}'",
+                    hint=f"add {required}: {_REQUIRED_EXAMPLES[required]}",
+                )
 
         jid = str(raw["id"])
         mode = str(raw["mode"])
         action = str(raw["action"])
         notify = str(raw.get("notify", "silent"))
         tz = _check_timezone(jid, str(raw.get("timezone", default_timezone)))
-        enabled = bool(raw.get("enabled", True))
+        enabled_raw = raw.get("enabled", True)
+        if not isinstance(enabled_raw, bool):
+            raise ScheduleConfigError(
+                f"job {jid}: enabled must be a bool, got {enabled_raw!r}",
+                hint="use enabled: true or enabled: false",
+            )
+        enabled = enabled_raw
         args = raw.get("action_args") or {}
         if not isinstance(args, dict):
-            raise ScheduleConfigError(f"job {jid}: action_args must be a dict")
+            raise ScheduleConfigError(
+                f"job {jid}: action_args must be a dict",
+                hint="use action_args: {key: value} or omit the key",
+            )
         if "enable_pipeline" in args:
             raise ScheduleConfigError(
                 f"job {jid}: action_args.enable_pipeline was removed. "
                 "Chain skills with a separate job using mode: chained and "
-                "chain_every_run: true."
+                "chain_every_run: true.",
+                hint=(
+                    "chain skills with a separate job using mode: chained "
+                    "and chain_every_run: true"
+                ),
             )
         timeout = _parse_job_int(
             jid,
@@ -249,56 +306,109 @@ class ScheduleJob:
         space = raw.get("space")
         space = str(space).strip() if space else None
 
-        depends_on_raw = raw.get("depends_on") or []
-        if isinstance(depends_on_raw, list):
+        depends_on_raw = raw.get("depends_on")
+        if depends_on_raw is None:
+            depends_on: list[str] = []
+        elif isinstance(depends_on_raw, list):
             depends_on = [str(x) for x in depends_on_raw]
         else:
-            depends_on = []
-        on_chain_failure = str(raw.get("on_chain_failure", "abort_notify"))
+            example = depends_on_raw if isinstance(depends_on_raw, str) and depends_on_raw else "<job id>"
+            raise ScheduleConfigError(
+                f"job {jid}: depends_on must be a list of job ids, got {depends_on_raw!r}",
+                hint=f"use depends_on: [{example}]",
+            )
+        chain_failure_raw = raw.get("on_chain_failure", "abort_notify")
+        if (
+            not isinstance(chain_failure_raw, str)
+            or chain_failure_raw not in _CHAIN_FAILURE_VALUES
+        ):
+            raise ScheduleConfigError(
+                f"job {jid}: on_chain_failure must be one of "
+                f"{', '.join(_CHAIN_FAILURE_VALUES)}, got {chain_failure_raw!r}",
+                hint="use " + " or ".join(f"on_chain_failure: {v}" for v in _CHAIN_FAILURE_VALUES),
+            )
+        on_chain_failure = chain_failure_raw
         chain_every_run = bool(raw.get("chain_every_run", False))
         if chain_every_run:
             if mode != "chained":
-                raise ScheduleConfigError(f"job {jid}: chain_every_run requires mode: chained")
+                raise ScheduleConfigError(
+                    f"job {jid}: chain_every_run requires mode: chained",
+                    hint="set mode: chained",
+                )
             if not depends_on:
-                raise ScheduleConfigError(f"job {jid}: chain_every_run requires depends_on")
+                raise ScheduleConfigError(
+                    f"job {jid}: chain_every_run requires depends_on",
+                    hint="add depends_on: [<job id>]",
+                )
 
         if mode == "scheduled":
             if not every:
-                raise ScheduleConfigError(f"job {jid}: scheduled requires every_day_at")
+                raise ScheduleConfigError(
+                    f"job {jid}: scheduled requires every_day_at",
+                    hint='add every_day_at: "09:00"',
+                )
             _parse_job_hhmm(jid, "every_day_at", every)
         elif mode == "interval":
             if not interval_min or _parse_job_int(jid, "interval_minutes", interval_min, "30") <= 0:
-                raise ScheduleConfigError(f"job {jid}: interval requires interval_minutes > 0")
+                raise ScheduleConfigError(
+                    f"job {jid}: interval requires interval_minutes > 0",
+                    hint="use interval_minutes: 30",
+                )
         elif mode == "fuzzy_window":
             if not ws or not we:
-                raise ScheduleConfigError(f"job {jid}: fuzzy_window requires window_start/end")
+                raise ScheduleConfigError(
+                    f"job {jid}: fuzzy_window requires window_start/end",
+                    hint='add window_start: "09:00" and window_end: "11:00"',
+                )
             sh, sm = _parse_job_hhmm(jid, "window_start", ws)
             eh, em = _parse_job_hhmm(jid, "window_end", we)
             s_min = _to_minutes_since_midnight(sh, sm)
             e_min = _to_minutes_since_midnight(eh, em)
             if s_min > e_min:
                 raise ScheduleConfigError(
-                    f"job {jid}: overnight windows are forbidden (window_start > window_end)"
+                    f"job {jid}: overnight windows are forbidden (window_start > window_end)",
+                    hint=(
+                        "make window_start earlier than window_end, "
+                        "or split the window into two jobs"
+                    ),
                 )
         elif mode == "chained":
             # chained: trigger when all depends_on complete. every_day_at is optional fallback
             if every:
                 _parse_job_hhmm(jid, "every_day_at", every)
         else:
-            raise ScheduleConfigError(f"job {jid}: unknown mode: {mode}")
+            raise ScheduleConfigError(
+                f"job {jid}: unknown mode: {mode}",
+                hint="use one of: scheduled, fuzzy_window, interval, chained",
+            )
 
-        if fuzzy_method not in ("hash", "random"):
-            raise ScheduleConfigError(f"job {jid}: fuzzy_method must be hash or random")
-        if on_missed not in ("notify", "silent", "mark_done"):
-            raise ScheduleConfigError(f"job {jid}: on_window_missed is invalid")
-        if notify not in ("silent", "post"):
-            raise ScheduleConfigError(f"job {jid}: notify is invalid")
+        if fuzzy_method not in _FUZZY_METHODS:
+            raise ScheduleConfigError(
+                f"job {jid}: fuzzy_method must be hash or random",
+                hint=f"use one of: {', '.join(_FUZZY_METHODS)}",
+            )
+        if on_missed not in _WINDOW_MISSED_VALUES:
+            raise ScheduleConfigError(
+                f"job {jid}: on_window_missed is invalid",
+                hint=f"use one of: {', '.join(_WINDOW_MISSED_VALUES)}",
+            )
+        if notify not in _NOTIFY_VALUES:
+            raise ScheduleConfigError(
+                f"job {jid}: notify is invalid",
+                hint=f"use one of: {', '.join(_NOTIFY_VALUES)}",
+            )
         if space and notify != "post":
-            raise ScheduleConfigError(f"job {jid}: space requires notify: post")
+            raise ScheduleConfigError(
+                f"job {jid}: space requires notify: post",
+                hint="add notify: post or remove space",
+            )
 
         notify_silent_raw = raw.get("notify_silent", False)
         if not isinstance(notify_silent_raw, bool):
-            raise ScheduleConfigError(f"job {jid}: notify_silent must be a bool")
+            raise ScheduleConfigError(
+                f"job {jid}: notify_silent must be a bool",
+                hint="use notify_silent: true or notify_silent: false",
+            )
         notify_silent = notify_silent_raw
 
         memory = bool(raw.get("memory", False))
@@ -308,7 +418,8 @@ class ScheduleJob:
         every_week_on = _parse_every_week_on(jid, raw.get("every_week_on"))
         if every_week_on is not None and mode in ("interval", "chained"):
             raise ScheduleConfigError(
-                f"job {jid}: every_week_on is only valid for mode scheduled or fuzzy_window"
+                f"job {jid}: every_week_on is only valid for mode scheduled or fuzzy_window",
+                hint="remove every_week_on or use mode: scheduled or fuzzy_window",
             )
 
         return cls(
