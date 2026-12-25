@@ -65,7 +65,6 @@ def test_thread_persona_ttl_days_from_config(monkeypatch, tmp_path):
 
 def _media_cases(tmp_path):
     from mltgnt.media.hub.config import HubMediaConfig
-    from mltgnt.media.matrix.config import MatrixMediaConfig
     from mltgnt.media.webchat.config import WebChatMediaConfig
 
     base = dict(
@@ -77,9 +76,6 @@ def _media_cases(tmp_path):
         "hub_url": lambda: HubMediaConfig(
             **base, hub_url="ftp://x", host_id="h1", token_env="T", rooms=("r1",)
         ),
-        "user_id": lambda: MatrixMediaConfig(
-            **base, homeserver_url="https://h.example", user_id=""
-        ),
         "channel_slug": lambda: WebChatMediaConfig(
             **base, store_dir=tmp_path / "store", channel_slug="Bad Slug"
         ),
@@ -90,7 +86,6 @@ def _media_cases(tmp_path):
     "field,message",
     [
         ("hub_url", "invalid hub_url: 'ftp://x'"),
-        ("user_id", "user_id must not be empty"),
         ("channel_slug", "channel_slug must match [a-z0-9-]+"),
     ],
 )

@@ -11,10 +11,10 @@ mltgnt is a Python library. It sits between an execution engine and the applicat
 | Layer | Owner | Responsibility |
 |-------|-------|----------------|
 | Engine | [ghdag](https://github.com/sumipan/ghdag) | DAG execution, LLM engines, VCS sinks |
-| Library | **mltgnt** | Domain types and behavior: personas, memory, skills, agent loop, routing, scheduler, conversation state, media (the `MediaClient` contract and the Slack / WebChat / hub / Matrix implementations) |
+| Library | **mltgnt** | Domain types and behavior: personas, memory, skills, agent loop, routing, scheduler, conversation state, media (the `MediaClient` contract and the Slack / WebChat / hub implementations) |
 | Host | Your application | Processes, credentials, filesystem paths, deployment |
 
-All LLM calls and git commits go out through `mltgnt.bridges`, which is the only package that imports ghdag. mltgnt ships Slack, WebChat, hub, and Matrix media; your own medium plugs in through the same Protocol, `MediaClient`.
+All LLM calls and git commits go out through `mltgnt.bridges`, which is the only package that imports ghdag. mltgnt ships Slack, WebChat, and hub media; your own medium plugs in through the same Protocol, `MediaClient`.
 
 ## Status
 
@@ -32,7 +32,7 @@ Scope boundaries for the library (not an LLM client, DAG engine, host, or chat b
 | An LLM SDK | mltgnt ships no model client. `call_llm` and `run_job` in `mltgnt.bridges.ghdag_bridge` hand the work to ghdag. |
 | A DAG engine | Queueing, dependency resolution, cancellation, and job state belong to ghdag. mltgnt builds the steps and waits for the results. |
 | A host runtime | The host supplies paths, secrets, and the process layout. `mltgnt run` only starts the components that a host factory returns. |
-| A Slack bot | Slack, WebChat, hub, and Matrix live in this library. Optional extras (`mltgnt[slack]`, etc.) only gate third-party packages; media is part of the core, not an external add-on. Core packages never import `mltgnt.media`. |
+| A Slack bot | Slack, WebChat, and hub live in this library. Optional extras (`mltgnt[slack]`, etc.) only gate third-party packages; media is part of the core, not an external add-on. Core packages never import `mltgnt.media`. |
 
 ## Installation
 
@@ -676,18 +676,6 @@ Import these names from `mltgnt.media`:
 
 Hub envelopes live in `mltgnt.interfaces.hub` (`HubAddress`, `HubDisplay`, `HubMessage`, `HubTransport`) so core layers never import `mltgnt.media.hub`.
 
-`mltgnt.media.matrix` (stdlib only; no optional extra):
-
-| Module | Main names | Purpose |
-|--------|------------|---------|
-| `config` | `MatrixMediaConfig` | Homeserver URL, bot `user_id`, `access_token_env` (default `MATRIX_ACCESS_TOKEN`), room key map, `allowed_senders`, `space_prefix`, files and sync settings. Room keys are `[a-z0-9-]+`; `space_id` is `space_prefix` + key (no `:`). |
-| `client` | `MatrixClient`, `MatrixTransport`, `UrllibMatrixTransport`, `MatrixResponse` | `MatrixClient(config, *, transport=None)` implements `MediaClient` (post / update / typing / reaction / upload). `remember(event_id, room_id)` registers inbound ids for `set_status` / `react` / `update`. |
-| `inbound` | `to_media_event` | Matrix `m.room.message` -> `MediaEvent` (text, image, file; thread roots; quote stripping). Ignores encrypted events, edits, notices, and disallowed senders. |
-| `markdown` | `to_html` | Small Markdown subset -> HTML for `formatted_body` (escaped; no raw HTML). |
-| `subscriber` | `MatrixSubscriber`, `EventHandler` | Long-poll `GET /_matrix/client/v3/sync`, persist `matrix_sync.json`, deliver events to `MediaBridge`, auto-join invited rooms, one-time notice for encrypted rooms. |
-
-Prepare a Matrix homeserver (for example Conduit), create a bot user and access token, set `MATRIX_ACCESS_TOKEN` (or the name in `access_token_env`), invite the bot to **unencrypted** rooms listed in `rooms`, and list human senders in `allowed_senders`. WebChat and Slack stay unchanged; Matrix is an additional inbound/outbound medium.
-
 ### Submodule export index (`__all__` supplement)
 
 Names exported from submodule `__all__` lists that are not repeated in the tables above.
@@ -720,7 +708,6 @@ Names exported from submodule `__all__` lists that are not repeated in the table
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
 | `HubTransport` | `mltgnt.interfaces.hub` | `send`, `poll`, `revise`, `guard_context` for hub HTTP relay | `HubClient`, `UrllibTransport`, `HubSubscriber` |
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
-| `EventHandler` | `mltgnt.media.matrix.subscriber` | `handle_event(event: MediaEvent)` | `MatrixSubscriber` polls `/sync` and delivers inbound events |
 | `LLMCaller` | `mltgnt.agent._runner` | `(prompt, *, tool_result=None) -> str \| None` | `run_work_loop(llm_call=...)` |
 | `ToolExecutor` | `mltgnt.agent._runner` | `(tool_name, tool_args) -> str`. `MemoryToolExecutor` is a built-in implementation | `run_work_loop(tools=...)` |
 | `SkillRunner` | `mltgnt.agent.work_loop` | `(skill_name, arguments, *, parent_correlation_id) -> Outcome`. `GhdagSkillRunner` is the built-in implementation | `run_work_loop(skill_runner=...)` |
@@ -825,12 +812,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.media.hub.inbound` | Hub envelope rows -> MediaEvent (no FastAPI). | L1 → L2–L5 |
 | `mltgnt.media.hub.server` | FastAPI hub server: per-room JSONL stores and bearer auth. | L1 → L2–L5 |
 | `mltgnt.media.hub.subscriber` | Poll hub rooms and deliver inbound messages to a host handler. | L1 → L2–L5 |
-| `mltgnt.media.matrix.__init__` | Matrix media implementation (Matrix client medium; stdlib and mltgnt only). | L1 → L2–L5 |
-| `mltgnt.media.matrix.client` | Matrix MediaClient and urllib transport. | L1 → L2–L5 |
-| `mltgnt.media.matrix.config` | Matrix-specific media settings. | L1 → L2–L5 |
-| `mltgnt.media.matrix.inbound` | Matrix client event dict -> MediaEvent. | L1 → L2–L5 |
-| `mltgnt.media.matrix.markdown` | Markdown to a small HTML subset for Matrix formatted_body. | L1 → L2–L5 |
-| `mltgnt.media.matrix.subscriber` | Poll Matrix /sync and deliver inbound messages. | L1 → L2–L5 |
 | `mltgnt.media.slack.__init__` | Slack media implementation. Import from the submodules (requires the ``slack`` extra at runtime). | L1 → L2–L5 |
 | `mltgnt.media.slack.app` | Slack Bolt App factory and Socket Mode start-up. Bolt is imported lazily. | L1 → L2–L5 |
 | `mltgnt.media.slack.client` | SlackClient: MediaClient implementation over a Slack WebClient. | L1 → L2–L5 |
@@ -1008,7 +989,6 @@ set_notes_commit_config(
 | `WebChatMediaConfig` | `store_dir` (required, keyword-only), `host` (`"127.0.0.1"`), `port` (`8765`), `space_id` (`"webchat"`), `assets_dir` (`None`), `avatars` (`{}`; author -> file under `assets_dir` or an `http(s)://` URL), `display_names` (`{}`; author -> name. The browser user posts as `"user"`), `channel_name` (`"general"`), `channel_slug` (`"general"`; URL segment under `/c/<slug>/`), `files_dir` (`None` = `<store_dir>/../files`), `max_upload_bytes` (20 MiB), `push` (`WebPushConfig`; VAPID keys and `enabled` flag), `pwa_icon_192` / `pwa_icon_512` (optional basename under `assets_dir` for PWA icons), `header_meters_url` (`None`; when set, a same-origin absolute path such as `/meters.json` that the UI fetches with `cache: no-store`), `channels` (`()`; tuple of `WebChatChannel`. Additional channel `space_id` is `<space_id>.<slug>`; default `store_dir` is `<store_dir>/../channels/<slug>`) |
 | `WebPushConfig` | `enabled` (`False`), `vapid_public_key` / `vapid_private_key` (`None`), `vapid_subject` (`mailto:admin@example.invalid`), `body_text` (fixed notification body; message text is never sent). Requires `pip install mltgnt[webchat-push]` and a valid subject (`mailto:` or `https://`) for `push_enabled` |
 | `HubMediaConfig` | `hub_url`, `host_id`, `token_env`, `rooms` (required, keyword-only; each item a name or `{"name": ..., "auto_reply": bool}`, `auto_reply` defaults to `True`; derived `no_reply_rooms`), `cursor_dir` (`None`), `poll_interval_sec` (`2.0`), `space_prefix` (`"hub."`), `guard` (`GuardConfig()`), `outbound_filter` (`None`) |
-| `MatrixMediaConfig` | `homeserver_url`, `user_id` (required, keyword-only), `access_token_env` (`"MATRIX_ACCESS_TOKEN"`), `rooms` (`{}`), `allowed_senders` (`()`), `space_prefix` (`"matrix."`), `files_dir` (`None` = `<state_dir>/files`), `max_upload_bytes` (20 MiB), `poll_timeout_ms` (`30000`), `encrypted_room_notice` (fixed English notice), `display_names` / `avatars` (`{}`) |
 
 #### WebChat header meters
 
@@ -1169,7 +1149,7 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` or `mltgnt schedule run-once --scheduler` is invalid; the scheduler YAML fails to load (`ScheduleConfigError`); a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` cannot read the file, finds a non-UTF-8 file or an invalid value (each with a hint), or finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`) or read a store directory (code `CONVERSATION_STORE_READ_FAILED`); `mltgnt memory migrate --timezone` is not an IANA zone; `mltgnt skill catalog --titles` cannot be read or is not a JSON object; code `ENV_REMOVED`: `mltgnt.skill.runner.run` finds `$REPO_ROOT` in a skill body while host roots are not set and the `REPO_ROOT` environment variable is non-blank, or `thread_persona_store.ttl_days` finds `THREAD_PERSONA_TTL_DAYS` set. Exit code `2` |
 | `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` | `system_default_engine` finds a non-blank `MLTGNT_DEFAULT_ENGINE` that is not a valid engine. The hint lists the valid engines |
 | `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY` | `load_schedule_jobs` or `ScheduleJob.from_dict` rejects the schedule YAML: broken YAML, wrong types, missing required keys or invalid values (`SCHEDULE_INVALID`); unknown top-level or job keys (`SCHEDULE_UNKNOWN_KEY`, the hint lists the allowed keys) |
-| `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` | `HubMediaConfig`, `MatrixMediaConfig` or `WebChatMediaConfig` gets an invalid field value; the hint names the field (`field: <name>`) |
+| `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` | `HubMediaConfig` or `WebChatMediaConfig` gets an invalid field value; the hint names the field (`field: <name>`) |
 | `PatrolConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `PATROL_CONFIG_INVALID` | `QuietConfig.from_mapping` (the patrol `quiet` setting) or `Observation.from_json` gets an invalid value; the hint names the field (`field: <name>`) |
 | `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` | `thread_queue`, `session_store`, or `thread_persona_store` storage is used before `mltgnt.conversation.configure()` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails. Exit code `3` |

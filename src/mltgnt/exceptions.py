@@ -48,7 +48,7 @@ class ScheduleConfigError(ConfigError, ValueError):
 
 
 class MediaConfigError(ConfigError, ValueError):
-    """HubMediaConfig, MatrixMediaConfig or WebChatMediaConfig got an invalid field value."""
+    """HubMediaConfig or WebChatMediaConfig got an invalid field value."""
 
     code = "MEDIA_CONFIG_INVALID"
 

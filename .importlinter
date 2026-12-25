@@ -55,9 +55,9 @@ forbidden_modules =
     mltgnt.media
 
 [importlinter:contract:media_implementations]
-name = media implementations (slack, webchat, hub, matrix) must not import each other
+name = media implementations (slack, webchat, hub) must not import each other
 type = layers
 containers =
     mltgnt.media
 layers =
-    (slack) | (webchat) | (hub) | (matrix)
+    (slack) | (webchat) | (hub)
