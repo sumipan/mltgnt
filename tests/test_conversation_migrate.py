@@ -74,7 +74,8 @@ def test_store_path_under_regular_file_reports_read_failed(tmp_path, capsys, nam
     with pytest.raises(SystemExit) as info:
         main(["conversation", "migrate", *args])
     err = capsys.readouterr().err
-    assert info.value.code == 2 and f"error[{m.CODE_READ_FAILED}]: " in err
+    assert info.value.code == 2 and err.startswith(f"error[{m.CODE_READ_FAILED}]: ")
+    assert str(blocker) in err
     assert "\nhint: " in err and "Traceback" not in err
 
 
@@ -88,7 +89,9 @@ def test_read_store_version_oserror_raises_config_error(tmp_path):
     assert info.value.code == m.CODE_READ_FAILED
 
 
-def test_missing_store_dirs_are_treated_as_empty(tmp_path):
+def test_missing_store_dirs_are_treated_as_empty(tmp_path, capsys):
     assert m.read_store_version(tmp_path / "missing") is None
-    report = m.migrate_stores(tmp_path / "q", tmp_path / "s", tmp_path / "t", dry_run=True)
-    assert (report.unchanged, report.renames, report.unreadable, report.collisions) == (0, [], [], [])
+    code, out, err = _run(tmp_path, capsys)
+    assert code == 0 and out == SUMMARY.format(0, 0, 0, 0)
+    for n in ("queue", "sessions", "thread-index"):
+        assert (tmp_path / n / m.STORE_MARKER_NAME).is_file()

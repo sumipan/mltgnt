@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- `mltgnt conversation migrate` now reports a store directory it cannot read (for example a path under a regular file, or a permission error) as `error[CONVERSATION_STORE_READ_FAILED]` with a hint and exit code `2`, instead of a traceback. `read_store_version` and `write_store_marker` raise `ConfigError` for `OSError`; a missing store directory is still treated as empty.
+- `mltgnt conversation migrate` now reports a store directory it cannot read (for example a path under a regular file, or a permission error) as `error[CONVERSATION_STORE_READ_FAILED]` with a hint and exit code `2`, instead of a traceback. `read_store_version` and `write_store_marker` raise `ConfigError` for `OSError`; `mltgnt.conversation.configure` (`require_conversation_stores`) now raises `ConfigError` instead of a bare `OSError` for these read and write failures; a missing store directory is still treated as empty.
 - `mltgnt schedule run-once` errors for a bad `--scheduler` factory now name `--scheduler` instead of `--components`; the import, attribute and callable errors of both commands now start with the flag name.
 ### Internal
 

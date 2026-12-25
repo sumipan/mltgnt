@@ -1181,7 +1181,7 @@ Each `MltgntError` carries a stable `code` string and an optional `hint` passed 
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `parse_reflection` gets no JSON object, invalid JSON, or fields of the wrong type |
 | `WorkLoopDeadline` | `mltgnt.agent.work_loop` (exported by `mltgnt.agent`) | `Exception` | — | For the host's `llm_call` to raise when the time budget is spent. `run_work_loop` catches it and returns `BLOCKED` (`deadline_before_plan` or `deadline`) |
 
-`mltgnt conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`.
+`mltgnt conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`. A store directory it cannot read or write is reported with `CONVERSATION_STORE_READ_FAILED` or `CONVERSATION_STORE_WRITE_FAILED` and exits `2`.
 
 Built-in exceptions raised by the public API:
 

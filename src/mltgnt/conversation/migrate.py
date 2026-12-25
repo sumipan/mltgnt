@@ -220,13 +220,15 @@ def migrate_stores(
     def _pending(directory: Path) -> bool:
         return read_store_version(directory) != STORE_VERSION
 
-    queue_plan = _plan_queue_dir(queue_dir) if _pending(queue_dir) else MigrateReport()
-    sessions_plan = (
-        _plan_jsonl_dir(sessions_dir) if _pending(sessions_dir) else MigrateReport()
-    )
-    index_plan = (
-        _plan_jsonl_dir(thread_index_dir) if _pending(thread_index_dir) else MigrateReport()
-    )
+    def _plan(directory: Path, planner) -> MigrateReport:
+        try:
+            return planner(directory) if _pending(directory) else MigrateReport()
+        except OSError as exc:
+            raise _read_failed(directory, exc) from exc
+
+    queue_plan = _plan(queue_dir, _plan_queue_dir)
+    sessions_plan = _plan(sessions_dir, _plan_jsonl_dir)
+    index_plan = _plan(thread_index_dir, _plan_jsonl_dir)
     plan = _merge_reports(queue_plan, sessions_plan, index_plan)
     if plan.unreadable or plan.collisions:
         return plan
@@ -247,10 +249,7 @@ def migrate_stores(
 
     for directory in (queue_dir, sessions_dir, thread_index_dir):
         if read_store_version(directory) != STORE_VERSION:
-            try:
-                write_store_marker(directory)
-            except OSError as exc:
-                raise _write_failed(directory, exc) from exc
+            write_store_marker(directory)
 
     return plan
 
@@ -260,8 +259,8 @@ def _read_failed(directory: Path, exc: OSError) -> ConfigError:
         f"cannot read conversation store {directory}: {exc}",
         code=CODE_READ_FAILED,
         hint=(
-            f"check that {directory} and its parent directories are directories "
-            "you can read, then rerun the command"
+            f"pass a readable and writable directory path for {directory} "
+            "(not a path under a regular file), then rerun the command"
         ),
     )
 
@@ -271,8 +270,8 @@ def _write_failed(directory: Path, exc: OSError) -> ConfigError:
         f"cannot write conversation store {directory}: {exc}",
         code=CODE_WRITE_FAILED,
         hint=(
-            f"check that {directory} and its parent directory exist and are writable, "
-            "then rerun the command"
+            f"pass a writable directory path for {directory}; check that it and its "
+            "parent directory exist and are writable, then rerun the command"
         ),
     )
 
