@@ -8,7 +8,7 @@ from mltgnt.conversation import thread_persona_store, thread_queue
 
 def test_queue_atomic_write_json_format(tmp_path):
     path = tmp_path / "sub" / "state.json"
-    payload = {"a": 1, "b": "日本語", "c": [1, 2]}
+    payload = {"a": 1, "b": "\u65e5\u672c\u8a9e", "c": [1, 2]}
     thread_queue._atomic_write_json(path, payload)
     assert path.read_text(encoding="utf-8") == json.dumps(payload, ensure_ascii=False, indent=2) + "\n"
     assert json.loads(path.read_text(encoding="utf-8")) == payload

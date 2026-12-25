@@ -20,7 +20,7 @@ def _hub(tmp_path: Path) -> HubSubscriber:
 
 def test_pending_store_round_trip(tmp_path: Path) -> None:
     store = PendingStore(tmp_path / "pending", prefix="p-")
-    data = {"name": "日本語", "n": 1}
+    data = {"name": "\u65e5\u672c\u8a9e", "n": 1}
     store.save("abc", data)
     assert store.load("abc") == data
     assert list((tmp_path / "pending").glob(".*.tmp")) == []
