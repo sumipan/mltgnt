@@ -1,0 +1,107 @@
+"""Persona loader: section split, H3 flattening, aliases, output-format extraction."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from mltgnt.config import PersonaConfig
+from mltgnt.persona import Persona, PersonaValidationError, load_persona
+
+FM = "---\npersona:\n  name: zed\n---\n"
+
+
+def _load(tmp_path: Path, body: str, **aliases: str) -> Persona:
+    (tmp_path / "zed.md").write_text(FM + body, encoding="utf-8")
+    config = PersonaConfig(section_aliases=dict(aliases))
+    return load_persona("zed", persona_dir=tmp_path, config=config)
+
+
+def test_numbered_headings_lose_prefix_and_zero_section_dropped(tmp_path: Path) -> None:
+    p = _load(tmp_path, "## 0. Meta\nhidden\n\n## 1. Background\nbg text\n\n## Values\nv text\n")
+    assert p.sections == {"Background": "bg text", "Values": "v text"}
+
+
+def test_bracketed_annotation_removed_with_preceding_whitespace(tmp_path: Path) -> None:
+    body = "## 2. Tone  \u3010legacy note\u3011\nsoft\n\n## Plain \u3010a\u3011 \u3010b\u3011\nx\n"
+    p = _load(tmp_path, body)
+    assert p.sections == {"Tone": "soft", "Plain": "x"}
+
+
+def test_unclosed_bracket_is_kept(tmp_path: Path) -> None:
+    p = _load(tmp_path, "## Tone \u3010open\nsoft\n")
+    assert list(p.sections) == ["Tone \u3010open"]
+
+
+def test_h3_expansion_for_heavy_and_reference(tmp_path: Path) -> None:
+    body = (
+        "## Heavy\n### Alpha\na body\n### Beta\nb body\n\n"
+        "## Reference\n### Gamma\ng body\n\n## Tone\nsoft\n"
+    )
+    p = _load(tmp_path, body)
+    assert p.sections == {"Tone": "soft", "Alpha": "a body", "Beta": "b body", "Gamma": "g body"}
+    assert "Heavy" not in p.sections and "Reference" not in p.sections
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="_expand_h3_sections keeps text before the first ### as a section keyed by its first line",
+)
+def test_h3_expansion_drops_text_before_first_subheading(tmp_path: Path) -> None:
+    p = _load(tmp_path, "## Heavy\nintro dropped\n### Alpha\na body\n")
+    assert p.sections == {"Alpha": "a body"}
+
+
+def test_h3_heading_without_body_gives_empty_text(tmp_path: Path) -> None:
+    p = _load(tmp_path, "## Heavy\n### Solo")
+    assert p.sections == {"Solo": ""}
+
+
+def test_aliases_map_h2_and_h3_headings(tmp_path: Path) -> None:
+    body = "## Backstory\nbg\n\n## Heavy\n### Mood swings\nms\n"
+    p = _load(tmp_path, body, **{"Backstory": "Background", "Mood swings": "Reaction patterns"})
+    assert p.sections == {"Background": "bg", "Reaction patterns": "ms"}
+
+
+def test_unaliased_headings_keep_their_names(tmp_path: Path) -> None:
+    p = _load(tmp_path, "## Backstory\nbg\n", Other="Background")
+    assert list(p.sections) == ["Backstory"]
+
+
+def _fmt(tmp_path: Path, text: str) -> Persona:
+    return _load(tmp_path, f"## Output format\n{text}")
+
+
+FORMATS = "#### critique\n  crit text  \n\n#### summary\nsum text\n\n#### blank\n\n"
+
+
+def test_extract_output_format_by_mode_and_default(tmp_path: Path) -> None:
+    p = _fmt(tmp_path, FORMATS)
+    assert p.extract_output_format("summary") == "sum text"
+    assert p.extract_output_format() == "crit text"
+    assert Persona.DEFAULT_OP_MODE == "critique"
+
+
+def test_extract_output_format_none_cases(tmp_path: Path) -> None:
+    p = _fmt(tmp_path, FORMATS)
+    assert p.extract_output_format("missing") is None
+    assert p.extract_output_format("blank") is None
+    assert _load(tmp_path, "## Tone\nsoft\n").extract_output_format() is None
+
+
+def test_load_persona_missing_file_raises(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        load_persona("nobody", persona_dir=tmp_path)
+
+
+def test_load_persona_requires_persona_key(tmp_path: Path) -> None:
+    (tmp_path / "zed.md").write_text("---\nops:\n  model: m\n---\n## Tone\nx\n", encoding="utf-8")
+    with pytest.raises(PersonaValidationError, match="persona"):
+        load_persona("zed", persona_dir=tmp_path)
+
+
+def test_load_persona_invalid_yaml_raises(tmp_path: Path) -> None:
+    (tmp_path / "zed.md").write_text("---\npersona: [unclosed\n---\n## Tone\nx\n", encoding="utf-8")
+    with pytest.raises(PersonaValidationError, match="YAML"):
+        load_persona("zed", persona_dir=tmp_path)
