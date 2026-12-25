@@ -875,12 +875,10 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. | L3 → L4–L5 |
 | `mltgnt.persona.__init__` | mltgnt.persona — persona management module | L3 → L4–L5 |
 | `mltgnt.persona.extractor` | mltgnt.persona.extractor — H2 section parse and light/heavy text extract (#3318). | L3 → L4–L5 |
-| `mltgnt.persona.formatter` | mltgnt.persona.formatter — tone formatting and persona prefixes (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.frontmatter` | mltgnt.persona.frontmatter | L3 → L4–L5 |
 | `mltgnt.persona.loader` | mltgnt.persona.loader | L3 → L4–L5 |
 | `mltgnt.persona.phrases` | mltgnt.persona.phrases — read ops.phrases (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.registry` | mltgnt.persona.registry | L3 → L4–L5 |
-| `mltgnt.persona.resolve` | mltgnt.persona.resolve — choose responder and PersonaContext (#3318). | L3 → L4–L5 |
 | `mltgnt.persona.runner` | mltgnt.persona.runner | L3 → L4–L5 |
 | `mltgnt.persona.schema` | mltgnt.persona.schema | L3 → L4–L5 |
 | `mltgnt.persona.types` | mltgnt.persona.types — persona-layer boundary data (#3318). | L3 → L4–L5 |
