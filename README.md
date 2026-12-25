@@ -889,7 +889,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.skill.signals` | Split skill output into body, status lines, and declarations. | L3 → L4–L5 |
 | `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. | L3 → L4–L5 |
 | `mltgnt.skill.declarations` | mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run. | L3 → L4–L5 |
-| `mltgnt.skill.matcher` | mltgnt.skill.matcher — skill matching (slash / literal / triggers / LLM). | L3 → L4–L5 |
 | `mltgnt.skill.models` | mltgnt.skill.models — SkillMeta / SkillFile dataclass definitions. | L3 → L4–L5 |
 | `mltgnt.skill.runner` | mltgnt.skill.runner — variable substitution and prompt composition. | L3 → L4–L5 |
 

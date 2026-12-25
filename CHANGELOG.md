@@ -20,6 +20,7 @@
 
 ### Internal
 
+- Removed the unused module `mltgnt.skill.matcher` and its helper types in `mltgnt.skill.models` (`SkillMatchResult`, `MatchKind`, `make_rationale`, `rationale_kind`). Behavior does not change.
 - Removed unused code that nothing in mltgnt called: `validate_tool_refs` and `_get_available_tools` (`mltgnt.skill.loader`), `slack_post_kwargs_from_meta` (`mltgnt.persona.frontmatter`), `is_name_shape` and `_NAME_SHAPE_RE` (`mltgnt.skill.signals`), `Synthesizer.synthesize_global`, `read_interval_last_fired` (scheduler state), `Persona.build_review_prompt`, `PersonaScheduler._find_job` and `MemoryEntry.same_thread`. Behavior does not change.
 - Environment reads outside `media` go through `mltgnt.env`. A convention test rejects new `os.environ` / `os.getenv` reads elsewhere. Behavior does not change.
 - `HubMediaConfig` and `WebChatMediaConfig` now raise `MediaConfigError` (a `ConfigError` and `ValueError`, code `MEDIA_CONFIG_INVALID`, hint `field: <name>`) for invalid field values, instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.

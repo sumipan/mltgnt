@@ -17,7 +17,6 @@ containers =
 ignore_imports =
     mltgnt.* -> mltgnt.config
     mltgnt.bridges.* -> mltgnt.skill.*
-    mltgnt.skill.matcher -> mltgnt.routing.agentic_discover
 unmatched_ignore_imports_alerting = warn
 
 [importlinter:contract:l3_no_ghdag]
