@@ -19,8 +19,6 @@ Pre-1.0. A minor release may change the API. See [Public API Stability](#public-
 
 ## Not
 
-Scope boundaries for the library (not an LLM client, DAG engine, host, or chat bot vendor):
-
 | mltgnt is not | Use instead |
 |---------------|-------------|
 | An LLM SDK | mltgnt ships no model client. `call_llm` and `run_job` in `mltgnt.bridges.ghdag_bridge` hand the work to ghdag. |
@@ -30,58 +28,34 @@ Scope boundaries for the library (not an LLM client, DAG engine, host, or chat b
 
 ## Installation
 
-mltgnt is distributed as git tags. It is not on PyPI.
-
-Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/mltgnt/releases) (for example the latest one).
+mltgnt and ghdag are installed from git tags, not PyPI. Python `>=3.14` is required. Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/mltgnt/releases).
 
 ```bash
-# ghdag is not on PyPI either. Install it first from a git tag at or above
-# the lower bound in pyproject.toml (ghdag>=0.168.0), then install mltgnt.
 pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.168.0"
-
 pip install "mltgnt @ git+https://github.com/sumipan/mltgnt.git@<tag>"
-
-# Slack medium (mltgnt.media.slack)
-pip install "mltgnt[slack] @ git+https://github.com/sumipan/mltgnt.git@<tag>"
-
-# WebChat medium (mltgnt.media.webchat)
-pip install "mltgnt[webchat] @ git+https://github.com/sumipan/mltgnt.git@<tag>"
-
-# WebChat Web Push (includes the webchat dependencies and pywebpush)
-pip install "mltgnt[webchat-push] @ git+https://github.com/sumipan/mltgnt.git@<tag>"
-
-# Hub relay server (mltgnt.media.hub; mltgnt hub serve)
-pip install "mltgnt[hub] @ git+https://github.com/sumipan/mltgnt.git@<tag>"
-
-# Development tools (pytest, ruff, mypy, import-linter)
-pip install "mltgnt[dev] @ git+https://github.com/sumipan/mltgnt.git@<tag>"
 ```
 
-See [TESTING.md](./TESTING.md) for what tests should and should not pin.
+Extras install as `mltgnt[<name>]` in the same pip line form.
 
-| Item | Value |
-|------|-------|
-| Distribution | `mltgnt` |
-| Python | `>=3.14` |
-| Dependencies | `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, plus `ghdag>=0.168.0` (lower bound in `pyproject.toml`; install ghdag from its git tag first, as above) |
-| Extra `slack` | `slack_sdk>=3.0`, `slack_bolt>=1.18` |
-| Extra `webchat` | `fastapi>=0.100`, `uvicorn>=0.20` |
-| Extra `webchat-push` | `fastapi>=0.100`, `uvicorn>=0.20`, `pywebpush` (enables VAPID push when `WebChatMediaConfig.push` is configured) |
-| Extra `hub` | `fastapi>=0.100`, `uvicorn>=0.20`, `PyYAML>=6.0` |
-| Extra `dev` | `pytest>=7.0`, `pytest-timeout>=2.3.1`, `pytest-asyncio>=0.21`, `pytest-cov>=4.0`, `freezegun>=1.2`, `import-linter>=2.0`, `mypy>=1.10`, `ruff>=0.4` |
-| Console script | `mltgnt` -> `mltgnt.cli.main:main` (`python -m mltgnt` does the same) |
-| Typing | Ships `py.typed` |
-| Optional, undeclared | `chromadb`: if it can be imported, appending a memory entry also upserts it into a Chroma collection, and `score_entries` (`mltgnt.memory.scoring`) can query a collection passed to it. Without it, scoring uses TF-IDF only |
+| Extra | Adds |
+|-------|------|
+| `slack` | `slack_sdk>=3.0`, `slack_bolt>=1.18` |
+| `webchat` | `fastapi>=0.100`, `uvicorn>=0.20` |
+| `webchat-push` | `fastapi>=0.100`, `uvicorn>=0.20`, `pywebpush` |
+| `hub` | `fastapi>=0.100`, `uvicorn>=0.20`, `PyYAML>=6.0` |
+| `dev` | `pytest>=7.0`, `pytest-timeout>=2.3.1`, `pytest-asyncio>=0.21`, `pytest-cov>=4.0`, `freezegun>=1.2`, `import-linter>=2.0`, `mypy>=1.10`, `ruff>=0.4`, `jsonschema>=4.18`, `mltgnt[hub]`, `mltgnt[webchat-push]`, `httpx>=0.27` |
 
-The Slack and WebChat apps import their third-party packages lazily. The rest of `mltgnt.media` imports without the extras.
+- Core dependencies: `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, and ghdag.
+- Console script `mltgnt` (same as `python -m mltgnt`); ships `py.typed`.
+- The Slack and WebChat apps import their third-party packages lazily.
+- Optional, undeclared `chromadb`: if importable, appending a memory entry also upserts it into a Chroma collection, and `score_entries` can query a collection passed to it. Without it, scoring uses TF-IDF only.
 
 ## Quick Start
 
-This example needs no LLM and no network. It loads a persona, appends an episodic memory line, and runs the work loop with a scripted LLM.
+This example needs no LLM and no network. It loads a persona, appends a memory entry, runs the work loop with a scripted LLM, and writes a skill that the CLI then checks.
 
 ```python
 import json
-import tempfile
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -90,31 +64,24 @@ from mltgnt.config import MemoryConfig
 from mltgnt.memory import append_memory_entry, read_memory_tail_text
 from mltgnt.persona import load_persona
 
-root = Path(tempfile.mkdtemp())
+root = Path("quickstart")
 agents = root / "agents"
-agents.mkdir()
+agents.mkdir(parents=True, exist_ok=True)
 (agents / "guide.md").write_text(
     "---\npersona:\n  name: guide\n---\n## Background\n\nA calm, concise guide.\n",
     encoding="utf-8",
 )
 
-# A persona is a Markdown file with YAML frontmatter.
 persona = load_persona("guide", persona_dir=agents)
 print(persona.name)                              # guide
 
-# Memory is an append-only JSONL log per persona.
 memory = MemoryConfig(chat_dir=root / "chat", commit_debounce_sec=None)
 append_memory_entry(
-    memory,
-    "guide",
-    "user",
-    "I prefer bullet points.",
-    at=datetime(2026, 1, 1, tzinfo=UTC),
-    source_tag="quickstart",
+    memory, "guide", "user", "I prefer bullet points.",
+    at=datetime(2026, 1, 1, tzinfo=UTC), source_tag="quickstart",
 )
-print(read_memory_tail_text(memory, "guide", max_bytes=4096, max_entries=5))  # ends with the entry above
+print(read_memory_tail_text(memory, "guide", max_bytes=4096, max_entries=5))
 
-# The work loop receives the LLM and the tools as plain callables.
 replies = iter([
     json.dumps({"items": [{"id": "1", "title": "Look up the timezone"}]}),
     json.dumps({"thought": "look it up", "tool": "lookup", "args": {"key": "tz"}}),
@@ -127,7 +94,21 @@ outcome = run_work_loop(
     cfg=WorkLoopConfig(),
 )
 print(outcome.status, outcome.message)           # IMPL_DONE UTC
+
+skill = root / "skills" / "hello"
+skill.mkdir(parents=True, exist_ok=True)
+(skill / "SKILL.md").write_text(
+    "---\nname: hello\ndescription: Say hello.\n---\nGreet the user.\n",
+    encoding="utf-8",
+)
 ```
+
+```bash
+mltgnt schema show schedule
+mltgnt skill lint quickstart/skills
+```
+
+See `## CLI Reference` and `## Protocols / Extension Points` for more.
 
 ## Architecture
 
