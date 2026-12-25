@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from mltgnt.exceptions import MediaConfigError
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media.hub.guard import GuardConfig
 
@@ -24,23 +25,23 @@ def _default_outbound_filter(text: str) -> str | None:
 
 def _validate_identifier(value: str, *, field: str) -> str:
     if not _IDENTIFIER_RE.fullmatch(value):
-        raise ValueError(f"invalid {field}: {value!r}")
+        raise MediaConfigError(f"invalid {field}: {value!r}", hint=f"field: {'rooms' if field == 'room' else field}")
     if ".." in value:
-        raise ValueError(f"invalid {field}: {value!r}")
+        raise MediaConfigError(f"invalid {field}: {value!r}", hint=f"field: {'rooms' if field == 'room' else field}")
     return value
 
 
 def _validate_space_prefix(value: str) -> str:
     if not value:
-        raise ValueError("space_prefix must not be empty")
+        raise MediaConfigError("space_prefix must not be empty", hint="field: space_prefix")
     if ":" in value or "/" in value or any(ord(c) < 32 for c in value):
-        raise ValueError(f"invalid space_prefix: {value!r}")
+        raise MediaConfigError(f"invalid space_prefix: {value!r}", hint="field: space_prefix")
     return value
 
 
 def _validate_hub_url(value: str) -> str:
     if not _HUB_URL_RE.match(value):
-        raise ValueError(f"invalid hub_url: {value!r}")
+        raise MediaConfigError(f"invalid hub_url: {value!r}", hint="field: hub_url")
     return value.rstrip("/")
 
 
@@ -48,7 +49,7 @@ def _validate_rooms(
     rooms: tuple[str | Mapping[str, Any], ...],
 ) -> tuple[tuple[str, ...], frozenset[str]]:
     if not rooms:
-        raise ValueError("rooms must not be empty")
+        raise MediaConfigError("rooms must not be empty", hint="field: rooms")
     out: list[str] = []
     no_reply: set[str] = set()
     seen: set[str] = set()
@@ -59,19 +60,19 @@ def _validate_rooms(
         elif isinstance(item, Mapping):
             unexpected = sorted(str(k) for k in item if k not in _CLIENT_ROOM_KEYS)
             if unexpected:
-                raise ValueError(f"unexpected room fields: {', '.join(unexpected)}")
+                raise MediaConfigError(f"unexpected room fields: {', '.join(unexpected)}", hint="field: rooms")
             name = item.get("name")
             if not isinstance(name, str):
-                raise ValueError("room mapping requires a string 'name'")
+                raise MediaConfigError("room mapping requires a string 'name'", hint="field: rooms")
             room = name
             auto_reply = item.get("auto_reply", True)
             if not isinstance(auto_reply, bool):
-                raise ValueError(f"room auto_reply must be a bool: {room!r}")
+                raise MediaConfigError(f"room auto_reply must be a bool: {room!r}", hint="field: rooms")
         else:
-            raise ValueError(f"invalid room entry: {item!r}")
+            raise MediaConfigError(f"invalid room entry: {item!r}", hint="field: rooms")
         _validate_identifier(room, field="room")
         if room in seen:
-            raise ValueError(f"duplicate room: {room!r}")
+            raise MediaConfigError(f"duplicate room: {room!r}", hint="field: rooms")
         seen.add(room)
         out.append(room)
         if not auto_reply:
@@ -103,13 +104,13 @@ class HubMediaConfig(MediaConfig):
         object.__setattr__(self, "hub_url", _validate_hub_url(self.hub_url))
         _validate_identifier(self.host_id, field="host_id")
         if not isinstance(self.token_env, str) or not self.token_env:
-            raise ValueError("token_env must be a non-empty string")
+            raise MediaConfigError("token_env must be a non-empty string", hint="field: token_env")
         names, no_reply = _validate_rooms(self.rooms)
         object.__setattr__(self, "rooms", names)
         object.__setattr__(self, "no_reply_rooms", no_reply)
         object.__setattr__(self, "space_prefix", _validate_space_prefix(self.space_prefix))
         if self.poll_interval_sec <= 0:
-            raise ValueError("poll_interval_sec must be positive")
+            raise MediaConfigError("poll_interval_sec must be positive", hint="field: poll_interval_sec")
         if self.outbound_filter is None:
             object.__setattr__(self, "outbound_filter", _default_outbound_filter)
 

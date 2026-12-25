@@ -6,6 +6,7 @@ __all__ = [
     "ConfigError",
     "EngineConfigError",
     "ScheduleConfigError",
+    "MediaConfigError",
     "NotConfiguredError",
     "DependencyError",
 ]
@@ -43,6 +44,12 @@ class ScheduleConfigError(ConfigError, ValueError):
     """Schedule YAML (load_schedule_jobs / ScheduleJob.from_dict) is invalid."""
 
     code = "SCHEDULE_INVALID"
+
+
+class MediaConfigError(ConfigError, ValueError):
+    """HubMediaConfig, MatrixMediaConfig or WebChatMediaConfig got an invalid field value."""
+
+    code = "MEDIA_CONFIG_INVALID"
 
 
 class NotConfiguredError(ConfigError, RuntimeError):

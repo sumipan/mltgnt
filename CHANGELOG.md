@@ -6,6 +6,7 @@
 ### Internal
 
 - Environment reads outside `media` go through `mltgnt.env`. A convention test rejects new `os.environ` / `os.getenv` reads elsewhere. Behavior does not change.
+- `HubMediaConfig`, `MatrixMediaConfig` and `WebChatMediaConfig` now raise `MediaConfigError` (a `ConfigError` and `ValueError`, code `MEDIA_CONFIG_INVALID`, hint `field: <name>`) for invalid field values, instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.
 
 ## v0.157.0 - 2026-12-25
 

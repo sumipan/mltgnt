@@ -61,3 +61,57 @@ def test_thread_persona_ttl_days_from_config(monkeypatch, tmp_path):
     )
     monkeypatch.setattr(thread_persona_store, "_active_config", cfg)
     assert thread_persona_store.ttl_days() == 7
+
+
+def _media_cases(tmp_path):
+    from mltgnt.media.hub.config import HubMediaConfig
+    from mltgnt.media.matrix.config import MatrixMediaConfig
+    from mltgnt.media.webchat.config import WebChatMediaConfig
+
+    base = dict(
+        state_dir=tmp_path / "state",
+        pending_dir=tmp_path / "pending",
+        events_dir=tmp_path / "events",
+    )
+    return {
+        "hub_url": lambda: HubMediaConfig(
+            **base, hub_url="ftp://x", host_id="h1", token_env="T", rooms=("r1",)
+        ),
+        "user_id": lambda: MatrixMediaConfig(
+            **base, homeserver_url="https://h.example", user_id=""
+        ),
+        "channel_slug": lambda: WebChatMediaConfig(
+            **base, store_dir=tmp_path / "store", channel_slug="Bad Slug"
+        ),
+    }
+
+
+@pytest.mark.parametrize(
+    "field,message",
+    [
+        ("hub_url", "invalid hub_url: 'ftp://x'"),
+        ("user_id", "user_id must not be empty"),
+        ("channel_slug", "channel_slug must match [a-z0-9-]+"),
+    ],
+)
+def test_media_config_invalid_raises_media_config_error(tmp_path, field, message):
+    from mltgnt.exceptions import MediaConfigError
+
+    build = _media_cases(tmp_path)[field]
+    with pytest.raises(MediaConfigError) as excinfo:
+        build()
+    err = excinfo.value
+    assert isinstance(err, ConfigError) and isinstance(err, ValueError)
+    assert err.code == "MEDIA_CONFIG_INVALID"
+    assert err.code != "CONFIG_INVALID"
+    assert field in err.hint
+    assert str(err) == message
+
+
+def test_media_config_error_caught_by_except_value_error(tmp_path):
+    caught = False
+    try:
+        _media_cases(tmp_path)["hub_url"]()
+    except ValueError:
+        caught = True
+    assert caught

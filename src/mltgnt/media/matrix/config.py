@@ -9,6 +9,7 @@ from pathlib import Path
 from types import MappingProxyType
 from urllib.parse import urlparse
 
+from mltgnt.exceptions import MediaConfigError
 from mltgnt.media._core.config import MediaConfig
 
 __all__ = ["MatrixMediaConfig"]
@@ -20,25 +21,25 @@ def _validate_homeserver_url(value: str) -> str:
     parsed = urlparse(value)
     if parsed.scheme == "https":
         if not parsed.netloc:
-            raise ValueError(f"invalid homeserver_url: {value!r}")
+            raise MediaConfigError(f"invalid homeserver_url: {value!r}", hint="field: homeserver_url")
         return value.rstrip("/")
     if parsed.scheme == "http":
         host = (parsed.hostname or "").lower()
         if host not in ("127.0.0.1", "localhost"):
-            raise ValueError(f"invalid homeserver_url: {value!r}")
+            raise MediaConfigError(f"invalid homeserver_url: {value!r}", hint="field: homeserver_url")
         if not parsed.netloc:
-            raise ValueError(f"invalid homeserver_url: {value!r}")
+            raise MediaConfigError(f"invalid homeserver_url: {value!r}", hint="field: homeserver_url")
         return value.rstrip("/")
-    raise ValueError(f"invalid homeserver_url: {value!r}")
+    raise MediaConfigError(f"invalid homeserver_url: {value!r}", hint="field: homeserver_url")
 
 
 def _validate_room_keys(rooms: Mapping[str, str]) -> MappingProxyType[str, str]:
     out: dict[str, str] = {}
     for key, room_id in rooms.items():
         if not _ROOM_KEY_RE.fullmatch(key):
-            raise ValueError(f"invalid room key: {key!r}")
+            raise MediaConfigError(f"invalid room key: {key!r}", hint="field: rooms")
         if not isinstance(room_id, str) or not room_id:
-            raise ValueError(f"invalid room id for key {key!r}")
+            raise MediaConfigError(f"invalid room id for key {key!r}", hint="field: rooms")
         out[key] = room_id
     return MappingProxyType(out)
 
@@ -63,13 +64,13 @@ class MatrixMediaConfig(MediaConfig):
     def __post_init__(self) -> None:
         object.__setattr__(self, "homeserver_url", _validate_homeserver_url(self.homeserver_url))
         if not self.user_id:
-            raise ValueError("user_id must not be empty")
+            raise MediaConfigError("user_id must not be empty", hint="field: user_id")
         if not self.space_prefix or ":" in self.space_prefix:
-            raise ValueError(f"invalid space_prefix: {self.space_prefix!r}")
+            raise MediaConfigError(f"invalid space_prefix: {self.space_prefix!r}", hint="field: space_prefix")
         if self.max_upload_bytes <= 0:
-            raise ValueError("max_upload_bytes must be positive")
+            raise MediaConfigError("max_upload_bytes must be positive", hint="field: max_upload_bytes")
         if self.poll_timeout_ms < 0:
-            raise ValueError("poll_timeout_ms must not be negative")
+            raise MediaConfigError("poll_timeout_ms must not be negative", hint="field: poll_timeout_ms")
         object.__setattr__(self, "rooms", _validate_room_keys(self.rooms))
         if not isinstance(self.display_names, MappingProxyType):
             object.__setattr__(self, "display_names", MappingProxyType(dict(self.display_names)))
