@@ -5,15 +5,17 @@
 ## Docs
 
 - [Quick Start](README.md#quick-start): offline walkthrough (no network, no LLM)
-- [CLI Reference](README.md#cli-reference): subcommands, options, exit codes
+- [Configuration](README.md#configuration): environment variables and config dataclasses (`mltgnt.config`)
+- [CLI Reference](README.md#cli-reference): commands, arguments, exit codes
 - [Public API](README.md#public-api): symbols from each package `__all__`
-- [Configuration](README.md#configuration): environment variables (`Environment variables`) and config dataclasses (`mltgnt.config`)
-- [Error Reference](README.md#error-reference): exceptions raised by public APIs
-- [Public API Stability](README.md#public-api-stability): pre-1.0 SemVer policy on git tags
+- [Error Reference](README.md#error-reference): exception classes and the table of error codes
+- [Troubleshooting](README.md#troubleshooting): what to do for common errors
+- [Public API Stability](README.md#public-api-stability): pre-1.0 policy on git tags
+- JSON Schema files: [src/mltgnt/schemas/](src/mltgnt/schemas/), also printed by `mltgnt schema show NAME`
 
 ## Public modules
 
-Import only from these modules. Each one defines `__all__`.
+Import only from these modules. Each one defines `__all__` (`mltgnt.__all__` itself is empty).
 
 - `mltgnt`
 - `mltgnt.agent`
@@ -25,54 +27,61 @@ Import only from these modules. Each one defines `__all__`.
 - `mltgnt.interfaces`
 - `mltgnt.media`
 - `mltgnt.memory`
-- `mltgnt.persona`
 - `mltgnt.patrol`
+- `mltgnt.persona`
 - `mltgnt.routing`
 - `mltgnt.scheduler`
 - `mltgnt.skill`
 
-Stability: `mltgnt.__all__`, `mltgnt.interfaces` (including `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`), `mltgnt.agent.__all__`, `mltgnt.media.__all__`, the CLI, and the configuration schema are the supported surface; everything else may change in any minor release.
+Stability: the `__all__` lists of these modules, `mltgnt.interfaces.media`, `mltgnt.interfaces.hub`, the CLI and the configuration schema are the supported surface; see [Public API Stability](README.md#public-api-stability).
 
 ## CLI
 
-Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`.
+Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`. Arguments and exit codes: [CLI Reference](README.md#cli-reference).
 
 - `mltgnt run --components MODULE:FUNCTION`: start host-provided daemon components under a PID lock (`--pid-file PATH` optional)
-- `mltgnt schedule run-once JOB_ID --scheduler MODULE:FUNCTION`: run one scheduled job once the same way the daemon does (disabled jobs included) and print its `Outcome`; `FUNCTION()` returns an unstarted `PersonaScheduler`. Writes no scheduler state and fires no chained jobs. `--notify` posts like the daemon; `--json` prints one JSON object
+- `mltgnt schedule run-once JOB_ID --scheduler MODULE:FUNCTION`: run one scheduled job once and print its `Outcome` (`--notify`, `--json` optional)
 - `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
 - `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
+- `mltgnt memory migrate --chat-dir PATH --timezone NAME`: migrate memory JSONL to the current storage format (`--dry-run`, `--skip-unreadable` optional)
+- `mltgnt conversation migrate --queue-dir PATH --sessions-dir PATH --thread-index-dir PATH`: migrate conversation stores to the current format (`--dry-run` optional)
 - `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
+- `mltgnt skill lint SKILLS_DIR`: validate `SKILL.md` files
+- `mltgnt skill explain SKILL_DIR --result PATH`: parse a result file against a skill's declarations
+- `mltgnt skill fence SKILLS_DIR --ledger PATH --code PATH`: check host code against the skill fence ledger
+- `mltgnt skill import-fence SKILLS_DIR --tools PATH --ledger PATH --package NAME`: check which host modules skill scripts import
+- `mltgnt skill portable SKILLS_DIR --ledger PATH --package NAME`: report each skill's portability stage
+- `mltgnt skill catalog SKILLS_DIR`: print a markdown table of skills read from git history
+- `mltgnt persona fence PERSONA_DIR --ledger PATH --code PATH`: check host code against the persona fence ledger
 - `mltgnt schema show NAME`: print a bundled JSON Schema (skill-frontmatter, hub-server-config, persona-frontmatter, schedule)
 
 ## Host hooks
 
-- Scheduler built-in actions: `noop`, `skill`, `patrol`, optional `memory_dream` and `turn`. See [Architecture](README.md#architecture) and [Scheduler jobs](README.md#scheduler-jobs).
-- `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now) -> set[str]` records user replies to patrol posts as acknowledgements. See [Scheduler jobs](README.md#scheduler-jobs).
-- `mltgnt.patrol.ack_reply_result(state_dir, job_id, space, thread, now, *, text=...) -> AckReplyResult` with `target_ids` (acked target ids, empty if none) and `approval_id` (approval whose status changed, else `None` when text is missing, not approve/reject, or no unique open approval). See [Scheduler jobs](README.md#scheduler-jobs).
-- SKILL.md frontmatter `requires` and `mltgnt.skill.missing_requires(skills, *, provided)`. See [`mltgnt.skill`](README.md#mltgntskill).
-- SKILL.md declaration lines: `mltgnt.skill.declarations` (not re-exported from `mltgnt.skill`; import from `mltgnt.skill.declarations`). See [`mltgnt.skill.declarations`](README.md#mltgntskilldeclarations).
-- `MediaBridge.release(space, conversation_id) -> None` releases conversations left `running` after a host process restart; do not call it while a turn is running on that conversation. See [`mltgnt.media`](README.md#mltgntmedia).
-- `HookRegistry.on_reaction(fn)`, `MediaBridge.handle_reaction(reaction) -> None` (inbound `MediaReaction` from the medium; bot reactions are ignored), and Slack `to_media_reaction(event, *, bot_user_id=...)`. See [`mltgnt.media`](README.md#mltgntmedia).
-- `mltgnt.ask.post_ask(...) -> Ask | None` posts a one-message question with reaction choices; register `mltgnt.ask.answer_from_reaction` on `HookRegistry.on_reaction` to record answers.
+- Scheduler built-in actions: `noop`, `skill`, `patrol`, optional `memory_dream`, `memory_reflect` and `turn`. See [Scheduler jobs](README.md#scheduler-jobs).
+- `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]` and `ack_reply_result(...)`. See [Scheduler jobs](README.md#scheduler-jobs).
+- `mltgnt.skill.missing_requires` and `mltgnt.skill.declarations`. See [`mltgnt.skill`](README.md#mltgntskill) and [`mltgnt.skill.declarations`](README.md#mltgntskilldeclarations).
+- `MediaBridge.release`, `MediaBridge.handle_reaction`, `HookRegistry.on_reaction`. See [`mltgnt.media`](README.md#mltgntmedia).
+- `mltgnt.ask.post_ask` and `mltgnt.ask.answer_from_reaction`. See [`mltgnt.ask`](README.md#mltgntask-mltgntbridges-mltgntdaemon).
 
 ## Minimal use
 
-Offline; uses only a temporary directory (no LLM, no network, no keys):
+Offline; uses only the current directory (no LLM, no network, no keys):
 
 ```python
-import tempfile
 from pathlib import Path
 
 from mltgnt.persona import load_persona
 
-root = Path(tempfile.mkdtemp())
-(root / "agents").mkdir()
-(root / "agents" / "guide.md").write_text(
+root = Path("quickstart")
+agents = root / "agents"
+agents.mkdir(parents=True, exist_ok=True)
+(agents / "guide.md").write_text(
     "---\npersona:\n  name: guide\n---\n## Background\n\nA calm, concise guide.\n",
     encoding="utf-8",
 )
-persona = load_persona("guide", persona_dir=root / "agents")
-assert persona.fm.name == "guide"
+
+persona = load_persona("guide", persona_dir=agents)
+print(persona.name)                              # guide
 ```
 
 ## Do not
@@ -80,16 +89,13 @@ assert persona.fm.name == "guide"
 - Do not import modules missing from `## Public modules` (private names such as `mltgnt.memory._*`, or modules deep inside a package).
 - Do not expect mltgnt to know host paths. Pass every directory through a config object or a function argument.
 - Do not use Slack / WebChat / Hub without their extras (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`); without them you get `ImportError`.
-- Do not install from PyPI. ghdag is not on PyPI: install ghdag from a git tag at or above the lower bound in `pyproject.toml` first, then mltgnt from its git tag.
+- Do not install from PyPI. ghdag is not on PyPI: install ghdag from a git tag first, then mltgnt from its git tag ([Installation](README.md#installation)).
 
 ## Errors
 
-- Base class: `mltgnt.exceptions.MltgntError` with `code` and optional `hint`.
-- CLI failures on stderr use `error[CODE]: <message>` and, when present, a following `hint: ...` line.
-- `ConfigError` (subclass): `mltgnt run` exits `2`.
-- `DependencyError` (subclass, e.g. PID lock held): `mltgnt run` exits `3`.
-- Any other `MltgntError`: `mltgnt run` exits `1`.
-- `WorkLoopDeadline` (`mltgnt.agent.work_loop`) is a control signal, not an `MltgntError`. Other public errors subclass `MltgntError`; see [Error Reference](README.md#error-reference).
+- Base class `mltgnt.exceptions.MltgntError` has `code` and optional `hint`; the CLI prints `error[CODE]: <message>` and, when set, `hint: ...` on stderr.
+- Exception classes and every error code: [Error Reference](README.md#error-reference). Exit codes: [CLI Reference](README.md#exit-codes).
+- `WorkLoopDeadline` is a control signal, not an `MltgntError`.
 
 ## Optional
 

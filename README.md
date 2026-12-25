@@ -145,11 +145,10 @@ All packages live under `src/mltgnt/`.
 | `schemas` | Bundled JSON Schema documents (shown by `mltgnt schema show`) |
 | `skill` | Skill discovery, matching, lint rules, variable substitution, execution, catalog |
 
-`exceptions.py` defines `MltgntError`, `ConfigError`, `EngineConfigError`, `ScheduleConfigError`, `MediaConfigError`, `PatrolConfigError`, `NotConfiguredError`, and `DependencyError`. `__main__.py` makes `python -m mltgnt` work.
 
 ### Modules
 
-Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
+Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Package `__init__` modules that only re-export names are omitted; see [Public API](#public-api). `mltgnt.__main__` makes `python -m mltgnt` work.
 
 
 | Module | Responsibility |
@@ -172,14 +171,11 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.ask.__init__` | Stamp-based questions for chat media. |
 | `mltgnt.ask.service` | Ask posting and reaction handling (`post_ask`, `answer_from_reaction`, `expire_asks`). |
 | `mltgnt.ask.store` | Persistent ask state (file-backed). |
-| `mltgnt.bridges.__init__` | Re-exports the `ghdag_bridge` submodule. |
 | `mltgnt.bridges.audit_adapter` | Maps mltgnt audit records onto ghdag `DagHooks` callbacks. |
-| `mltgnt.bridges.files_adapter` | mltgnt.bridges.files_adapter |
+| `mltgnt.bridges.files_adapter`, `mltgnt.bridges.llm_adapter`, `mltgnt.persona.frontmatter`, `mltgnt.persona.loader`, `mltgnt.persona.registry`, `mltgnt.persona.runner`, `mltgnt.persona.schema`, `mltgnt.routing.triage` | No module docstring. |
 | `mltgnt.bridges.ghdag_bridge` | mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + wait_for_result. |
-| `mltgnt.bridges.llm_adapter` | mltgnt.bridges.llm_adapter |
 | `mltgnt.bridges.notes_git` | Git snapshot and path-scoped commits for the notes tree (internal). |
 | `mltgnt.bridges.permission` | Assemble persona job permissions from host skills. |
-| `mltgnt.cli.__init__` | CLI package root (`run`, `memory`, `hub` subcommand modules). |
 | `mltgnt.cli.conversation` | mltgnt.cli.conversation — conversation store migration subcommands. |
 | `mltgnt.cli.hub` | mltgnt.cli.hub — hub serve subcommand. |
 | `mltgnt.cli.main` | Builds the root `argparse` tree and routes to subcommand handlers. |
@@ -198,12 +194,10 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.conversation.thread_index` | Conversation-layer thread index. |
 | `mltgnt.conversation.thread_persona_store` | JSONL persistence for conversation-bound personas. |
 | `mltgnt.conversation.thread_queue` | Conversation-layer wait queue. |
-| `mltgnt.daemon.__init__` | Re-exports `DaemonComponent`. |
 | `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only. Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. |
 | `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. |
 | `mltgnt.env` | Single owner of process environment reads for src/mltgnt. |
 | `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. |
-| `mltgnt.interfaces.__init__` | Re-exports `PersonaProtocol`. |
 | `mltgnt.interfaces.events` | Run events (`RunEvent`), the `EventReceiver` callable type and `emit_event`. |
 | `mltgnt.interfaces.hub` | Hub envelope types and transport boundary (no media-layer imports). |
 | `mltgnt.interfaces.id_map` | Opaque conversation id <-> (space, thread) mapping. |
@@ -212,7 +206,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.interfaces.turn` | Conversation-layer boundary types (neck: TurnInput / TurnResult) and TurnHandler Protocol. |
 | `mltgnt.interfaces.types` | L1 DTO — type definitions for the interfaces layer. |
 | `mltgnt.media.__init__` | Media layer (Slack / WebChat implementations live in submodules). |
-| `mltgnt.media._core.__init__` | Media-agnostic core shared by media implementations. |
 | `mltgnt.media._core.bridge` | Media-agnostic flow of one turn: MediaEvent -> admit -> TurnHandler -> post -> finalize. |
 | `mltgnt.media._core.component` | Supervise a media bridge: run it, report each exit, restart with backoff. |
 | `mltgnt.media._core.config` | Settings shared by media implementations. Implementations subclass MediaConfig. |
@@ -248,7 +241,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.media.webchat.pwa` | PWA manifest, service worker source, and icon resolution for WebChat. |
 | `mltgnt.media.webchat.store` | Append-only message store: one ``YYYY-MM-DD.jsonl`` file per day, one JSON row per line. |
 | `mltgnt.media.webchat.ui` | Static single-page UI of the WebChat medium (served by ``GET /``). |
-| `mltgnt.memory.__init__` | mltgnt.memory — re-export hub. |
 | `mltgnt.memory._chroma` | Semantic search backend using a Chroma vector DB. |
 | `mltgnt.memory._commit` | mltgnt.memory._commit — debounced git commits of memory files. |
 | `mltgnt.memory._format` | mltgnt.memory._format — parse and format memory files. |
@@ -271,7 +263,6 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). |
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. |
 | `mltgnt.memory.turn_records` | Episode dedupe keys and tool trace formatting for turn records. |
-| `mltgnt.patrol.__init__` | Host helper `ack_reply` for patrol post acknowledgements. |
 | `mltgnt.patrol.asks` | Patrol stamp asks (`patrol_ask_store`, `apply_patrol_ask_answer`, `patrol_reaction_hook` for `HookRegistry.on_reaction`). |
 | `mltgnt.patrol.contract` | Patrol speak reply parsing (`Reply`, `Violation`, `parse_reply`). |
 | `mltgnt.patrol.replies` | JSONL inbox for human thread replies (patrol ack pipeline). |
@@ -280,18 +271,11 @@ Inventory of every `src/mltgnt/**/*.py` module (roles from module docstrings).
 | `mltgnt.persona.__init__` | mltgnt.persona — persona management module |
 | `mltgnt.persona._fence` | Host persona-name fence checks (private). |
 | `mltgnt.persona.extractor` | mltgnt.persona.extractor — H2 section parse and light/heavy text extract. |
-| `mltgnt.persona.frontmatter` | mltgnt.persona.frontmatter |
-| `mltgnt.persona.loader` | mltgnt.persona.loader |
 | `mltgnt.persona.phrases` | mltgnt.persona.phrases — read ops.phrases. |
-| `mltgnt.persona.registry` | mltgnt.persona.registry |
-| `mltgnt.persona.runner` | mltgnt.persona.runner |
-| `mltgnt.persona.schema` | mltgnt.persona.schema |
 | `mltgnt.persona.types` | mltgnt.persona.types — persona-layer boundary data. |
 | `mltgnt.routing.__init__` | mltgnt.routing — space → persona routing (media-agnostic). |
 | `mltgnt.routing.channel_router` | Resolves a channel or space id to a persona via routing tables. |
-| `mltgnt.routing.triage` | mltgnt.routing.triage |
 | `mltgnt.scheduler.__init__` | mltgnt.scheduler — job dispatch core + YAML parser. |
-| `mltgnt.scheduler.actions.__init__` | Built-in scheduler actions: `noop`, `skill`, `patrol`, optional `memory_dream`, `memory_reflect` and `turn`. |
 | `mltgnt.scheduler.actions.dream` | mltgnt.scheduler.actions.dream — memory_dream schedule action. |
 | `mltgnt.scheduler.actions.patrol` | Patrol observe/decide/speak/post action. |
 | `mltgnt.scheduler.actions.reflect` | Scheduler `memory_reflect` action: per-persona reflection via DAG jobs. |
@@ -432,7 +416,6 @@ The first ten fields in the dataclass (`work_request_markers` through `exclude_s
 ### Scheduler jobs
 
 The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgnt schema show schedule` prints its JSON Schema.
-Load errors raise `ScheduleConfigError` with `SCHEDULE_UNKNOWN_KEY` (unknown key) or `SCHEDULE_INVALID` (anything else).
 
 | Key | Default | Rule |
 |-----|---------|------|
@@ -550,7 +533,6 @@ jobs:
 
 `skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array.
 
-`conversation migrate` reports unreadable entries and key collisions on stderr with codes `CONVERSATION_KEY_UNREADABLE` and `CONVERSATION_KEY_COLLISION` and exits `1`.
 
 #### Exit codes
 
@@ -692,25 +674,39 @@ Adapters, imported from their submodules: `mltgnt.media.slack.client.SlackClient
 
 ## Error Reference
 
-Custom exceptions defined under `src/mltgnt/`:
+Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `error[CODE]: <message>` and, when a hint is set, `hint: ...` on stderr. Exit codes are in the [exit code table](#exit-codes).
 
-Each `MltgntError` carries a stable `code` string and an optional `hint` passed to the constructor. CLI failures on stderr use `error[CODE]: <message>` and, when present, a following `hint: ...` line.
+| Exception | Module | Bases | Default `code` |
+|-----------|--------|-------|----------------|
+| `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` |
+| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` |
+| `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` |
+| `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID` |
+| `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` |
+| `PatrolConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `PATROL_CONFIG_INVALID` |
+| `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` |
+| `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` |
+| `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` |
+| `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` |
+| `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `SKILL_DECLARATION_INVALID` |
+| `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `REFLECTION_PARSE_FAILED` |
+| `MemoryFormatError` | `mltgnt.memory._format` | `MltgntError`, `ValueError` | `MEMORY_FORMAT_OUTDATED` |
+| `AskStoreError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_STORE_INVALID` |
+| `PatrolStateError` | `mltgnt.patrol.state` | `MltgntError`, `ValueError` | `PATROL_STATE_INVALID` |
 
-| Exception | Module | Base | `code` | Raised when |
-|-----------|--------|------|--------|-------------|
-| `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` (overridable per instance) | Base class. Optional `hint` in `__init__`. `mltgnt run` maps any subclass not listed below to exit code `1`. Exit code `1` codes: `MEMORY_STORE_NOT_FOUND` (`mltgnt memory migrate --chat-dir` does not exist), `DREAM_NOT_FOUND` and `DREAM_CATEGORY_NOT_FOUND` (`mltgnt memory dream forget`) |
-| `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` | `mltgnt run --components` or `mltgnt schedule run-once --scheduler` is invalid; the scheduler YAML fails to load (`ScheduleConfigError`); a space has more than one `primary` persona in `load_channel_persona_map`; `NotesCommitConfig` values are invalid (code `NOTES_COMMIT_CONFIG_INVALID`); `load_server_config` cannot read the file, finds a non-UTF-8 file or an invalid value (each with a hint), or finds unknown hub server keys (code `HUB_UNKNOWN_KEY`); `mltgnt conversation migrate` cannot write a store directory (code `CONVERSATION_STORE_WRITE_FAILED`) or read a store directory (code `CONVERSATION_STORE_READ_FAILED`); `mltgnt memory migrate --timezone` is not an IANA zone; `mltgnt skill catalog --titles` cannot be read or is not a JSON object; code `ENV_REMOVED`: `mltgnt.skill.runner.run` finds `$REPO_ROOT` in a skill body while host roots are not set and the `REPO_ROOT` environment variable is non-blank, or `thread_persona_store.ttl_days` finds `THREAD_PERSONA_TTL_DAYS` set. Exit code `2` |
-| `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` | `system_default_engine` finds a non-blank `MLTGNT_DEFAULT_ENGINE` that is not a valid engine. The hint lists the valid engines |
-| `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY` | `load_schedule_jobs` or `ScheduleJob.from_dict` rejects the schedule YAML: broken YAML, wrong types, missing required keys or invalid values (`SCHEDULE_INVALID`); unknown top-level or job keys (`SCHEDULE_UNKNOWN_KEY`, the hint lists the allowed keys) |
-| `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` | `HubMediaConfig` or `WebChatMediaConfig` gets an invalid field value; the hint names the field (`field: <name>`) |
-| `PatrolConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `PATROL_CONFIG_INVALID` | `QuietConfig.from_mapping` (the patrol `quiet` setting) or `Observation.from_json` gets an invalid value; the hint names the field (`field: <name>`) |
-| `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` | `thread_queue`, `session_store`, or `thread_persona_store` storage is used before `mltgnt.conversation.configure()` |
-| `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` | Another process holds the PID lock (`DaemonRunner.run`); the persona loader passed to `load_channel_persona_map` fails; `build_catalog` (`mltgnt skill catalog`) cannot run a git command, finds no git work tree, no such revision, or no skills directory at the revision (each with a hint). Exit code `3` |
-| `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` | `load_persona` finds frontmatter that does not parse or has no `persona` key |
-| `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` | The ghdag tools listing times out, fails, or returns invalid JSON, or a skill names an unknown tool |
-| `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `check_declarations` or declaration frontmatter validation fails |
-| `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `MLTGNT_ERROR` | `parse_reflection` gets no JSON object, invalid JSON, or fields of the wrong type |
-| `WorkLoopDeadline` | `mltgnt.agent.work_loop` (exported by `mltgnt.agent`) | `Exception` | — | For the host's `llm_call` to raise when the time budget is spent. `run_work_loop` catches it and returns `BLOCKED` (`deadline_before_plan` or `deadline`) |
+An instance may carry another code than its class default. `WorkLoopDeadline` (`mltgnt.agent.work_loop`) is a control signal outside this hierarchy: the host's `llm_call` raises it when the time budget is spent, and `run_work_loop` returns `BLOCKED`.
+
+| Code | When it occurs |
+|------|----------------|
+| `MLTGNT_ERROR`, `USAGE_INVALID` | A plain `MltgntError` with no specific code; an unknown option or missing argument on the command line |
+| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY` | A config file, argument or value is invalid, `MLTGNT_DEFAULT_ENGINE` is not a valid engine, or a hub server room mapping has unknown keys; the hint names the field or lists the allowed keys |
+| `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid or has unknown keys; `run-once` names an unknown job or one whose running marker exists |
+| `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
+| `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; a skill declaration check fails |
+| `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_SKIP_CONFLICT`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed or conflict; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
+| `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
+| `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
+| `ASK_STORE_INVALID`, `PATROL_STATE_INVALID` | The ask store or the patrol state under `state_dir` is invalid or corrupt |
 
 Built-in exceptions raised by the public API:
 
@@ -718,7 +714,7 @@ Built-in exceptions raised by the public API:
 |-----------|-----------|
 | `ValueError` | `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `PersonaScheduler` (when `slack` has no `post`), `set_language_pack` |
-| `RuntimeError` | `thread_index` and `session_compact` helpers used before `mltgnt.conversation.configure`; `build_app` / `start_socket_mode` when the token variable is unset |
+| `RuntimeError` | `build_app` / `start_socket_mode` when the token variable is unset. `thread_index` and `session_compact` helpers used before configuration raise `NotConfiguredError`, a `RuntimeError` subclass |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |
 
 ## Protocols / Extension Points
@@ -770,16 +766,23 @@ assert isinstance(media, MediaClient)  # runtime-checkable
 media.set_status(media.post("hello", "general"), Status.DONE)
 ```
 
+## Troubleshooting
+
+- `ModuleNotFoundError: No module named 'slack_bolt'` (an `ImportError`): install the extra (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`). `mltgnt hub serve` prints `error[DEPENDENCY_FAILED]: fastapi is not installed; install the extra: pip install 'mltgnt[hub]'` and exits `3`.
+- `error[CONVERSATION_NOT_CONFIGURED]: thread_index is not configured; call mltgnt.conversation.configure() first`: call `mltgnt.conversation.configure(ConversationConfig(...))` before using the queue, session or thread stores.
+- `ENV_REMOVED`: `REPO_ROOT is no longer read`: unset it and call `mltgnt.config.set_host_roots(HostRoots(notes=..., host=...))`. `THREAD_PERSONA_TTL_DAYS is no longer read`: unset it and set `ConversationConfig.thread_persona_ttl_days`.
+- `mltgnt run` prints `error[DEPENDENCY_FAILED]: Another instance is already running.` and exits `3`: another process holds the PID lock. Stop it, or pass a different `--pid-file`.
+- Memory files are written but never committed: add `.ghdag/vcs.yml` with `sinks.memory` (see [Configuration](#configuration)).
+- `error[CONVERSATION_FORMAT_OUTDATED]: conversation stores are not format version 2: ...`: run the command in the `hint:` line (`mltgnt conversation migrate --queue-dir ... --sessions-dir ... --thread-index-dir ...`); `--dry-run` previews it.
+
 ## Public API Stability
 
-Pre-1.0 SemVer policy for git tags:
+Versions are `0.Y.Z` git tags. A minor release (`0.Y.0`) may change the API; a patch release does not. `CHANGELOG.md` records changes and marks breaking ones `BREAKING`.
 
-- Versions follow `0.Y.Z`. A minor release (`0.Y.0`) may change the API. A patch release does not. Changes are recorded in `CHANGELOG.md`.
-- The supported surface is subpackage `__all__` lists (the package root `mltgnt.__all__` is intentionally empty), `mltgnt.interfaces` (including `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`), `mltgnt.agent.__all__`, `mltgnt.media.__all__`, the CLI, and the configuration schema described here. Other modules under those packages may change in any minor release.
-- A renamed or removed API usually keeps a deprecated alias for at least one minor release. Exceptions are marked `BREAKING` in `CHANGELOG.md`.
-- Pin an exact tag from [GitHub releases](https://github.com/sumipan/mltgnt/releases) in production (`@<tag>`).
-
-No deprecated aliases are exported in the current tree.
+- Public modules, each with `__all__` (the package root `mltgnt.__all__` is empty): `mltgnt`, `mltgnt.agent`, `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.config`, `mltgnt.conversation`, `mltgnt.daemon`, `mltgnt.interfaces`, `mltgnt.media`, `mltgnt.memory`, `mltgnt.patrol`, `mltgnt.persona`, `mltgnt.routing`, `mltgnt.scheduler`, `mltgnt.skill`.
+- The supported surface is those `__all__` lists, `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`, the CLI and the configuration schema. Other modules may change in any minor release.
+- A renamed or removed API usually keeps a deprecated alias for one minor release; none is exported now.
+- Pin an exact tag from [GitHub releases](https://github.com/sumipan/mltgnt/releases) in production.
 
 ## Security
 
@@ -787,6 +790,4 @@ To report a vulnerability, see [SECURITY.md](SECURITY.md).
 
 ## License
 
-SPDX license identifier from `pyproject.toml`:
-
-MIT (SPDX: `MIT`). See [`LICENSE`](LICENSE).
+MIT, as set in `pyproject.toml`. See [`LICENSE`](LICENSE).
