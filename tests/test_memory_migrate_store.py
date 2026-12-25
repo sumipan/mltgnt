@@ -90,13 +90,15 @@ def test_episode_already_version2_line_unchanged(store):
     f = _write(store / "alice.jsonl", _v1() + "\n")
     _run(store)
     converted = f.read_bytes()
-    second = _write(store / "bob.jsonl", converted.decode())
     # bob holds only a version 2 line, so a fresh store with it changes nothing
     other = store.parent / "other"
-    other.mkdir()
-    g = _write(other / "bob.jsonl", second.read_text())
-    _run(other)
+    g = _write(other / "bob.jsonl", converted.decode())
+    r = _run(other)
     assert g.read_bytes() == converted
+    assert r.stopped is False
+    assert r.unreadable_count == 0
+    assert r.files[0].migrated == 1
+    assert r.backup_dir is not None
 
 
 # 2. semantic
