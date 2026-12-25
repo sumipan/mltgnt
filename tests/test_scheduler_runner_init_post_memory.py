@@ -337,3 +337,95 @@ def test_turn_action_calls_handler_and_posts_reply(tmp_path):
     assert [t.conversation_id for t in handler.turns] == [to_conversation_id("C9", "t")]
     assert handler.turns[0].persona_id == "alice"
     assert [(c[0], c[1]) for c in client.calls] == [("turn reply", "C9")]
+
+
+# 7. Declaration values and memory actions
+
+
+def test_declaration_values_format_fire_time(tmp_path):
+    sched, _ = build(
+        tmp_path,
+        job_yaml("a", mode="scheduled", every_day_at="09:00"),
+        declaration_values={"day": "%Y-%m-%d"},
+    )
+    job = sched._jobs[0] if hasattr(sched, "_jobs") else sched.jobs[0]
+    assert sched._declaration_context(job, at(9, 0)) == {"day": "2030-01-15"}
+
+
+def memory_action_outcome(tmp_path, action, **fields):
+    cfg = MemoryConfig(
+        chat_dir=tmp_path / "chat",
+        chat_memory_dir=tmp_path / "chat",
+        use_dream_summary=True,
+    )
+    sched, _ = build(
+        tmp_path,
+        job_yaml("m", mode="scheduled", every_day_at="09:00", action=action, **fields),
+        memory_config=cfg,
+    )
+    job = sched._jobs[0] if hasattr(sched, "_jobs") else sched.jobs[0]
+    return sched._actions[action](job)
+
+
+def test_memory_dream_requires_persona(tmp_path):
+    out = memory_action_outcome(tmp_path, "memory_dream")
+    assert out.code == "USAGE_ERROR"
+
+
+def test_memory_dream_runs_for_persona_without_entries(tmp_path):
+    (tmp_path / "personas" / "alice").mkdir(parents=True)
+    out = memory_action_outcome(tmp_path, "memory_dream", persona="alice")
+    assert out.code != "USAGE_ERROR"
+
+
+def test_memory_reflect_rejects_bad_args(tmp_path):
+    out = memory_action_outcome(
+        tmp_path, "memory_reflect", action_args={"max_chars": -1}
+    )
+    assert out.code == "USAGE_ERROR"
+
+
+def test_spawn_drops_upstream_output_while_job_is_running(tmp_path):
+    probe = Probe("x")
+    sched, _ = build(
+        tmp_path,
+        job_yaml("a", mode="scheduled", every_day_at="09:00"),
+        actions={"probe": probe},
+    )
+    job = sched._jobs[0] if hasattr(sched, "_jobs") else sched.jobs[0]
+    sched._running.add(job.id)
+    sched._spawn_job(job, at(9, 0).date(), upstream_output="upstream")
+    assert probe.ran == 0
+
+
+def test_background_thread_starts_and_stops(tmp_path):
+    sched, _ = build(tmp_path, job_yaml("a", mode="scheduled", every_day_at="09:00"))
+    sched.start_background()
+    assert sched._thread is not None and sched._thread.is_alive()
+    sched.start_background()
+    sched.stop()
+    assert sched._thread is None
+
+
+def test_loop_survives_tick_exception(tmp_path, monkeypatch):
+    sched, _ = build(tmp_path, job_yaml("a", mode="scheduled", every_day_at="09:00"))
+
+    def boom(*a, **k):
+        sched._stop.set()
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(sched, "tick", boom)
+    sched.loop()
+
+
+def test_day_rollover_prunes_state_and_tolerates_failure(tmp_path, monkeypatch):
+    sched, _ = build(tmp_path, job_yaml("a", mode="scheduled", every_day_at="09:00"))
+    tick(sched, at(8, 0))
+
+    def fail(*a, **k):
+        raise OSError("denied")
+
+    monkeypatch.setattr(sched.paths, "prune", fail)
+    tick(sched, datetime(2030, 1, 16, 8, 0, tzinfo=UTC))
+    monkeypatch.setattr(sched.paths, "prune", lambda *a, **k: 2)
+    tick(sched, datetime(2030, 1, 17, 8, 0, tzinfo=UTC))
