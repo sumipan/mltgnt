@@ -27,6 +27,7 @@ _JOB_KEYS: frozenset[str] = frozenset({
     "action",
     "notify",
     "notify_silent",
+    "daily_thread",
     "timezone",
     "enabled",
     "action_args",
@@ -205,6 +206,7 @@ class ScheduleJob:
     # the body has none, an ``## Upstream output`` section is appended;
     # script-only skill: UTF-8 file; path in env ``MLTGNT_UPSTREAM_FILE``).
     chain_every_run: bool = False
+    daily_thread: Optional[str] = None
     upstream_output: Optional[str] = None  # runtime only; never parsed from YAML
 
     @classmethod
@@ -402,6 +404,20 @@ class ScheduleJob:
                 f"job {jid}: space requires notify: post",
                 hint="add notify: post or remove space",
             )
+        daily_thread: Optional[str] = None
+        if "daily_thread" in raw:
+            dt_raw = raw["daily_thread"]
+            if not isinstance(dt_raw, str) or not dt_raw.strip():
+                raise ScheduleConfigError(
+                    f"job {jid}: daily_thread must be a non-empty string, got {dt_raw!r}",
+                    hint="use daily_thread: <group name>, for example daily_thread: news",
+                )
+            if notify != "post":
+                raise ScheduleConfigError(
+                    f"job {jid}: daily_thread requires notify: post",
+                    hint="add notify: post or remove daily_thread",
+                )
+            daily_thread = dt_raw.strip()
 
         notify_silent_raw = raw.get("notify_silent", False)
         if not isinstance(notify_silent_raw, bool):
@@ -428,6 +444,7 @@ class ScheduleJob:
             action=action,
             notify=notify,
             notify_silent=notify_silent,
+            daily_thread=daily_thread,
             timezone=tz,
             enabled=enabled,
             action_args=args,

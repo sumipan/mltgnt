@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from zoneinfo import ZoneInfo
 
 from mltgnt.exceptions import ConfigError, MltgntError
+from mltgnt.interfaces.id_map import resolve_message_id
 from mltgnt.interfaces.media import adapt_client
 from mltgnt.scheduler.actions.skill import _exit_code_for, run_skill
 from mltgnt.skill.declarations import DeclaredLine, DeclarationError
@@ -183,6 +184,7 @@ class PersonaScheduler(BaseRunner):
         self._reload_counter = 0
         self._jobs: list[ScheduleJob] = []
         self._jobs_lock = threading.Lock()
+        self._daily_thread_lock = threading.Lock()
         self._calendar_date: Optional[date] = None
         self._scheduled_fired_slot: dict[str, tuple[date, int, int]] = {}
         self._fuzzy_last_dispatch_slot: dict[str, tuple[date, int, int]] = {}
@@ -634,8 +636,53 @@ class PersonaScheduler(BaseRunner):
             extra: dict[str, Any] = {k: v for k, v in post_kwargs.items() if k != "thread_ts"}
             if job.notify_silent:
                 extra["silent"] = True
+            if job.daily_thread and thread_arg is None:
+                return self._post_in_daily_thread(job, text, channel, extra)
             return self._media.post(text, channel, thread_arg, extra=extra or None)
         return None
+
+    def _daily_thread_date(self, job: ScheduleJob) -> date:
+        return datetime.now(ZoneInfo(job.timezone)).date()
+
+    def _post_in_daily_thread(
+        self,
+        job: ScheduleJob,
+        text: str,
+        channel: str,
+        extra: dict[str, Any],
+    ) -> str | None:
+        group = job.daily_thread or ""
+        assert self._media is not None
+        with self._daily_thread_lock:
+            d = self._daily_thread_date(job)
+            broken = False
+            try:
+                parents = self.paths.load_daily_thread(group, d)
+            except ValueError as e:
+                _log.warning(
+                    "daily thread state %s is unusable (%s); posting without a thread",
+                    self.paths.daily_thread_path(group, d),
+                    e,
+                )
+                parents = {}
+                broken = True
+            parent = parents.get(channel)
+            result = self._media.post(text, channel, parent, extra=extra or None)
+            if parent is None and result:
+                try:
+                    _, native_id = resolve_message_id(result)
+                except ValueError:
+                    return result
+                new_parents = {channel: native_id} if broken else {**parents, channel: native_id}
+                try:
+                    self.paths.save_daily_thread(group, d, new_parents)
+                except OSError as e:
+                    _log.warning(
+                        "cannot save daily thread state %s: %s",
+                        self.paths.daily_thread_path(group, d),
+                        e,
+                    )
+            return result
 
     def _post(self, job: ScheduleJob, text: str) -> None:
         self._post_with_id(job, text)

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import urllib.parse
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -20,6 +22,13 @@ def _hash_offset(job_id: str, local_date: str, salt: str, span: int) -> int:
     return int(h[:12], 16) % span
 
 
+def _encode_group(group: str) -> str:
+    enc = urllib.parse.quote(group, safe="")
+    if enc.startswith("."):
+        enc = "%2E" + enc[1:]
+    return enc
+
+
 class SchedulePaths:
     def __init__(self, state_dir: Path):
         self.state_dir = state_dir
@@ -28,6 +37,7 @@ class SchedulePaths:
         self.missed_dir = state_dir / "missed"
         self.failed_dir = state_dir / "failed"
         self.skipped_dir = state_dir / "skipped"
+        self.daily_thread_dir = state_dir / "daily_thread"
         self.interval_dir = state_dir / "interval"
         self.running_dir = state_dir / "running"
 
@@ -48,6 +58,30 @@ class SchedulePaths:
 
     def skipped_path(self, job_id: str, d: date) -> Path:
         return self.skipped_dir / f"{job_id}_{d.isoformat()}.skipped"
+
+    def daily_thread_path(self, group: str, d: date) -> Path:
+        return self.daily_thread_dir / f"{_encode_group(group)}_{d.isoformat()}.json"
+
+    def load_daily_thread(self, group: str, d: date) -> dict[str, str]:
+        p = self.daily_thread_path(group, d)
+        if not p.exists():
+            return {}
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+        except OSError as e:
+            raise ValueError(f"cannot read daily thread file {p}: {e}") from e
+        except ValueError as e:
+            raise ValueError(f"invalid JSON in daily thread file {p}: {e}") from e
+        if not isinstance(data, dict) or not all(
+            isinstance(k, str) and isinstance(v, str) for k, v in data.items()
+        ):
+            raise ValueError(f"daily thread file {p} must be an object of string to string")
+        return data
+
+    def save_daily_thread(self, group: str, d: date, parents: dict[str, str]) -> None:
+        atomic_write_text(
+            self.daily_thread_path(group, d), json.dumps(parents, sort_keys=True)
+        )
 
     def interval_last_fired_path(self, job_id: str) -> Path:
         return self.interval_dir / f"{job_id}.last"
@@ -72,7 +106,7 @@ class SchedulePaths:
     def prune(self, today: date, keep_days: int = 30) -> int:
         """Delete dated state files older than ``today - keep_days``.
 
-        Covers the done / planned / missed / failed / skipped directories
+        Covers the done / planned / missed / failed / skipped / daily_thread directories
         (``<job_id>_<YYYY-MM-DD>.<ext>``). Files whose date cannot be parsed
         are kept; ``interval_dir`` is never touched. Returns the number of
         files deleted.
@@ -87,6 +121,7 @@ class SchedulePaths:
             self.missed_dir,
             self.failed_dir,
             self.skipped_dir,
+            self.daily_thread_dir,
         ):
             if not d.is_dir():
                 continue

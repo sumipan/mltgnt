@@ -441,12 +441,15 @@ The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgn
 | `id`, `mode`, `action` | required | `id` must be unique across the whole schedule, otherwise `SCHEDULE_INVALID`. `mode`: `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; overnight windows are rejected), `chained` (runs once every `depends_on` job is done) |
 | `notify`, `notify_silent` | `silent`, `false` | `silent` or `post` (sends to `space`, else the scheduler's channel); `notify_silent` must be a bool and adds `silent: True` to posts |
 | `timezone`, `enabled`, `persona`, `space` | scheduler time zone, `true`, `null`, `null` | IANA name; `enabled` must be a bool (`true` or `false`); `space` is the post channel and needs `notify: post` |
+| `daily_thread` | `null` | Non-empty group name; needs `notify: post`. The first post of the day per group and space becomes the parent, later posts that day reply to it. The day is the date in the job's time zone; a post that already has a thread keeps it |
 | `every_day_at`, `window_start`, `window_end`, `interval_minutes` | `null` | `HH:MM`; minutes for `interval_minutes` |
 | `every_week_on` | `null` | One day name (`monday` to `sunday`) or a list of them; only for `scheduled` and `fuzzy_window` |
 | `fuzzy_method`, `on_window_missed` | `hash`, `notify` | `hash` or `random`; `notify`, `silent`, or `mark_done` |
 | `action_args`, `timeout_seconds`, `memory` | `{}`, `600`, `false` | Mapping; wait timeout (`action_args.timeout_seconds` wins); `memory` records results to persona memory; a skill declaration with `memory: true` replaces the recorded text with its payload |
 | `depends_on`, `on_chain_failure` | `[]`, `abort_notify` | `depends_on` must be a list of upstream job ids (`null` means none). `on_chain_failure` must be `abort_notify` (posts a chain failure notice) or `silent` (does not); other values raise `SCHEDULE_INVALID` |
 | `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`; fires after every successful upstream run and passes its body as `upstream_output` |
+
+The scheduler keeps dated state in `done/`, `planned/`, `missed/`, `failed/`, `skipped/` and `daily_thread/` (`<group>_<YYYY-MM-DD>.json`, group percent-encoded) under `state_dir`, and deletes those files after `state_keep_days` (default `30`).
 
 Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Custom actions come from `actions=` and must return `Outcome` (otherwise `CONTRACT_VIOLATION`).
 

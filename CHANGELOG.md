@@ -13,6 +13,7 @@
 
 ### Other changes
 
+- New optional job key `daily_thread: <group name>` (needs `notify: post`): the first post of the day per group and space becomes the parent and later posts of the group that day reply to it. The day is the date in the job's time zone; a post that already has a thread keeps it. The parent id is kept in `state_dir/daily_thread/` and pruned after `state_keep_days`.
 - A skill declaration with `memory: true` (and `payload: text`, no `run`) makes a scheduled skill job store that line's payload in persona memory instead of the posted text; such a line needs no receiver. Invalid `memory` use raises `DeclarationError` with a hint, and `discover` now logs the hint of a parse error.
 - `schedule_yaml` / `yaml_path` / `load_schedule_jobs` accept a directory: its direct `*.yaml` files are read in file name order and joined into one job list. Errors from a file in a directory start with the file name.
 

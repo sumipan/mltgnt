@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/sumipan/mltgnt/schemas/schedule.schema.json",
   "title": "mltgnt schedule",
-  "description": "Schedule YAML for PersonaScheduler. When the scheduler is given a directory, each *.yaml file in it has this shape. Duplicate job ids (within a file or across files) are checked by the loader, not by the schema. Describes key names, types, and allowed values only. Combination rules (required time fields per mode, overnight fuzzy_window rejection, space needing notify: post, chain_every_run needing mode: chained and depends_on, every_week_on mode limits) are not expressed in the schema and stay in the loader checks in mltgnt.scheduler.",
+  "description": "Schedule YAML for PersonaScheduler. When the scheduler is given a directory, each *.yaml file in it has this shape. Duplicate job ids (within a file or across files) are checked by the loader, not by the schema. Describes key names, types, and allowed values only. Combination rules (required time fields per mode, overnight fuzzy_window rejection, space needing notify: post, daily_thread needing notify: post, chain_every_run needing mode: chained and depends_on, every_week_on mode limits) are not expressed in the schema and stay in the loader checks in mltgnt.scheduler.",
   "type": "object",
   "additionalProperties": false,
   "properties": {
@@ -23,6 +23,7 @@
         "action": {"type": "string"},
         "notify": {"type": "string", "enum": ["silent", "post"]},
         "notify_silent": {"type": "boolean"},
+        "daily_thread": {"type": "string", "minLength": 1},
         "timezone": {"type": "string"},
         "enabled": {"type": "boolean"},
         "action_args": {"type": "object"},
@@ -51,7 +52,7 @@
   "examples": [
     {"jobs": [{"id": "morning", "mode": "scheduled", "action": "noop", "every_day_at": "09:00", "every_week_on": ["monday", "friday"], "timezone": "UTC"}]},
     {"jobs": [{"id": "lunch", "mode": "fuzzy_window", "action": "noop", "window_start": "11:00", "window_end": "13:00", "fuzzy_method": "hash", "timezone": "UTC"}]},
-    {"jobs": [{"id": "poll", "mode": "interval", "action": "noop", "interval_minutes": 30, "notify": "post", "space": "general", "timezone": "UTC"}]},
+    {"jobs": [{"id": "poll", "mode": "interval", "action": "noop", "interval_minutes": 30, "notify": "post", "space": "general", "daily_thread": "polls", "timezone": "UTC"}]},
     {"jobs": [{"id": "after-morning", "mode": "chained", "action": "noop", "depends_on": ["morning"], "chain_every_run": true, "timezone": "UTC"}]}
   ]
 }
