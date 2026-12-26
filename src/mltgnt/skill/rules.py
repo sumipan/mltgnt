@@ -149,6 +149,15 @@ def _check_v19(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str, str]]:
             "run",
             "run",
         )
+        if meta.turn_context is not None:
+            _append_missing_run_paths(
+                findings,
+                meta,
+                skill_dir,
+                meta.turn_context.run,
+                "turn_context/run",
+                "turn_context.run",
+            )
         for i, decl in enumerate(meta.declarations):
             _append_missing_run_paths(
                 findings,

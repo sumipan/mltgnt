@@ -38,6 +38,7 @@ from mltgnt.config import MemoryConfig, get_host_roots, get_notes_commit_config
 from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.interfaces.events import EventReceiver, RunEvent, emit_event
 from mltgnt.skill import discover
+from mltgnt.skill.turn_context import collect_turn_context
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.memory import append_turn_episodes, build_memory_context, format_timestamp
@@ -402,7 +403,9 @@ class PersonaTurnHandler:
             turn,
             mem_dir=mem_dir,
         )
-        prompt = self._build_prompt(persona, turn, memory_context)
+        prompt = self._build_prompt(
+            persona, turn, memory_context, self._turn_context(persona)
+        )
         turn_id = uuid4().hex
         engine = persona.fm.engine or system_default_engine()
         model = persona.fm.model or None
@@ -481,6 +484,7 @@ class PersonaTurnHandler:
         persona = tp.persona
         enqueue_persona_dir = tp.enqueue_persona_dir
         mem_dir = tp.mem_dir
+        skill_context = self._turn_context(persona)
         memory_context = self._build_memory_context(
             persona.name,
             space_id,
@@ -510,16 +514,21 @@ class PersonaTurnHandler:
         resume_from = decision.resume_from
 
         if resume_from is None:
-            prompt = self._build_prompt(persona, turn, memory_context)
+            prompt = self._build_prompt(
+                persona, turn, memory_context, skill_context
+            )
         else:
             mem_for_prompt = (
                 memory_context
                 if record is None or mem_hash != record.memory_hash
                 else None
             )
-            extra = ""
-            if self._extend_prompt is not None:
-                extra = self._extend_prompt(turn)
+            extend = (
+                self._extend_prompt(turn)
+                if self._extend_prompt is not None
+                else ""
+            )
+            extra = "\n\n".join(p for p in (skill_context, extend) if p)
             prompt = turn_session.build_resume_prompt(
                 now_text=format_timestamp(now),
                 memory_context=mem_for_prompt,
@@ -555,7 +564,9 @@ class PersonaTurnHandler:
             and run.resume_error in (RESUME_UNAVAILABLE, DONE_RESUME_FAILED)
         ):
             drop_turn_session(turn.conversation_id, persona.name, engine, model)
-            prompt = self._build_prompt(persona, turn, memory_context)
+            prompt = self._build_prompt(
+                persona, turn, memory_context, skill_context
+            )
             resume_from = None
             did_fresh_retry = True
             log_reason = "resume_failed"
@@ -950,6 +961,15 @@ class PersonaTurnHandler:
         persona_skills = persona.fm.skills or None
         return assemble_job_permission_if_roots(engine, skills, persona_skills)
 
+    def _turn_context(self, persona) -> str:
+        roots = get_host_roots()
+        if roots is None:
+            return ""
+        skills = discover(paths=[roots.host / "skills"])
+        return collect_turn_context(
+            skills, persona.fm.skills or None, cwd=roots.host
+        )
+
     def _command_tools(
         self, persona, engine: str
     ) -> dict[str, CommandTool] | None:
@@ -1103,7 +1123,13 @@ class PersonaTurnHandler:
             )
             return ""
 
-    def _build_prompt(self, persona, turn: TurnInput, memory_context: str) -> str:
+    def _build_prompt(
+        self,
+        persona,
+        turn: TurnInput,
+        memory_context: str,
+        skill_context: str = "",
+    ) -> str:
         parts: list[str] = []
         if memory_context:
             parts.append(memory_context)
@@ -1124,6 +1150,8 @@ class PersonaTurnHandler:
             parts.append(turn.text)
         if self._instruction:
             parts.append(self._instruction)
+        if skill_context:
+            parts.append(skill_context)
         if self._extend_prompt is not None:
             extra = self._extend_prompt(turn)
             if extra:

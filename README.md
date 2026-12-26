@@ -289,6 +289,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.skill.commands` | mltgnt.skill.commands — SKILL.md commands frontmatter parse and argv resolution. |
 | `mltgnt.skill.context` | mltgnt.skill.context — build extra_context from knowledge + memory. |
 | `mltgnt.skill.declarations` | mltgnt.skill.declarations — SKILL.md declaration lines: split, check, and run. |
+| `mltgnt.skill.turn_context` | SKILL.md turn_context frontmatter: parse, and collect the text for a conversation turn. |
 | `mltgnt.skill.lint` | mltgnt.skill.lint — structural validation of SKILL.md frontmatter (rules V1-V29 in `mltgnt.skill.rules`). |
 | `mltgnt.skill.loader` | mltgnt.skill.loader — glob SKILL.md and parse frontmatter. |
 | `mltgnt.skill.models` | mltgnt.skill.models — SkillMeta / SkillFile dataclass definitions. |
@@ -308,7 +309,7 @@ mltgnt hardcodes no host paths; every directory comes from a config object or a 
 | Variable | Read by | Default | Effect |
 |----------|---------|---------|--------|
 | names in `SkillConfig.passthrough_env` | `mltgnt.skill.runner` | empty | Replaces `$KEY` in skill bodies. Undeclared `$KEY` stay as is. Built-in keys win over passthrough |
-| names in a skill's `env_passthrough` frontmatter | `mltgnt.skill.requires` | - | Each unset name is added to the missing requirements as `env:<NAME>` |
+| names in a skill's `env_passthrough` frontmatter | `mltgnt.skill.requires`, `mltgnt.skill.turn_context` | - | Each unset name is added to the missing requirements as `env:<NAME>`. Used by top-level `run` (script-only skills) and by `turn_context.run`, where the names are kept even if `task_env_deny` matches them |
 | `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | unset | Must stay unset; if set, `EngineConfigError` (code `ENV_REMOVED`). Use `ops.engine` in the persona definition |
 | name in `SlackMediaConfig.bot_token_env` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. If unset or empty, `RuntimeError` is raised |
 | name in `SlackMediaConfig.app_token_env` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. If unset or empty, `RuntimeError` is raised |
@@ -596,6 +597,8 @@ PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=
     enqueue=<run_job default>, now=None, event_receivers=())
 ```
 
+`PersonaTurnHandler` adds the `turn_context` text of the skills the persona may use (see [`mltgnt.skill.declarations`](#mltgntskilldeclarations)), in skill name order, before the `extend_prompt` text, on fresh and resumed turns. The commands run once per turn, including a resumed turn that falls back to a fresh prompt.
+
 ### `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.daemon`
 
 | Module | Names |
@@ -661,6 +664,14 @@ Keys of a `declarations` entry in SKILL.md frontmatter:
 | `approval` | `false` | Ask for approval before running (requires `run`) |
 | `memory` | `false` | Scheduled skill job: store this line's payload in persona memory in place of the posted text. Needs `payload: text`, no `run`, and at most one entry per skill; needs no receiver |
 
+Keys of `turn_context` in SKILL.md frontmatter (text added to the prompt of each conversation turn by `PersonaTurnHandler`):
+
+| Key | Default | Meaning |
+|---|---|---|
+| `run` | required unless `body: always` | Argv, same shape as top-level `run`. Its standard output (stripped) is added to the prompt |
+| `body` | `never` | `never`, `with_output` (add the skill body only when the output is not empty) or `always`. The body comes before the output |
+
+The command runs with the host root as working directory, no standard input, and a time limit of `TURN_CONTEXT_TIMEOUT_SEC` (10 seconds). Its environment is a copy of the process environment minus names matching `task_env_deny` of the ghdag project config, except names in `env_passthrough`. Unmet `requires`, `env_passthrough` or `bin`, a non-zero exit code, a timeout or a start failure log one warning and skip the skill (with `body: always` only the body is added); standard error is never added to the prompt. A turn never fails because of `turn_context`.
 
 ### `mltgnt.scheduler`
 

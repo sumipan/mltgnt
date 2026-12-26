@@ -1,6 +1,7 @@
 """PersonaTurnHandler.handle: session key, rewrites, memory scopes, persona by space, errors."""
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -15,7 +16,7 @@ from mltgnt.agent.persona_turn import (
     RewriteRequest,
 )
 from mltgnt.bridges import ghdag_bridge
-from mltgnt.config import ConversationConfig, MemoryConfig
+from mltgnt.config import ConversationConfig, HostRoots, MemoryConfig
 from mltgnt.conversation import (
     session_compact,
     session_store,
@@ -483,3 +484,52 @@ def test_resumed_prompt_carries_extend_prompt_text(tmp_path, persona_dir):
 
     assert fake.calls[1].from_task == "uuid-1"
     assert "EXTRA-CONTEXT" in fake.calls[1].prompt
+
+
+def _ctx_skill(tmp_path, counter):
+    host = tmp_path / "host"
+    skill_dir = host / "skills" / "ctx-skill"
+    skill_dir.mkdir(parents=True)
+    (tmp_path / "notes").mkdir(exist_ok=True)
+    mltgnt.config.set_host_roots(HostRoots(notes=tmp_path / "notes", host=host))
+    script = skill_dir / "scripts" / "ctx.py"
+    script.parent.mkdir()
+    script.write_text(
+        f"with open({str(counter)!r}, 'a') as f:\n    f.write('x' + chr(10))\n"
+        "print('CTX-A')\n",
+        encoding="utf-8",
+    )
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: ctx-skill\ndescription: d\nside_effects: {}\nturn_context:\n"
+        f"  run: [{sys.executable}, scripts/ctx.py]\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+
+def test_resumed_prompt_carries_turn_context_text(tmp_path, persona_dir):
+    counter = tmp_path / "count"
+    _ctx_skill(tmp_path, counter)
+    fake = Enqueue(replies=[(True, "first"), (True, "second")])
+    handler = _handler(_config(tmp_path, persona_dir, session_mode="resume"), fake)
+
+    handler.handle(_turn("one"))
+    handler.handle(_turn("two"))
+
+    assert fake.calls[1].from_task == "uuid-1"
+    assert "CTX-A" in fake.calls[1].prompt
+
+
+def test_resume_fallback_runs_turn_context_once(tmp_path, persona_dir):
+    counter = tmp_path / "count"
+    _ctx_skill(tmp_path, counter)
+    fake = Enqueue(resume_errors={1: ghdag_bridge.RESUME_UNAVAILABLE})
+    handler = _handler(_config(tmp_path, persona_dir, session_mode="resume"), fake)
+
+    handler.handle(_turn("one"))
+    counter.unlink()
+    handler.handle(_turn("two"))
+
+    assert len(fake.calls) == 3
+    assert fake.calls[2].from_task is None
+    assert "CTX-A" in fake.calls[2].prompt
+    assert len(counter.read_text().splitlines()) == 1

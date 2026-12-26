@@ -61,6 +61,14 @@ class SkillCommand:
     subcommands: tuple[str, ...] = ()
 
 
+@dataclass(frozen=True)
+class TurnContext:
+    """SKILL.md frontmatter turn_context: text added to each conversation turn."""
+
+    run: tuple[str, ...] = ()
+    body: str = "never"  # "never" | "with_output" | "always"
+
+
 class ExitStatus:
     SUCCESS = 0
     ALREADY_APPLIED = 1
@@ -119,6 +127,7 @@ class SkillMeta:
     knowledge_paths: list[Path] = field(default_factory=list)
     declarations: list[Declaration] = field(default_factory=list)
     commands: list[SkillCommand] = field(default_factory=list)
+    turn_context: TurnContext | None = None
     run: tuple[str, ...] = ()
     requires: list[str] = field(default_factory=list)
     env_passthrough: tuple[str, ...] = ()

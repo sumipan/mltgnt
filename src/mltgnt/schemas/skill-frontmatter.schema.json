@@ -300,8 +300,28 @@
       },
       "uniqueItems": true
     },
+    "turn_context": {
+      "description": "Text added to the prompt of each conversation turn: standard output of run, and optionally the skill body.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "run": {"$ref": "#/$defs/argv"},
+        "body": {"enum": ["never", "with_output", "always"], "default": "never"}
+      },
+      "allOf": [
+        {
+          "if": {
+            "not": {
+              "required": ["body"],
+              "properties": {"body": {"const": "always"}}
+            }
+          },
+          "then": {"required": ["run"]}
+        }
+      ]
+    },
     "env_passthrough": {
-      "description": "Environment variable names to pass through to script-only skill shell tasks. Checked before each scheduled run: the name must be present in the process environment; jobs are skipped when missing.",
+      "description": "Environment variable names to pass through to script-only skill shell tasks and to turn_context.run. Checked before each scheduled run: the name must be present in the process environment; jobs are skipped when missing.",
       "type": [
         "array",
         "null"
@@ -412,7 +432,12 @@
       "if": {
         "required": [
           "env_passthrough"
-        ]
+        ],
+        "not": {
+          "required": [
+            "turn_context"
+          ]
+        }
       },
       "then": {
         "required": [
@@ -452,6 +477,11 @@
       "declarations": [
         {"name": "MEMORY_NOTE", "payload": "text", "memory": true}
       ]
+    },
+    {
+      "name": "repo-status",
+      "description": "Show the short git status of the host root in each turn.",
+      "turn_context": {"run": ["git", "status", "--short"], "body": "with_output"}
     }
   ]
 }

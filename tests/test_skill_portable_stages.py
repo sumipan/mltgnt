@@ -353,3 +353,11 @@ def test_skills_dir_without_skills_exits_two_with_hint(tmp_path, capsys):
     )
     assert status == 2
     assert "error[" in err and "hint:" in err
+
+
+def test_turn_context_only_skill_is_stage_two(tmp_path, capsys):
+    skills = _skills(tmp_path, md_extra="turn_context:\n  run: [git, status]\n")
+    _, payload, _ = _portable(capsys, skills, _ledger(tmp_path))
+    row = _stage(payload, "alpha")
+    assert row["stage"] == 2
+    assert row["reasons"] == []

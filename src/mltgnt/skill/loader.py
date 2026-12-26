@@ -14,6 +14,7 @@ from mltgnt.bridges.files_adapter import md_read
 from mltgnt.skill.lint import lint_skill_meta
 from mltgnt.skill.schema import Finding, unknown_top_level_keys
 from mltgnt.skill.commands import parse_commands_frontmatter
+from mltgnt.skill.turn_context import parse_turn_context_frontmatter
 from mltgnt.skill.declarations import (
     parse_declarations_frontmatter,
     parse_run_frontmatter,
@@ -156,9 +157,14 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
     commands = parse_commands_frontmatter(fm.get("commands"))
     skill_run = parse_run_frontmatter(fm.get("run"))
     requires = parse_requires_frontmatter(fm.get("requires"))
-    if "env_passthrough" in fm and not skill_run:
+    turn_context = parse_turn_context_frontmatter(fm.get("turn_context"))
+    if (
+        "env_passthrough" in fm
+        and not skill_run
+        and not (turn_context is not None and turn_context.run)
+    ):
         raise ValueError(
-            "env_passthrough is only for script-only skills (run)"
+            "env_passthrough is only for skills with run or turn_context.run"
         )
     env_passthrough = parse_env_passthrough_frontmatter(
         fm.get("env_passthrough") if "env_passthrough" in fm else None
@@ -180,6 +186,7 @@ def build_meta(fm: dict, path: Path) -> SkillMeta:
         side_effects=side_effects,
         declarations=declarations,
         commands=commands,
+        turn_context=turn_context,
         run=skill_run,
         requires=requires,
         env_passthrough=env_passthrough,

@@ -108,3 +108,24 @@ def test_unmet_requires_without_provider_lists_all_capabilities(tmp_path, monkey
     monkeypatch.setenv("MLT_TEST_TWO", "2")
     monkeypatch.setenv("PATH", str(_bindir(tmp_path, "mlt-tool-one", "mlt-tool-two")))
     assert unmet_requires(meta) == ["cap_a", "cap_b"]
+
+
+def test_env_passthrough_with_turn_context_run_loads():
+    from mltgnt.skill.loader import build_meta
+
+    base = {"name": "tcx", "description": "d", "env_passthrough": ["TOKEN_A"]}
+    meta = build_meta({**base, "turn_context": {"run": ["echo"]}}, Path("/x/tcx/SKILL.md"))
+    assert meta.env_passthrough == ("TOKEN_A",)
+
+
+def test_env_passthrough_with_turn_context_without_run_raises():
+    from mltgnt.skill.loader import build_meta
+
+    fm = {
+        "name": "tcx",
+        "description": "d",
+        "env_passthrough": ["TOKEN_A"],
+        "turn_context": {"body": "always"},
+    }
+    with pytest.raises(ValueError, match="turn_context.run"):
+        build_meta(fm, Path("/x/tcx/SKILL.md"))

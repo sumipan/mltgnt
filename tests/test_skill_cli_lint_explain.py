@@ -194,3 +194,14 @@ def test_catalog_titles_and_out(tmp_path, capsys):
     assert (code, out) == (0, "")
     text = dest.read_text(encoding="utf-8")
     assert "|" in text and "---" in text
+
+
+@pytest.mark.parametrize(
+    "front",
+    ["turn_context: {run: [echo], extra: 1}", "turn_context: {body: with_output}"],
+)
+def test_lint_turn_context_errors(tmp_path, capsys, front):
+    _skill(tmp_path, "tc", f"name: tc\ndescription: ok\n{front}")
+    code, out, _ = _run(capsys, "skill", "lint", tmp_path)
+    assert code == 1
+    assert len(_lines(out, str(tmp_path / "tc"), "cannot load")) == 1

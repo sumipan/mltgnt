@@ -608,3 +608,24 @@ def test_notes_are_not_committed_without_notes_commit_config(tmp_path, persona_d
     _handler(_config(tmp_path, persona_dir), fake).handle(_turn())
 
     assert _git(roots.notes, "log", "--format=%s").strip() == "seed"
+
+
+def test_turn_context_text_precedes_extend_prompt(tmp_path, persona_dir):
+    roots = _roots(tmp_path)
+    skill_dir = roots.host / "skills" / "ctx-skill"
+    skill_dir.mkdir(parents=True)
+    (skill_dir / "SKILL.md").write_text(
+        "---\nname: ctx-skill\ndescription: d\nturn_context:\n"
+        "  run: [echo, CTX-A]\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    fake = FakeEnqueue()
+    handler = _handler(
+        _config(tmp_path, persona_dir),
+        fake,
+        extend_prompt=lambda turn: "EXTRA-CONTEXT",
+    )
+    handler.handle(_turn())
+    prompt = fake.calls[0].prompt
+    assert "CTX-A" in prompt
+    assert prompt.index("CTX-A") < prompt.index("EXTRA-CONTEXT")
