@@ -50,7 +50,7 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
     migrate_parser.add_argument(
         "--timezone",
         required=True,
-        help="IANA timezone for timestamps stored without one (e.g. Asia/Tokyo)",
+        help="IANA timezone for timestamps stored without one (UTC or an Area/City name)",
     )
     migrate_parser.add_argument(
         "--dry-run", action="store_true", help="Report counts without writing"
@@ -119,10 +119,10 @@ def _migrate(args: argparse.Namespace) -> int:
 
     try:
         tz = ZoneInfo(args.timezone)
-    except (ZoneInfoNotFoundError, ValueError) as exc:
+    except (ZoneInfoNotFoundError, ValueError, ImportError) as exc:
         raise ConfigError(
             f"unknown timezone: {args.timezone}",
-            hint="pass an IANA timezone name such as UTC or Asia/Tokyo",
+            hint="pass an IANA timezone name: UTC or the Area/City form",
         ) from exc
     try:
         report = migrate_store(

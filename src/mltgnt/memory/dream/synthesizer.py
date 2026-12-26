@@ -57,6 +57,7 @@ class Synthesizer:
         *,
         persona: str,
         llm_call: LlmCall,
+        timezone: str,
         categories: tuple[str, ...] = _DEFAULT_CATEGORIES,
     ) -> DreamSummary:
         if not entries:
@@ -77,7 +78,7 @@ class Synthesizer:
         raw = llm_call(prompt)
         parsed = _parse_sections(raw, source_entries=len(entries))
         merged = _merge_sections(existing, parsed)
-        updated_at = datetime.now(ZoneInfo("Asia/Tokyo")).isoformat(timespec="seconds")
+        updated_at = datetime.now(ZoneInfo(timezone)).isoformat(timespec="seconds")
         return DreamSummary(persona=persona, sections=merged, updated_at=updated_at)
 
 

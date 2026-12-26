@@ -138,7 +138,7 @@ class PersonaScheduler(BaseRunner):
         except (ValueError, KeyError) as exc:
             raise ConfigError(
                 f"PersonaScheduler: invalid time zone {resolved_tz!r} (SchedulerConfig.timezone)",
-                hint='Use an IANA time zone name such as "UTC" or "Asia/Tokyo" for timezone=.',
+                hint='Use an IANA time zone name for timezone=: "UTC" or the "Area/City" form.',
             ) from exc
 
         self._state_dir = resolved_state_dir
@@ -287,6 +287,7 @@ class PersonaScheduler(BaseRunner):
                     job,
                     persona_dir=target_dir,
                     memory_config=memory_config,
+                    timezone=self._default_tz,
                 )
 
             self.register_action("memory_dream", _memory_dream_action)

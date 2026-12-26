@@ -26,6 +26,7 @@ def run_dream_action(
     *,
     persona_dir: Path,
     memory_config: MemoryConfig,
+    timezone: str,
 ) -> Outcome:
     persona_stem = job.persona or str(job.action_args.get("persona", "")).strip()
     if not persona_stem:
@@ -65,6 +66,7 @@ def run_dream_action(
             existing,
             persona=persona_stem,
             llm_call=llm_call,
+            timezone=timezone,
         )
     except Exception as e:
         return Outcome.failed(
