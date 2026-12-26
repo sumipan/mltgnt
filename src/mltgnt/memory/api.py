@@ -15,8 +15,7 @@ from typing import TYPE_CHECKING, Iterator
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
 
-from ghdag.io import file_lock
-
+from mltgnt.config import file_lock
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
     MemoryEntry,

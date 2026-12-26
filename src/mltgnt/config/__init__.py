@@ -14,6 +14,8 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import TypeVar, overload
 
+from ghdag.io import file_lock
+
 # get_language_pack / set_language_pack are importable from here; adding them
 # to __all__ is deferred until tests/test_all_snapshot.py is updated (#4349).
 from mltgnt.config.language import (
@@ -24,6 +26,7 @@ from mltgnt.config.language import (
 from mltgnt.exceptions import ConfigError
 
 __all__ = [
+    "file_lock",
     "ConversationConfig",
     "HostRoots",
     "MemoryConfig",
