@@ -326,7 +326,7 @@ mltgnt hardcodes no host paths; every directory comes from a config object or a 
 | `REPO_ROOT` | `mltgnt.skill.runner` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `HostRoots.host` |
 
 ghdag's sink configuration (`.ghdag/vcs.yml`, `sinks.memory`) decides whether memory files are committed; see [ghdag project settings](https://github.com/sumipan/ghdag#project-settings-ghdag).
-Commits are debounced per path by `MemoryConfig.commit_debounce_sec`; `mltgnt.memory.flush_memory_commits()` commits pending paths.
+Commits are debounced per path by `MemoryConfig.commit_debounce_sec`; paths still pending are committed when the interpreter exits normally.
 
 ### Config dataclasses (`mltgnt.config`)
 
@@ -589,8 +589,10 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 | Module | Names |
 |--------|-------|
 | `mltgnt.ask` | `Ask`, `AskOption` (`key`, `label`), `AskStatus`, `AskStore(directory)`, `AskStoreError`, `AskReceiver`, `post_ask(client, store, *, space, thread, text, options, now, expires_at, audience=(), payload=None, language=None) -> Ask \| None`, `answer_from_reaction(reaction, *, client, store, receivers, now, language=None) -> Ask \| None`, `expire_asks(*, client, store, receivers, now, language=None) -> tuple[Ask, ...]` |
-| `mltgnt.bridges` | `ghdag_bridge` (submodule). `mltgnt.bridges.ghdag_bridge` provides `run_job(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome` and `run_job_with_reply` (same arguments plus `env_passthrough`, `skip_if_paused`; returns `(Outcome, reply)`) |
+| `mltgnt.bridges` | `ghdag_bridge` (submodule) |
 | `mltgnt.daemon` | `DaemonComponent` (Protocol; run components with `mltgnt run`) |
+
+`mltgnt.bridges.ghdag_bridge` provides `run_job(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome` and `run_job_with_reply` (same arguments plus `env_passthrough`, `skip_if_paused`; returns `(Outcome, reply)`)
 
 ### `mltgnt.persona`, `mltgnt.routing`, `mltgnt.interfaces`, `mltgnt.config`, `mltgnt.conversation`
 
@@ -598,12 +600,12 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 |--------|-------|
 | `mltgnt.persona` | `Persona` (`name`, `fm`, `sections`, `body`, `path`, `weight_map`, ...), `PersonaValidationError`, `check_persona_fence(persona_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[str]`, `list_personas(persona_dir, exclude_stems=None) -> list[str]`, `load_persona(name, *, persona_dir=None, config=None) -> Persona`, `run_persona_prompt(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` |
 | `mltgnt.routing` | `SpacePersonaEntry` (`name`, `role`, `nickname`), `load_channel_persona_map(persona_loader) -> dict[str, list[SpacePersonaEntry]]` |
-| `mltgnt.interfaces` | `PersonaProtocol` (structural persona type). DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) and `mltgnt.interfaces.turn` (`TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage`) |
+| `mltgnt.interfaces` | `PersonaProtocol` (structural persona type) |
 | `mltgnt.interfaces.media` | `Status` (`RECEIVED`, `WORKING`, `DONE`, `FAILED`, `CANCELLED`), `MediaClient` (`post(text, space, thread=None, *, extra=None) -> str \| None`, `update`, `set_status`, `upload`, `react`; failures return `None` or `False`) |
 | `mltgnt.interfaces.events` | `EventReceiver`, `RunEvent` (`kind`, `phase`, `run_id`, `conversation_id`, `persona`, `at`, `text=""`, `code=None`, `jobs_dir=None`), `emit_event(receivers, event) -> None` |
 | `mltgnt.interfaces.hub` | `HubAddress` (`host`, `persona`), `HubDisplay` (`name`, `icon_url`), `HubMessage`, `HubTransport`, `format_author(address)`, `parse_author(author)`, `split_sender_prefix(text)` |
 | `mltgnt.interfaces.id_map` | `resolve(conversation_id) -> (space, thread)`, `resolve_message_id`, `storage_key`, `to_conversation_id(space, thread)`, `to_message_id(space, native_id)` |
-| `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`. Also importable: `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP` |
+| `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`, `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP` |
 | `mltgnt.config.language` | `LanguagePack`, `get_language_pack`, `set_language_pack` (see [LanguagePack](#languagepack)) |
 | `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), and the submodules `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` |
 | `.thread_queue` | `AdmitResult`, `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
@@ -612,6 +614,8 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 | `.thread_index` | `register_bot_post(conversation_id, posted_ts, uid, *, content=None, result_path=None, order_path="")` |
 | `.thread_persona_store` | `load() -> dict[str, str]`, `set_persona(conversation_id, persona)`, `configure_on_set(callback)` |
 
+DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) and `mltgnt.interfaces.turn` (`TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage`)
+
 ### `mltgnt.memory`
 
 | Module | Names |
@@ -619,9 +623,8 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 | `mltgnt.memory` | `DEFAULT_COMMIT_DEBOUNCE_SEC`, `MemoryEntry` (`ts`, `role`, `content`, `source`, `key`, `ref`, `peer`, `tool_trace`), `MemoryToolExecutor`, `append_memory_entry(config, persona_stem, role, content, timestamp=None, *, at=None, source_tag, dedupe_key=None, under_lock=False, peer=None, tool_trace=None, ref=None) -> bool`, `append_turn_episodes(config, persona_stem, *, user_text, assistant_text, space_id, thread_key, message_id, ...) -> bool`, `build_memory_context(persona_dir, *, persona_stem, space_id, thread_key, core_max_bytes=4096, thread_tail_entries=5, recent_hours=0, recent_entries=0, recent_peer=None, recent_per_thread_entries=0, ...) -> str`, `format_timestamp`, `memory_file_path`, `parse_jsonl`, `persona_memory_lock`, `read_memory_tail_text`, `serialize_entry`, `to_storage_datetime` |
 | `mltgnt.memory.semantic` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)`, `SemanticEntry`, `validate_entry`, `KINDS` (`fact`, `preference`, `commitment`, `caveat`, `self`, `reflection`) |
 | `mltgnt.memory.tools` | `MEMORY_TOOL_SPECS`, `MemoryToolExecutor`, `MigrationGuardedMemoryToolExecutor`, `build_memory_gate(*, max_per_turn, max_chars, secret_patterns=(), allowed_subject_prefixes=None)` |
+| `mltgnt.memory.core_render` | `MANDATORY_KINDS`, `mandatory_bytes`, `render_core(entries, *, max_bytes=4096, heading="## Memory") -> str` |
 | `mltgnt.memory.scoring` | `ScoredEntry` (`text`, `score`), `score_entries(query, entries, *, chroma_collection=None)` (loads numpy) |
-
-Also public: `flush_memory_commits` (`mltgnt.memory`), `read_memory_preferences` (`mltgnt.memory.api`), `render_core` (`mltgnt.memory.core_render`).
 
 ### `mltgnt.skill`
 
@@ -730,8 +733,8 @@ Built-in exceptions raised by the public API:
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
 | `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `persona_turn(event_receivers=...)` |
 | `AskReceiver` | `mltgnt.ask` | `Callable[[Ask], None]` | `post_ask`, `answer_from_reaction`, `expire_asks` (`receivers=`) |
-| `LLMCaller` | `mltgnt.agent._runner` | `(prompt, *, tool_result=None) -> str \| None` | `run_work_loop(llm_call=...)` |
-| `ToolExecutor` | `mltgnt.agent._runner` | `(tool_name, tool_args) -> str`. `MemoryToolExecutor` is a built-in implementation | `run_work_loop(tools=...)` |
+| `LLMCaller` | `mltgnt.agent` | `(prompt, *, tool_result=None) -> str \| None` | `run_work_loop(llm_call=...)` |
+| `ToolExecutor` | `mltgnt.agent` | `(tool_name, tool_args) -> str`. `MemoryToolExecutor` is a built-in implementation | `run_work_loop(tools=...)` |
 | `SkillRunner` | `mltgnt.agent.work_loop` | `(skill_name, arguments, *, parent_correlation_id) -> Outcome`. `GhdagSkillRunner` is the built-in implementation | `run_work_loop(skill_runner=...)` |
 | `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> Outcome` | `PersonaScheduler(actions={name: fn})` |
 | `PersonaProtocol` | `mltgnt.interfaces` | Structural persona type. `Persona` satisfies it | Skill runner, routing |
