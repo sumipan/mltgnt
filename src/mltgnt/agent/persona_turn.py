@@ -9,7 +9,7 @@ static instructions, per-turn extensions, and reply post-processing.
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -184,7 +184,8 @@ class PersonaTurnHandler:
     Host hooks (use these instead of overriding ``handle`` or ``_*`` methods):
     ``instruction``, ``extend_prompt``, ``postprocess``,
     ``before_llm``, ``on_error``, ``resolve_space``, ``enqueue``, ``now``,
-    ``event_receivers``; and on each
+    ``event_receivers``, ``turn_context_skills`` (allow list of skill names for
+    ``turn_context`` text); and on each
     :class:`RewriteRequest`, ``fallback`` and optional ``then``.
 
     ``recent_scope`` controls cross-thread episodic context: ``thread`` (default)
@@ -206,6 +207,7 @@ class PersonaTurnHandler:
         enqueue: EnqueueFn = _default_persona_enqueue,
         now: NowFn | None = None,
         event_receivers: Sequence[EventReceiver] = (),
+        turn_context_skills: Collection[str] | None = None,
         should_record: object = _REMOVED,
         resolve_persona: object = _REMOVED,
         memory_dir: object = _REMOVED,
@@ -227,6 +229,14 @@ class PersonaTurnHandler:
                 "PersonaTurnHandler no longer accepts should_record=",
                 hint="Drop should_record= and pass TurnInput(record=False) for turns that must not be recorded.",
             )
+        if isinstance(turn_context_skills, str):
+            raise ConfigError(
+                "turn_context_skills must be a collection of skill names, not a str",
+                hint="Pass a list or set of skill names, e.g. turn_context_skills={'name'}.",
+            )
+        self._turn_context_skills = (
+            None if turn_context_skills is None else frozenset(turn_context_skills)
+        )
         has_value = config.persona is not None or bool(config.persona_by_space)
         if not has_value:
             raise ConfigError(
@@ -405,7 +415,7 @@ class PersonaTurnHandler:
             mem_dir=mem_dir,
         )
         prompt = self._build_prompt(
-            persona, turn, memory_context, self._turn_context(persona)
+            persona, turn, memory_context, self._turn_context(persona, turn)
         )
         turn_id = uuid4().hex
         engine = persona.fm.engine or system_default_engine()
@@ -485,7 +495,7 @@ class PersonaTurnHandler:
         persona = tp.persona
         enqueue_persona_dir = tp.enqueue_persona_dir
         mem_dir = tp.mem_dir
-        skill_context = self._turn_context(persona)
+        skill_context = self._turn_context(persona, turn)
         memory_context = self._build_memory_context(
             persona.name,
             space_id,
@@ -962,16 +972,27 @@ class PersonaTurnHandler:
         persona_skills = persona.fm.skills or None
         return assemble_job_permission_if_roots(engine, skills, persona_skills)
 
-    def _turn_context(self, persona) -> str:
+    def _turn_context(self, persona, turn: TurnInput) -> str:
+        persona_skills = persona.fm.skills or None
+        if self._turn_context_skills is None:
+            allowed: Collection[str] | None = persona_skills
+        elif persona_skills is None:
+            allowed = self._turn_context_skills
+        else:
+            allowed = self._turn_context_skills & frozenset(persona_skills)
+        if allowed is not None and len(allowed) == 0:
+            return ""
         roots = get_host_roots()
         if roots is None:
             return ""
         skills = discover(paths=[roots.host / "skills"])
         return collect_turn_context(
             skills,
-            persona.fm.skills or None,
+            allowed,
             cwd=roots.host,
             env_deny=load_project_config().task_env_deny,
+            conversation_id=turn.conversation_id,
+            persona=persona.name,
         )
 
     def _command_tools(

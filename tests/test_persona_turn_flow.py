@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import subprocess
+import sys
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -629,3 +630,102 @@ def test_turn_context_text_precedes_extend_prompt(tmp_path, persona_dir):
     prompt = fake.calls[0].prompt
     assert "CTX-A" in prompt
     assert prompt.index("CTX-A") < prompt.index("EXTRA-CONTEXT")
+
+
+def _ctx_skills(tmp_path, *names):
+    roots = _roots(tmp_path)
+    for name in names:
+        d = roots.host / "skills" / name
+        d.mkdir(parents=True)
+        (d / "SKILL.md").write_text(
+            f"---\nname: {name}\ndescription: d\nturn_context:\n"
+            f"  run: [echo, CTX-{name}]\n---\nBody.\n",
+            encoding="utf-8",
+        )
+    return roots
+
+
+def _persona_with_skills(directory, skills):
+    directory.mkdir(parents=True, exist_ok=True)
+    listed = "[" + ", ".join(skills) + "]"
+    (directory / "alpha.md").write_text(
+        f"---\npersona:\n  name: alpha\nops:\n  engine: claude\n  skills: {listed}\n---\n"
+        f"{_PERSONA_BODY}",
+        encoding="utf-8",
+    )
+
+
+def _prompt(tmp_path, persona_dir, **kw) -> str:
+    fake = FakeEnqueue()
+    _handler(_config(tmp_path, persona_dir), fake, **kw).handle(_turn())
+    return fake.calls[0].prompt
+
+
+def test_turn_context_skills_none_keeps_all(tmp_path, persona_dir):
+    _ctx_skills(tmp_path, "a", "b")
+    prompt = _prompt(tmp_path, persona_dir)
+    assert "CTX-a" in prompt and "CTX-b" in prompt
+
+
+@pytest.mark.parametrize("empty", [(), set()])
+def test_turn_context_skills_empty_runs_nothing(tmp_path, persona_dir, empty):
+    roots = _ctx_skills(tmp_path)
+    marker = tmp_path / "marker"
+    d = roots.host / "skills" / "a"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(
+        "---\nname: a\ndescription: d\nturn_context:\n"
+        f"  run: [touch, {marker}]\n---\nBody.\n",
+        encoding="utf-8",
+    )
+    prompt = _prompt(tmp_path, persona_dir, turn_context_skills=empty)
+    assert not marker.exists()
+    assert "turn_context" not in prompt
+
+
+def test_turn_context_skills_without_persona_list(tmp_path, persona_dir):
+    _ctx_skills(tmp_path, "a", "b")
+    prompt = _prompt(tmp_path, persona_dir, turn_context_skills={"a"})
+    assert "CTX-a" in prompt and "CTX-b" not in prompt
+
+
+def test_turn_context_skills_intersect_persona_list(tmp_path):
+    _ctx_skills(tmp_path, "a", "b", "c")
+    directory = tmp_path / "personas"
+    _persona_with_skills(directory, ["a", "b"])
+    prompt = _prompt(tmp_path, directory, turn_context_skills=["b", "c"])
+    assert "CTX-b" in prompt
+    assert "CTX-a" not in prompt and "CTX-c" not in prompt
+
+
+def test_turn_context_skills_plain_str_rejected(tmp_path, persona_dir):
+    with pytest.raises(ConfigError) as exc:
+        PersonaTurnHandler(_config(tmp_path, persona_dir), turn_context_skills="a")
+    assert exc.value.hint
+
+
+@pytest.mark.parametrize("deny", [(), ("MLTGNT_*",)])
+def test_turn_context_script_sees_conversation_and_persona(
+    tmp_path, persona_dir, monkeypatch, deny
+):
+    import mltgnt.agent.persona_turn as pt
+
+    roots = _roots(tmp_path)
+    d = roots.host / "skills" / "a"
+    (d / "scripts").mkdir(parents=True)
+    (d / "scripts" / "c.py").write_text(
+        "import os\nprint('ENV', os.environ['MLTGNT_CONVERSATION_ID'], os.environ['MLTGNT_PERSONA'])\n",
+        encoding="utf-8",
+    )
+    (d / "SKILL.md").write_text(
+        "---\nname: a\ndescription: d\nside_effects: {}\nturn_context:\n"
+        f"  run: [{sys.executable}, scripts/c.py]\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+    class _Cfg:
+        task_env_deny = deny
+
+    monkeypatch.setattr(pt, "load_project_config", lambda: _Cfg())
+    prompt = _prompt(tmp_path, persona_dir)
+    assert f"ENV {CONV} alpha" in prompt

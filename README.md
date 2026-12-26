@@ -594,10 +594,10 @@ PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec
     persona=None, persona_by_space={})   # recent_scope: "thread" | "peer" | "persona"; session_mode: "fresh" | "resume"
 PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=None,
     before_llm=None, on_error=None, resolve_space=None,
-    enqueue=<run_job default>, now=None, event_receivers=())
+    enqueue=<run_job default>, now=None, event_receivers=(), turn_context_skills=None)
 ```
 
-`PersonaTurnHandler` adds the `turn_context` text of the skills the persona may use (see [`mltgnt.skill.declarations`](#mltgntskilldeclarations)), in skill name order, before the `extend_prompt` text, on fresh and resumed turns. The commands run once per turn, including a resumed turn that falls back to a fresh prompt.
+`PersonaTurnHandler` adds the `turn_context` text of the skills the persona may use (see [`mltgnt.skill.declarations`](#mltgntskilldeclarations)), in skill name order, before the `extend_prompt` text, on fresh and resumed turns. The commands run once per turn, including a resumed turn that falls back to a fresh prompt. `turn_context_skills` limits the skills further: `None` applies the persona rule only; a collection of names is intersected with the persona rule (a persona without a `skills` list allows all, so the collection alone applies); an empty collection means no command runs. A plain `str` raises `ConfigError`.
 
 ### `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.daemon`
 
@@ -671,7 +671,7 @@ Keys of `turn_context` in SKILL.md frontmatter (text added to the prompt of each
 | `run` | required unless `body: always` | Argv, same shape as top-level `run`. Its standard output (stripped) is added to the prompt |
 | `body` | `never` | `never`, `with_output` (add the skill body only when the output is not empty) or `always`. The body comes before the output |
 
-The command runs with the host root as working directory, no standard input, and a time limit of `TURN_CONTEXT_TIMEOUT_SEC` (10 seconds). Its environment is a copy of the process environment minus names matching `task_env_deny` of the ghdag project config, except names in `env_passthrough`. Unmet `requires`, `env_passthrough` or `bin`, a non-zero exit code, a timeout or a start failure log one warning and skip the skill (with `body: always` only the body is added); standard error is never added to the prompt. A turn never fails because of `turn_context`.
+The command runs with the host root as working directory, no standard input, and a time limit of `TURN_CONTEXT_TIMEOUT_SEC` (10 seconds). Its environment is a copy of the process environment minus names matching `task_env_deny` of the ghdag project config, except names in `env_passthrough`. `MLTGNT_CONVERSATION_ID` (the turn's `conversation_id`) and `MLTGNT_PERSONA` (the persona name) are set after the deny filter, so `task_env_deny` cannot drop them. Unmet `requires`, `env_passthrough` or `bin`, a non-zero exit code, a timeout or a start failure log one warning and skip the skill (with `body: always` only the body is added); standard error is never added to the prompt. A turn never fails because of `turn_context`.
 
 ### `mltgnt.scheduler`
 

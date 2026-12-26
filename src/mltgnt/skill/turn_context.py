@@ -13,6 +13,8 @@ from mltgnt.skill.models import SkillMeta, TurnContext
 from mltgnt.skill.requires import unmet_requires
 
 __all__ = [
+    "TURN_CONTEXT_ENV_CONVERSATION_ID",
+    "TURN_CONTEXT_ENV_PERSONA",
     "TURN_CONTEXT_TIMEOUT_SEC",
     "collect_turn_context",
     "parse_turn_context_frontmatter",
@@ -21,6 +23,8 @@ __all__ = [
 logger = logging.getLogger(__name__)
 
 TURN_CONTEXT_TIMEOUT_SEC = 10.0
+TURN_CONTEXT_ENV_CONVERSATION_ID = "MLTGNT_CONVERSATION_ID"
+TURN_CONTEXT_ENV_PERSONA = "MLTGNT_PERSONA"
 
 _BODY_MODES = ("never", "with_output", "always")
 
@@ -45,14 +49,21 @@ def parse_turn_context_frontmatter(raw: object) -> TurnContext | None:
     return TurnContext(run=run, body=body)
 
 
-def _task_env(meta: SkillMeta, deny: Collection[str]) -> dict[str, str]:
+def _task_env(
+    meta: SkillMeta,
+    deny: Collection[str],
+    extra_env: Mapping[str, str] | None = None,
+) -> dict[str, str]:
     env = env_snapshot()
     keep = set(meta.env_passthrough)
-    return {
+    result = {
         k: v
         for k, v in env.items()
         if k in keep or not any(fnmatch.fnmatchcase(k, p) for p in deny)
     }
+    if extra_env:
+        result.update(extra_env)
+    return result
 
 
 def _skip(meta: SkillMeta, reason: str) -> None:
@@ -60,7 +71,11 @@ def _skip(meta: SkillMeta, reason: str) -> None:
 
 
 def _skill_block(
-    meta: SkillMeta, tc: TurnContext, cwd: Path, env_deny: Collection[str]
+    meta: SkillMeta,
+    tc: TurnContext,
+    cwd: Path,
+    env_deny: Collection[str],
+    extra_env: Mapping[str, str] | None = None,
 ) -> str:
     runnable = True
     try:
@@ -86,7 +101,7 @@ def _skill_block(
                 encoding="utf-8",
                 errors="replace",
                 timeout=TURN_CONTEXT_TIMEOUT_SEC,
-                env=_task_env(meta, env_deny),
+                env=_task_env(meta, env_deny, extra_env),
             )
         except subprocess.TimeoutExpired:
             reason = "timeout"
@@ -122,11 +137,20 @@ def collect_turn_context(
     *,
     cwd: Path,
     env_deny: Collection[str] = (),
+    conversation_id: str | None = None,
+    persona: str | None = None,
 ) -> str:
     """Return the ``turn_context`` text of *skills* in name order, blocks joined by a blank line.
 
     *env_deny* holds glob patterns of environment variables withheld from scripts.
+    *conversation_id* and *persona*, when given, are set in the script environment as
+    ``MLTGNT_CONVERSATION_ID`` and ``MLTGNT_PERSONA`` after the deny filter.
     """
+    extra_env: dict[str, str] = {}
+    if conversation_id is not None:
+        extra_env[TURN_CONTEXT_ENV_CONVERSATION_ID] = conversation_id
+    if persona is not None:
+        extra_env[TURN_CONTEXT_ENV_PERSONA] = persona
     blocks: list[str] = []
     for name in sorted(skills):
         if persona_skills is not None and name not in persona_skills:
@@ -134,7 +158,7 @@ def collect_turn_context(
         meta = skills[name]
         if meta.turn_context is None:
             continue
-        block = _skill_block(meta, meta.turn_context, cwd, env_deny)
+        block = _skill_block(meta, meta.turn_context, cwd, env_deny, extra_env)
         if block:
             blocks.append(block)
     return "\n\n".join(blocks)

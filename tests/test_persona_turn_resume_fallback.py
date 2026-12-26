@@ -533,3 +533,56 @@ def test_resume_fallback_runs_turn_context_once(tmp_path, persona_dir):
     assert fake.calls[2].from_task is None
     assert "CTX-A" in fake.calls[2].prompt
     assert len(counter.read_text().splitlines()) == 1
+
+
+def _extra_skill(tmp_path, name):
+    d = tmp_path / "host" / "skills" / name
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(
+        f"---\nname: {name}\ndescription: d\nturn_context:\n"
+        f"  run: [echo, CTX-{name}]\n---\nBody.\n",
+        encoding="utf-8",
+    )
+
+
+def test_resumed_turn_context_skills_filter(tmp_path, persona_dir):
+    _ctx_skill(tmp_path, tmp_path / "count")
+    _extra_skill(tmp_path, "other")
+    fake = Enqueue(replies=[(True, "first"), (True, "second")])
+    handler = _handler(
+        _config(tmp_path, persona_dir, session_mode="resume"),
+        fake,
+        turn_context_skills={"other"},
+    )
+
+    handler.handle(_turn("one"))
+    handler.handle(_turn("two"))
+
+    assert fake.calls[1].from_task == "uuid-1"
+    assert "CTX-other" in fake.calls[1].prompt
+    assert "CTX-A" not in fake.calls[1].prompt
+
+
+def test_resumed_turn_context_env_and_fallback_once(tmp_path, persona_dir):
+    counter = tmp_path / "count"
+    _ctx_skill(tmp_path, counter)
+    script = tmp_path / "host" / "skills" / "ctx-skill" / "scripts" / "ctx.py"
+    script.write_text(
+        f"import os\nwith open({str(counter)!r}, 'a') as f:\n    f.write('x' + chr(10))\n"
+        "print('ENV', os.environ['MLTGNT_CONVERSATION_ID'], os.environ['MLTGNT_PERSONA'])\n",
+        encoding="utf-8",
+    )
+    fake = Enqueue(resume_errors={1: ghdag_bridge.RESUME_UNAVAILABLE})
+    handler = _handler(
+        _config(tmp_path, persona_dir, session_mode="resume"),
+        fake,
+        turn_context_skills={"ctx-skill"},
+    )
+
+    handler.handle(_turn("one"))
+    counter.unlink()
+    handler.handle(_turn("two"))
+
+    assert fake.calls[2].from_task is None
+    assert f"ENV {CONV} alpha" in fake.calls[2].prompt
+    assert len(counter.read_text().splitlines()) == 1

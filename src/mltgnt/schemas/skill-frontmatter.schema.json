@@ -301,7 +301,7 @@
       "uniqueItems": true
     },
     "turn_context": {
-      "description": "Text added to the prompt of each conversation turn: standard output of run, and optionally the skill body.",
+      "description": "Text added to the prompt of each conversation turn: standard output of run, and optionally the skill body. The run command gets MLTGNT_CONVERSATION_ID and MLTGNT_PERSONA in its environment; the host may restrict skills with PersonaTurnHandler(turn_context_skills=...).",
       "type": "object",
       "additionalProperties": false,
       "properties": {

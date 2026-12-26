@@ -120,3 +120,28 @@ def test_env_deny_and_passthrough(tmp_path, monkeypatch):
     code = "import os; print(os.environ.get('MLT_TC_DENIED'), os.environ.get('MLT_TC_KEPT'))"
     _script_skill(tmp_path, "a", code, extra="env_passthrough: [MLT_TC_KEPT]\n")
     assert _collect(tmp_path, env_deny=("MLT_TC_*",)) == "None 2"
+
+
+_ENV_CODE = (
+    "import os; print(os.environ.get('MLTGNT_CONVERSATION_ID'), "
+    "os.environ.get('MLTGNT_PERSONA'))"
+)
+
+
+def test_conversation_id_and_persona_in_env_despite_deny(tmp_path, monkeypatch):
+    monkeypatch.setenv("MLTGNT_PERSONA", "from-process")
+    _script_skill(tmp_path, "a", _ENV_CODE)
+    skills = discover(paths=[tmp_path / "skills"])
+    for deny in ((), ("MLTGNT_*",), ("*",)):
+        out = collect_turn_context(
+            skills, None, cwd=tmp_path, env_deny=deny,
+            conversation_id="s:t", persona="alpha",
+        )
+        assert out == "s:t alpha"
+
+
+def test_env_without_conversation_id_and_persona(tmp_path, monkeypatch):
+    monkeypatch.delenv("MLTGNT_CONVERSATION_ID", raising=False)
+    monkeypatch.delenv("MLTGNT_PERSONA", raising=False)
+    _script_skill(tmp_path, "a", _ENV_CODE)
+    assert _collect(tmp_path) == "None None"
