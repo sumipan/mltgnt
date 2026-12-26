@@ -33,6 +33,8 @@ from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_tex
 
 _log = logging.getLogger(__name__)
 
+_APPEND_MEMORY_FN_REMOVED: Any = object()
+
 
 def exit_code_for_outcome(outcome: Outcome) -> int:
     """Map a skill ``Outcome`` to the process exit code used by scheduled skill runs."""
@@ -75,7 +77,7 @@ class PersonaScheduler(BaseRunner):
         persona_post_kwargs_resolver: Optional[Callable[[str, Path], tuple[dict, str]]] = None,
         repo_root: Optional[Path] = None,
         persona_dir: Optional[Path] = None,
-        append_memory_fn: Optional[Callable[..., bool]] = None,
+        append_memory_fn: Any = _APPEND_MEMORY_FN_REMOVED,
         actions: Optional[dict[str, "ActionFn"]] = None,
         memory_config: Optional["MemoryConfig"] = None,
         turn_handler: Optional["TurnHandler"] = None,
@@ -87,6 +89,11 @@ class PersonaScheduler(BaseRunner):
         declaration_receivers: dict[str, Callable[[ScheduleJob, DeclaredLine], None]] | None = None,
         patrol_inbox_dir: Path | None = None,
     ) -> None:
+        if append_memory_fn is not _APPEND_MEMORY_FN_REMOVED:
+            raise ConfigError(
+                "append_memory_fn was removed from PersonaScheduler",
+                hint="Pass record_memory=True together with memory_config=MemoryConfig(...) instead.",
+            )
         if state_dir is not None:
             resolved_state_dir = state_dir
         elif config is not None:
@@ -183,11 +190,6 @@ class PersonaScheduler(BaseRunner):
                     "persona_channels=/default_channel=, not both."
                 ),
             )
-        if record_memory and append_memory_fn is not None:
-            raise ConfigError(
-                "cannot set both record_memory and append_memory_fn",
-                hint="Drop append_memory_fn= when record_memory=True, or drop record_memory=True.",
-            )
         if record_memory and memory_config is None:
             raise ConfigError(
                 "record_memory requires memory_config",
@@ -229,11 +231,8 @@ class PersonaScheduler(BaseRunner):
         self._default_post_kwargs = (
             dict(default_post_kwargs) if default_post_kwargs is not None else None
         )
-        self._append_memory_fn = append_memory_fn
         self._patrol_memory_fn: Callable[..., bool] | None
-        if append_memory_fn is not None:
-            self._patrol_memory_fn = append_memory_fn
-        elif record_memory:
+        if record_memory:
             from functools import partial
 
             from mltgnt.memory import append_memory_entry
@@ -548,7 +547,7 @@ class PersonaScheduler(BaseRunner):
             return
         if not self._should_notify_slack(job):
             return
-        if not self._append_memory_fn and not self._record_memory:
+        if not self._record_memory:
             return
         persona_stem = job.persona or ""
         if not persona_stem:
@@ -562,58 +561,33 @@ class PersonaScheduler(BaseRunner):
             post_text or "Failed"
         )
         try:
-            if self._record_memory:
-                from mltgnt.memory import append_memory_entry
+            from mltgnt.memory import append_memory_entry
 
-                assert self._memory_config is not None
-                append_memory_entry(
-                    self._memory_config,
-                    persona_stem,
-                    "user",
-                    f"[schedule task: {job.id}]",
-                    ts,
-                    source_tag=SCHEDULED_SOURCE_TAG,
-                    dedupe_key=f"{dedupe_base}:user",
-                )
-                append_memory_entry(
-                    self._memory_config,
-                    persona_stem,
-                    "assistant",
-                    content_assistant,
-                    ts,
-                    source_tag=SCHEDULED_SOURCE_TAG,
-                    dedupe_key=f"{dedupe_base}:assistant",
-                )
-            elif self._append_memory_fn is not None:
-                self._append_memory_fn(
-                    persona_stem,
-                    "user",
-                    f"[schedule task: {job.id}]",
-                    ts,
-                    source_tag=SCHEDULED_SOURCE_TAG,
-                    dedupe_key=f"{dedupe_base}:user",
-                )
-                self._append_memory_fn(
-                    persona_stem,
-                    "assistant",
-                    content_assistant,
-                    ts,
-                    source_tag=SCHEDULED_SOURCE_TAG,
-                    dedupe_key=f"{dedupe_base}:assistant",
-                )
+            assert self._memory_config is not None
+            append_memory_entry(
+                self._memory_config,
+                persona_stem,
+                "user",
+                f"[schedule task: {job.id}]",
+                ts,
+                source_tag=SCHEDULED_SOURCE_TAG,
+                dedupe_key=f"{dedupe_base}:user",
+            )
+            append_memory_entry(
+                self._memory_config,
+                persona_stem,
+                "assistant",
+                content_assistant,
+                ts,
+                source_tag=SCHEDULED_SOURCE_TAG,
+                dedupe_key=f"{dedupe_base}:assistant",
+            )
         except Exception as e:
-            if self._record_memory:
-                _log.warning(
-                    "Memory record failed %s: %s; fix append_memory_entry write",
-                    job.id,
-                    e,
-                )
-            else:
-                _log.warning(
-                    "Memory record failed %s: %s; fix host append_memory write",
-                    job.id,
-                    e,
-                )
+            _log.warning(
+                "Memory record failed %s: %s; fix append_memory_entry write",
+                job.id,
+                e,
+            )
 
 
     def _fallback_post_kwargs(self) -> dict[str, Any]:

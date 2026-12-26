@@ -4,6 +4,7 @@ import pytest
 
 from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.cli.main import main
+from mltgnt.config import MemoryConfig
 from mltgnt.exceptions import ConfigError
 from mltgnt.scheduler import PersonaScheduler
 
@@ -50,6 +51,28 @@ def test_scheduler_record_memory_without_memory_config(tmp_path):
         )
     assert str(ei.value) == "record_memory requires memory_config"
     assert "memory_config=" in _hint(ei.value)
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [
+        dict(append_memory_fn=lambda *a, **k: True),
+        dict(append_memory_fn=None),
+        "with-record-memory",
+    ],
+    ids=["callable", "none", "with-record-memory"],
+)
+def test_scheduler_append_memory_fn_removed(tmp_path, extra):
+    if extra == "with-record-memory":
+        extra = dict(
+            record_memory=True,
+            memory_config=MemoryConfig(chat_dir=tmp_path / "chat"),
+            append_memory_fn=lambda *a, **k: True,
+        )
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(None, state_dir=tmp_path, jobs=[], timezone="UTC", **extra)
+    assert ei.value.code == "CONFIG_INVALID"
+    assert "record_memory=True" in _hint(ei.value)
 
 
 def test_scheduler_declaration_conflict(tmp_path):

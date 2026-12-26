@@ -9,8 +9,9 @@ from pathlib import Path
 
 import pytest
 
-from mltgnt.config import SkillConfig, get_skill_config, set_skill_config
+from mltgnt.config import MemoryConfig, SkillConfig, get_skill_config, set_skill_config
 from mltgnt.exceptions import ConfigError
+from mltgnt.memory import memory_file_path, parse_jsonl
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob
 from mltgnt.scheduler.state import SchedulePaths
 from mltgnt.skill.declarations import DeclarationError
@@ -164,36 +165,34 @@ def test_post_failure_marks_failed_and_scheduler_continues(tmp_path):
 
 
 def test_failed_outcome_is_recorded_with_failed_prefix(tmp_path):
-    entries: list[tuple] = []
-
-    def append(persona, role, content, ts, **kw):
-        entries.append((persona, role, content))
-        return True
-
+    cfg = MemoryConfig(chat_dir=tmp_path / "chat")
     sched, _ = make(
         tmp_path,
         [job(memory=True, persona="alice")],
         actions={"act": lambda j: Outcome.failed("BOOM", "bad thing")},
-        append_memory_fn=append,
+        record_memory=True,
+        memory_config=cfg,
     )
     run_tick(sched)
-    assistant = [e for e in entries if e[1] == "assistant"]
+    entries = parse_jsonl(memory_file_path(cfg, "alice"))
+    assistant = [e for e in entries if e.role == "assistant"]
     assert len(assistant) == 1
-    assert assistant[0][0] == "alice"
-    assert assistant[0][2].startswith("[FAILED] ")
-    assert "BOOM" in assistant[0][2]
+    assert assistant[0].content.startswith("[FAILED] ")
+    assert "BOOM" in assistant[0].content
 
 
 def test_success_is_recorded_without_failed_prefix(tmp_path):
-    entries: list[tuple] = []
+    cfg = MemoryConfig(chat_dir=tmp_path / "chat")
     sched, _ = make(
         tmp_path,
         [job(memory=True, persona="alice")],
         actions={"act": lambda j: Outcome.ok("fine")},
-        append_memory_fn=lambda p, r, c, ts, **kw: entries.append((r, c)) or True,
+        record_memory=True,
+        memory_config=cfg,
     )
     run_tick(sched)
-    assert ("assistant", "fine") in entries
+    entries = parse_jsonl(memory_file_path(cfg, "alice"))
+    assert any(e.role == "assistant" and e.content == "fine" for e in entries)
 
 
 # 4. Startup checks
@@ -496,20 +495,6 @@ def test_declaration_receiver_failure_marks_job_failed(tmp_path):
     run_tick(sched)
     assert paths(tmp_path).failed_path("sk", DAY).is_file()
     assert "DECLARATION_FAILED" in client.texts[0]
-
-
-def test_memory_write_failure_does_not_break_post(tmp_path):
-    def broken(*a, **kw):
-        raise OSError("disk full")
-
-    sched, client = make(
-        tmp_path,
-        [job(memory=True, persona="alice")],
-        actions={"act": lambda j: Outcome.ok("fine")},
-        append_memory_fn=broken,
-    )
-    run_tick(sched)
-    assert client.texts == ["fine"]
 
 
 def test_start_clears_stale_running_files(tmp_path):

@@ -649,7 +649,7 @@ No `__all__`. Public names: `DeclaredLine`, `DeclarationResult`, `DeclarationErr
 PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None,
     notify_channel_resolver=None, persona_channels=None, default_channel=None, record_memory=False,
     default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None,
-    append_memory_fn=None, actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
+    actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
     declaration_context=None, declaration_values=None, persona_post_display=False, default_post_kwargs=None,
     declaration_receivers=None, patrol_inbox_dir=None)
 ```

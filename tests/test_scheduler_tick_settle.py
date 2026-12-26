@@ -297,37 +297,6 @@ def test_skipped_outcome_marks_skipped_without_post(tmp_path):
     assert client.calls == []
 
 
-def test_memory_records_user_and_assistant_entries(tmp_path):
-    entries: list[tuple] = []
-
-    def record(persona, role, content, ts, **kw):
-        entries.append((persona, role, content))
-        return True
-
-    sched, _ = build(
-        tmp_path,
-        job_yaml("s", notify="post", memory=True, persona="p1", **SCHEDULED),
-        actions={"probe": Probe(Outcome.ok("report"))},
-        append_memory_fn=record,
-    )
-    tick(sched, at(9, 0))
-    assert [(p, r) for p, r, _ in entries] == [("p1", "user"), ("p1", "assistant")]
-    assert entries[1][2] == "report"
-
-
-def test_memory_disabled_writes_nothing(tmp_path):
-    entries: list[tuple] = []
-    sched, client = build(
-        tmp_path,
-        job_yaml("s", notify="post", memory=False, persona="p1", **SCHEDULED),
-        actions={"probe": Probe(Outcome.ok("report"))},
-        append_memory_fn=lambda *a, **k: entries.append(a) or True,
-    )
-    tick(sched, at(9, 0))
-    assert client.texts == ["report"]
-    assert entries == []
-
-
 # 6. run_once
 
 

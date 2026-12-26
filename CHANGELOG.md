@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- `PersonaScheduler` no longer accepts `append_memory_fn=`; passing it raises `ConfigError` (`CONFIG_INVALID`). Migration: pass `record_memory=True` with `memory_config=MemoryConfig(...)`; mltgnt then writes the user and assistant entries through `append_memory_entry`.
 - `MLTGNT_DEFAULT_ENGINE` is no longer read. `system_default_engine()` always returns `SYSTEM_DEFAULT_ENGINE` and raises `EngineConfigError` (code `ENV_REMOVED`) when the variable is set to a non-blank value. Migration: unset `MLTGNT_DEFAULT_ENGINE` and set `ops.engine` in each persona definition that should use another engine.
 - `mltgnt.skill.loader.load` now raises `SkillLoadError` (code `SKILL_UNKNOWN_KEY`) for unknown top-level SKILL.md frontmatter keys; the hint names the closest allowed key. `discover` logs and writes the hint to the diagnostics JSON. Migration: fix the key, or move host-specific data under top-level `extensions`.
 

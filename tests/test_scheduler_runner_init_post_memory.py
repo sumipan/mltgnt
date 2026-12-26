@@ -96,7 +96,6 @@ def write_persona(tmp_path: Path, name: str, slack: str = "") -> None:
     [
         dict(notify_channel_resolver=lambda j: "C", persona_channels={"a": "C"}),
         dict(notify_channel_resolver=lambda j: "C", default_channel="C"),
-        dict(record_memory=True, append_memory_fn=lambda *a, **k: True),
         dict(
             persona_post_display=True,
             persona_post_kwargs_resolver=lambda p, r: ({}, ""),
@@ -106,14 +105,11 @@ def write_persona(tmp_path: Path, name: str, slack: str = "") -> None:
     ids=[
         "resolver-persona-channels",
         "resolver-default-channel",
-        "record-memory-append-fn",
         "display-resolver",
         "default-kwargs-both-forms",
     ],
 )
 def test_conflicting_constructor_arguments_are_rejected(tmp_path, kwargs):
-    if kwargs.get("record_memory"):
-        kwargs["memory_config"] = MemoryConfig(chat_dir=tmp_path / "chat")
     with pytest.raises(ConfigError) as ei:
         PersonaScheduler(
             FakeClient(),
