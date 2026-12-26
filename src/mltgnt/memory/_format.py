@@ -29,12 +29,23 @@ from mltgnt.exceptions import MltgntError
 from mltgnt.memory.turn_records import RESULT_LINE_PREFIX, TOOL_LINE_PREFIX
 
 __all__ = [
+    "CODE_RECORD_INVALID",
     "MemoryEntry",
     "MemoryFormatError",
     "MemoryRef",
+    "STORE_VERSION",
+    "assemble_entries_text",
     "entry_from_json",
     "entry_to_json",
+    "format_timestamp",
+    "parse_jsonl",
+    "parse_timestamp",
+    "read_store_version",
+    "require_source",
     "require_store_version",
+    "source_label",
+    "to_storage_datetime",
+    "write_store_marker",
 ]
 
 STORE_VERSION = 2

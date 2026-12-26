@@ -6,7 +6,9 @@ from pathlib import Path
 
 from mltgnt.memory.dream.api import read_dream
 
-__all__: list[str] = []
+__all__ = [
+    "DreamSelector",
+]
 
 
 class DreamSelector:

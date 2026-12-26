@@ -13,7 +13,10 @@ from mltgnt.memory.dream._format import (
     dream_summary_to_json,
 )
 
-__all__: list[str] = []
+__all__ = [
+    "read_dream",
+    "write_dream",
+]
 
 
 def dream_json_path(persona_dir: Path, *, memory_dir_name: str = "memory") -> Path:

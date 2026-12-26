@@ -2,4 +2,8 @@
 from mltgnt.memory.dream._format import DreamSection, DreamSummary
 from mltgnt.memory.dream.api import read_dream, write_dream
 
-__all__: list[str] = []
+__all__ = [
+    "DreamSummary",
+    "read_dream",
+    "write_dream",
+]

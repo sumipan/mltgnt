@@ -46,7 +46,9 @@ No preamble, postscript, or metadata.
 
 _SECTION_RE = re.compile(r"^##\s+(.+?)\s*\n(.*?)(?=^##\s+|\Z)", re.MULTILINE | re.DOTALL)
 
-__all__: list[str] = []
+__all__ = [
+    "Synthesizer",
+]
 
 
 class Synthesizer:

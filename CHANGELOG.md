@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- `mltgnt.memory.dream` now exports `DreamSummary`, `read_dream` and `write_dream` in `__all__`, `mltgnt.memory.dream.selector` exports `DreamSelector`, and `mltgnt.memory.dream.synthesizer` exports `Synthesizer`. Import paths are unchanged.
 - `Synthesizer.synthesize` and `run_dream_action` require `timezone=`; dream summary `updated_at` uses the scheduler time zone instead of a fixed one. Migration: callers of `Synthesizer.synthesize` pass `timezone="<IANA name>"`. The `--timezone` help and the invalid-time-zone hints now describe `UTC` or the `Area/City` form.
 
 - `mltgnt.persona` exports `check_persona_fence` and `mltgnt.skill` exports `check_fence`, `check_import_fence` and `check_portable`; the CLI imports them from there. The skill frontmatter schema now has `examples`, and `examples` is accepted as a schema annotation.
