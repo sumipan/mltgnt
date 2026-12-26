@@ -5,10 +5,8 @@ from __future__ import annotations
 import re
 from collections.abc import Callable
 from datetime import datetime
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from mltgnt.config.language import get_language_pack
 from mltgnt.memory._format import MemoryEntry, assemble_entries_text
 from mltgnt.memory.dream._format import DreamSection, DreamSummary
 
@@ -30,19 +28,6 @@ No preamble, postscript, or metadata.
 [Memory entries]
 {entries_text}
 """
-
-_GLOBAL_SYNTH_PROMPT = """\
-Below are memory summaries for multiple personas. Cross all personas and build a unified user profile.
-
-Categories:
-{categories}
-
-Output format (strict):
-Separate each category with a `## CategoryName` heading; write body text only.
-Unify shared patterns across personas; note conflicting traits with context.
-No preamble, postscript, or metadata.
-
-{existing_block}{persona_blocks}"""
 
 _SECTION_RE = re.compile(r"^##\s+(.+?)\s*\n(.*?)(?=^##\s+|\Z)", re.MULTILINE | re.DOTALL)
 
@@ -82,24 +67,6 @@ class Synthesizer:
         merged = _merge_sections(existing, parsed)
         updated_at = datetime.now(ZoneInfo(timezone)).isoformat(timespec="seconds")
         return DreamSummary(persona=persona, sections=merged, updated_at=updated_at)
-
-
-def _list_chat_persona_stems(
-    chat_dir: Path,
-    exclude_stems: frozenset[str] | None = None,
-) -> list[str]:
-    """Return stems from persona .md files under chat_dir (persona-layer independent)."""
-    _exclude = get_language_pack().exclude_stems if exclude_stems is None else exclude_stems
-    if not chat_dir.is_dir():
-        return []
-    stems: list[str] = []
-    for path in chat_dir.iterdir():
-        if not path.is_file() or path.suffix.lower() != ".md":
-            continue
-        if path.stem in _exclude:
-            continue
-        stems.append(path.stem)
-    return sorted(stems)
 
 
 def _parse_sections(raw: str, *, source_entries: int) -> list[DreamSection]:

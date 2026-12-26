@@ -54,25 +54,3 @@ def write_dream(
     )
     schedule_commit(path, summary.persona, "dream", debounce_sec=commit_debounce_sec)
 
-
-def global_json_path(
-    chat_dir: Path,
-    *,
-    memory_dir_name: str = "memory",
-) -> Path:
-    return chat_dir / memory_dir_name / "global.json"
-
-
-def read_global(
-    chat_dir: Path,
-    *,
-    memory_dir_name: str = "memory",
-) -> DreamSummary | None:
-    path = global_json_path(chat_dir, memory_dir_name=memory_dir_name)
-    if not path.is_file():
-        return None
-    try:
-        text = path.read_text(encoding="utf-8")
-        return dream_summary_from_json(text)
-    except (OSError, json.JSONDecodeError, ValueError, TypeError):
-        return None

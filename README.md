@@ -154,7 +154,6 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.__main__` | Console-script entry: calls `mltgnt.cli.main.main` for `python -m mltgnt`. |
 | `mltgnt._atomic_write` | Atomic text write that keeps the mode of an existing file (wraps `ghdag.io.atomic_write_text`). |
 | `mltgnt._fence_common` | Shared fence scan helpers (outside importlinter layers). |
-| `mltgnt._llm_reply` | Normalize line-oriented LLM replies for strict token checks. |
 | `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. |
 | `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. |
 | `mltgnt.agent.__init__` | mltgnt.agent — persona turn flow (see mltgnt.agent.persona_turn). |
@@ -163,7 +162,6 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.ask.__init__` | Stamp-based questions for chat media. |
 | `mltgnt.ask.service` | Ask posting and reaction handling (`post_ask`, `answer_from_reaction`, `expire_asks`). |
 | `mltgnt.ask.store` | Persistent ask state (file-backed). |
-| `mltgnt.bridges.audit_adapter` | Maps mltgnt audit records onto ghdag `DagHooks` callbacks. |
 | `mltgnt.bridges.files_adapter`, `mltgnt.bridges.llm_adapter`, `mltgnt.persona.frontmatter`, `mltgnt.persona.loader`, `mltgnt.persona.registry`, `mltgnt.persona.runner`, `mltgnt.persona.schema`, `mltgnt.routing.triage` | No module docstring. |
 | `mltgnt.bridges.ghdag_bridge` | mltgnt.bridges.ghdag_bridge — wrapper around TaskQueue + wait_for_result. |
 | `mltgnt.bridges.notes_git` | Git snapshot and path-scoped commits for the notes tree (internal). |

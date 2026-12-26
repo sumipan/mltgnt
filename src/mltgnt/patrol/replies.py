@@ -11,7 +11,7 @@ from pathlib import Path
 
 from ghdag.io import append_jsonl
 
-__all__ = ["PatrolReply", "append_reply", "drop_before", "read_replies"]
+__all__ = ["PatrolReply", "append_reply", "read_replies"]
 
 _log = logging.getLogger(__name__)
 
@@ -119,17 +119,3 @@ def read_replies(
         new_offsets[path.name] = offset
     return replies, new_offsets
 
-
-def drop_before(inbox_dir: Path, day: date) -> None:
-    """Delete ``YYYY-MM-DD.jsonl`` files strictly older than ``day``."""
-    if not inbox_dir.is_dir():
-        return
-    for path in inbox_dir.iterdir():
-        if not path.is_file() or path.suffix != ".jsonl":
-            continue
-        try:
-            file_day = date.fromisoformat(path.stem)
-        except ValueError:
-            continue
-        if file_day < day:
-            path.unlink(missing_ok=True)
