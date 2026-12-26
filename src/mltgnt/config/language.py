@@ -6,7 +6,15 @@ import unicodedata
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 
-__all__ = ["LanguagePack", "get_language_pack", "set_language_pack"]
+__all__ = [
+    "LanguagePack",
+    "get_language_pack",
+    "set_language_pack",
+    "is_cancel_request",
+    "has_cancel_word",
+    "is_approval",
+    "mentions_word",
+]
 
 
 @dataclass(frozen=True)

@@ -33,6 +33,10 @@ __all__ = [
     "set_host_roots",
     "set_notes_commit_config",
     "set_skill_config",
+    "get_host_roots",
+    "get_notes_commit_config",
+    "get_skill_config",
+    "DEFAULT_WEIGHT_MAP",
 ]
 
 _T = TypeVar("_T")

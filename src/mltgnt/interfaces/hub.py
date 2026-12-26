@@ -18,6 +18,9 @@ __all__ = [
     "format_author",
     "parse_author",
     "split_sender_prefix",
+    "HubRevision",
+    "format_sender_prefix",
+    "validate_identifier",
 ]
 
 HUMAN_PERSONA_AUTHOR = "user"
@@ -48,7 +51,7 @@ _ADDRESS_KEYS = frozenset({"host", "persona"})
 _ATTACHMENT_KEYS = frozenset({"name", "content_type", "uri"})
 
 
-def _validate_identifier(value: str, *, field: str) -> str:
+def validate_identifier(value: str, *, field: str) -> str:
     if not _IDENTIFIER_RE.fullmatch(value):
         raise ValueError(f"invalid {field}: {value!r}")
     if ".." in value:
@@ -78,7 +81,7 @@ def parse_author(author: str) -> HubAddress:
     if "/" not in author:
         raise ValueError(f"invalid author: {author!r}")
     host, tail = author.split("/", 1)
-    _validate_identifier(host, field="host")
+    validate_identifier(host, field="host")
     if tail == HUMAN_PERSONA_AUTHOR:
         return HubAddress(host, None)
     _validate_persona(tail)
@@ -185,7 +188,7 @@ class HubAddress:
     persona: str | None
 
     def __post_init__(self) -> None:
-        _validate_identifier(self.host, field="host")
+        validate_identifier(self.host, field="host")
         if self.persona is not None:
             _validate_persona(self.persona)
 
@@ -249,7 +252,7 @@ class HubMessage:
     display: HubDisplay | None = None
 
     def to_row(self) -> dict[str, Any]:
-        _validate_identifier(self.room, field="room")
+        validate_identifier(self.room, field="room")
         if self.hop < 0:
             raise ValueError(f"invalid hop: {self.hop}")
         if self.kind not in _HUB_KINDS:
@@ -357,7 +360,7 @@ class HubMessage:
         room = row.get("room")
         if not isinstance(room, str):
             raise ValueError(f"invalid room: {room!r}")
-        _validate_identifier(room, field="room")
+        validate_identifier(room, field="room")
         hop = row.get("hop", 0)
         if not isinstance(hop, int) or hop < 0:
             raise ValueError(f"invalid hop: {hop!r}")

@@ -9,7 +9,7 @@ from typing import Any
 from ghdag.io import atomic_write_text
 from mltgnt.media._core.config import MediaConfig
 
-__all__: list[str] = []
+__all__: list[str] = ["PendingStore"]
 
 
 class PendingStore:

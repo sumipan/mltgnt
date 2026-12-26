@@ -16,7 +16,13 @@ from mltgnt.media.webchat.config import WebChatMediaConfig, WebPushConfig
 from mltgnt.media.webchat.inbound import DEFAULT_AUTHOR
 from mltgnt.media.webchat.store import WebChatStore
 
-__all__: list[str] = []
+__all__: list[str] = [
+    "PushSubscriptionStore",
+    "PushWorker",
+    "push_enabled",
+    "validate_delete_body",
+    "validate_subscription",
+]
 
 _log = logging.getLogger(__name__)
 

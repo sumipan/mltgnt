@@ -2,7 +2,7 @@ from typing import Protocol, runtime_checkable
 
 from ._runner import DaemonRunner
 
-__all__ = ["DaemonComponent"]
+__all__ = ["DaemonComponent", "DaemonRunner"]
 
 
 @runtime_checkable

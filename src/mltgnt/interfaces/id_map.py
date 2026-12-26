@@ -12,6 +12,7 @@ __all__ = [
     "storage_key",
     "to_conversation_id",
     "to_message_id",
+    "conversation_id_from_storage_key",
 ]
 
 _SEP = ":"

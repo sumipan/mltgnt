@@ -6,7 +6,7 @@ from mltgnt.interfaces.hub import HubMessage, format_author, format_sender_prefi
 from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 
-__all__: list[str] = []
+__all__: list[str] = ["to_media_event"]
 
 
 def to_media_event(message: HubMessage, *, space_prefix: str) -> MediaEvent:

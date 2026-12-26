@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Literal
 if TYPE_CHECKING:
     from mltgnt.media.webchat.config import WebChatMediaConfig
 
-__all__: list[str] = []
+__all__: list[str] = ["manifest", "resolve_pwa_icon", "safe_asset_path", "service_worker_source"]
 
 _PWA_ICON_FIELD = {192: "pwa_icon_192", 512: "pwa_icon_512"}
 

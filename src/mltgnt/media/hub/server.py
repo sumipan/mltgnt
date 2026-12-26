@@ -17,11 +17,16 @@ import yaml
 from mltgnt import __version__
 from mltgnt.env import live_environ
 from mltgnt.exceptions import ConfigError
-from mltgnt.interfaces.hub import HubMessage, HubRevision, _validate_identifier, parse_author
+from mltgnt.interfaces.hub import (
+    HubMessage,
+    HubRevision,
+    parse_author,
+    validate_identifier as _validate_identifier,
+)
 from mltgnt.media._core.jsonl_store import JsonlMessageStore, MemoryMessageStore, MESSAGE_KINDS, parse_event_id
 from mltgnt.media.hub.guard import GuardConfig, check
 
-__all__ = ["HubServerConfig", "load_server_config"]
+__all__ = ["HubServerConfig", "load_server_config", "serve"]
 
 _log = logging.getLogger(__name__)
 _EXTRA_HINT = "fastapi is not installed; install the extra: pip install 'mltgnt[hub]'"

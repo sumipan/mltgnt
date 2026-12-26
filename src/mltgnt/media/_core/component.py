@@ -11,7 +11,7 @@ import threading
 from collections.abc import Callable, Sequence
 from typing import Literal
 
-__all__: list[str] = []
+__all__: list[str] = ["MediaBridgeComponent"]
 
 _log = logging.getLogger(__name__)
 

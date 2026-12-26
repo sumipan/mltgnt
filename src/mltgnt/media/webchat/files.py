@@ -15,7 +15,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-__all__: list[str] = []
+__all__: list[str] = ["WebChatFiles"]
 
 CONTENT_TYPES: Mapping[str, str] = {
     "image/png": "png",

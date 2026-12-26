@@ -14,7 +14,7 @@ from typing import Any, NamedTuple
 
 from ghdag.io import append_jsonl
 
-__all__: list[str] = []
+__all__: list[str] = ["JsonlMessageStore", "MemoryMessageStore", "MESSAGE_KINDS", "parse_event_id"]
 
 _MEMORY_MAX_ROWS = 100
 

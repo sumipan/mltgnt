@@ -11,7 +11,7 @@ from types import MappingProxyType
 from mltgnt.exceptions import MediaConfigError
 from mltgnt.media._core.config import MediaConfig
 
-__all__ = ["WebChatChannel", "WebChatMediaConfig", "WebPushConfig"]
+__all__ = ["WebChatChannel", "WebChatMediaConfig", "WebPushConfig", "ResolvedWebChatChannel"]
 
 
 def validate_header_meters_url(value: str | None) -> str | None:

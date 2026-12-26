@@ -12,9 +12,7 @@ ALLOWED_MODULES = frozenset(
         "mltgnt._source_markers",
     }
 )
-ALLOWED_NAMES = frozenset(
-    {("src/mltgnt/media/hub/server.py", "mltgnt.interfaces.hub", "_validate_identifier")}
-)
+ALLOWED_NAMES: frozenset[tuple[str, str, str]] = frozenset()
 
 
 def _is_dunder(name: str) -> bool:

@@ -16,7 +16,7 @@ from typing import Any
 
 from mltgnt.media._core.jsonl_store import JsonlMessageStore
 
-__all__: list[str] = []
+__all__: list[str] = ["WebChatStore"]
 
 
 class WebChatStore(JsonlMessageStore):

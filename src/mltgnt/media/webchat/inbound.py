@@ -16,7 +16,7 @@ from mltgnt.interfaces import id_map
 from mltgnt.media._core.types import MediaEvent
 from mltgnt.media.webchat.files import WebChatFiles
 
-__all__: list[str] = []
+__all__: list[str] = ["DEFAULT_AUTHOR", "file_entries", "to_media_event"]
 
 DEFAULT_AUTHOR = "user"
 MAX_FILES = 10

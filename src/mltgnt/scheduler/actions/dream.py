@@ -12,7 +12,7 @@ from mltgnt.memory.dream.synthesizer import Synthesizer
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.outcome import Outcome
 
-__all__: list[str] = []
+__all__: list[str] = ["run_dream_action"]
 
 def _resolve_dream_llm(memory_config: MemoryConfig) -> tuple[str, str]:
     """Return (engine, model) for the dream synthesis call."""

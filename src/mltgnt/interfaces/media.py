@@ -10,7 +10,7 @@ from enum import Enum
 from collections.abc import Mapping
 from typing import Any, Protocol, runtime_checkable
 
-__all__ = ["Status", "MediaClient"]
+__all__ = ["Status", "MediaClient", "adapt_client"]
 
 
 class Status(str, Enum):

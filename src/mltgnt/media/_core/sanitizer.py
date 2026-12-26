@@ -9,7 +9,7 @@ import json
 import re
 from collections.abc import Callable, Iterable
 
-__all__: list[str] = []
+__all__: list[str] = ["dedupe_trailing_repeated_block", "extract_final_assistant_text", "sanitize_result_body", "strip_leading_paragraphs"]
 
 _PARAGRAPH_SPLIT_RE = re.compile(r"\n{2,}")
 
