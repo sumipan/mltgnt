@@ -10,6 +10,7 @@ import logging
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 
@@ -82,7 +83,7 @@ def write_post_content(uid: str, content: str) -> str:
     posts = _posts_dir()
     posts.mkdir(parents=True, exist_ok=True)
     target = posts / f"{uid}.md"
-    target.write_text(content, encoding="utf-8")
+    atomic_write_text(target, content)
     return str(target)
 
 

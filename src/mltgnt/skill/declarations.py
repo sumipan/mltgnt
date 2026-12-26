@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt._punctuation import is_comma, is_full_stop, is_middle_dot
 from mltgnt.exceptions import MltgntError
 from mltgnt.skill.models import Declaration, SkillMeta
@@ -317,7 +318,8 @@ def run_declaration(
     )
 
     input_dir.mkdir(parents=True, exist_ok=True)
-    input_path.write_text(
+    atomic_write_text(
+        input_path,
         json.dumps(
             {
                 "name": line.declaration.name,
@@ -327,7 +329,6 @@ def run_declaration(
             ensure_ascii=False,
         )
         + "\n",
-        encoding="utf-8",
     )
 
     from mltgnt.bridges.ghdag_bridge import run_job

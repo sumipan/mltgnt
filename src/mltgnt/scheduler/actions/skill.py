@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 
 from ghdag.dag import DONE_FANOUT_CHILD_FAILED
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.bridges import notes_git
 from mltgnt.config import get_host_roots, get_notes_commit_config
 from mltgnt.scheduler.fanout import fanout_prompt_suffix
@@ -371,7 +372,7 @@ def _write_upstream_file(
     upstream_dir.mkdir(parents=True, exist_ok=True)
     path = upstream_dir / f"{safe_id}-{request_id}.txt"
     text = raw if isinstance(raw, str) else str(raw)
-    path.write_text(text, encoding="utf-8")
+    atomic_write_text(path, text)
     return path
 
 

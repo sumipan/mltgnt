@@ -9,6 +9,7 @@ import json
 import logging
 from pathlib import Path
 
+from mltgnt._atomic_write import atomic_write_text
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.skill.lint import lint_skill_meta
 from mltgnt.skill.schema import Finding
@@ -52,9 +53,9 @@ def _write_unresolved_diagnosis(
         "path": str(skill_path.relative_to(base)),
         "errors": errors,
     }
-    (diagnostics_dir / f"{skill_name}.json").write_text(
+    atomic_write_text(
+        diagnostics_dir / f"{skill_name}.json",
         json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
     )
 
 

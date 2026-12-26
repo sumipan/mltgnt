@@ -7,15 +7,12 @@ SRC = Path(__file__).resolve().parents[2] / "src" / "mltgnt"
 ALLOWED: dict[tuple[str, str], str] = {
     ("bridges/ghdag_bridge.py", "open-write"): "result file inside a TemporaryDirectory handed to parse_fanout_spec",
     ("cli/skill.py", "write_text"): "user-chosen --out file of a CLI command",
-    ("conversation/thread_index.py", "write_text"): "reply body file, not yet migrated",
     ("conversation/thread_queue.py", "os.replace"): "moves a rejected inbox file; a move, not a write",
     ("daemon/_pidlock.py", "fcntl"): "PID lock holds an flock for the process lifetime",
     ("daemon/_pidlock.py", "write_text"): "PID file fallback when fcntl is missing",
     ("media/webchat/push.py", "fcntl"): "best-effort flock that must work when fcntl is missing",
-    ("scheduler/actions/skill.py", "write_text"): "upstream text file, not yet migrated",
+    ("memory/api.py", "O_EXCL"): "memory lock needs a wait limit and removes stale lock files left by dead holders",
     ("skill/command_tools.py", "write_text"): "executable shim script, chmod follows",
-    ("skill/declarations.py", "write_text"): "declaration input JSON, not yet migrated",
-    ("skill/loader.py", "write_text"): "diagnostics JSON, not yet migrated",
 }
 
 
@@ -55,9 +52,14 @@ def _forbidden_hits(path: Path) -> list[tuple[int, str]]:
                 mode = node.args[1] if len(node.args) > 1 else _kw_mode(node)
                 if _mode_is_write(mode):
                     hits.append((node.lineno, "open-write"))
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "O_EXCL" and isinstance(node.value, ast.Name) and node.value.id == "os":
+                hits.append((node.lineno, "O_EXCL"))
         elif isinstance(node, ast.ImportFrom):
             if node.module == "os" and any(a.name == "replace" for a in node.names):
                 hits.append((node.lineno, "os.replace"))
+            if node.module == "os" and any(a.name == "O_EXCL" for a in node.names):
+                hits.append((node.lineno, "O_EXCL"))
             elif node.module == "fcntl":
                 hits.append((node.lineno, "fcntl"))
         elif isinstance(node, ast.Import):
@@ -101,7 +103,9 @@ def test_scanner_reports_each_forbidden_primitive(tmp_path):
         "os.replace(a, b)\n"
         "from os import replace\n"
         "import fcntl\n"
-        "from fcntl import flock\n",
+        "from fcntl import flock\n"
+        "fd = os.open(p, os.O_CREAT | os.O_EXCL)\n"
+        "from os import O_EXCL\n",
         encoding="utf-8",
     )
     assert sorted(_forbidden_hits(f)) == [
@@ -112,6 +116,8 @@ def test_scanner_reports_each_forbidden_primitive(tmp_path):
         (5, "os.replace"),
         (6, "fcntl"),
         (7, "fcntl"),
+        (8, "O_EXCL"),
+        (9, "O_EXCL"),
     ]
 
 
