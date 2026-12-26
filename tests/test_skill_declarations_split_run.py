@@ -98,6 +98,60 @@ def test_parse_rejects_invalid(item):
         parse_declaration_item(item)
 
 
+def test_parse_memory_accepted():
+    d = parse_declaration_item({"name": "NOTE", "payload": "text", "memory": True})
+    assert d.memory is True
+    assert parse_declaration_item({"name": "NOTE"}).memory is False
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"name": "X", "payload": "text", "memory": "yes"},
+        {"name": "X", "payload": "json", "memory": True},
+        {"name": "X", "payload": "none", "memory": True},
+        {"name": "X", "memory": True},
+        {"name": "X", "payload": "text", "memory": True, "run": ["h"]},
+    ],
+)
+def test_parse_memory_invalid(item):
+    with pytest.raises(DeclarationError) as ei:
+        parse_declaration_item(item)
+    assert ei.value.code == "SKILL_DECLARATION_INVALID"
+    assert ei.value.hint
+    assert isinstance(ei.value, ValueError)
+
+
+def test_parse_two_memory_entries_rejected():
+    from mltgnt.skill.declarations import parse_declarations_frontmatter
+
+    raw = [
+        {"name": "A_NOTE", "payload": "text", "memory": True},
+        {"name": "B_NOTE", "payload": "text", "memory": True},
+    ]
+    with pytest.raises(DeclarationError) as ei:
+        parse_declarations_frontmatter(raw)
+    assert ei.value.code == "SKILL_DECLARATION_INVALID"
+    assert ei.value.hint and isinstance(ei.value, ValueError)
+    assert "A_NOTE" in str(ei.value) and "B_NOTE" in str(ei.value)
+
+
+def test_discover_logs_declaration_hint(tmp_path, caplog):
+    from mltgnt.skill import discover
+
+    d = tmp_path / "skills" / "bad"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(
+        "---\nname: bad\ndescription: d\ndeclarations:\n"
+        "  - name: NOTE\n    memory: true\n---\nbody\n",
+        encoding="utf-8",
+    )
+    with caplog.at_level("ERROR"):
+        metas = discover([tmp_path / "skills"])
+    assert "bad" not in metas
+    assert "(hint: set `payload: text`" in caplog.text
+
+
 # 2. Line splitting
 
 

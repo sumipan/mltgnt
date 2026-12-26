@@ -213,6 +213,18 @@ def test_declaration_without_receiver_blocks_start(tmp_path):
     no_thread(sched)
 
 
+def test_memory_declaration_needs_no_receiver(tmp_path):
+    write_skill(
+        tmp_path,
+        "mem-skill",
+        "declarations:\n  - name: MEMORY_NOTE\n    payload: text\n    memory: true\n",
+    )
+    sched, _ = make(tmp_path, [skill_job("mem-skill")])
+    assert sched._missing_declaration_receivers(
+        sched._load_jobs(), sched._discover_skills()
+    ) == []
+
+
 def test_requires_without_provided_capabilities_blocks_start(tmp_path):
     write_skill(tmp_path, "req-skill", "requires:\n  - gpu\n")
     assert get_skill_config().provided_capabilities is None

@@ -60,7 +60,7 @@ Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints 
 - Scheduler built-in actions: `noop`, `skill`, `patrol`, optional `memory_dream`, `memory_reflect` and `turn`. See [Scheduler jobs](README.md#scheduler-jobs).
 - The schedule path (`yaml_path` / `SchedulerConfig.schedule_yaml`) may be a file or a directory of `*.yaml` files; duplicate job ids raise `SCHEDULE_INVALID`. See [Scheduler jobs](README.md#scheduler-jobs).
 - `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]` and `ack_reply_result(...)`. See [Scheduler jobs](README.md#scheduler-jobs).
-- `mltgnt.skill.missing_requires` and `mltgnt.skill.declarations`. See [`mltgnt.skill`](README.md#mltgntskill) and [`mltgnt.skill.declarations`](README.md#mltgntskilldeclarations).
+- `mltgnt.skill.missing_requires` and `mltgnt.skill.declarations` (a declaration with `memory: true` replaces the text a scheduled job records in memory). See [`mltgnt.skill`](README.md#mltgntskill) and [`mltgnt.skill.declarations`](README.md#mltgntskilldeclarations).
 - `MediaBridge.release`, `MediaBridge.handle_reaction`, `HookRegistry.on_reaction`. See [`mltgnt.media`](README.md#mltgntmedia).
 - `mltgnt.ask.post_ask` and `mltgnt.ask.answer_from_reaction`. See [`mltgnt.ask`](README.md#mltgntask-mltgntbridges-mltgntdaemon).
 

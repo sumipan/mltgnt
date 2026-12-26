@@ -50,9 +50,9 @@ class DeclarationError(MltgntError, ValueError):
 
     code = "SKILL_DECLARATION_INVALID"
 
-    def __init__(self, reasons: list[str]) -> None:
+    def __init__(self, reasons: list[str], hint: str | None = None) -> None:
         self.reasons = list(reasons)
-        super().__init__("\n".join(self.reasons))
+        super().__init__("\n".join(self.reasons), hint=hint)
 
 
 def is_path_like_arg(arg: str, *, index: int) -> bool:
@@ -413,12 +413,32 @@ def parse_declaration_item(item: dict) -> Declaration:
         raise ValueError(
             f"declaration approval must be true or false: {approval_raw!r}"
         )
+    memory_raw = item.get("memory", False)
+    if not isinstance(memory_raw, bool):
+        raise DeclarationError(
+            [f"declaration {name!r} memory must be true or false: {memory_raw!r}"],
+            hint="use `memory: true` or `memory: false`",
+        )
+    if memory_raw and payload != "text":
+        raise DeclarationError(
+            [f"declaration {name!r} with memory requires payload: text (got {payload!r})"],
+            hint="set `payload: text` on the declaration",
+        )
+    if memory_raw and run_tuple:
+        raise DeclarationError(
+            [f"declaration {name!r} with memory must not have run"],
+            hint=(
+                "remove `run`, or use a separate declaration; a line with `run` "
+                "is consumed by its handler and never reaches the recording step"
+            ),
+        )
     return Declaration(
         name=name,
         run=run_tuple,
         payload=payload,
         needs=tuple(needs_raw),
         approval=approval_raw,
+        memory=memory_raw,
     )
 
 
@@ -428,4 +448,14 @@ def parse_declarations_frontmatter(raw: Any) -> list[Declaration]:
         return []
     if not isinstance(raw, list):
         raise ValueError(f"declarations field must be a list: {raw!r}")
-    return [parse_declaration_item(item) for item in raw]
+    decls = [parse_declaration_item(item) for item in raw]
+    memory_names = [d.name for d in decls if d.memory]
+    if len(memory_names) > 1:
+        raise DeclarationError(
+            [
+                "only one declaration may have memory: true, found: "
+                + ", ".join(repr(n) for n in memory_names)
+            ],
+            hint="keep `memory: true` on one entry",
+        )
+    return decls

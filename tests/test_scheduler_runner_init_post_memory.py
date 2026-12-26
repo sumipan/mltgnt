@@ -437,3 +437,75 @@ def test_day_rollover_prunes_old_state_and_tolerates_failure(tmp_path, monkeypat
     monkeypatch.setattr(sched.paths, "prune", lambda *a, **k: 1 / 0)
     tick(sched, datetime(2030, 1, 16, 9, 0, tzinfo=UTC))
     assert probe.ran == 2
+
+
+# 6. Skill declaration with memory: true replaces the recorded text
+
+
+def _note_line(payload, mark="ok"):
+    from mltgnt.skill.declarations import DeclaredLine
+    from mltgnt.skill.models import Declaration
+
+    return DeclaredLine(
+        skill="s",
+        skill_dir=Path("."),
+        declaration=Declaration(name="MEMORY_NOTE", run=(), payload="text", memory=True),
+        payload=payload,
+        raw=f"MEMORY_NOTE: {payload}",
+        mark=mark,
+    )
+
+
+def _run_note_job(tmp_path, body, lines, fail=False):
+    cfg = MemoryConfig(chat_dir=tmp_path / "chat")
+    write_persona(tmp_path, "alice")
+
+    def action(job):
+        if fail:
+            return Outcome.failed("BOOM", "it broke")
+        return Outcome.ok(body, declarations=tuple(lines))
+
+    sched, client = build(
+        tmp_path,
+        job_yaml(
+            "a", mode="interval", interval_minutes=10, notify="post",
+            persona="alice", memory=True,
+        ),
+        actions={"probe": action},
+        record_memory=True,
+        memory_config=cfg,
+    )
+    tick(sched, at(9, 0))
+    entries = parse_jsonl(memory_file_path(cfg, "alice"))
+    return client, [e.content for e in entries if e.role == "assistant"]
+
+
+def test_memory_declaration_replaces_recorded_text(tmp_path):
+    client, stored = _run_note_job(tmp_path, "long report", [_note_line("short note")])
+    assert stored == ["short note"]
+    assert client.calls[0][0] == "long report"
+    assert "MEMORY_NOTE" not in client.calls[0][0]
+
+
+def test_memory_declarations_are_joined_in_order(tmp_path):
+    _, stored = _run_note_job(
+        tmp_path, "report", [_note_line("one"), _note_line("  "), _note_line("two")]
+    )
+    assert stored == ["one\ntwo"]
+
+
+@pytest.mark.parametrize("lines", [[], [_note_line("   ")], [_note_line("x", mark="unreadable")]])
+def test_memory_declaration_absent_or_blank_stores_posted_text(tmp_path, lines):
+    _, stored = _run_note_job(tmp_path, "posted", lines)
+    assert stored == ["posted"]
+
+
+def test_memory_declaration_with_empty_body_stores_note(tmp_path):
+    client, stored = _run_note_job(tmp_path, "", [_note_line("only note")])
+    assert stored == ["only note"]
+    assert client.calls == []
+
+
+def test_memory_declaration_failed_run_stores_failure(tmp_path):
+    _, stored = _run_note_job(tmp_path, "x", [_note_line("note")], fail=True)
+    assert len(stored) == 1 and stored[0].startswith("[FAILED] ")

@@ -13,6 +13,7 @@
 
 ### Other changes
 
+- A skill declaration with `memory: true` (and `payload: text`, no `run`) makes a scheduled skill job store that line's payload in persona memory instead of the posted text; such a line needs no receiver. Invalid `memory` use raises `DeclarationError` with a hint, and `discover` now logs the hint of a parse error.
 - `schedule_yaml` / `yaml_path` / `load_schedule_jobs` accept a directory: its direct `*.yaml` files are read in file name order and joined into one job list. Errors from a file in a directory start with the file name.
 
 - The memory lock (`persona_memory_lock`) uses `flock` through `ghdag.io.file_lock`; a crashed holder no longer blocks writes because the operating system releases the lock. The `.lock-memory-<persona>` file stays in `chat_dir` (`append_memory_entry`) and in the memory store directory (`SemanticStore`) after release. If either directory is inside a git notes tree, add `.lock-memory-*` to its `.gitignore` (the pattern covers both), or the notes commit picks the file up once. A negative `timeout_sec` now makes one attempt instead of yielding `False` at once.

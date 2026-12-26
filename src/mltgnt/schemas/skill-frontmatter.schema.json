@@ -219,9 +219,25 @@
           "approval": {
             "type": "boolean",
             "default": false
+          },
+          "memory": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, the payload of this line is stored in persona memory in place of the posted text of a scheduled job. Needs payload text, no run, and at most one such entry per skill."
           }
         },
         "allOf": [
+          {
+            "if": {
+              "required": ["memory"],
+              "properties": {"memory": {"const": true}}
+            },
+            "then": {
+              "required": ["payload"],
+              "properties": {"payload": {"const": "text"}},
+              "not": {"required": ["run"]}
+            }
+          },
           {
             "if": {
               "required": [
@@ -429,6 +445,13 @@
       },
       "requires": ["notes"],
       "side_effects": {"writes": ["report.md"]}
+    },
+    {
+      "name": "weekly-sales",
+      "description": "Post a weekly sales report and leave a short note for memory.",
+      "declarations": [
+        {"name": "MEMORY_NOTE", "payload": "text", "memory": true}
+      ]
     }
   ]
 }

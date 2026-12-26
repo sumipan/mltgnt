@@ -96,3 +96,34 @@ def test_unknown_key_hint_suggests_closest_key() -> None:
     findings = validate_frontmatter({"description": "d", "trigers": ["x"]})
     hints = [f.hint for f in findings if "trigers" in f.message]
     assert hints and hints[0].startswith("did you mean 'triggers'?")
+
+
+def test_declaration_item_keys_match_schema_properties() -> None:
+    import ast
+    import inspect
+    import textwrap
+
+    from mltgnt.skill.declarations import parse_declaration_item
+
+    tree = ast.parse(textwrap.dedent(inspect.getsource(parse_declaration_item)))
+    read: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "get"
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "item"
+            and node.args
+            and isinstance(node.args[0], ast.Constant)
+        ):
+            read.add(node.args[0].value)
+        elif (
+            isinstance(node, ast.Compare)
+            and isinstance(node.left, ast.Constant)
+            and isinstance(node.left.value, str)
+            and any(isinstance(op, ast.In) for op in node.ops)
+            and any(isinstance(c, ast.Name) and c.id == "item" for c in node.comparators)
+        ):
+            read.add(node.left.value)
+    assert read == set(load_schema()["properties"]["declarations"]["items"]["properties"])

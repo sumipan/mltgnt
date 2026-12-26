@@ -408,7 +408,7 @@ class PersonaScheduler(BaseRunner):
             if meta is None:
                 continue
             for decl in meta.declarations:
-                if decl.run:
+                if decl.run or decl.memory:
                     continue
                 if decl.name not in self._declaration_receivers:
                     reasons.append(
@@ -528,6 +528,8 @@ class PersonaScheduler(BaseRunner):
         post_text: str,
         success: bool,
         fired_at: datetime,
+        *,
+        memory_text: str = "",
     ) -> None:
         """Record schedule-task results into memory.
 
@@ -545,6 +547,8 @@ class PersonaScheduler(BaseRunner):
         persona_stem = job.persona or ""
         if not persona_stem:
             return
+        if success and memory_text:
+            post_text = memory_text
         if success and not post_text:
             # Nothing was posted, so there is nothing to remember either.
             return
@@ -879,6 +883,14 @@ class PersonaScheduler(BaseRunner):
                 )
             if outcome.outcome == "ok":
                 msg = outcome.body
+                memory_note = "\n".join(
+                    ln.payload.strip()
+                    for ln in outcome.declarations
+                    if ln.declaration.memory
+                    and ln.mark == "ok"
+                    and isinstance(ln.payload, str)
+                    and ln.payload.strip()
+                )
                 for line in outcome.declarations:
                     if line.declaration.run or line.mark != "ok":
                         continue
@@ -912,7 +924,9 @@ class PersonaScheduler(BaseRunner):
                 if notify:
                     if msg:
                         self._post(job, msg)
-                    self._record_to_memory(job, msg, True, fired_at)
+                    self._record_to_memory(
+                        job, msg, True, fired_at, memory_text=memory_note
+                    )
                 if fire_chain:
                     self._fire_chain_every_run(job, d, msg)
                 return outcome

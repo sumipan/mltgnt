@@ -444,7 +444,7 @@ The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgn
 | `every_day_at`, `window_start`, `window_end`, `interval_minutes` | `null` | `HH:MM`; minutes for `interval_minutes` |
 | `every_week_on` | `null` | One day name (`monday` to `sunday`) or a list of them; only for `scheduled` and `fuzzy_window` |
 | `fuzzy_method`, `on_window_missed` | `hash`, `notify` | `hash` or `random`; `notify`, `silent`, or `mark_done` |
-| `action_args`, `timeout_seconds`, `memory` | `{}`, `600`, `false` | Mapping; wait timeout (`action_args.timeout_seconds` wins); `memory` records results to persona memory |
+| `action_args`, `timeout_seconds`, `memory` | `{}`, `600`, `false` | Mapping; wait timeout (`action_args.timeout_seconds` wins); `memory` records results to persona memory; a skill declaration with `memory: true` replaces the recorded text with its payload |
 | `depends_on`, `on_chain_failure` | `[]`, `abort_notify` | `depends_on` must be a list of upstream job ids (`null` means none). `on_chain_failure` must be `abort_notify` (posts a chain failure notice) or `silent` (does not); other values raise `SCHEDULE_INVALID` |
 | `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`; fires after every successful upstream run and passes its body as `upstream_output` |
 
@@ -647,6 +647,18 @@ DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) an
 
 No `__all__`. Public names: `DeclaredLine`, `DeclarationResult`, `DeclarationError`, `split_declarations`, `check_declarations`, `run_declaration`, `parse_declaration_item`, `parse_declarations_frontmatter`, `parse_run_frontmatter`, `build_run_command`, `resolve_run_argv`, `is_path_like_arg`, `declaration_line_re`.
 
+Keys of a `declarations` entry in SKILL.md frontmatter:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `name` | required | Line name, `^[A-Z][A-Z0-9_]*$` |
+| `payload` | `none` | `none`, `text` or `json` |
+| `run` | none | Handler argv; a line with `run` is consumed by its handler |
+| `needs` | `[]` | Context keys the handler needs (requires `run`) |
+| `approval` | `false` | Ask for approval before running (requires `run`) |
+| `memory` | `false` | Scheduled skill job: store this line's payload in persona memory in place of the posted text. Needs `payload: text`, no `run`, and at most one entry per skill; needs no receiver |
+
+
 ### `mltgnt.scheduler`
 
 | Module | Names |
@@ -715,7 +727,7 @@ An instance may carry another code than its class default.
 | `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, or a hub server room mapping has unknown keys; the hint names the field or lists the allowed keys |
 | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid, has unknown keys or repeats a job id; `run-once` names an unknown job or one whose running marker exists |
 | `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
-| `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails |
+| `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails, or a declaration entry is invalid at load time |
 | `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_SKIP_CONFLICT`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed or conflict; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
 | `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |

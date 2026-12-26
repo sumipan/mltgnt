@@ -217,11 +217,14 @@ def discover(
                 md = md_read(str(skill_file.relative_to(base)), repo_root=base)
                 meta = build_meta(md.frontmatter, skill_file)
             except Exception as e:
+                err_hint = getattr(e, "hint", None)
+                hint_text = f" (hint: {err_hint})" if err_hint else ""
                 _log.error(
-                    "Parse error (skill not loaded): %s: %s "
+                    "Parse error (skill not loaded): %s: %s%s "
                     "(fix the SKILL.md frontmatter)",
                     skill_file,
                     e,
+                    hint_text,
                 )
                 continue
 

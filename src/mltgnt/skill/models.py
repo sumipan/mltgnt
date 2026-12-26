@@ -49,6 +49,7 @@ class Declaration:
     payload: str = "none"  # "none" | "text" | "json"
     needs: tuple[str, ...] = ()
     approval: bool = False
+    memory: bool = False
 
 
 @dataclass(frozen=True)
