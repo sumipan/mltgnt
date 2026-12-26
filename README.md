@@ -52,15 +52,15 @@ Extras install as `mltgnt[<name>]` in the same pip line form.
 
 ## Quick Start
 
-This example needs no LLM and no network. It loads a persona, appends a memory entry, runs the work loop with a scripted LLM, and writes a skill that the CLI then checks.
+This example needs no LLM and no network. It loads a persona, appends a memory entry, runs one persona turn with a scripted caller, and writes a skill that the CLI then checks.
 
 ```python
-import json
 from datetime import UTC, datetime
 from pathlib import Path
 
-from mltgnt.agent import WorkLoopConfig, run_work_loop
+from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.config import MemoryConfig
+from mltgnt.interfaces.turn import TurnInput
 from mltgnt.memory import append_memory_entry, read_memory_tail_text
 from mltgnt.persona import load_persona
 
@@ -82,18 +82,15 @@ append_memory_entry(
 )
 print(read_memory_tail_text(memory, "guide", max_bytes=4096, max_entries=5))
 
-replies = iter([
-    json.dumps({"items": [{"id": "1", "title": "Look up the timezone"}]}),
-    json.dumps({"thought": "look it up", "tool": "lookup", "args": {"key": "tz"}}),
-    json.dumps({"thought": "done", "tool": "finish", "args": {"message": "UTC"}}),
-])
-outcome = run_work_loop(
-    "Which timezone?",
-    llm_call=lambda prompt, *, tool_result=None: next(replies),
-    tools=lambda name, args: "UTC",
-    cfg=WorkLoopConfig(),
+handler = PersonaTurnHandler(
+    PersonaTurnConfig(
+        persona_dir=agents, jobs_dir=root / "jobs", exec_done_dir=root / "done",
+        memory=memory, persona="guide",
+    ),
+    enqueue=lambda prompt, *args, **kwargs: (True, "- UTC"),
 )
-print(outcome.status, outcome.message)           # IMPL_DONE UTC
+result = handler.handle(TurnInput(conversation_id="demo:thread-1", text="Which timezone?"))
+print(result.text)                               # - UTC
 
 skill = root / "skills" / "hello"
 skill.mkdir(parents=True, exist_ok=True)
@@ -128,7 +125,7 @@ All packages live under `src/mltgnt/`.
 
 | Package | Role |
 |---------|------|
-| `agent` | Tool-calling loop, work loop with `run_skill`, persona turn flow, Reflexion, plan tracking |
+| `agent` | Persona turn flow (`PersonaTurnHandler`) and session resume decisions |
 | `ask` | Stamp-based questions posted to chat media, with file-backed state and receivers |
 | `bridges` | ghdag integration: LLM calls, DAG submission and cancel requests, file I/O, VCS commits, audit hooks |
 | `cli` | `mltgnt` entry point: `run`, `memory` (`dream show`, `dream forget`, `migrate`), `skill` (`lint`, `explain`, `fence`, `import-fence`, `portable`, `catalog`), `hub serve`, `schedule run-once`, `conversation migrate`, `persona fence`, `schema show` |
@@ -160,14 +157,9 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt._llm_reply` | Normalize line-oriented LLM replies for strict token checks. |
 | `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. |
 | `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. |
-| `mltgnt.agent.__init__` | mltgnt.agent — generic agent loop. |
-| `mltgnt.agent._parse` | mltgnt.agent._parse — parse JSON from an LLM response. |
-| `mltgnt.agent._runner` | mltgnt.agent._runner — generic agent loop. |
+| `mltgnt.agent.__init__` | mltgnt.agent — persona turn flow (see mltgnt.agent.persona_turn). |
 | `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow. |
-| `mltgnt.agent.plan` | mltgnt.agent.plan — work plan data structure and JSON contract. |
-| `mltgnt.agent.reflexion` | mltgnt.agent.reflexion — deterministic default Reflexion evaluator. |
 | `mltgnt.agent.turn_session` | Session resume decisions for persona turns. |
-| `mltgnt.agent.work_loop` | mltgnt.agent.work_loop — generic work loop with optional skill delegation. |
 | `mltgnt.ask.__init__` | Stamp-based questions for chat media. |
 | `mltgnt.ask.service` | Ask posting and reaction handling (`post_ask`, `answer_from_reaction`, `expire_asks`). |
 | `mltgnt.ask.store` | Persistent ask state (file-backed). |
@@ -559,16 +551,7 @@ Each table lists exactly the `__all__` of its module. Import every name from the
 
 `mltgnt.__all__` is empty; `mltgnt.__version__` (`str`) is the installed distribution version (`"0.0.0"` without package metadata).
 
-| `mltgnt.agent` name | Contract |
-|------|----------|
-| `run_work_loop` | `(order_text, *, llm_call, tools, cfg, events_sink=None, skill_runner=None, parent_correlation_id=None) -> WorkLoopOutcome`. Plans, then loops tool calls with Reflexion retries until the tool `finish` (`FINISH_TOOL`, in `mltgnt.agent.work_loop`) is called |
-| `WorkLoopConfig` | frozen dataclass: `max_iterations=40`, `max_reflexions=5`, `tool_skills=()` |
-| `WorkLoopOutcome` | frozen dataclass: `status`, `reason`, `message`, `artifacts`, `plan`, `trace` |
-| `WorkLoopStatus` | `StrEnum`: `IMPL_DONE`, `IMPL_FAILED`, `BLOCKED` (reasons: `deadline_before_plan`, `deadline`, `max_iterations`, `reflexion_exhausted`, `unparseable_response`) |
-| `WorkLoopDeadline` | Exception the host's `llm_call` raises when the time budget is spent; the loop returns `BLOCKED` |
-| `LLMCaller`, `ToolExecutor`, `SkillRunner` | Protocols for the LLM call, tool execution and `run_skill` (`(skill_name, arguments, *, parent_correlation_id) -> Outcome`) |
-| `GhdagSkillRunner` | `(skills, persona, *, engine, model, jobs_dir, exec_done_dir, timeout, permission_by_skill=None, persona_dir=None, enqueue=...)`; a `SkillRunner` that submits through `run_job` |
-| `build_plan_prompt`, `is_plan_prompt`, `parse_plan` | Plan prompt helpers (`parse_plan(raw)` raises `ValueError`) |
+`mltgnt.agent.__all__` is empty.
 
 `mltgnt.agent.persona_turn` (not in `mltgnt.agent.__all__`) holds `PersonaTurnConfig`, `PersonaTurnHandler` and `RewriteRequest` (`addendum`, `fallback`, `then=None`):
 
@@ -697,7 +680,7 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 | `PatrolStateError` | `mltgnt.patrol.state` | `MltgntError`, `ValueError` | `PATROL_STATE_INVALID` |
 | `HubMessageError` | `mltgnt.exceptions` | `MltgntError`, `ValueError` | `HUB_MESSAGE_INVALID` |
 
-An instance may carry another code than its class default. `WorkLoopDeadline` (`mltgnt.agent.work_loop`) is a control signal outside this hierarchy: the host's `llm_call` raises it when the time budget is spent, and `run_work_loop` returns `BLOCKED`.
+An instance may carry another code than its class default.
 
 | Code | When it occurs |
 |------|----------------|
@@ -716,7 +699,7 @@ Built-in exceptions raised by the public API:
 
 | Exception | Raised by |
 |-----------|-----------|
-| `ValueError` | `parse_plan`, `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
+| `ValueError` | `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `PersonaScheduler` (when `slack` has no `post`), `set_language_pack` |
 | `RuntimeError` | `build_app` / `start_socket_mode` when the token variable is unset. `thread_index` and `session_compact` helpers used before configuration raise `NotConfiguredError`, a `RuntimeError` subclass |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |
@@ -734,9 +717,6 @@ Built-in exceptions raised by the public API:
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
 | `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `persona_turn(event_receivers=...)` |
 | `AskReceiver` | `mltgnt.ask` | `Callable[[Ask], None]` | `post_ask`, `answer_from_reaction`, `expire_asks` (`receivers=`) |
-| `LLMCaller` | `mltgnt.agent` | `(prompt, *, tool_result=None) -> str \| None` | `run_work_loop(llm_call=...)` |
-| `ToolExecutor` | `mltgnt.agent` | `(tool_name, tool_args) -> str`. `MemoryToolExecutor` is a built-in implementation | `run_work_loop(tools=...)` |
-| `SkillRunner` | `mltgnt.agent.work_loop` | `(skill_name, arguments, *, parent_correlation_id) -> Outcome`. `GhdagSkillRunner` is the built-in implementation | `run_work_loop(skill_runner=...)` |
 | `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> Outcome` | `PersonaScheduler(actions={name: fn})` |
 | `PersonaProtocol` | `mltgnt.interfaces` | Structural persona type. `Persona` satisfies it | Skill runner, routing |
 | `LanguagePack` | `mltgnt.config.language` | Frozen dataclass of locale vocabulary | See [LanguagePack](#languagepack) |

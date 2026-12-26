@@ -1,36 +1,3 @@
-"""mltgnt.agent — generic agent loop.
+"""mltgnt.agent — persona turn flow (see mltgnt.agent.persona_turn)."""
 
-Design: Issue #287 / #3318
-"""
-from mltgnt.agent._runner import (
-    AgentResult,
-    AgentRunner,
-    LLMCaller,
-    RetryConfig,
-    ToolExecutor,
-)
-from mltgnt.agent.plan import build_plan_prompt, is_plan_prompt, parse_plan
-from mltgnt.agent.work_loop import (
-    GhdagSkillRunner,
-    SkillRunner,
-    WorkLoopConfig,
-    WorkLoopDeadline,
-    WorkLoopOutcome,
-    WorkLoopStatus,
-    run_work_loop,
-)
-
-__all__ = [
-    "GhdagSkillRunner",
-    "LLMCaller",
-    "SkillRunner",
-    "ToolExecutor",
-    "WorkLoopConfig",
-    "WorkLoopDeadline",
-    "WorkLoopOutcome",
-    "WorkLoopStatus",
-    "build_plan_prompt",
-    "is_plan_prompt",
-    "parse_plan",
-    "run_work_loop",
-]
+__all__: list[str] = []

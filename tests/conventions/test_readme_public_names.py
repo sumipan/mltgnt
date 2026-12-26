@@ -164,8 +164,8 @@ def test_violations_reports_private_extension_module() -> None:
     text = README.read_text(encoding="utf-8")
     name, module = _extension_rows(_section(text, "Protocols / Extension Points"))[0]
     row = next(line for line in text.splitlines() if line.startswith(f"| `{name}` | `{module}`"))
-    changed = text.replace(row, row.replace(f"`{module}`", "`mltgnt.agent._runner`", 1), 1)
-    assert any("mltgnt.agent._runner" in v for v in _violations(changed))
+    changed = text.replace(row, row.replace(f"`{module}`", "`mltgnt.daemon._runner`", 1), 1)
+    assert any("mltgnt.daemon._runner" in v for v in _violations(changed))
 
 
 def test_violations_reports_missing_tables() -> None:

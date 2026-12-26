@@ -95,7 +95,6 @@ print(persona.name)                              # guide
 
 - Base class `mltgnt.exceptions.MltgntError` has `code` and optional `hint`; the CLI prints `error[CODE]: <message>` and, when set, `hint: ...` on stderr.
 - Exception classes and every error code: [Error Reference](README.md#error-reference). Exit codes: [CLI Reference](README.md#exit-codes).
-- `WorkLoopDeadline` is a control signal, not an `MltgntError`.
 
 ## Optional
 

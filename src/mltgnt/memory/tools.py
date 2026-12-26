@@ -1,7 +1,6 @@
 """mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor.
 
-``MemoryToolExecutor`` has the ``mltgnt.agent._runner.ToolExecutor`` shape
-(``(tool_name, tool_args) -> str``) and never raises: every outcome, including
+``MemoryToolExecutor`` is a callable ``(tool_name, tool_args) -> str`` and never raises: every outcome, including
 rejections and internal errors, is returned as a JSON or text string.
 """
 from __future__ import annotations

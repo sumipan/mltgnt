@@ -4,6 +4,7 @@
 
 ### Breaking changes
 
+- `mltgnt.agent.work_loop`, `plan`, `reflexion`, `_runner` and `_parse` are removed, with the names `run_work_loop`, `GhdagSkillRunner`, `SkillRunner`, `WorkLoopConfig`, `WorkLoopDeadline`, `WorkLoopOutcome`, `WorkLoopStatus`, `build_plan_prompt`, `is_plan_prompt`, `parse_plan`, `LLMCaller`, `ToolExecutor`, `AgentRunner`, `AgentResult` and `RetryConfig`. `mltgnt.agent.__all__` is now empty. Migration: conversations use `PersonaTurnHandler` (`mltgnt.agent.persona_turn`); work with a fixed order of steps uses a ghdag workflow; tool executors such as `MemoryToolExecutor` keep the shape `(tool_name, tool_args) -> str`.
 - `PersonaScheduler` no longer accepts `append_memory_fn=`; passing it raises `ConfigError` (`CONFIG_INVALID`). Migration: pass `record_memory=True` with `memory_config=MemoryConfig(...)`; mltgnt then writes the user and assistant entries through `append_memory_entry`.
 - `MLTGNT_DEFAULT_ENGINE` is no longer read. `system_default_engine()` always returns `SYSTEM_DEFAULT_ENGINE` and raises `EngineConfigError` (code `ENV_REMOVED`) when the variable is set to a non-blank value. Migration: unset `MLTGNT_DEFAULT_ENGINE` and set `ops.engine` in each persona definition that should use another engine.
 - `mltgnt.skill.loader.load` now raises `SkillLoadError` (code `SKILL_UNKNOWN_KEY`) for unknown top-level SKILL.md frontmatter keys; the hint names the closest allowed key. `discover` logs and writes the hint to the diagnostics JSON. Migration: fix the key, or move host-specific data under top-level `extensions`.
