@@ -448,7 +448,7 @@ The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgn
 | `depends_on`, `on_chain_failure` | `[]`, `abort_notify` | `depends_on` must be a list of upstream job ids (`null` means none). `on_chain_failure` must be `abort_notify` (posts a chain failure notice) or `silent` (does not); other values raise `SCHEDULE_INVALID` |
 | `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`; fires after every successful upstream run and passes its body as `upstream_output` |
 
-Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Custom actions come from `actions=` or `register_action` and must return `Outcome` (otherwise `CONTRACT_VIOLATION`).
+Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Custom actions come from `actions=` and must return `Outcome` (otherwise `CONTRACT_VIOLATION`).
 
 `skill` action_args:
 
@@ -588,9 +588,9 @@ PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec
     recent_per_thread_entries=4, permission=None, max_rewrites=0, core_heading=None, thread_tail_heading=None,
     recent_heading=None, session_mode="fresh", session_idle_max_sec=3300, session_turns_max=8,
     persona=None, persona_by_space={})   # recent_scope: "thread" | "peer" | "persona"; session_mode: "fresh" | "resume"
-PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_prompt=None, postprocess=None,
-    before_llm=None, on_error=None, episode_id=None, resolve_space=None,
-    memory_dir=None, enqueue=<run_job default>, now=None, event_receivers=())
+PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=None,
+    before_llm=None, on_error=None, resolve_space=None,
+    enqueue=<run_job default>, now=None, event_receivers=())
 ```
 
 ### `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.daemon`
@@ -658,7 +658,7 @@ No `__all__`. Public names: `DeclaredLine`, `DeclarationResult`, `DeclarationErr
 ```text
 PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None,
     notify_channel_resolver=None, persona_channels=None, default_channel=None, record_memory=False,
-    default_slack_post_kwargs=None, persona_post_kwargs_resolver=None, repo_root=None, persona_dir=None,
+    repo_root=None, persona_dir=None,
     actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
     declaration_context=None, declaration_values=None, persona_post_display=False, default_post_kwargs=None,
     declaration_receivers=None, patrol_inbox_dir=None)

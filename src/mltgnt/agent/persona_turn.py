@@ -2,7 +2,8 @@
 
 ``PersonaTurnHandler`` loads a persona, assembles memory and history into a
 prompt, runs the LLM via DAG ``run_job``, optionally records episodes,
-and returns a ``TurnResult``. Hosts inject routing (``resolve_persona``),
+and returns a ``TurnResult``. Routing comes from ``PersonaTurnConfig(persona=..., persona_by_space=...)``;
+hosts inject
 static instructions, per-turn extensions, and reply post-processing.
 """
 from __future__ import annotations
@@ -104,15 +105,23 @@ __all__ = [
 ]
 
 EnqueueFn = Callable[..., tuple[bool, str]]
-ResolvePersonaFn = Callable[[TurnInput], str | Path]
 ExtendPromptFn = Callable[[TurnInput], str]
 NowFn = Callable[[], datetime]
 BeforeLlmFn = Callable[[TurnInput], TurnResult | None]
 OnErrorFn = Callable[[TurnInput, str], TurnResult | None]
-EpisodeIdFn = Callable[[TurnInput], str]
 ResolveSpaceFn = Callable[[TurnInput], tuple[str, str]]
-MemoryDirFn = Callable[[str], Path | None]
 _REMOVED = object()
+_REMOVED_ARG_HINTS: dict[str, str] = {
+    "resolve_persona": (
+        "Set PersonaTurnConfig(persona=...) and/or "
+        "PersonaTurnConfig(persona_by_space={...}) instead."
+    ),
+    "memory_dir": (
+        "Set PersonaTurnConfig(memory=MemoryConfig(...)); pass "
+        "TurnInput(record=False) for a turn that must not be recorded."
+    ),
+    "episode_id": "Pass TurnInput(message_id=...) instead.",
+}
 FallbackFn = Callable[[], TurnResult | str]
 
 
@@ -163,16 +172,17 @@ class PersonaTurnHandler:
     Minimal wiring::
 
         handler = PersonaTurnHandler(
-            PersonaTurnConfig(persona_dir=..., jobs_dir=..., exec_done_dir=...),
-            resolve_persona=lambda turn: "persona-a",
+            PersonaTurnConfig(
+                persona_dir=..., jobs_dir=..., exec_done_dir=..., persona="persona-a"
+            ),
             instruction="Reply briefly.",
         )
         result = handler.handle(turn)
 
     Host hooks (use these instead of overriding ``handle`` or ``_*`` methods):
-    ``resolve_persona``, ``instruction``, ``extend_prompt``, ``postprocess``,
-    ``before_llm``, ``on_error``, ``episode_id``,
-    ``resolve_space``, ``memory_dir``, ``enqueue``, ``now``; and on each
+    ``instruction``, ``extend_prompt``, ``postprocess``,
+    ``before_llm``, ``on_error``, ``resolve_space``, ``enqueue``, ``now``,
+    ``event_receivers``; and on each
     :class:`RewriteRequest`, ``fallback`` and optional ``then``.
 
     ``recent_scope`` controls cross-thread episodic context: ``thread`` (default)
@@ -185,65 +195,54 @@ class PersonaTurnHandler:
         self,
         config: PersonaTurnConfig,
         *,
-        resolve_persona: ResolvePersonaFn | None = None,
         instruction: str | None = None,
         extend_prompt: ExtendPromptFn | None = None,
         postprocess: PostprocessFn | None = None,
         before_llm: BeforeLlmFn | None = None,
         on_error: OnErrorFn | None = None,
-        episode_id: EpisodeIdFn | None = None,
         resolve_space: ResolveSpaceFn | None = None,
-        memory_dir: MemoryDirFn | None = None,
         enqueue: EnqueueFn = _default_persona_enqueue,
         now: NowFn | None = None,
         event_receivers: Sequence[EventReceiver] = (),
         should_record: object = _REMOVED,
+        resolve_persona: object = _REMOVED,
+        memory_dir: object = _REMOVED,
+        episode_id: object = _REMOVED,
     ) -> None:
+        removed_args = {
+            "resolve_persona": resolve_persona,
+            "memory_dir": memory_dir,
+            "episode_id": episode_id,
+        }
+        for _name, _value in removed_args.items():
+            if _value is not _REMOVED:
+                raise ConfigError(
+                    f"PersonaTurnHandler no longer accepts {_name}=",
+                    hint=_REMOVED_ARG_HINTS[_name],
+                )
         if should_record is not _REMOVED:
             raise ConfigError(
                 "PersonaTurnHandler no longer accepts should_record=",
                 hint="Drop should_record= and pass TurnInput(record=False) for turns that must not be recorded.",
             )
-        has_fn = resolve_persona is not None
         has_value = config.persona is not None or bool(config.persona_by_space)
-        if has_fn and has_value:
+        if not has_value:
             raise ConfigError(
-                "cannot set both resolve_persona and persona "
-                "(or persona_by_space)",
-                hint=(
-                    "Pass either resolve_persona=... or "
-                    "PersonaTurnConfig(persona=... / persona_by_space=...), not both."
-                ),
-            )
-        if not has_fn and not has_value:
-            raise ConfigError(
-                "PersonaTurnHandler needs resolve_persona or persona "
-                "(or persona_by_space)",
-                hint=(
-                    "Pass resolve_persona=... or set PersonaTurnConfig(persona=...) "
-                    "or persona_by_space={...}."
-                ),
+                "PersonaTurnHandler needs persona (or persona_by_space)",
+                hint="Set PersonaTurnConfig(persona=...) or persona_by_space={...}.",
             )
         self._config = config
-        self._resolve_persona = resolve_persona
         self._event_receivers = tuple(event_receivers)
         self._instruction = instruction
         self._extend_prompt = extend_prompt
         self._postprocess = postprocess
         self._before_llm = before_llm
         self._on_error = on_error
-        self._episode_id = episode_id
         self._resolve_space = resolve_space
-        self._memory_dir = memory_dir
         self._enqueue = enqueue
         self._now = now or (lambda: datetime.now(UTC))
 
     def handle(self, turn: TurnInput) -> TurnResult:
-        if self._episode_id is not None and turn.message_id is not None:
-            raise ConfigError(
-                "cannot set both episode_id and message_id on TurnInput",
-                hint="Drop episode_id= from PersonaTurnHandler or pass TurnInput(message_id=None).",
-            )
         if self._before_llm is not None:
             early = self._before_llm(turn)
             if early is not None:
@@ -329,26 +328,23 @@ class PersonaTurnHandler:
         emit_event(self._event_receivers, event)
 
     def _resolve_turn_persona(self, turn: TurnInput) -> _TurnPersona:
-        if self._resolve_persona is not None:
-            persona_ref: str | Path | None = self._resolve_persona(turn)
-        else:
-            persona_ref = None
-            if self._config.persona_by_space:
-                space_id, _thread_key = self._resolve_space_ids(turn)
-                if space_id in self._config.persona_by_space:
-                    persona_ref = self._config.persona_by_space[space_id]
-            if persona_ref is None and self._config.persona is not None:
-                persona_ref = self._config.persona
-            if persona_ref is None:
-                space_id, _thread_key = self._resolve_space_ids(turn)
-                raise ConfigError(
-                    f"no persona for space {space_id!r}: set persona or "
-                    "persona_by_space",
-                    hint=(
-                        f"Add space_id {space_id!r} to "
-                        "PersonaTurnConfig(persona_by_space={...}) or set persona=."
-                    ),
-                )
+        persona_ref: str | Path | None = None
+        if self._config.persona_by_space:
+            space_id, _thread_key = self._resolve_space_ids(turn)
+            if space_id in self._config.persona_by_space:
+                persona_ref = self._config.persona_by_space[space_id]
+        if persona_ref is None and self._config.persona is not None:
+            persona_ref = self._config.persona
+        if persona_ref is None:
+            space_id, _thread_key = self._resolve_space_ids(turn)
+            raise ConfigError(
+                f"no persona for space {space_id!r}: set persona or "
+                "persona_by_space",
+                hint=(
+                    f"Add space_id {space_id!r} to "
+                    "PersonaTurnConfig(persona_by_space={...}) or set persona=."
+                ),
+            )
         if isinstance(persona_ref, Path):
             persona = load_persona_path(persona_ref)
             enqueue_persona_dir = persona_ref.parent
@@ -940,8 +936,6 @@ class PersonaTurnHandler:
         return ok, content
 
     def _message_id(self, turn: TurnInput, turn_id: str) -> str:
-        if self._episode_id is not None:
-            return self._episode_id(turn)
         if turn.message_id is not None:
             return turn.message_id
         return turn_id
@@ -1041,12 +1035,6 @@ class PersonaTurnHandler:
         memory_cfg = self._config.memory
         if memory_cfg is None:
             return None
-        if self._memory_dir is not None:
-            layout = self._memory_dir(persona_stem)
-            if layout is None:
-                return None
-            layout.mkdir(parents=True, exist_ok=True)
-            return layout
         return self._memory_layout_dir(persona_stem)
 
     def _memory_layout_dir(self, persona_stem: str) -> Path | None:
@@ -1172,19 +1160,11 @@ class PersonaTurnHandler:
             return
         if not turn.record:
             return
-        record_cfg = memory_cfg
-        record_stem = persona_stem
-        if self._memory_dir is not None:
-            if mem_dir is None:
-                # Host's memory_dir returned None: no memory for this turn.
-                return
-            record_cfg = replace(memory_cfg, chat_memory_dir=mem_dir.parent)
-            record_stem = mem_dir.name
         try:
             ts = format_timestamp(self._now())
             ok = append_turn_episodes(
-                record_cfg,
-                record_stem,
+                memory_cfg,
+                persona_stem,
                 user_text=turn.text,
                 assistant_text=result.text,
                 space_id=space_id,

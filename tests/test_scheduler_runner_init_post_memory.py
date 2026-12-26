@@ -96,17 +96,10 @@ def write_persona(tmp_path: Path, name: str, slack: str = "") -> None:
     [
         dict(notify_channel_resolver=lambda j: "C", persona_channels={"a": "C"}),
         dict(notify_channel_resolver=lambda j: "C", default_channel="C"),
-        dict(
-            persona_post_display=True,
-            persona_post_kwargs_resolver=lambda p, r: ({}, ""),
-        ),
-        dict(default_post_kwargs={"a": "b"}, default_slack_post_kwargs=lambda: {}),
     ],
     ids=[
         "resolver-persona-channels",
         "resolver-default-channel",
-        "display-resolver",
-        "default-kwargs-both-forms",
     ],
 )
 def test_conflicting_constructor_arguments_are_rejected(tmp_path, kwargs):

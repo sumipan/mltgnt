@@ -34,6 +34,10 @@ from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_tex
 _log = logging.getLogger(__name__)
 
 _APPEND_MEMORY_FN_REMOVED: Any = object()
+_REMOVED_ARG_HINTS: dict[str, str] = {
+    "default_slack_post_kwargs": "Pass default_post_kwargs={...} instead.",
+    "persona_post_kwargs_resolver": "Pass persona_post_display=True instead.",
+}
 
 
 def exit_code_for_outcome(outcome: Outcome) -> int:
@@ -56,7 +60,7 @@ class PersonaScheduler(BaseRunner):
     Intended to tick every 1 second. Started as a daemon thread from main.
 
     Persona-related callbacks are injected via __init__ (OSS split).
-    Host-specific actions are registered via actions= / register_action().
+    Host-specific actions are registered via actions=.
     """
 
     def __init__(
@@ -73,11 +77,8 @@ class PersonaScheduler(BaseRunner):
         persona_channels: Mapping[str, str] | None = None,
         default_channel: str | None = None,
         record_memory: bool = False,
-        default_slack_post_kwargs: Optional[Callable[[], dict]] = None,
-        persona_post_kwargs_resolver: Optional[Callable[[str, Path], tuple[dict, str]]] = None,
         repo_root: Optional[Path] = None,
         persona_dir: Optional[Path] = None,
-        append_memory_fn: Any = _APPEND_MEMORY_FN_REMOVED,
         actions: Optional[dict[str, "ActionFn"]] = None,
         memory_config: Optional["MemoryConfig"] = None,
         turn_handler: Optional["TurnHandler"] = None,
@@ -88,7 +89,19 @@ class PersonaScheduler(BaseRunner):
         default_post_kwargs: Mapping[str, str] | None = None,
         declaration_receivers: dict[str, Callable[[ScheduleJob, DeclaredLine], None]] | None = None,
         patrol_inbox_dir: Path | None = None,
+        append_memory_fn: Any = _APPEND_MEMORY_FN_REMOVED,
+        default_slack_post_kwargs: object = _APPEND_MEMORY_FN_REMOVED,
+        persona_post_kwargs_resolver: object = _APPEND_MEMORY_FN_REMOVED,
     ) -> None:
+        for _name, _value in (
+            ("default_slack_post_kwargs", default_slack_post_kwargs),
+            ("persona_post_kwargs_resolver", persona_post_kwargs_resolver),
+        ):
+            if _value is not _APPEND_MEMORY_FN_REMOVED:
+                raise ConfigError(
+                    f"{_name} was removed from PersonaScheduler",
+                    hint=_REMOVED_ARG_HINTS[_name],
+                )
         if append_memory_fn is not _APPEND_MEMORY_FN_REMOVED:
             raise ConfigError(
                 "append_memory_fn was removed from PersonaScheduler",
@@ -207,26 +220,6 @@ class PersonaScheduler(BaseRunner):
                 "cannot set both declaration_context and declaration_values",
                 hint="Pass either declaration_context=... or declaration_values=..., not both.",
             )
-        if persona_post_display and persona_post_kwargs_resolver is not None:
-            raise ConfigError(
-                "cannot set both persona_post_display and "
-                "persona_post_kwargs_resolver",
-                hint=(
-                    "Pass either persona_post_display=True or "
-                    "persona_post_kwargs_resolver=..., not both."
-                ),
-            )
-        if default_post_kwargs is not None and default_slack_post_kwargs is not None:
-            raise ConfigError(
-                "cannot set both default_post_kwargs and "
-                "default_slack_post_kwargs",
-                hint=(
-                    "Pass default_post_kwargs=... only; "
-                    "default_slack_post_kwargs= is the older form."
-                ),
-            )
-        self._default_slack_post_kwargs = default_slack_post_kwargs
-        self._persona_post_kwargs_resolver = persona_post_kwargs_resolver
         self._persona_post_display = persona_post_display
         self._default_post_kwargs = (
             dict(default_post_kwargs) if default_post_kwargs is not None else None
@@ -259,16 +252,13 @@ class PersonaScheduler(BaseRunner):
 
         self._skill_registry = self._discover_skills()
 
-        self.register_action(
-            "skill",
-            lambda job: run_skill(
-                job,
-                persona_dir=self.persona_dir,
-                skill_registry=self._skill_registry,
-                default_tz=self._default_tz,
-                repo_root=self.repo_root,
-                declaration_context=self._declaration_context,
-            ),
+        self._actions["skill"] = lambda job: run_skill(
+            job,
+            persona_dir=self.persona_dir,
+            skill_registry=self._skill_registry,
+            default_tz=self._default_tz,
+            repo_root=self.repo_root,
+            declaration_context=self._declaration_context,
         )
 
         if memory_config is not None and memory_config.use_dream_summary:
@@ -289,7 +279,7 @@ class PersonaScheduler(BaseRunner):
                     timezone=self._default_tz,
                 )
 
-            self.register_action("memory_dream", _memory_dream_action)
+            self._actions["memory_dream"] = _memory_dream_action
 
         if memory_config is not None and memory_config.chat_memory_dir is not None:
             from mltgnt.scheduler.actions.reflect import run_reflect_action
@@ -303,7 +293,7 @@ class PersonaScheduler(BaseRunner):
                     commit_debounce_sec=memory_config.commit_debounce_sec,
                 )
 
-            self.register_action("memory_reflect", _memory_reflect_action)
+            self._actions["memory_reflect"] = _memory_reflect_action
 
         if turn_handler is not None:
             from mltgnt.scheduler.actions.turn import run_turn_action
@@ -315,7 +305,7 @@ class PersonaScheduler(BaseRunner):
                     channel=self.notify_channel(job),
                 )
 
-            self.register_action("turn", _turn_action)
+            self._actions["turn"] = _turn_action
 
         from mltgnt.patrol.asks import patrol_ask_store
         from mltgnt.scheduler.actions.patrol import run_patrol_action
@@ -353,10 +343,13 @@ class PersonaScheduler(BaseRunner):
                 ask_store=patrol_ask_store(self._state_dir),
             )
 
-        self.register_action("patrol", _patrol_action)
+        self._actions["patrol"] = _patrol_action
 
     def register_action(self, name: str, fn: "ActionFn") -> None:
-        self._actions[name] = fn
+        raise ConfigError(
+            "PersonaScheduler.register_action was removed",
+            hint="Pass actions={name: fn} at construction, or run a skill with action: skill.",
+        )
 
     def _discover_skills(self) -> dict[str, "SkillMeta"]:
         from mltgnt.skill import discover
@@ -591,8 +584,6 @@ class PersonaScheduler(BaseRunner):
 
 
     def _fallback_post_kwargs(self) -> dict[str, Any]:
-        if self._default_slack_post_kwargs is not None:
-            return self._default_slack_post_kwargs()
         if self._default_post_kwargs is not None:
             return dict(self._default_post_kwargs)
         return {}
@@ -612,21 +603,7 @@ class PersonaScheduler(BaseRunner):
                 job.id,
             )
             return None
-        if job.persona and self._persona_post_kwargs_resolver is not None:
-            try:
-                post_kwargs, resolved_text = self._persona_post_kwargs_resolver(
-                    job.persona, self.repo_root
-                )
-                if not text and resolved_text:
-                    text = resolved_text
-            except Exception as e:
-                _log.warning(
-                    "Persona load failed %s: %s; fix the persona file",
-                    job.persona,
-                    e,
-                )
-                post_kwargs = self._fallback_post_kwargs()
-        elif job.persona and self._persona_post_display:
+        if job.persona and self._persona_post_display:
             try:
                 from mltgnt.persona import load_persona
 

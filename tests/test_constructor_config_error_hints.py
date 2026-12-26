@@ -97,15 +97,50 @@ def _turn_config(tmp_path, **kw):
 def test_persona_turn_none_given(tmp_path):
     with pytest.raises(ConfigError) as ei:
         PersonaTurnHandler(_turn_config(tmp_path))
-    assert "resolve_persona=" in _hint(ei.value)
+    hint = _hint(ei.value)
+    assert "persona=" in hint and "persona_by_space=" in hint
+    assert "resolve_persona" not in hint
 
 
-def test_persona_turn_both_given(tmp_path):
+@pytest.mark.parametrize("value", [lambda *a: None, None], ids=["callable", "none"])
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("resolve_persona", ["PersonaTurnConfig(persona=", "persona_by_space="]),
+        ("memory_dir", ["PersonaTurnConfig(memory=", "TurnInput(record=False)"]),
+        ("episode_id", ["TurnInput(message_id="]),
+    ],
+)
+def test_persona_turn_removed_arguments(tmp_path, name, expected, value):
     with pytest.raises(ConfigError) as ei:
-        PersonaTurnHandler(
-            _turn_config(tmp_path, persona="p"), resolve_persona=lambda turn: "p"
+        PersonaTurnHandler(_turn_config(tmp_path, persona="p"), **{name: value})
+    hint = _hint(ei.value)
+    for text in expected:
+        assert text in hint
+
+
+@pytest.mark.parametrize("value", [lambda *a: None, None], ids=["callable", "none"])
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("default_slack_post_kwargs", "default_post_kwargs="),
+        ("persona_post_kwargs_resolver", "persona_post_display=True"),
+    ],
+)
+def test_scheduler_removed_arguments(tmp_path, name, expected, value):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(
+            None, state_dir=tmp_path, jobs=[], timezone="UTC", **{name: value}
         )
-    assert "resolve_persona=" in _hint(ei.value)
+    assert expected in _hint(ei.value)
+
+
+def test_scheduler_register_action_removed(tmp_path):
+    sched = PersonaScheduler(None, state_dir=tmp_path, jobs=[], timezone="UTC")
+    with pytest.raises(ConfigError) as ei:
+        sched.register_action("x", lambda job: None)
+    assert "actions=" in _hint(ei.value)
+    assert "x" not in sched._actions
 
 
 def test_cli_factory_wrong_type(tmp_path, monkeypatch, capsys):

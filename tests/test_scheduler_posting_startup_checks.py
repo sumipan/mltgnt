@@ -365,32 +365,6 @@ def test_chain_every_run_not_started_by_failed_upstream(tmp_path):
 # Posting details, resolvers and startup edge cases
 
 
-def test_persona_resolver_supplies_display_and_text(tmp_path):
-    sched, client = make(
-        tmp_path,
-        [job(persona="alice")],
-        actions={"act": lambda j: Outcome.ok("body")},
-        persona_post_kwargs_resolver=lambda persona, root: ({"username": persona}, ""),
-    )
-    run_tick(sched)
-    assert client.calls[0][3] == {"username": "alice"}
-
-
-def test_persona_resolver_failure_falls_back_to_default_kwargs(tmp_path):
-    def broken(persona, root):
-        raise ValueError("no persona")
-
-    sched, client = make(
-        tmp_path,
-        [job(persona="alice")],
-        actions={"act": lambda j: Outcome.ok("body")},
-        persona_post_kwargs_resolver=broken,
-        default_post_kwargs={"username": "dflt"},
-    )
-    run_tick(sched)
-    assert client.calls[0][3] == {"username": "dflt"}
-
-
 def test_persona_post_display_failure_falls_back(tmp_path):
     sched, client = make(
         tmp_path,
@@ -491,7 +465,7 @@ def test_declaration_receiver_failure_marks_job_failed(tmp_path):
         [skill_job("decl-skill", mode="scheduled", every_day_at="09:00", interval_minutes=None)],
         declaration_receivers={"SAVE_IT": receiver},
     )
-    sched.register_action("skill", lambda j: Outcome.ok("body", declarations=[line]))
+    sched._actions["skill"] = lambda j: Outcome.ok("body", declarations=[line])
     run_tick(sched)
     assert paths(tmp_path).failed_path("sk", DAY).is_file()
     assert "DECLARATION_FAILED" in client.texts[0]

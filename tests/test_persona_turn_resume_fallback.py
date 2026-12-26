@@ -148,6 +148,7 @@ def memory(tmp_path):
 
 
 def _config(tmp_path, persona_dir, **kw) -> PersonaTurnConfig:
+    kw.setdefault("persona", "alpha")
     return PersonaTurnConfig(
         persona_dir=persona_dir,
         jobs_dir=tmp_path / "jobs",
@@ -157,7 +158,6 @@ def _config(tmp_path, persona_dir, **kw) -> PersonaTurnConfig:
 
 
 def _handler(config, enqueue, **hooks) -> PersonaTurnHandler:
-    hooks.setdefault("resolve_persona", lambda turn: "alpha")
     return PersonaTurnHandler(config, enqueue=enqueue, now=_now, **hooks)
 
 
@@ -364,7 +364,7 @@ def test_persona_by_space_picks_mapped_persona_or_default(tmp_path, persona_dir)
 def test_unlisted_space_without_default_persona_is_a_config_error(tmp_path, persona_dir):
     _write_persona(persona_dir, "beta")
     fake = Enqueue()
-    config = _config(tmp_path, persona_dir, persona_by_space={"space-b": "beta"})
+    config = _config(tmp_path, persona_dir, persona=None, persona_by_space={"space-b": "beta"})
     handler = PersonaTurnHandler(config, enqueue=fake, now=_now)
 
     with pytest.raises(ConfigError, match="space-z"):

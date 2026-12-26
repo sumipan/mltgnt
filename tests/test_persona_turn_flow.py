@@ -163,6 +163,7 @@ def memory(tmp_path):
 
 
 def _config(tmp_path, persona_dir, memory=None, **kw) -> PersonaTurnConfig:
+    kw.setdefault("persona", "alpha")
     return PersonaTurnConfig(
         persona_dir=persona_dir,
         jobs_dir=tmp_path / "jobs",
@@ -173,7 +174,6 @@ def _config(tmp_path, persona_dir, memory=None, **kw) -> PersonaTurnConfig:
 
 
 def _handler(config, enqueue, **hooks) -> PersonaTurnHandler:
-    hooks.setdefault("resolve_persona", lambda turn: "alpha")
     return PersonaTurnHandler(config, enqueue=enqueue, now=_now, **hooks)
 
 
@@ -256,9 +256,7 @@ def test_history_and_extend_prompt_reach_the_prompt(tmp_path, persona_dir):
 def test_path_persona_is_loaded_and_named(tmp_path, persona_dir):
     path = _write_persona(tmp_path / "elsewhere", "gamma")
     fake = FakeEnqueue()
-    _handler(
-        _config(tmp_path, persona_dir), fake, resolve_persona=lambda turn: path
-    ).handle(_turn())
+    _handler(_config(tmp_path, persona_dir, persona=path), fake).handle(_turn())
     assert fake.calls[0].persona_name == "gamma"
 
 
@@ -456,42 +454,44 @@ def test_failed_resume_turn_does_not_keep_a_session(tmp_path, persona_dir):
 # --- 6. per-turn persona and memory dir ------------------------------------------
 
 
-def test_resolve_persona_is_called_per_turn(tmp_path, persona_dir):
+def test_persona_by_space_selects_persona_per_space(tmp_path, persona_dir):
     _write_persona(persona_dir, "beta")
     fake = FakeEnqueue()
     handler = _handler(
-        _config(tmp_path, persona_dir),
+        _config(
+            tmp_path,
+            persona_dir,
+            persona=None,
+            persona_by_space={"space-a": "alpha", "space-b": "beta"},
+        ),
         fake,
-        resolve_persona=lambda turn: turn.persona_id or "alpha",
+        resolve_space=lambda turn: (turn.conversation_id, "t"),
     )
-    handler.handle(_turn(persona_id="alpha"))
-    handler.handle(_turn(persona_id="beta"))
+    handler.handle(TurnInput(conversation_id="space-a", text="one"))
+    handler.handle(TurnInput(conversation_id="space-b", text="two"))
     assert [c.persona_name for c in fake.calls] == ["alpha", "beta"]
 
 
-def test_memory_dir_hook_chooses_episode_location(tmp_path, persona_dir, memory):
-    custom = tmp_path / "custom-store" / "alpha-dir"
+def test_turn_message_id_is_stored_as_episode_message_id(tmp_path, persona_dir, memory):
     fake = FakeEnqueue()
-    handler = _handler(
-        _config(tmp_path, persona_dir, memory), fake, memory_dir=lambda stem: custom
-    )
-
-    handler.handle(_turn("where am I"))
-
-    stored = (custom / "episodes.jsonl").read_text(encoding="utf-8")
-    assert "where am I" in stored and "raw reply" in stored
-    assert not _episode_file(memory).exists()
+    handler = _handler(_config(tmp_path, persona_dir, memory), fake)
+    handler.handle(_turn("with id", message_id="m-1"))
+    assert "m-1" in _episode_text(memory)
 
 
-def test_memory_dir_hook_none_writes_no_episode(tmp_path, persona_dir, memory):
+def test_turn_without_message_id_stores_generated_id(tmp_path, persona_dir, memory):
+    import json
+
     fake = FakeEnqueue()
-    handler = _handler(
-        _config(tmp_path, persona_dir, memory), fake, memory_dir=lambda stem: None
-    )
-    assert handler.handle(_turn()).text == "raw reply"
-    assert not memory.chat_memory_dir.exists() or not any(
-        memory.chat_memory_dir.rglob("*.jsonl")
-    )
+    handler = _handler(_config(tmp_path, persona_dir, memory), fake)
+    handler.handle(_turn("no id"))
+    rows = [
+        json.loads(line)
+        for line in _episode_text(memory).splitlines()
+        if line.strip()
+    ]
+    refs = [r["ref"] for r in rows if isinstance(r.get("ref"), dict)]
+    assert refs and all(isinstance(r.get("message"), str) and r["message"] for r in refs)
 
 
 # --- 7. command tools and notes commit -------------------------------------------
