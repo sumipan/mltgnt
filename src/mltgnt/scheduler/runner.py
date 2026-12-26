@@ -627,7 +627,7 @@ class PersonaScheduler(BaseRunner):
         if self._media is not None:
             channel = self.notify_channel(job)
             thread_arg = thread if thread is not None else post_kwargs.get("thread_ts")
-            extra = {k: v for k, v in post_kwargs.items() if k != "thread_ts"}
+            extra: dict[str, Any] = {k: v for k, v in post_kwargs.items() if k != "thread_ts"}
             if job.notify_silent:
                 extra["silent"] = True
             return self._media.post(text, channel, thread_arg, extra=extra or None)
