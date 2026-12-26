@@ -18,6 +18,13 @@ lint:
       && mypy src/mltgnt/
       && lint-imports
       && bash scripts/lint-boundary.sh
+# The stage launches pytest through the `pytest` console script of the
+# environment (the same launch as CI, not `python -m pytest`), and first
+# collects the whole suite so an import error in any test file fails the stage.
+# Remaining differences from CI: the stage runs only the affected tests, in one
+# environment, to stay fast. CI runs the whole suite on each Python version in
+# its matrix, with coverage in `quality`, and outside pull requests also
+# against the lowest supported ghdag.
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml, -o, junit_family=xunit1]

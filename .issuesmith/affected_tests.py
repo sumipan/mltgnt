@@ -130,6 +130,22 @@ def select_tests(root: Path, changed: Iterable[str]) -> list[str]:
     return sorted(selected)
 
 
+def _pytest_launcher() -> list[str]:
+    """The pytest console script of the running environment (as CI launches it)."""
+    return [str(Path(sys.executable).parent / "pytest")]
+
+
+def _run_pytest(root: Path, args: list[str]) -> int:
+    try:
+        proc = subprocess.run(
+            [*_pytest_launcher(), *args], cwd=root, timeout=TIMEOUT_SECONDS
+        )
+    except subprocess.TimeoutExpired:
+        print("affected tests exceeded 300s", file=sys.stderr)
+        return 124
+    return proc.returncode
+
+
 def main(argv: list[str], repo_root: Path | None = None) -> int:
     root = repo_root if repo_root is not None else Path.cwd()
     base_ref = "origin/main"
@@ -142,6 +158,18 @@ def main(argv: list[str], repo_root: Path | None = None) -> int:
         )
         return 2
 
+    if not Path(_pytest_launcher()[0]).exists():
+        print(
+            "affected tests: pytest console script not found next to "
+            f"{sys.executable}",
+            file=sys.stderr,
+        )
+        return 2
+
+    collect_code = _run_pytest(root, [*argv, "--collect-only"])
+    if collect_code != 0:
+        return collect_code
+
     selected = select_tests(root, changed)
     if not selected:
         junit = _junit_path_from_argv(argv)
@@ -150,13 +178,7 @@ def main(argv: list[str], repo_root: Path | None = None) -> int:
         print("affected tests: 0 selected")
         return 0
 
-    cmd = [sys.executable, "-m", "pytest", *argv, *selected]
-    try:
-        proc = subprocess.run(cmd, cwd=root, timeout=TIMEOUT_SECONDS)
-        return proc.returncode
-    except subprocess.TimeoutExpired:
-        print("affected tests exceeded 300s", file=sys.stderr)
-        return 124
+    return _run_pytest(root, [*argv, *selected])
 
 
 def _junit_path_from_argv(argv: list[str]) -> Path | None:
