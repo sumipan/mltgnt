@@ -23,6 +23,12 @@ class AskStoreError(MltgntError, ValueError):
     code = "ASK_STORE_INVALID"
 
 
+class AskInputError(MltgntError, ValueError):
+    """An argument passed to the ask API is invalid."""
+
+    code = "ASK_INPUT_INVALID"
+
+
 @dataclass(frozen=True)
 class AskOption:
     key: str
@@ -56,7 +62,10 @@ def _invalid(path: Path, detail: str) -> AskStoreError:
 
 def _require_aware(name: str, value: datetime) -> None:
     if value.tzinfo is None:
-        raise ValueError(f"{name} must be timezone-aware")
+        raise AskInputError(
+            f"{name} must be timezone-aware",
+            hint=f"pass {name} as an aware datetime, for example datetime.now(timezone.utc)",
+        )
 
 
 def _retain_ask(ask: Ask, now: datetime) -> bool:
@@ -211,7 +220,10 @@ class AskStore:
         with _exclusive_lock(self._directory):
             current = _read_all(self._path)
             if any(a.message_id == ask.message_id for a in current):
-                raise ValueError(f"ask already exists: {ask.message_id}")
+                raise AskInputError(
+                    f"ask already exists: {ask.message_id}",
+                    hint="use a new message_id; the existing ask is returned by AskStore.load()",
+                )
             updated = tuple(current) + (ask,)
             _write_all(self._path, updated)
 

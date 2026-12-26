@@ -198,6 +198,7 @@ ASK_NAMES = [
     "AskStatus",
     "AskStore",
     "AskStoreError",
+    "AskInputError",
     "AskReceiver",
     "post_ask",
     "answer_from_reaction",

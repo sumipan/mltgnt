@@ -1,7 +1,7 @@
 """SlackClient: MediaClient implementation over a Slack WebClient.
 
 API failures are logged and reported as None / False. Invalid ``extra`` keys
-raise ``ValueError``.
+raise ``MediaConfigError`` (a ``ValueError``) whose hint lists the allowed keys.
 """
 
 from __future__ import annotations
@@ -11,6 +11,7 @@ import os
 from collections.abc import Mapping
 from typing import Any
 
+from mltgnt.exceptions import MediaConfigError
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces import id_map
 from mltgnt.media.slack.config import SlackMediaConfig
@@ -56,7 +57,11 @@ def _validate_extra_keys(extra: Mapping[str, Any] | None, allowed: frozenset[str
         return {}
     invalid = set(extra) - allowed
     if invalid:
-        raise ValueError(f"invalid extra keys: {', '.join(sorted(invalid))}")
+        raise MediaConfigError(
+            f"invalid extra keys: {', '.join(sorted(invalid))}",
+            code="MEDIA_EXTRA_UNKNOWN_KEY",
+            hint=f"allowed extra keys: {', '.join(sorted(allowed))}",
+        )
     return dict(extra)
 
 

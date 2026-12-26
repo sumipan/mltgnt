@@ -6,7 +6,7 @@ from collections.abc import Callable, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
-from mltgnt.ask.store import Ask, AskOption, AskStore
+from mltgnt.ask.store import Ask, AskInputError, AskOption, AskStore
 from mltgnt.config.language import LanguagePack, get_language_pack
 from mltgnt.interfaces.media import MediaClient
 
@@ -42,20 +42,38 @@ def _validate_post_args(
     expires_at: datetime,
 ) -> None:
     if now.tzinfo is None or expires_at.tzinfo is None:
-        raise ValueError("now and expires_at must be timezone-aware")
+        raise AskInputError(
+            "now and expires_at must be timezone-aware",
+            hint="pass aware datetimes, for example datetime.now(timezone.utc)",
+        )
     if not options or len(options) >= 6:
-        raise ValueError("options must contain between 1 and 5 items")
+        raise AskInputError(
+            "options must contain between 1 and 5 items",
+            hint="pass 1 to 5 AskOption values",
+        )
     seen: set[str] = set()
     for option in options:
         if not option.key:
-            raise ValueError("option key must be a non-empty string")
+            raise AskInputError(
+                "option key must be a non-empty string",
+                hint="give every AskOption a non-empty key",
+            )
         if option.key == "cancel":
-            raise ValueError('option key must not be "cancel"')
+            raise AskInputError(
+                'option key must not be "cancel"',
+                hint='rename the option; "cancel" is reserved for the cancel stamp',
+            )
         if option.key in seen:
-            raise ValueError("option keys must be unique")
+            raise AskInputError(
+                "option keys must be unique",
+                hint="give every AskOption a different key",
+            )
         seen.add(option.key)
     if expires_at <= now:
-        raise ValueError("expires_at must be after now")
+        raise AskInputError(
+            "expires_at must be after now",
+            hint="set expires_at later than now",
+        )
 
 
 def _option_label(ask: Ask, key: str) -> str:

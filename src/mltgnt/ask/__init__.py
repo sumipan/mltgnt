@@ -12,6 +12,7 @@ from mltgnt.ask.store import (
     AskOption,
     AskStatus,
     AskStore,
+    AskInputError,
     AskStoreError,
 )
 
@@ -20,6 +21,7 @@ __all__ = [
     "AskOption",
     "AskStatus",
     "AskStore",
+    "AskInputError",
     "AskStoreError",
     "AskReceiver",
     "post_ask",

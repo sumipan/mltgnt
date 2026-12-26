@@ -49,7 +49,7 @@ class ScheduleConfigError(ConfigError, ValueError):
 
 
 class MediaConfigError(ConfigError, ValueError):
-    """HubMediaConfig or WebChatMediaConfig got an invalid field value."""
+    """A media config (Hub, WebChat or SlackMediaConfig) got an invalid field value, or SlackClient got unknown ``extra`` keys."""
 
     code = "MEDIA_CONFIG_INVALID"
 

@@ -601,7 +601,7 @@ PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.ask` | `Ask`, `AskOption` (`key`, `label`), `AskStatus`, `AskStore(directory)`, `AskStoreError`, `AskReceiver`, `post_ask(client, store, *, space, thread, text, options, now, expires_at, audience=(), payload=None, language=None) -> Ask \| None`, `answer_from_reaction(reaction, *, client, store, receivers, now, language=None) -> Ask \| None`, `expire_asks(*, client, store, receivers, now, language=None) -> tuple[Ask, ...]` |
+| `mltgnt.ask` | `Ask`, `AskOption` (`key`, `label`), `AskStatus`, `AskStore(directory)`, `AskStoreError`, `AskInputError`, `AskReceiver`, `post_ask(client, store, *, space, thread, text, options, now, expires_at, audience=(), payload=None, language=None) -> Ask \| None`, `answer_from_reaction(reaction, *, client, store, receivers, now, language=None) -> Ask \| None`, `expire_asks(*, client, store, receivers, now, language=None) -> tuple[Ask, ...]` |
 | `mltgnt.bridges` | `ghdag_bridge` (submodule) |
 | `mltgnt.daemon` | `DaemonComponent` (Protocol; run components with `mltgnt run`) |
 
@@ -720,7 +720,7 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 | `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` |
 | `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID`, `ENV_REMOVED` |
 | `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID` |
-| `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` |
+| `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID`, `MEDIA_EXTRA_UNKNOWN_KEY` |
 | `PatrolConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `PATROL_CONFIG_INVALID` |
 | `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` |
@@ -730,6 +730,7 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `REFLECTION_PARSE_FAILED` |
 | `MemoryFormatError` | `mltgnt.memory._format` | `MltgntError`, `ValueError` | `MEMORY_FORMAT_OUTDATED` |
 | `AskStoreError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_STORE_INVALID` |
+| `AskInputError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_INPUT_INVALID` |
 | `PatrolStateError` | `mltgnt.patrol.state` | `MltgntError`, `ValueError` | `PATROL_STATE_INVALID` |
 | `HubMessageError` | `mltgnt.exceptions` | `MltgntError`, `ValueError` | `HUB_MESSAGE_INVALID` |
 
@@ -738,13 +739,14 @@ An instance may carry another code than its class default.
 | Code | When it occurs |
 |------|----------------|
 | `MLTGNT_ERROR`, `USAGE_INVALID` | A plain `MltgntError` with no specific code; an unknown option or missing argument on the command line |
-| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, or a hub server room mapping has unknown keys; the hint names the field or lists the allowed keys |
+| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY`, `MEDIA_EXTRA_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, a hub server room mapping has unknown keys, or `SlackClient` gets unknown `extra` keys; the hint names the field or lists the allowed keys (for `extra`, the allowed `extra` keys) |
 | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid, has unknown keys or repeats a job id; `run-once` names an unknown job or one whose running marker exists |
 | `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
 | `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails, or a declaration entry is invalid at load time |
 | `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_SKIP_CONFLICT`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed or conflict; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
 | `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
+| `ASK_INPUT_INVALID` | An argument passed to `post_ask` or `AskStore` is invalid (naive datetime, bad options, duplicate `message_id`); the hint says what to pass |
 | `ASK_STORE_INVALID`, `PATROL_STATE_INVALID` | The ask store or the patrol state under `state_dir` is invalid or corrupt |
 | `HUB_MESSAGE_INVALID` | A hub identifier, address, display, message or revision body is invalid; the `hint` says what the field accepts |
 
@@ -752,7 +754,6 @@ Built-in exceptions raised by the public API:
 
 | Exception | Raised by |
 |-----------|-----------|
-| `ValueError` | `SlackMediaConfig` (`chunk_max_chars <= 0`), `SlackClient` (unknown `extra` keys) |
 | `TypeError` | `PersonaScheduler` (when `slack` has no `post`), `set_language_pack` |
 | `RuntimeError` | `build_app` / `start_socket_mode` when the token variable is unset. `thread_index` and `session_compact` helpers used before configuration raise `NotConfiguredError`, a `RuntimeError` subclass |
 | `ImportError` | The Slack / WebChat app functions when the extra is not installed |

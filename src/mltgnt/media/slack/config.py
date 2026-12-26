@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from types import MappingProxyType
 
+from mltgnt.exceptions import MediaConfigError
 from mltgnt.interfaces.media import Status
 from mltgnt.media._core.config import MediaConfig
 
@@ -35,4 +36,7 @@ class SlackMediaConfig(MediaConfig):
         if not isinstance(self.status_reactions, MappingProxyType):
             object.__setattr__(self, "status_reactions", MappingProxyType(dict(self.status_reactions)))
         if self.chunk_max_chars <= 0:
-            raise ValueError("chunk_max_chars must be positive")
+            raise MediaConfigError(
+                "chunk_max_chars must be positive",
+                hint="set chunk_max_chars to a positive integer (default 3000)",
+            )
