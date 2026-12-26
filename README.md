@@ -317,7 +317,7 @@ mltgnt hardcodes no host paths; every directory comes from a config object or a 
 |----------|---------|---------|--------|
 | names in `SkillConfig.passthrough_env` | `mltgnt.skill.runner` | empty | Replaces `$KEY` in skill bodies. Undeclared `$KEY` stay as is. Built-in keys win over passthrough |
 | names in a skill's `env_passthrough` frontmatter | `mltgnt.skill.requires` | - | Each unset name is added to the missing requirements as `env:<NAME>` |
-| `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | `claude` | Engine used when neither the persona nor the caller names one. Read on every call. Must be `claude`, `codex`, or `cursor`; any other value raises `EngineConfigError` (code `DEFAULT_ENGINE_INVALID`, also a `ValueError`) |
+| `MLTGNT_DEFAULT_ENGINE` | `mltgnt.persona.schema.system_default_engine` | unset | Must stay unset; if set, `EngineConfigError` (code `ENV_REMOVED`). Use `ops.engine` in the persona definition |
 | name in `SlackMediaConfig.bot_token_env` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. If unset or empty, `RuntimeError` is raised |
 | name in `SlackMediaConfig.app_token_env` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. If unset or empty, `RuntimeError` is raised |
 | name in `HubMediaConfig.token_env` | `mltgnt.media.hub.client` | - | Bearer token the hub client sends |
@@ -531,7 +531,7 @@ jobs:
 | `persona fence` | `persona_dir`; `--ledger PATH`; `--code PATH` (repeatable) |
 | `schema show` | `NAME`: `skill-frontmatter`, `hub-server-config`, `persona-frontmatter` or `schedule` |
 
-`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (unknown frontmatter keys, rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array.
+`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array.
 
 
 #### Exit codes
@@ -682,14 +682,14 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 |-----------|--------|-------|----------------|
 | `MltgntError` | `mltgnt.exceptions` | `Exception` | `MLTGNT_ERROR` |
 | `ConfigError` | `mltgnt.exceptions` | `MltgntError` | `CONFIG_INVALID` |
-| `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID` |
+| `EngineConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `DEFAULT_ENGINE_INVALID`, `ENV_REMOVED` |
 | `ScheduleConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `SCHEDULE_INVALID` |
 | `MediaConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `MEDIA_CONFIG_INVALID` |
 | `PatrolConfigError` | `mltgnt.exceptions` | `ConfigError`, `ValueError` | `PATROL_CONFIG_INVALID` |
 | `NotConfiguredError` | `mltgnt.exceptions` | `ConfigError`, `RuntimeError` | `CONVERSATION_NOT_CONFIGURED` |
 | `DependencyError` | `mltgnt.exceptions` | `MltgntError` | `DEPENDENCY_FAILED` |
 | `PersonaValidationError` | `mltgnt.persona` | `MltgntError` | `PERSONA_INVALID` |
-| `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED` |
+| `SkillLoadError` | `mltgnt.skill.models` | `MltgntError` | `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY` |
 | `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `SKILL_DECLARATION_INVALID` |
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `REFLECTION_PARSE_FAILED` |
 | `MemoryFormatError` | `mltgnt.memory._format` | `MltgntError`, `ValueError` | `MEMORY_FORMAT_OUTDATED` |
@@ -702,10 +702,10 @@ An instance may carry another code than its class default. `WorkLoopDeadline` (`
 | Code | When it occurs |
 |------|----------------|
 | `MLTGNT_ERROR`, `USAGE_INVALID` | A plain `MltgntError` with no specific code; an unknown option or missing argument on the command line |
-| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY` | A config file, argument or value is invalid, `MLTGNT_DEFAULT_ENGINE` is not a valid engine, or a hub server room mapping has unknown keys; the hint names the field or lists the allowed keys |
+| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, or a hub server room mapping has unknown keys; the hint names the field or lists the allowed keys |
 | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid or has unknown keys; `run-once` names an unknown job or one whose running marker exists |
-| `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
-| `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; a skill declaration check fails |
+| `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
+| `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails |
 | `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_SKIP_CONFLICT`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed or conflict; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
 | `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
@@ -774,7 +774,7 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 
 - `ModuleNotFoundError: No module named 'slack_bolt'` (an `ImportError`): install the extra (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`). `mltgnt hub serve` prints `error[DEPENDENCY_FAILED]: fastapi is not installed; install the extra: pip install 'mltgnt[hub]'` and exits `3`.
 - `error[CONVERSATION_NOT_CONFIGURED]: thread_index is not configured; call mltgnt.conversation.configure() first`: call `mltgnt.conversation.configure(ConversationConfig(...))` before using the queue, session or thread stores.
-- `ENV_REMOVED`: `REPO_ROOT is no longer read`: unset it and call `mltgnt.config.set_host_roots(HostRoots(notes=..., host=...))`. `THREAD_PERSONA_TTL_DAYS is no longer read`: unset it and set `ConversationConfig.thread_persona_ttl_days`.
+- `ENV_REMOVED`: `REPO_ROOT is no longer read`: unset it and call `mltgnt.config.set_host_roots(HostRoots(notes=..., host=...))`. `THREAD_PERSONA_TTL_DAYS is no longer read`: unset it and set `ConversationConfig.thread_persona_ttl_days`. `MLTGNT_DEFAULT_ENGINE is no longer read`: unset it and set `ops.engine` in each persona definition that needs another engine.
 - `mltgnt run` prints `error[DEPENDENCY_FAILED]: Another instance is already running.` and exits `3`: another process holds the PID lock. Stop it, or pass a different `--pid-file`.
 - Memory files are written but never committed: add `.ghdag/vcs.yml` with `sinks.memory` (see [Configuration](#configuration)).
 - `error[CONVERSATION_FORMAT_OUTDATED]: conversation stores are not format version 2: ...`: run the command in the `hint:` line (`mltgnt conversation migrate --queue-dir ... --sessions-dir ... --thread-index-dir ...`); `--dry-run` previews it.

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import difflib
 import json
 import re
 from dataclasses import dataclass
@@ -223,6 +224,43 @@ def _validate_value(
         _validate_array(value, schema, root, path, findings)
 
 
+def _unknown_key_findings(
+    value: dict[str, Any],
+    properties: dict[str, Any],
+    path: list[str | int],
+) -> list[Finding]:
+    allowed = sorted(properties.keys())
+    findings: list[Finding] = []
+    for key in value:
+        if key in properties:
+            continue
+        key_label = str(key) if not isinstance(key, str) else key
+        parts: list[str] = []
+        matches = difflib.get_close_matches(key_label, allowed, n=1)
+        if matches:
+            parts.append(f"did you mean '{matches[0]}'?")
+        parts.append(f"allowed keys: {', '.join(allowed)}")
+        parts.append("host-specific data goes under top-level 'extensions'")
+        findings.append(
+            Finding(
+                code="SCHEMA",
+                severity="error",
+                path=_path_str(path),
+                message=f"Additional property {key_label!r} is not allowed",
+                hint="; ".join(parts),
+            )
+        )
+    return findings
+
+
+def unknown_top_level_keys(fm: dict[str, Any]) -> list[Finding]:
+    """Return SCHEMA findings for top-level keys not in the schema (no other checks)."""
+    properties = load_schema().get("properties")
+    if not isinstance(properties, dict):
+        properties = {}
+    return _unknown_key_findings(fm, properties, [])
+
+
 def _validate_object(
     value: dict[str, Any],
     schema: dict[str, Any],
@@ -245,22 +283,7 @@ def _validate_object(
 
     additional = schema.get("additionalProperties", True)
     if additional is False:
-        allowed = sorted(properties.keys())
-        for key in value:
-            if key not in properties:
-                key_label = str(key) if not isinstance(key, str) else key
-                findings.append(
-                    Finding(
-                        code="SCHEMA",
-                        severity="error",
-                        path=_path_str(path),
-                        message=f"Additional property {key_label!r} is not allowed",
-                        hint=(
-                            f"allowed keys: {', '.join(allowed)}; "
-                            "host-specific data goes under top-level 'extensions'"
-                        ),
-                    )
-                )
+        findings.extend(_unknown_key_findings(value, properties, path))
 
     required = schema.get("required")
     if isinstance(required, list):

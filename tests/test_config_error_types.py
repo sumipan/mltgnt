@@ -9,17 +9,26 @@ from mltgnt.conversation import (
     thread_queue,
 )
 from mltgnt.exceptions import ConfigError, EngineConfigError, NotConfiguredError
-from mltgnt.persona.schema import VALID_ENGINES, system_default_engine
+from mltgnt.persona.schema import SYSTEM_DEFAULT_ENGINE, system_default_engine
 
 
-def test_invalid_default_engine_is_config_error(monkeypatch):
-    monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "no-such-engine")
+def test_set_default_engine_env_is_removed(monkeypatch):
+    monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "codex")
     with pytest.raises(EngineConfigError) as excinfo:
         system_default_engine()
     err = excinfo.value
     assert isinstance(err, ConfigError) and isinstance(err, ValueError)
-    assert err.code == "DEFAULT_ENGINE_INVALID"
-    assert all(name in err.hint for name in VALID_ENGINES)
+    assert err.code == "ENV_REMOVED"
+    assert "ops.engine" in err.hint
+
+
+@pytest.mark.parametrize("value", [None, "", "  "])
+def test_unset_or_blank_default_engine_env_returns_default(monkeypatch, value):
+    if value is None:
+        monkeypatch.delenv("MLTGNT_DEFAULT_ENGINE", raising=False)
+    else:
+        monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", value)
+    assert system_default_engine() == SYSTEM_DEFAULT_ENGINE
 
 
 @pytest.mark.parametrize("call", [

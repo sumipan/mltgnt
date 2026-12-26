@@ -36,7 +36,7 @@ def run_persona_prompt(
 
     Raises:
         FileNotFoundError: Persona file not found.
-        EngineConfigError (a ValueError): Persona has no ops.engine and MLTGNT_DEFAULT_ENGINE is invalid.
+        EngineConfigError (a ValueError): Persona has no ops.engine and the removed MLTGNT_DEFAULT_ENGINE variable is set (code ENV_REMOVED).
     """
     from mltgnt.bridges.llm_adapter import call_llm
     from mltgnt.persona.loader import load

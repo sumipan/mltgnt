@@ -12,7 +12,7 @@ from pathlib import Path
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.bridges.files_adapter import md_read
 from mltgnt.skill.lint import lint_skill_meta
-from mltgnt.skill.schema import Finding
+from mltgnt.skill.schema import Finding, unknown_top_level_keys
 from mltgnt.skill.commands import parse_commands_frontmatter
 from mltgnt.skill.declarations import (
     parse_declarations_frontmatter,
@@ -29,6 +29,7 @@ from mltgnt.skill.models import (
     ProducesSpec,
     SideEffectsSpec,
     SkillFile,
+    SkillLoadError,
     SkillMeta,
 )
 
@@ -45,7 +46,11 @@ def _write_unresolved_diagnosis(
     """Write lint-failure diagnostics JSON to `diagnostics_dir/{skill_name}.json`."""
     diagnostics_dir.mkdir(parents=True, exist_ok=True)
     errors = [
-        {"id": finding.code, "message": f"{finding.code}: {finding.message}"}
+        {
+            "id": finding.code,
+            "message": f"{finding.code}: {finding.message}"
+            + (f" (hint: {finding.hint})" if finding.hint else ""),
+        }
         for finding in error_findings
     ]
     payload = {
@@ -224,12 +229,14 @@ def discover(
             error_findings = [f for f in findings if f.severity == "error"]
             if error_findings:
                 for finding in error_findings:
+                    hint_text = f" (hint: {finding.hint})" if finding.hint else ""
                     _log.error(
-                        "skill lint failed: %s: %s: %s "
+                        "skill lint failed: %s: %s: %s%s "
                         "(fix SKILL.md; the skill is not loaded)",
                         skill_file,
                         finding.code,
                         finding.message,
+                        hint_text,
                     )
                 if diagnostics_dir is not None:
                     _write_unresolved_diagnosis(
@@ -285,11 +292,23 @@ def load(meta: SkillMeta) -> SkillFile:
     Raises:
         FileNotFoundError: File missing
         ValueError: Frontmatter parse failed
+        SkillLoadError: Unknown top-level frontmatter key (code SKILL_UNKNOWN_KEY)
     """
     path = meta.path
     if not path.exists():
         raise FileNotFoundError(f"SKILL.md not found: {path}")
 
     md = md_read(path.name, repo_root=path.parent)
+    unknown = unknown_top_level_keys(md.frontmatter)
+    if unknown:
+        keys = ", ".join(
+            f.message.removeprefix("Additional property ").removesuffix(" is not allowed")
+            for f in unknown
+        )
+        raise SkillLoadError(
+            f"{path}: unknown frontmatter key(s): {keys}",
+            code="SKILL_UNKNOWN_KEY",
+            hint="; ".join(f.hint for f in unknown if f.hint),
+        )
     loaded_meta = build_meta(md.frontmatter, path)
     return SkillFile(meta=loaded_meta, body=md.content)

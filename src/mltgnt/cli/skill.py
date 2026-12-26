@@ -24,7 +24,7 @@ _LINT_HELP = (
     "<SKILL.md>: <severity>: <code>: <message> "
     "(severity is error, warning, or note). "
     "By default only error and warning lines are shown; use --all to include "
-    "note (e.g. unknown frontmatter keys and V13 scripts/ without README). "
+    "note (e.g. V13 scripts/ without README). "
     "V13 is not reported unless --all is set. "
     "exits 1 if any error line is printed; warning: lines and note lines "
     "do not affect the exit code. "

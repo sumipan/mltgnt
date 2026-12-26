@@ -46,7 +46,6 @@ class Fake:
 def _reset(monkeypatch):
     monkeypatch.setattr(mltgnt.config, "_host_roots", None)
     monkeypatch.delenv("REPO_ROOT", raising=False)
-    monkeypatch.delenv("MLTGNT_DEFAULT_ENGINE", raising=False)
     yield
     set_notes_commit_config(None)
 

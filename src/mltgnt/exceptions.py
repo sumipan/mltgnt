@@ -37,7 +37,7 @@ class ConfigError(MltgntError):
 
 
 class EngineConfigError(ConfigError, ValueError):
-    """MLTGNT_DEFAULT_ENGINE (or another engine setting) names an unknown engine."""
+    """An engine setting is invalid, or the removed MLTGNT_DEFAULT_ENGINE variable is set."""
 
     code = "DEFAULT_ENGINE_INVALID"
 

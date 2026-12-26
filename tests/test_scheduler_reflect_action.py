@@ -10,6 +10,7 @@ import pytest
 from mltgnt.config import MemoryConfig
 from mltgnt.memory.api import append_memory_entry
 from mltgnt.memory.semantic import SemanticStore
+from mltgnt.persona.schema import SYSTEM_DEFAULT_ENGINE
 from mltgnt.scheduler.actions.reflect import run_reflect_action
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.outcome import Outcome
@@ -109,7 +110,6 @@ class Env:
 
 @pytest.fixture
 def env(tmp_path, monkeypatch) -> Env:
-    monkeypatch.delenv("MLTGNT_DEFAULT_ENGINE", raising=False)
     return Env(tmp_path)
 
 
@@ -384,9 +384,9 @@ def test_engine_and_model_from_persona_frontmatter(env):
 
 
 def test_engine_falls_back_to_system_default(env, monkeypatch):
+    monkeypatch.delenv("MLTGNT_DEFAULT_ENGINE", raising=False)
     env.persona("alice")
-    monkeypatch.setenv("MLTGNT_DEFAULT_ENGINE", "cursor")
     rec = Recorder(_ok(_reply()))
     env.run(_job(), rec)
-    assert rec.calls[0]["engine"] == "cursor"
+    assert rec.calls[0]["engine"] == SYSTEM_DEFAULT_ENGINE
     assert rec.calls[0]["model"] is None

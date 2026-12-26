@@ -259,21 +259,20 @@ _DEFAULT_ENGINE_ENV: str = "MLTGNT_DEFAULT_ENGINE"
 
 
 def system_default_engine() -> str:
-    """Return the host-wide default engine.
+    """Return the host-wide default engine (always SYSTEM_DEFAULT_ENGINE).
 
-    Reads MLTGNT_DEFAULT_ENGINE on every call (not at import time).
-    Unset or blank -> SYSTEM_DEFAULT_ENGINE.
-    A value in VALID_ENGINES (after strip) -> that value.
-    Anything else -> EngineConfigError (a ConfigError and a ValueError) naming the bad value and VALID_ENGINES.
+    MLTGNT_DEFAULT_ENGINE is no longer read as a setting. If it is set to a
+    non-blank value, raise EngineConfigError (code ENV_REMOVED; a ConfigError
+    and a ValueError). Unset or blank -> SYSTEM_DEFAULT_ENGINE.
+    Set ops.engine in the persona definition to use another engine.
     """
-    raw = read_env(_DEFAULT_ENGINE_ENV)
-    value = raw.strip()
-    if not value:
-        return SYSTEM_DEFAULT_ENGINE
-    if value not in VALID_ENGINES:
+    if read_env(_DEFAULT_ENGINE_ENV).strip():
         raise EngineConfigError(
-            f"{_DEFAULT_ENGINE_ENV}={raw!r} is not a valid engine; "
-            f"expected one of {sorted(VALID_ENGINES)}",
-            hint=f"unset {_DEFAULT_ENGINE_ENV} or set it to one of: {', '.join(sorted(VALID_ENGINES))}",
+            f"{_DEFAULT_ENGINE_ENV} is no longer read",
+            code="ENV_REMOVED",
+            hint=(
+                f"unset {_DEFAULT_ENGINE_ENV} and set ops.engine in each persona "
+                "definition that should use an engine other than the built-in default"
+            ),
         )
-    return value
+    return SYSTEM_DEFAULT_ENGINE

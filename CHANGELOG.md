@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- `MLTGNT_DEFAULT_ENGINE` is no longer read. `system_default_engine()` always returns `SYSTEM_DEFAULT_ENGINE` and raises `EngineConfigError` (code `ENV_REMOVED`) when the variable is set to a non-blank value. Migration: unset `MLTGNT_DEFAULT_ENGINE` and set `ops.engine` in each persona definition that should use another engine.
+- `mltgnt.skill.loader.load` now raises `SkillLoadError` (code `SKILL_UNKNOWN_KEY`) for unknown top-level SKILL.md frontmatter keys; the hint names the closest allowed key. `discover` logs and writes the hint to the diagnostics JSON. Migration: fix the key, or move host-specific data under top-level `extensions`.
+
+### Other changes
+
 - Invalid hub identifiers, addresses, display fields, message rows and bodies, and revision bodies now raise `HubMessageError` (`HUB_MESSAGE_INVALID`, a subclass of `MltgntError` and `ValueError`) with a `hint`, instead of a plain `ValueError`. Messages are unchanged and existing `except ValueError` handlers still catch it.
 - README import guidance names only public modules and `__all__` names (`LLMCaller` and `ToolExecutor` come from `mltgnt.agent`), and a convention test checks the "Public API" and extension point tables against `__all__`.
 - The `__all__` lists of `mltgnt.config`, `config.language`, `daemon`, `interfaces.hub`, `interfaces.id_map`, `interfaces.media`, `media._core.*`, `media.hub.*`, `media.webchat.*` and `scheduler.actions.dream` now include the names other mltgnt modules import. `mltgnt.interfaces.hub._validate_identifier` is renamed to `validate_identifier` with no alias. A new convention test keeps every `from X import name` inside `X.__all__`. Other import paths are unchanged.
