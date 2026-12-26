@@ -338,6 +338,33 @@ All of them are frozen dataclasses.
 
 `dream_engine` and `dream_model` choose the LLM for the `memory_dream` action. An empty `dream_engine` means `system_default_engine()`; an empty `dream_model` means the engine's default model. The action is registered only when `use_dream_summary` is true.
 
+### Memory files
+
+`<memory dir>` is `MemoryConfig.chat_memory_dir`, or `<chat_dir>/memory` when it is not set. `<persona>` is the persona file stem.
+
+| Name pattern | Directory | Written by | In git |
+|---|---|---|---|
+| `<persona>.jsonl` | `<memory dir>` | `memory_file_path`, flat layout | Yes: episodic memory |
+| `<persona>/episodes.jsonl` | `<memory dir>` | `memory_file_path` when `<memory dir>/<persona>/` exists | Yes: episodic memory |
+| `<persona>/episodes/YYYY-MM.jsonl` | `<memory dir>` | `archive_episodes` | Yes: archived episodes |
+| `<persona>/semantic.jsonl` | `<memory dir>` | `SemanticStore` | Yes: semantic memory |
+| `.memory-format.json` | `<memory dir>` | `require_store_version`, for a new store | Yes: format marker |
+| `.reflect-state.json` | `<memory dir>` | `memory_reflect` scheduler action | Your choice: progress of reflection |
+| `.chroma/<persona>/` | `<memory dir>` | search index; only when `chromadb` is importable | No: rebuildable index |
+| `.lock-memory-<persona>` | `chat_dir` and `<memory dir>` | `persona_memory_lock` (`append_memory_entry` writes in `chat_dir`, `SemanticStore` in the memory store directory); stays after release | No: holds no data |
+| `.<file name>.<random>.tmp` | beside the file being replaced | `ghdag.io.atomic_write_text`; left only if the process dies during the write | No: temporary |
+| `<file name>.unreadable.jsonl` | beside the migrated file | `mltgnt memory migrate --skip-unreadable` | Your choice: lines that could not be read |
+| `dream.json` | `<persona dir>/<dream_dir_name>/` | `write_dream`; `<persona dir>` is the directory the caller passes, and `mltgnt memory dream` uses `<--chat-dir>/<persona>` | Yes: dream summary |
+| `<store>.bak-v1-<YYYYmmddHHMMSS>` | next to the `--chat-dir` directory | `mltgnt memory migrate`, a copy of the whole store | Your choice: backup |
+
+If you keep these directories in git, ignore the lock files, the temporary files and the search index. The lock files hold no data, so ignoring them loses nothing:
+
+```
+.lock-memory-*
+.*.tmp
+.chroma/
+```
+
 ### Notes commit
 
 Notes commits are off by default. Enable them once at startup with `set_host_roots(HostRoots(notes=..., host=...))` and `set_notes_commit_config(NotesCommitConfig(...))`; `set_notes_commit_config(None)` turns them off. `notes` and `host` must be existing directories that differ and do not contain one another, and a second `set_host_roots` call with different roots fails (otherwise `ConfigError`).

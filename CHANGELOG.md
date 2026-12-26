@@ -11,7 +11,8 @@
 
 ### Other changes
 
-- The memory lock (`persona_memory_lock`) uses `flock` through `ghdag.io.file_lock`; a crashed holder no longer blocks writes because the operating system releases the lock. The `.lock-memory-<persona>` file stays in `chat_dir` after release. If `chat_dir` is inside a git notes tree, add `.lock-memory-*` to its `.gitignore`, or the notes commit picks the file up once. A negative `timeout_sec` now makes one attempt instead of yielding `False` at once.
+- The memory lock (`persona_memory_lock`) uses `flock` through `ghdag.io.file_lock`; a crashed holder no longer blocks writes because the operating system releases the lock. The `.lock-memory-<persona>` file stays in `chat_dir` (`append_memory_entry`) and in the memory store directory (`SemanticStore`) after release. If either directory is inside a git notes tree, add `.lock-memory-*` to its `.gitignore` (the pattern covers both), or the notes commit picks the file up once. A negative `timeout_sec` now makes one attempt instead of yielding `False` at once.
+- `README.md` has a "Memory files" table that lists the files mltgnt writes in the memory directories and which ones to ignore in git.
 - `MemoryConfig.lock_stale_threshold_sec` defaults to `None`, is ignored, and logs one warning per process when set. Migration: remove it.
 - Upgrade note: processes running the old and the new version do not exclude each other on the same memory directory (one uses `O_EXCL`, the other `flock`), so restart all of them together.
 - The ghdag lower bound is now `0.169.0`.
