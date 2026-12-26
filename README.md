@@ -695,6 +695,7 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 | `MemoryFormatError` | `mltgnt.memory._format` | `MltgntError`, `ValueError` | `MEMORY_FORMAT_OUTDATED` |
 | `AskStoreError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_STORE_INVALID` |
 | `PatrolStateError` | `mltgnt.patrol.state` | `MltgntError`, `ValueError` | `PATROL_STATE_INVALID` |
+| `HubMessageError` | `mltgnt.exceptions` | `MltgntError`, `ValueError` | `HUB_MESSAGE_INVALID` |
 
 An instance may carry another code than its class default. `WorkLoopDeadline` (`mltgnt.agent.work_loop`) is a control signal outside this hierarchy: the host's `llm_call` raises it when the time budget is spent, and `run_work_loop` returns `BLOCKED`.
 
@@ -709,6 +710,7 @@ An instance may carry another code than its class default. `WorkLoopDeadline` (`
 | `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
 | `ASK_STORE_INVALID`, `PATROL_STATE_INVALID` | The ask store or the patrol state under `state_dir` is invalid or corrupt |
+| `HUB_MESSAGE_INVALID` | A hub identifier, address, display, message or revision body is invalid; the `hint` says what the field accepts |
 
 Built-in exceptions raised by the public API:
 

@@ -10,6 +10,7 @@ __all__ = [
     "PatrolConfigError",
     "NotConfiguredError",
     "DependencyError",
+    "HubMessageError",
 ]
 
 
@@ -69,3 +70,9 @@ class DependencyError(MltgntError):
     """External dependency (callable, subprocess, API) call failure."""
 
     code = "DEPENDENCY_FAILED"
+
+
+class HubMessageError(MltgntError, ValueError):
+    """A hub envelope field (identifier, address, display, message or revision body) is invalid."""
+
+    code = "HUB_MESSAGE_INVALID"
