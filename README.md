@@ -764,7 +764,7 @@ Built-in exceptions raised by the public API:
 |-----------------|--------|----------|-------------|
 | `MediaClient` | `mltgnt.interfaces.media` | `post` / `update` / `set_status` / `upload` / `react` | `PersonaScheduler`, `MediaBridge`. Implemented by `SlackClient`, `WebChatClient`, `HubClient` |
 | `TurnHandler` | `mltgnt.interfaces.turn` | `handle(turn: TurnInput) -> TurnResult`. `TurnInput` may carry `author_id` (optional). `TurnResult.kind` is `"reply"` or `"task"`; it also carries `text`, `task_ref`, `reaction`, and `post_options` | `MediaBridge` |
-| `HookRegistry` hooks | `mltgnt.media` | `OnInbound(event) -> bool` (`True` stops the turn), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)`, `OnReaction(reaction)` | `MediaBridge` |
+| `HookRegistry` hooks | `mltgnt.media` | `OnInbound(event) -> bool` (`True` stops the turn; if a hook raises, the error is logged, the remaining `on_inbound` hooks still run, and no turn is started), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)`, `OnReaction(reaction)` | `MediaBridge` |
 | `EventHandler` | `mltgnt.media.webchat.app` | `handle_event(event: MediaEvent)` | `create_app`. `MediaBridge` satisfies it |
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
 | `HubTransport` | `mltgnt.interfaces.hub` | `send`, `poll`, `revise`, `guard_context` for hub HTTP relay | `HubClient`, `UrllibTransport`, `HubSubscriber` |
