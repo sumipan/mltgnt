@@ -7,8 +7,6 @@ import subprocess
 from collections.abc import Collection, Mapping
 from pathlib import Path
 
-from ghdag.config import load_project_config
-
 from mltgnt.env import env_snapshot
 from mltgnt.skill.declarations import parse_run_frontmatter, resolve_run_argv
 from mltgnt.skill.models import SkillMeta, TurnContext
@@ -47,9 +45,8 @@ def parse_turn_context_frontmatter(raw: object) -> TurnContext | None:
     return TurnContext(run=run, body=body)
 
 
-def _task_env(meta: SkillMeta) -> dict[str, str]:
+def _task_env(meta: SkillMeta, deny: Collection[str]) -> dict[str, str]:
     env = env_snapshot()
-    deny = load_project_config().task_env_deny
     keep = set(meta.env_passthrough)
     return {
         k: v
@@ -62,7 +59,9 @@ def _skip(meta: SkillMeta, reason: str) -> None:
     logger.warning("turn_context skipped: skill=%s reason=%s", meta.name, reason)
 
 
-def _skill_block(meta: SkillMeta, tc: TurnContext, cwd: Path) -> str:
+def _skill_block(
+    meta: SkillMeta, tc: TurnContext, cwd: Path, env_deny: Collection[str]
+) -> str:
     runnable = True
     try:
         unmet = unmet_requires(meta)
@@ -87,7 +86,7 @@ def _skill_block(meta: SkillMeta, tc: TurnContext, cwd: Path) -> str:
                 encoding="utf-8",
                 errors="replace",
                 timeout=TURN_CONTEXT_TIMEOUT_SEC,
-                env=_task_env(meta),
+                env=_task_env(meta, env_deny),
             )
         except subprocess.TimeoutExpired:
             reason = "timeout"
@@ -122,8 +121,12 @@ def collect_turn_context(
     persona_skills: Collection[str] | None,
     *,
     cwd: Path,
+    env_deny: Collection[str] = (),
 ) -> str:
-    """Return the ``turn_context`` text of *skills* in name order, blocks joined by a blank line."""
+    """Return the ``turn_context`` text of *skills* in name order, blocks joined by a blank line.
+
+    *env_deny* holds glob patterns of environment variables withheld from scripts.
+    """
     blocks: list[str] = []
     for name in sorted(skills):
         if persona_skills is not None and name not in persona_skills:
@@ -131,7 +134,7 @@ def collect_turn_context(
         meta = skills[name]
         if meta.turn_context is None:
             continue
-        block = _skill_block(meta, meta.turn_context, cwd)
+        block = _skill_block(meta, meta.turn_context, cwd, env_deny)
         if block:
             blocks.append(block)
     return "\n\n".join(blocks)

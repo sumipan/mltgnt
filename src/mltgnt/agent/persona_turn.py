@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 from uuid import uuid4
 
+from ghdag.config import load_project_config
 from ghdag.dag import DONE_RESUME_FAILED
 
 from mltgnt.agent import turn_session
@@ -967,7 +968,10 @@ class PersonaTurnHandler:
             return ""
         skills = discover(paths=[roots.host / "skills"])
         return collect_turn_context(
-            skills, persona.fm.skills or None, cwd=roots.host
+            skills,
+            persona.fm.skills or None,
+            cwd=roots.host,
+            env_deny=load_project_config().task_env_deny,
         )
 
     def _command_tools(

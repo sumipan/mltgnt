@@ -36,9 +36,9 @@ def _script_skill(
     script.write_text(code + "\n", encoding="utf-8")
 
 
-def _collect(root: Path, persona=None) -> str:
+def _collect(root: Path, persona=None, env_deny=()) -> str:
     skills = discover(paths=[root / "skills"])
-    return collect_turn_context(skills, persona, cwd=root)
+    return collect_turn_context(skills, persona, cwd=root, env_deny=env_deny)
 
 
 def _warnings(caplog) -> list[str]:
@@ -115,12 +115,8 @@ def test_unset_env_passthrough_skips(tmp_path, monkeypatch, caplog):
 
 
 def test_env_deny_and_passthrough(tmp_path, monkeypatch):
-    class Cfg:
-        task_env_deny = ("MLT_TC_*",)
-
-    monkeypatch.setattr(tcmod, "load_project_config", lambda: Cfg())
     monkeypatch.setenv("MLT_TC_DENIED", "1")
     monkeypatch.setenv("MLT_TC_KEPT", "2")
     code = "import os; print(os.environ.get('MLT_TC_DENIED'), os.environ.get('MLT_TC_KEPT'))"
     _script_skill(tmp_path, "a", code, extra="env_passthrough: [MLT_TC_KEPT]\n")
-    assert _collect(tmp_path) == "None 2"
+    assert _collect(tmp_path, env_deny=("MLT_TC_*",)) == "None 2"
