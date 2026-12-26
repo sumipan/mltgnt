@@ -10,6 +10,7 @@
 - `MLTGNT_DEFAULT_ENGINE` is no longer read. `system_default_engine()` always returns `SYSTEM_DEFAULT_ENGINE` and raises `EngineConfigError` (code `ENV_REMOVED`) when the variable is set to a non-blank value. Migration: unset `MLTGNT_DEFAULT_ENGINE` and set `ops.engine` in each persona definition that should use another engine.
 - `mltgnt.skill.loader.load` now raises `SkillLoadError` (code `SKILL_UNKNOWN_KEY`) for unknown top-level SKILL.md frontmatter keys; the hint names the closest allowed key. `discover` logs and writes the hint to the diagnostics JSON. Migration: fix the key, or move host-specific data under top-level `extensions`.
 - A job id that appears twice in the schedule (within one file or across files) now raises `ScheduleConfigError` (`SCHEDULE_INVALID`) naming the id and both files. Migration: rename or remove one of the two jobs.
+- `on_inbound` hooks: an exception from a hook used to be logged and the turn started if no other hook returned `True`. Now all remaining `on_inbound` hooks still run, the event counts as handled and no turn is started; one error record names the hook, the exception, the conversation id and the message id. Migration: the part of a hook that decides whether an event is for it should not raise; catch errors that should not stop the turn inside the hook.
 
 ### Other changes
 
