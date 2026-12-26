@@ -109,10 +109,10 @@ ExtendPromptFn = Callable[[TurnInput], str]
 NowFn = Callable[[], datetime]
 BeforeLlmFn = Callable[[TurnInput], TurnResult | None]
 OnErrorFn = Callable[[TurnInput, str], TurnResult | None]
-ShouldRecordFn = Callable[[TurnInput, str], bool]
 EpisodeIdFn = Callable[[TurnInput], str]
 ResolveSpaceFn = Callable[[TurnInput], tuple[str, str]]
 MemoryDirFn = Callable[[str], Path | None]
+_REMOVED = object()
 FallbackFn = Callable[[], TurnResult | str]
 
 
@@ -171,7 +171,7 @@ class PersonaTurnHandler:
 
     Host hooks (use these instead of overriding ``handle`` or ``_*`` methods):
     ``resolve_persona``, ``instruction``, ``extend_prompt``, ``postprocess``,
-    ``before_llm``, ``on_error``, ``should_record``, ``episode_id``,
+    ``before_llm``, ``on_error``, ``episode_id``,
     ``resolve_space``, ``memory_dir``, ``enqueue``, ``now``; and on each
     :class:`RewriteRequest`, ``fallback`` and optional ``then``.
 
@@ -191,14 +191,19 @@ class PersonaTurnHandler:
         postprocess: PostprocessFn | None = None,
         before_llm: BeforeLlmFn | None = None,
         on_error: OnErrorFn | None = None,
-        should_record: ShouldRecordFn | None = None,
         episode_id: EpisodeIdFn | None = None,
         resolve_space: ResolveSpaceFn | None = None,
         memory_dir: MemoryDirFn | None = None,
         enqueue: EnqueueFn = _default_persona_enqueue,
         now: NowFn | None = None,
         event_receivers: Sequence[EventReceiver] = (),
+        should_record: object = _REMOVED,
     ) -> None:
+        if should_record is not _REMOVED:
+            raise ConfigError(
+                "PersonaTurnHandler no longer accepts should_record=",
+                hint="Drop should_record= and pass TurnInput(record=False) for turns that must not be recorded.",
+            )
         has_fn = resolve_persona is not None
         has_value = config.persona is not None or bool(config.persona_by_space)
         if has_fn and has_value:
@@ -227,7 +232,6 @@ class PersonaTurnHandler:
         self._postprocess = postprocess
         self._before_llm = before_llm
         self._on_error = on_error
-        self._should_record = should_record
         self._episode_id = episode_id
         self._resolve_space = resolve_space
         self._memory_dir = memory_dir
@@ -235,11 +239,6 @@ class PersonaTurnHandler:
         self._now = now or (lambda: datetime.now(UTC))
 
     def handle(self, turn: TurnInput) -> TurnResult:
-        if self._should_record is not None and not turn.record:
-            raise ConfigError(
-                "cannot set both should_record and record=False on TurnInput",
-                hint="Drop should_record= from PersonaTurnHandler or pass TurnInput(record=True).",
-            )
         if self._episode_id is not None and turn.message_id is not None:
             raise ConfigError(
                 "cannot set both episode_id and message_id on TurnInput",
@@ -1172,10 +1171,6 @@ class PersonaTurnHandler:
         if memory_cfg is None or not result.text:
             return
         if not turn.record:
-            return
-        if self._should_record is not None and not self._should_record(
-            turn, result.text
-        ):
             return
         record_cfg = memory_cfg
         record_stem = persona_stem

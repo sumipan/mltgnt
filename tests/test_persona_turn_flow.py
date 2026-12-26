@@ -11,6 +11,7 @@ from ghdag.dag import DONE_RESUME_FAILED
 from ghdag.llm import ENGINE_SPECS
 
 import mltgnt.config
+from mltgnt.exceptions import ConfigError
 import mltgnt.conversation
 from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.bridges import ghdag_bridge
@@ -301,28 +302,32 @@ def test_before_llm_short_circuits_the_job(tmp_path, persona_dir):
     assert fake.calls == []
 
 
-# --- 3. should_record -----------------------------------------------------------
+# --- 3. should_record removed ---------------------------------------------------
 
 
-def test_should_record_false_writes_no_episode(tmp_path, persona_dir, memory):
-    fake = FakeEnqueue()
-    handler = _handler(
-        _config(tmp_path, persona_dir, memory),
-        fake,
-        should_record=lambda turn, text: False,
-    )
-    assert handler.handle(_turn()).text == "raw reply"
-    assert "raw reply" not in _episode_text(memory)
+@pytest.mark.parametrize("value", [None, lambda turn, text: False])
+def test_should_record_is_rejected(tmp_path, persona_dir, memory, value):
+    with pytest.raises(ConfigError) as exc:
+        _handler(
+            _config(tmp_path, persona_dir, memory),
+            FakeEnqueue(),
+            should_record=value,
+        )
+    assert exc.value.code == "CONFIG_INVALID"
+    assert "TurnInput(record=" in exc.value.hint
 
 
-def test_should_record_true_writes_episode(tmp_path, persona_dir, memory):
-    fake = FakeEnqueue()
-    handler = _handler(
-        _config(tmp_path, persona_dir, memory),
-        fake,
-        should_record=lambda turn, text: True,
-    )
-    handler.handle(_turn())
+def test_misspelled_keyword_raises_type_error(tmp_path, persona_dir, memory):
+    with pytest.raises(TypeError):
+        _handler(
+            _config(tmp_path, persona_dir, memory),
+            FakeEnqueue(),
+            should_recrod=None,
+        )
+
+
+def test_default_turn_writes_episode(tmp_path, persona_dir, memory):
+    _handler(_config(tmp_path, persona_dir, memory), FakeEnqueue()).handle(_turn())
     assert "raw reply" in _episode_text(memory)
 
 

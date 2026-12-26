@@ -569,7 +569,6 @@ Each table lists exactly the `__all__` of its module. Import every name from the
 | `LLMCaller`, `ToolExecutor`, `SkillRunner` | Protocols for the LLM call, tool execution and `run_skill` (`(skill_name, arguments, *, parent_correlation_id) -> Outcome`) |
 | `GhdagSkillRunner` | `(skills, persona, *, engine, model, jobs_dir, exec_done_dir, timeout, permission_by_skill=None, persona_dir=None, enqueue=...)`; a `SkillRunner` that submits through `run_job` |
 | `build_plan_prompt`, `is_plan_prompt`, `parse_plan` | Plan prompt helpers (`parse_plan(raw)` raises `ValueError`) |
-| `run_skill_contract` | `(skills) -> str`: prompt text for the `run_skill` tool, `""` for an empty list |
 
 `mltgnt.agent.persona_turn` (not in `mltgnt.agent.__all__`) holds `PersonaTurnConfig`, `PersonaTurnHandler` and `RewriteRequest` (`addendum`, `fallback`, `then=None`):
 
@@ -580,7 +579,7 @@ PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec
     recent_heading=None, session_mode="fresh", session_idle_max_sec=3300, session_turns_max=8,
     persona=None, persona_by_space={})   # recent_scope: "thread" | "peer" | "persona"; session_mode: "fresh" | "resume"
 PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_prompt=None, postprocess=None,
-    before_llm=None, on_error=None, should_record=None, episode_id=None, resolve_space=None,
+    before_llm=None, on_error=None, episode_id=None, resolve_space=None,
     memory_dir=None, enqueue=<run_job default>, now=None, event_receivers=())
 ```
 
@@ -661,7 +660,7 @@ PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="",
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.media` | `MediaEvent`, `MediaConfig` (see [Media settings](#media-settings)), `MediaBridge`, `MediaBridgeComponent(start, *, mode, backoff_sec, on_exit=None)`, `HookRegistry`, `id_map` (`mltgnt.interfaces.id_map`), `is_cancel_request(text, language=None)`, `record_thread_replies(inbox_dir)`, `sanitize_result_body`, `strip_leading_paragraphs(body, is_noise)`, `dedupe_trailing_repeated_block(body, min_repeat_chars=80)`, `extract_final_assistant_text(events_jsonl)` |
+| `mltgnt.media` | `MediaEvent`, `MediaConfig` (see [Media settings](#media-settings)), `MediaBridge`, `MediaBridgeComponent(start, *, mode, backoff_sec, on_exit=None)`, `HookRegistry`, `id_map` (`mltgnt.interfaces.id_map`), `is_cancel_request(text, language=None)`, `record_thread_replies(inbox_dir)` |
 
 ```text
 MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None, from_bot=False)

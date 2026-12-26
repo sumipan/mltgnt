@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 
-from mltgnt.media import (
+import pytest
+
+from mltgnt.media._core.sanitizer import (
     dedupe_trailing_repeated_block,
     extract_final_assistant_text,
     sanitize_result_body,
@@ -116,3 +118,19 @@ def test_extract_skips_invalid_lines_and_unexpected_shapes() -> None:
     bad_content = _ev(type="assistant", message={"role": "assistant", "content": "str"})
     lines = ["not json", "[1, 2]", "", bad_role, bad_content, _final("ok")]
     assert extract_final_assistant_text("\n".join(lines)) == "ok"
+
+
+def test_internal_helpers_are_not_public() -> None:
+    import mltgnt.agent
+    import mltgnt.media
+
+    for name in (
+        "dedupe_trailing_repeated_block",
+        "extract_final_assistant_text",
+        "sanitize_result_body",
+        "strip_leading_paragraphs",
+    ):
+        assert name not in mltgnt.media.__all__
+    assert "run_skill_contract" not in mltgnt.agent.__all__
+    with pytest.raises(ImportError):
+        from mltgnt.media import sanitize_result_body  # noqa: F401

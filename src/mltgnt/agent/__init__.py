@@ -17,7 +17,6 @@ from mltgnt.agent.work_loop import (
     WorkLoopDeadline,
     WorkLoopOutcome,
     WorkLoopStatus,
-    run_skill_contract,
     run_work_loop,
 )
 
@@ -33,6 +32,5 @@ __all__ = [
     "build_plan_prompt",
     "is_plan_prompt",
     "parse_plan",
-    "run_skill_contract",
     "run_work_loop",
 ]
