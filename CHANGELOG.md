@@ -15,6 +15,7 @@
 
 ### Other changes
 
+- The lower bounds are now `numpy>=2.3.2` and `scikit-learn>=1.7.2`, the lowest versions with Python 3.14 wheels; the old bounds had no installable release for any Python version that `requires-python` allows. CI job `lowest-deps` installs and tests exactly these versions.
 - New `mltgnt.skill.load_script(path)` imports a skill script under `<skill>/scripts/` so that each skill's `_host` (and other sibling modules) stays separate in one process; `sys.path` and the sibling `sys.modules` entries are restored after the call. A missing file raises `SkillLoadError` (`SKILL_SCRIPT_NOT_FOUND`), a file not below a `scripts/` directory raises it with `SKILL_SCRIPT_OUTSIDE_SCRIPTS`.
 - `PersonaTurnHandler(turn_context_skills=...)` limits which skills add `turn_context` text (intersected with the persona `skills` list; an empty collection runs nothing). `turn_context.run` scripts now get `MLTGNT_CONVERSATION_ID` and `MLTGNT_PERSONA`, set after the `task_env_deny` filter.
 - `PersonaScheduler(event_receivers=...)` reports each successful scheduled post as `RunEvent(kind="scheduled_post")`; `RunEvent` gains the optional `job_id` field.

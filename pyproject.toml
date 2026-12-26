@@ -13,8 +13,8 @@ authors = [{ name = "sumipan" }]
 keywords = ["persona", "agent", "chat", "memory", "llm", "multi-agent"]
 dependencies = [
     "PyYAML>=6.0",
-    "scikit-learn>=1.0",
-    "numpy>=1.21",
+    "scikit-learn>=1.7.2",
+    "numpy>=2.3.2",
     "ghdag>=0.169.0",
 ]
 

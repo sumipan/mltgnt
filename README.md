@@ -45,7 +45,7 @@ Extras install as `mltgnt[<name>]` in the same pip line form.
 | `hub` | `fastapi>=0.100`, `uvicorn>=0.20`, `PyYAML>=6.0` |
 | `dev` | `pytest>=7.0`, `pytest-timeout>=2.3.1`, `pytest-asyncio>=0.21`, `pytest-cov>=4.0`, `freezegun>=1.2`, `import-linter>=2.0`, `mypy>=1.10`, `ruff>=0.4`, `jsonschema>=4.18`, `mltgnt[hub]`, `mltgnt[webchat-push]`, `httpx>=0.27` |
 
-- Core dependencies: `PyYAML>=6.0`, `scikit-learn>=1.0`, `numpy>=1.21`, and ghdag.
+- Core dependencies: `PyYAML>=6.0`, `scikit-learn>=1.7.2`, `numpy>=2.3.2`, and ghdag.
 - Console script `mltgnt` (same as `python -m mltgnt`); ships `py.typed`.
 - The Slack and WebChat apps import their third-party packages lazily.
 - Optional, undeclared `chromadb`: if importable, appending a memory entry also upserts it into a Chroma collection, and `score_entries` can query a collection passed to it. Without it, scoring uses TF-IDF only.

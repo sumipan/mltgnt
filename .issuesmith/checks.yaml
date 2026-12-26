@@ -24,7 +24,8 @@ lint:
 # Remaining differences from CI: the stage runs only the affected tests, in one
 # environment, to stay fast. CI runs the whole suite on each Python version in
 # its matrix, with coverage in `quality`, and outside pull requests also
-# against the lowest supported ghdag.
+# against the lowest supported ghdag, and against the declared lower bounds of
+# numpy and scikit-learn.
 test:
   command:
     [python3, .issuesmith/affected_tests.py, -q, --junitxml=.issuesmith/junit.xml, -o, junit_family=xunit1]

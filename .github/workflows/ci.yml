@@ -115,11 +115,71 @@ jobs:
       - name: Run tests
         run: pytest || test $? -eq 5
 
+  lowest-deps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+
+      - name: Set up Python 3.14
+        uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+
+      - name: Read numpy and scikit-learn lower bounds from pyproject.toml
+        id: floor
+        run: |
+          python -c "
+          import os
+          import re
+          import tomllib
+          from pathlib import Path
+
+          data = tomllib.loads(Path('pyproject.toml').read_text(encoding='utf-8'))
+          deps = data['project']['dependencies']
+          lines = []
+          for name in ('numpy', 'scikit-learn'):
+              found = []
+              for dep in deps:
+                  m = re.fullmatch(re.escape(name) + r'>=(\\d+(\\.\\d+)*)', dep)
+                  if m:
+                      found.append(m.group(1))
+              if len(found) != 1:
+                  raise SystemExit(f'expected exactly one {name}>=X entry in pyproject.toml, found {len(found)}')
+              lines.append(f'{name}={found[0]}')
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as out:
+              out.write('\\n'.join(lines) + '\\n')
+          "
+
+      - name: Install ghdag from main
+        run: pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@main"
+
+      - name: Install dependencies at declared lower bounds
+        run: pip install -e ".[dev]" "numpy==${{ steps.floor.outputs.numpy }}" "scikit-learn==${{ steps.floor.outputs.scikit-learn }}"
+
+      - name: Verify installed versions match lower bounds
+        env:
+          FLOOR_NUMPY: ${{ steps.floor.outputs.numpy }}
+          FLOOR_SKLEARN: ${{ steps.floor.outputs.scikit-learn }}
+        run: |
+          python -c "
+          import importlib.metadata as m
+          import os
+
+          for pkg, key in (('numpy', 'FLOOR_NUMPY'), ('scikit-learn', 'FLOOR_SKLEARN')):
+              v = m.version(pkg)
+              f = os.environ[key]
+              if v != f:
+                  raise SystemExit(f'installed {pkg} {v} != floor {f}')
+          "
+
+      - name: Run tests
+        run: pytest || test $? -eq 5
+
   ok:
     name: ok
-    needs: [quality, compat, lowest-ghdag]
+    needs: [quality, compat, lowest-ghdag, lowest-deps]
     if: always()
     runs-on: ubuntu-latest
     steps:
       - name: Check required jobs
-        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.quality.result == 'success' && needs.compat.result == 'success' && (needs['lowest-ghdag'].result == 'success' || (needs['lowest-ghdag'].result == 'skipped' && github.event_name == 'pull_request')) }}" = "true"
+        run: test "${{ !contains(needs.*.result, 'failure') && !contains(needs.*.result, 'cancelled') && needs.quality.result == 'success' && needs.compat.result == 'success' && (needs['lowest-ghdag'].result == 'success' || (needs['lowest-ghdag'].result == 'skipped' && github.event_name == 'pull_request')) && needs['lowest-deps'].result == 'success' }}" = "true"
