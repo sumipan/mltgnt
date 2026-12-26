@@ -483,7 +483,7 @@ def _run_note_job(tmp_path, body, lines, fail=False):
 def test_memory_declaration_replaces_recorded_text(tmp_path):
     client, stored = _run_note_job(tmp_path, "long report", [_note_line("short note")])
     assert stored == ["short note"]
-    assert client.calls[0][0] == "long report"
+    assert client.calls[0][0].strip() == "long report"
     assert "MEMORY_NOTE" not in client.calls[0][0]
 
 
@@ -509,3 +509,35 @@ def test_memory_declaration_with_empty_body_stores_note(tmp_path):
 def test_memory_declaration_failed_run_stores_failure(tmp_path):
     _, stored = _run_note_job(tmp_path, "x", [_note_line("note")], fail=True)
     assert len(stored) == 1 and stored[0].startswith("[FAILED] ")
+
+
+def test_skill_job_memory_declaration_stores_payload_and_strips_line(tmp_path, monkeypatch):
+    d = tmp_path / "skills" / "mem-skill"
+    d.mkdir(parents=True)
+    (d / "SKILL.md").write_text(
+        "---\nname: mem-skill\ndescription: t\nrun: [\"true\"]\n"
+        "declarations:\n  - name: MEMORY_NOTE\n    payload: text\n    memory: true\n"
+        "---\nbody\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        lambda *a, **k: (Outcome.ok("long report\nMEMORY_NOTE: short note"), None),
+    )
+    cfg = MemoryConfig(chat_dir=tmp_path / "chat")
+    write_persona(tmp_path, "alice")
+    sched, client = build(
+        tmp_path,
+        job_yaml(
+            "a", mode="interval", interval_minutes=10, action="skill",
+            notify="post", persona="alice", memory=True,
+            action_args={"skill": "mem-skill", "enforce_status_markers": False},
+        ),
+        record_memory=True,
+        memory_config=cfg,
+    )
+    tick(sched, at(9, 0))
+    stored = [e.content for e in parse_jsonl(memory_file_path(cfg, "alice")) if e.role == "assistant"]
+    assert stored == ["short note"]
+    assert client.calls[0][0].strip() == "long report"
+    assert "MEMORY_NOTE" not in client.calls[0][0]

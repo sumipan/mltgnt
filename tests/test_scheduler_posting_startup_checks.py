@@ -225,6 +225,35 @@ def test_memory_declaration_needs_no_receiver(tmp_path):
     ) == []
 
 
+def test_memory_declaration_skill_starts_and_run_once_is_ok(tmp_path, monkeypatch):
+    write_skill(
+        tmp_path,
+        "mem-skill",
+        'run: ["true"]\ndeclarations:\n  - name: MEMORY_NOTE\n    payload: text\n    memory: true\n',
+    )
+    monkeypatch.setattr(
+        "mltgnt.bridges.ghdag_bridge.run_job_with_reply",
+        lambda *a, **k: (Outcome.ok("report\nMEMORY_NOTE: note"), None),
+    )
+    sched, client = make(
+        tmp_path,
+        [
+            job(
+                "sk",
+                action="skill",
+                notify="silent",
+                action_args={"skill": "mem-skill", "enforce_status_markers": False},
+            )
+        ],
+    )
+    sched.start_background()
+    try:
+        out = sched.run_once("sk")
+    finally:
+        sched.stop()
+    assert out.outcome == "ok"
+
+
 def test_requires_without_provided_capabilities_blocks_start(tmp_path):
     write_skill(tmp_path, "req-skill", "requires:\n  - gpu\n")
     assert get_skill_config().provided_capabilities is None
