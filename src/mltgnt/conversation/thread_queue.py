@@ -33,6 +33,7 @@ _log = logging.getLogger(__name__)
 _INBOX_NAME_RE = r"\d{6}-[0-9a-f]{16}\.json"
 
 __all__ = [
+    "AdmitResult",
     "admit",
     "read_state",
     "running_conversations",

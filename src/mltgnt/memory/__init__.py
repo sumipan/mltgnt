@@ -1,9 +1,10 @@
 """mltgnt.memory — re-export hub.
 
-``MemoryFormatError``, ``MemoryRef``, ``entry_to_json``, ``entry_from_json``,
 ``format_timestamp``, ``to_storage_datetime``, ``parse_jsonl``,
-``read_memory_entries``, ``DEFAULT_COMMIT_DEBOUNCE_SEC`` and
-``flush_memory_commits`` are importable from here.
+``DEFAULT_COMMIT_DEBOUNCE_SEC`` and ``serialize_entry`` are in ``__all__``.
+``MemoryFormatError``, ``MemoryRef``, ``entry_to_json`` (the same function as
+``serialize_entry``), ``entry_from_json``, ``read_memory_entries`` and
+``flush_memory_commits`` are importable from here but are not in ``__all__``.
 ``score_entries`` and ``ScoredEntry`` live in ``mltgnt.memory.scoring`` so that
 importing this package does not load numpy.
 """
@@ -40,14 +41,17 @@ from mltgnt.memory.tools import (
 serialize_entry = entry_to_json  # name pinned in __all__
 
 __all__ = [
+    "DEFAULT_COMMIT_DEBOUNCE_SEC",
     "MemoryEntry",
     "MemoryToolExecutor",
     "append_memory_entry",
     "append_turn_episodes",
     "build_memory_context",
+    "format_timestamp",
     "memory_file_path",
     "parse_jsonl",
     "persona_memory_lock",
     "read_memory_tail_text",
     "serialize_entry",
+    "to_storage_datetime",
 ]

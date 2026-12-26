@@ -30,7 +30,7 @@ def test_read_entries_reports_broken_line_number(store):
     with path.open("a", encoding="utf-8") as f:
         f.write("{broken\n")
     session_store.append_turn("s1:t1", "user", "three")
-    entries, unreadable = session_store._read_entries(path)
+    entries, unreadable = session_store.read_entries(path)
     assert unreadable == [2]
     assert [e["content"] for e in entries] == ["one", "three"]
 

@@ -17,7 +17,7 @@ from mltgnt.memory.turn_records import (
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
 
-__all__: list[str] = []
+__all__ = ["append_turn_episodes"]
 
 _log = logging.getLogger(__name__)
 

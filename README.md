@@ -606,8 +606,8 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 | `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`. Also importable: `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP` |
 | `mltgnt.config.language` | `LanguagePack`, `get_language_pack`, `set_language_pack` (see [LanguagePack](#languagepack)) |
 | `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), and the submodules `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` |
-| `.thread_queue` | `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
-| `.session_store` | `SessionRecord` (`engine`, `session_id`, `created_at`, `parent_session_id`, `is_compacted`, `summary_tokens`), `append_turn(conversation_id, role, content, persona_id=None)`, `latest_session(conversation_id)`, `sessions_dir()` |
+| `.thread_queue` | `AdmitResult`, `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
+| `.session_store` | `SessionRecord` (`engine`, `session_id`, `created_at`, `parent_session_id`, `is_compacted`, `summary_tokens`), `TurnSessionRecord`, `KIND_TURN`, `KIND_COMPACTED`, `append_turn(conversation_id, role, content, persona_id=None)`, `drop_turn_session`, `latest_session(conversation_id)`, `load_turn_session`, `load_turns`, `read_entries`, `save_turn_session`, `session_path`, `sessions_dir()` |
 | `.session_compact` | `CompactionResult` (`before_turns`, `after_turns`, `before_chars`, `after_chars`, `summary_chars`, `personas`), `compact(conversation_id, *, dry_run=False, llm_call=None)`, `needs_compaction(conversation_id, *, threshold_tokens=16000) -> bool`, `configure_llm_factory(factory)` |
 | `.thread_index` | `register_bot_post(conversation_id, posted_ts, uid, *, content=None, result_path=None, order_path="")` |
 | `.thread_persona_store` | `load() -> dict[str, str]`, `set_persona(conversation_id, persona)`, `configure_on_set(callback)` |
@@ -616,12 +616,12 @@ PersonaTurnHandler(config, *, resolve_persona=None, instruction=None, extend_pro
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.memory` | `MemoryEntry` (`ts`, `role`, `content`, `source`, `key`, `ref`, `peer`, `tool_trace`), `MemoryToolExecutor`, `append_memory_entry(config, persona_stem, role, content, timestamp=None, *, at=None, source_tag, dedupe_key=None, under_lock=False, peer=None, tool_trace=None, ref=None) -> bool`, `append_turn_episodes(config, persona_stem, *, user_text, assistant_text, space_id, thread_key, message_id, ...) -> bool`, `build_memory_context(persona_dir, *, persona_stem, space_id, thread_key, core_max_bytes=4096, thread_tail_entries=5, recent_hours=0, recent_entries=0, recent_peer=None, recent_per_thread_entries=0, ...) -> str`, `memory_file_path`, `parse_jsonl`, `persona_memory_lock`, `read_memory_tail_text`, `serialize_entry` |
-| `mltgnt.memory.semantic` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)`, `KINDS` (`fact`, `preference`, `commitment`, `caveat`, `self`, `reflection`) |
-| `mltgnt.memory.tools` | `MigrationGuardedMemoryToolExecutor`, `build_memory_gate(*, max_per_turn, max_chars, secret_patterns=(), allowed_subject_prefixes=None)` |
+| `mltgnt.memory` | `DEFAULT_COMMIT_DEBOUNCE_SEC`, `MemoryEntry` (`ts`, `role`, `content`, `source`, `key`, `ref`, `peer`, `tool_trace`), `MemoryToolExecutor`, `append_memory_entry(config, persona_stem, role, content, timestamp=None, *, at=None, source_tag, dedupe_key=None, under_lock=False, peer=None, tool_trace=None, ref=None) -> bool`, `append_turn_episodes(config, persona_stem, *, user_text, assistant_text, space_id, thread_key, message_id, ...) -> bool`, `build_memory_context(persona_dir, *, persona_stem, space_id, thread_key, core_max_bytes=4096, thread_tail_entries=5, recent_hours=0, recent_entries=0, recent_peer=None, recent_per_thread_entries=0, ...) -> str`, `format_timestamp`, `memory_file_path`, `parse_jsonl`, `persona_memory_lock`, `read_memory_tail_text`, `serialize_entry`, `to_storage_datetime` |
+| `mltgnt.memory.semantic` | `SemanticStore(path, *, persona_stem, commit_debounce_sec=None)`, `SemanticEntry`, `validate_entry`, `KINDS` (`fact`, `preference`, `commitment`, `caveat`, `self`, `reflection`) |
+| `mltgnt.memory.tools` | `MEMORY_TOOL_SPECS`, `MemoryToolExecutor`, `MigrationGuardedMemoryToolExecutor`, `build_memory_gate(*, max_per_turn, max_chars, secret_patterns=(), allowed_subject_prefixes=None)` |
 | `mltgnt.memory.scoring` | `ScoredEntry` (`text`, `score`), `score_entries(query, entries, *, chroma_collection=None)` (loads numpy) |
 
-Also public: `format_timestamp`, `flush_memory_commits` (`mltgnt.memory`), `read_memory_preferences` (`mltgnt.memory.api`), `render_core` (`mltgnt.memory.core_render`).
+Also public: `flush_memory_commits` (`mltgnt.memory`), `read_memory_preferences` (`mltgnt.memory.api`), `render_core` (`mltgnt.memory.core_render`).
 
 ### `mltgnt.skill`
 

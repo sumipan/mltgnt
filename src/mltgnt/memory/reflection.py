@@ -12,7 +12,14 @@ from mltgnt.exceptions import MltgntError
 from mltgnt.memory.core_render import MANDATORY_KINDS, mandatory_bytes
 from mltgnt.memory.semantic import SemanticEntry, SemanticStore, validate_entry
 
-__all__: list[str] = []
+__all__ = [
+    "ApplyReport",
+    "ReflectionParseError",
+    "ReflectionResult",
+    "apply_reflection",
+    "check_reflection",
+    "parse_reflection",
+]
 
 MAX_ACTIVE_REFLECTIONS = 7
 MAX_ADDS = 5

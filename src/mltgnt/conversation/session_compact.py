@@ -17,9 +17,9 @@ from mltgnt._atomic_write import atomic_write_text
 from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import (
-    _KIND_COMPACTED,
-    _KIND_TURN,
-    _read_entries,
+    KIND_COMPACTED,
+    KIND_TURN,
+    read_entries,
     load_turns,
     session_path,
 )
@@ -169,12 +169,12 @@ def _middle_entries_preserved(
     kept_other = 0
     for entry in entries:
         kind = entry.get("kind")
-        if kind == _KIND_COMPACTED:
+        if kind == KIND_COMPACTED:
             continue
-        if kind == _KIND_TURN and id(entry) in compact_ids:
+        if kind == KIND_TURN and id(entry) in compact_ids:
             continue
         middle.append(entry)
-        if kind not in (_KIND_TURN, _KIND_COMPACTED):
+        if kind not in (KIND_TURN, KIND_COMPACTED):
             kept_other += 1
     return middle, kept_other
 
@@ -188,7 +188,7 @@ def compact(
     call = llm_call or _make_llm_call()
     path = session_path(conversation_id)
 
-    entries_snapshot, unreadable = _read_entries(path)
+    entries_snapshot, unreadable = read_entries(path)
     if unreadable:
         _log.warning(
             "session_compact: skipping compaction for %s in %s: unreadable lines %s; "
@@ -197,14 +197,14 @@ def compact(
             path,
             unreadable,
         )
-        turn_entries = [t for t in entries_snapshot if t.get("kind") == _KIND_TURN]
+        turn_entries = [t for t in entries_snapshot if t.get("kind") == KIND_TURN]
         return _no_op_compaction(turn_entries)
 
     snapshot_len = len(entries_snapshot)
 
-    turn_entries = [t for t in entries_snapshot if t.get("kind") == _KIND_TURN]
+    turn_entries = [t for t in entries_snapshot if t.get("kind") == KIND_TURN]
     existing_compacted = [
-        t for t in entries_snapshot if t.get("kind") == _KIND_COMPACTED
+        t for t in entries_snapshot if t.get("kind") == KIND_COMPACTED
     ]
 
     before_turns = len(turn_entries)
@@ -259,7 +259,7 @@ def compact(
 
     now_ts = datetime.now(_JST).isoformat()
     compacted_entry = {
-        "kind": _KIND_COMPACTED,
+        "kind": KIND_COMPACTED,
         "ts": now_ts,
         "content": summary,
         "summary": summary,
@@ -274,7 +274,7 @@ def compact(
     wrote_file = False
     if not dry_run:
         with file_lock(lock_path):
-            turns_current, unreadable_now = _read_entries(path)
+            turns_current, unreadable_now = read_entries(path)
             if unreadable_now:
                 _log.warning(
                     "session_compact: skipping compaction for %s in %s: "

@@ -19,7 +19,13 @@ from mltgnt.memory._format import (
 )
 
 __all__ = [
+    "advance_state",
+    "collect_new_episodes",
     "load_reflect_state",
+    "persona_stems",
+    "record_failure",
+    "save_reflect_state",
+    "select_batch",
 ]
 
 _REFLECT_STATE_COMMIT_PERSONA = "reflect-state"

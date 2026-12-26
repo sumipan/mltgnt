@@ -19,6 +19,8 @@ from mltgnt.memory._format import format_timestamp, parse_jsonl, source_label
 from mltgnt.memory.semantic import KINDS, SemanticEntry, SemanticStore, validate_entry
 
 __all__ = [
+    "MEMORY_TOOL_SPECS",
+    "MemoryToolExecutor",
     "MigrationGuardedMemoryToolExecutor",
     "build_memory_gate",
 ]

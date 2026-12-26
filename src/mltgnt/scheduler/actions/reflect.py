@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
-from mltgnt.memory import DEFAULT_COMMIT_DEBOUNCE_SEC, entry_to_json, format_timestamp, to_storage_datetime
+from mltgnt.memory import DEFAULT_COMMIT_DEBOUNCE_SEC, format_timestamp, serialize_entry, to_storage_datetime
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflect_job import (
     advance_state,
@@ -318,7 +318,7 @@ def run_reflect_action(
             skipped += 1
             continue
 
-        episode_rows = [json.loads(entry_to_json(e)) for e in taken]
+        episode_rows = [json.loads(serialize_entry(e)) for e in taken]
         chars = sum(len(e.content) for e in taken)
         store = SemanticStore(
             persona_memory_dir / "semantic.jsonl",

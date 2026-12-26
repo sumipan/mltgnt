@@ -39,7 +39,9 @@ from mltgnt.memory.api import persona_memory_lock
 
 __all__ = [
     "KINDS",
+    "SemanticEntry",
     "SemanticStore",
+    "validate_entry",
 ]
 
 _log = logging.getLogger(__name__)

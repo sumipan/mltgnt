@@ -1,4 +1,4 @@
-"""Imports from the memory format, commit and dream modules use only names in ``__all__``."""
+"""Imports from the checked memory and conversation modules use only names in ``__all__``."""
 
 from __future__ import annotations
 
@@ -16,6 +16,17 @@ CHECKED = {
     "mltgnt.memory.dream.api",
     "mltgnt.memory.dream.selector",
     "mltgnt.memory.dream.synthesizer",
+    "mltgnt.memory",
+    "mltgnt.memory.semantic",
+    "mltgnt.memory.reflect_job",
+    "mltgnt.memory.reflection",
+    "mltgnt.memory.core_render",
+    "mltgnt.memory.context",
+    "mltgnt.memory.tools",
+    "mltgnt.memory.episodes",
+    "mltgnt.memory.archive",
+    "mltgnt.conversation.session_store",
+    "mltgnt.conversation.thread_queue",
 }
 
 

@@ -17,7 +17,10 @@ from mltgnt.memory._format import (
 from mltgnt.memory.core_render import render_core
 from mltgnt.memory.semantic import SemanticStore
 
-__all__: list[str] = []
+__all__ = [
+    "build_memory_context",
+    "fit_newest",
+]
 
 ENTRY_MAX_CHARS = 1200
 TRUNCATED_MARK = "…[truncated]"

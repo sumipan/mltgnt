@@ -23,17 +23,26 @@ if TYPE_CHECKING:
     from mltgnt.config import ConversationConfig
 
 __all__ = [
+    "KIND_COMPACTED",
+    "KIND_TURN",
     "SessionRecord",
+    "TurnSessionRecord",
     "append_turn",
+    "drop_turn_session",
     "latest_session",
+    "load_turn_session",
+    "load_turns",
+    "read_entries",
+    "save_turn_session",
+    "session_path",
     "sessions_dir",
 ]
 
 _JST = timezone(timedelta(hours=9))
 _log = logging.getLogger(__name__)
 
-_KIND_TURN = "turn"
-_KIND_COMPACTED = "compacted"
+KIND_TURN = "turn"
+KIND_COMPACTED = "compacted"
 
 _active_config: ConversationConfig | None = None
 
@@ -141,7 +150,7 @@ def append_turn(
     path = session_path(conversation_id)
     path.parent.mkdir(parents=True, exist_ok=True)
     entry: dict = {
-        "kind": _KIND_TURN,
+        "kind": KIND_TURN,
         "role": role,
         "persona": persona_id,
         "content": content,
@@ -152,7 +161,7 @@ def append_turn(
     append_jsonl(path, entry)
 
 
-def _read_entries(path: Path) -> tuple[list[dict], list[int]]:
+def read_entries(path: Path) -> tuple[list[dict], list[int]]:
     if not path.is_file():
         return [], []
     lines = path.read_text(encoding="utf-8").splitlines()
@@ -175,7 +184,7 @@ def _read_entries(path: Path) -> tuple[list[dict], list[int]]:
 
 def load_turns(conversation_id: str) -> list[dict]:
     path = session_path(conversation_id)
-    entries, unreadable = _read_entries(path)
+    entries, unreadable = read_entries(path)
     if unreadable:
         _log.warning(
             "session_store: skipped %d unreadable line(s) in %s at lines %s; "
