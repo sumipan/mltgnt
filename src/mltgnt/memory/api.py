@@ -6,16 +6,16 @@ from __future__ import annotations
 import hashlib
 import json
 import logging
-import os
-import time
 from collections.abc import Callable
 from datetime import datetime
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
+
+from ghdag.io import file_lock
 
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
@@ -79,46 +79,20 @@ def persona_memory_lock(
 ) -> Iterator[bool]:
     if timeout_sec is None:
         timeout_sec = config.lock_timeout_sec
-    # Not using ghdag.io.file_lock: this O_EXCL lock needs a timeout and must
-    # remove stale lock files left by dead holders, which file_lock does not do.
+    timeout_sec = max(0.0, timeout_sec)
     lock_path = config.chat_dir / f".lock-memory-{persona_stem}"
     config.chat_dir.mkdir(parents=True, exist_ok=True)
-    if lock_path.exists():
+    with ExitStack() as stack:
         try:
-            st = lock_path.stat()
-            if st.st_size == 0:
-                age = time.time() - st.st_mtime
-                if age > config.lock_stale_threshold_sec:
-                    lock_path.unlink(missing_ok=True)
-                    _log.warning(
-                        "Removed stale lock %s (age=%.0fs, threshold=%.0fs); "
-                        "investigate stuck writers if this repeats",
-                        lock_path,
-                        age,
-                        config.lock_stale_threshold_sec,
-                    )
+            stack.enter_context(file_lock(lock_path, timeout=timeout_sec))
         except OSError:
-            pass
-    deadline = time.monotonic() + timeout_sec
-    acquired = False
-    while time.monotonic() < deadline:
-        try:
-            fd = os.open(lock_path, os.O_CREAT | os.O_EXCL, 0o644)
-            os.close(fd)
-            acquired = True
-            break
-        except FileExistsError:
-            time.sleep(0.05)
-        except OSError:
-            time.sleep(0.05)
-    try:
-        yield acquired
-    finally:
-        if acquired:
-            try:
-                lock_path.unlink(missing_ok=True)
-            except OSError:
-                pass
+            held = False
+        else:
+            held = True
+        if held:
+            yield True
+    if not held:
+        yield False
 
 
 def _ensure_jsonl(config: "MemoryConfig", persona_stem: str) -> Path:

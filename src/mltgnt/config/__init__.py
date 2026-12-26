@@ -6,6 +6,7 @@ Design: Issue #118 §4.1, Issue #123 §4.1
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Callable, Collection, Mapping
 from dataclasses import dataclass, field
@@ -100,6 +101,10 @@ _HINT_HOST_ROOTS_ALREADY_SET = (
     "(repeating the same roots is a no-op); get_host_roots() returns the current ones."
 )
 
+_log = logging.getLogger(__name__)
+_LOCK_STALE_WARNED = False
+
+
 @dataclass(frozen=True)
 class PersonaConfig:
     """Settings required for persona load and interpretation."""
@@ -141,7 +146,7 @@ class MemoryConfig:
     inject_max_entries: int = 12
     preferences_max_bytes: int = 5_120
     lock_timeout_sec: float = 30.0
-    lock_stale_threshold_sec: float = 300.0
+    lock_stale_threshold_sec: float | None = None
     raw_days: int = 7
     mid_weeks: int = 3
     compact_threshold_bytes: int = 40_960
@@ -154,6 +159,16 @@ class MemoryConfig:
     dream_dir_name: str = "memory"
     commit_debounce_sec: float | None = 300.0  # None disables memory git commits
     global_dream_exclude_personas: tuple[str, ...] = ()
+
+    def __post_init__(self) -> None:
+        global _LOCK_STALE_WARNED
+        if self.lock_stale_threshold_sec is not None and not _LOCK_STALE_WARNED:
+            _LOCK_STALE_WARNED = True
+            _log.warning(
+                "MemoryConfig.lock_stale_threshold_sec is no longer used: the operating "
+                "system releases the memory lock when its holder exits. "
+                "You can remove this setting."
+            )
 
 
 @dataclass(frozen=True)

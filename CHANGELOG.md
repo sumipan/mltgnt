@@ -10,6 +10,10 @@
 
 ### Other changes
 
+- The memory lock (`persona_memory_lock`) uses `flock` through `ghdag.io.file_lock`; a crashed holder no longer blocks writes because the operating system releases the lock. The `.lock-memory-<persona>` file stays in `chat_dir` after release. If `chat_dir` is inside a git notes tree, add `.lock-memory-*` to its `.gitignore`, or the notes commit picks the file up once. A negative `timeout_sec` now makes one attempt instead of yielding `False` at once.
+- `MemoryConfig.lock_stale_threshold_sec` defaults to `None`, is ignored, and logs one warning per process when set. Migration: remove it.
+- Upgrade note: processes running the old and the new version do not exclude each other on the same memory directory (one uses `O_EXCL`, the other `flock`), so restart all of them together.
+- The ghdag lower bound is now `0.169.0`.
 - Invalid hub identifiers, addresses, display fields, message rows and bodies, and revision bodies now raise `HubMessageError` (`HUB_MESSAGE_INVALID`, a subclass of `MltgntError` and `ValueError`) with a `hint`, instead of a plain `ValueError`. Messages are unchanged and existing `except ValueError` handlers still catch it.
 - README import guidance names only public modules and `__all__` names (`LLMCaller` and `ToolExecutor` come from `mltgnt.agent`), and a convention test checks the "Public API" and extension point tables against `__all__`.
 - The `__all__` lists of `mltgnt.config`, `config.language`, `daemon`, `interfaces.hub`, `interfaces.id_map`, `interfaces.media`, `media._core.*`, `media.hub.*`, `media.webchat.*` and `scheduler.actions.dream` now include the names other mltgnt modules import. `mltgnt.interfaces.hub._validate_identifier` is renamed to `validate_identifier` with no alias. A new convention test keeps every `from X import name` inside `X.__all__`. Other import paths are unchanged.

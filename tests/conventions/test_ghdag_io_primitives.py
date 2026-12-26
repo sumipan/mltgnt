@@ -11,7 +11,6 @@ ALLOWED: dict[tuple[str, str], str] = {
     ("daemon/_pidlock.py", "fcntl"): "PID lock holds an flock for the process lifetime",
     ("daemon/_pidlock.py", "write_text"): "PID file fallback when fcntl is missing",
     ("media/webchat/push.py", "fcntl"): "best-effort flock that must work when fcntl is missing",
-    ("memory/api.py", "O_EXCL"): "memory lock needs a wait limit and removes stale lock files left by dead holders",
     ("skill/command_tools.py", "write_text"): "executable shim script, chmod follows",
 }
 

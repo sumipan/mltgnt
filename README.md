@@ -31,7 +31,7 @@ Pre-1.0. A minor release may change the API. See [Public API Stability](#public-
 mltgnt and ghdag are installed from git tags, not PyPI. Python `>=3.14` is required. Replace `<tag>` with a tag from [GitHub releases](https://github.com/sumipan/mltgnt/releases).
 
 ```bash
-pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.168.0"
+pip install "ghdag @ git+https://github.com/sumipan/ghdag.git@v0.169.0"
 pip install "mltgnt @ git+https://github.com/sumipan/mltgnt.git@<tag>"
 ```
 
@@ -335,7 +335,7 @@ All of them are frozen dataclasses.
 | Class | Required fields | Optional fields (default) |
 |-------|-----------------|---------------------------|
 | `PersonaConfig` | - | `weight_map` (copy of `DEFAULT_WEIGHT_MAP`), `section_aliases` (copy of `get_language_pack().persona_section_aliases` when the config is built; empty with `EN`), `exclude_stems` (`frozenset()`) |
-| `MemoryConfig` | `chat_dir` | `chat_memory_dir` (`None`), `inject_max_bytes` (`10240`), `inject_max_entries` (`12`), `preferences_max_bytes` (`5120`), `lock_timeout_sec` (`30.0`), `lock_stale_threshold_sec` (`300.0`), `raw_days` (`7`), `mid_weeks` (`3`), `compact_threshold_bytes` (`40960`), `compact_target_bytes` (`25600`), `preferences_section_name` (`"User’s preferences and tendencies"`), `protected_layers` (`("caveat",)`), `dream_model` (`""`), `dream_engine` (`""`), `use_dream_summary` (`False`), `dream_dir_name` (`"memory"`), `commit_debounce_sec` (`300.0`), `global_dream_exclude_personas` (`()`) |
+| `MemoryConfig` | `chat_dir` | `chat_memory_dir` (`None`), `inject_max_bytes` (`10240`), `inject_max_entries` (`12`), `preferences_max_bytes` (`5120`), `lock_timeout_sec` (`30.0`), `lock_stale_threshold_sec` (`None`; unused, logs a warning when set), `raw_days` (`7`), `mid_weeks` (`3`), `compact_threshold_bytes` (`40960`), `compact_target_bytes` (`25600`), `preferences_section_name` (`"User’s preferences and tendencies"`), `protected_layers` (`("caveat",)`), `dream_model` (`""`), `dream_engine` (`""`), `use_dream_summary` (`False`), `dream_dir_name` (`"memory"`), `commit_debounce_sec` (`300.0`), `global_dream_exclude_personas` (`()`) |
 | `SchedulerConfig` | `schedule_yaml`, `state_dir`, `timezone` | `salt` (`""`) |
 | `SkillConfig` | - | `passthrough_env` (`()`), `provided_capabilities` (`None`), `requires_skip_message` (`None`), `notify_requires_skip` (`True`), `capability_tools` (`{}`), `named_commands` (`{}`). Set with `set_skill_config(...)`; read with `get_skill_config()` |
 | `NotesCommitConfig` | - | `subject_prefix` (`"notes"`), `pre_commit` (`()`). Enable with `set_notes_commit_config(...)`; read with `get_notes_commit_config()`. See [Notes commit](#notes-commit) |
