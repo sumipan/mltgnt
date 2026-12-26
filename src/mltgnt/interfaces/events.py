@@ -14,7 +14,7 @@ __all__ = ["EventReceiver", "RunEvent", "emit_event"]
 
 @dataclass(frozen=True)
 class RunEvent:
-    kind: Literal["turn", "llm_job"]
+    kind: Literal["turn", "llm_job", "scheduled_post"]
     phase: Literal["started", "finished", "failed"]
     run_id: str
     conversation_id: str
@@ -23,6 +23,7 @@ class RunEvent:
     text: str = ""
     code: str | None = None
     jobs_dir: Path | None = None
+    job_id: str | None = None
 
 
 EventReceiver = Callable[[RunEvent], None]

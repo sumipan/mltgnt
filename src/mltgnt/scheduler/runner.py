@@ -5,16 +5,18 @@ import logging
 import os
 import random
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import replace
 from datetime import date, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
+from uuid import uuid4
 from zoneinfo import ZoneInfo
 
 from mltgnt.exceptions import ConfigError, MltgntError
-from mltgnt.interfaces.id_map import resolve_message_id
+from mltgnt.interfaces.events import EventReceiver, RunEvent, emit_event
+from mltgnt.interfaces.id_map import resolve_message_id, to_conversation_id
 from mltgnt.interfaces.media import adapt_client
 from mltgnt.scheduler.actions.skill import _exit_code_for, run_skill
 from mltgnt.skill.declarations import DeclaredLine, DeclarationError
@@ -90,6 +92,7 @@ class PersonaScheduler(BaseRunner):
         default_post_kwargs: Mapping[str, str] | None = None,
         declaration_receivers: dict[str, Callable[[ScheduleJob, DeclaredLine], None]] | None = None,
         patrol_inbox_dir: Path | None = None,
+        event_receivers: Sequence[EventReceiver] = (),
         append_memory_fn: Any = _APPEND_MEMORY_FN_REMOVED,
         default_slack_post_kwargs: object = _APPEND_MEMORY_FN_REMOVED,
         persona_post_kwargs_resolver: object = _APPEND_MEMORY_FN_REMOVED,
@@ -250,6 +253,7 @@ class PersonaScheduler(BaseRunner):
         self._declaration_context = resolved_declaration_context
         self._declaration_receivers = dict(declaration_receivers or {})
         self._patrol_inbox_dir = patrol_inbox_dir
+        self._event_receivers = tuple(event_receivers)
         self._actions: dict[str, ActionFn] = dict(actions or {})
 
         self._skill_registry = self._discover_skills()
@@ -637,9 +641,48 @@ class PersonaScheduler(BaseRunner):
             if job.notify_silent:
                 extra["silent"] = True
             if job.daily_thread and thread_arg is None:
-                return self._post_in_daily_thread(job, text, channel, extra)
-            return self._media.post(text, channel, thread_arg, extra=extra or None)
+                result, parent = self._post_in_daily_thread(job, text, channel, extra)
+                self._emit_scheduled_post(job, text, channel, parent, result)
+                return result
+            result = self._media.post(text, channel, thread_arg, extra=extra or None)
+            self._emit_scheduled_post(job, text, channel, thread_arg, result)
+            return result
         return None
+
+    def _emit_scheduled_post(
+        self,
+        job: ScheduleJob,
+        text: str,
+        channel: str,
+        thread: str | None,
+        result: str | None,
+    ) -> None:
+        if not self._event_receivers or not result:
+            return
+        if thread is not None:
+            thread_id = thread
+        else:
+            try:
+                thread_id = resolve_message_id(result)[1]
+            except ValueError:
+                thread_id = result
+        try:
+            conversation_id = to_conversation_id(channel, thread_id)
+        except ValueError:
+            conversation_id = ""
+        emit_event(
+            self._event_receivers,
+            RunEvent(
+                kind="scheduled_post",
+                phase="finished",
+                run_id=uuid4().hex,
+                conversation_id=conversation_id,
+                persona=job.persona or "",
+                at=datetime.now(ZoneInfo(job.timezone)),
+                text=text,
+                job_id=job.id,
+            ),
+        )
 
     def _daily_thread_date(self, job: ScheduleJob) -> date:
         return datetime.now(ZoneInfo(job.timezone)).date()
@@ -650,7 +693,7 @@ class PersonaScheduler(BaseRunner):
         text: str,
         channel: str,
         extra: dict[str, Any],
-    ) -> str | None:
+    ) -> tuple[str | None, str | None]:
         group = job.daily_thread or ""
         assert self._media is not None
         with self._daily_thread_lock:
@@ -672,7 +715,7 @@ class PersonaScheduler(BaseRunner):
                 try:
                     _, native_id = resolve_message_id(result)
                 except ValueError:
-                    return result
+                    return result, parent
                 new_parents = {channel: native_id} if broken else {**parents, channel: native_id}
                 try:
                     self.paths.save_daily_thread(group, d, new_parents)
@@ -682,7 +725,7 @@ class PersonaScheduler(BaseRunner):
                         self.paths.daily_thread_path(group, d),
                         e,
                     )
-            return result
+            return result, parent
 
     def _post(self, job: ScheduleJob, text: str) -> None:
         self._post_with_id(job, text)

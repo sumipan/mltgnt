@@ -617,7 +617,7 @@ PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=
 | `mltgnt.routing` | `SpacePersonaEntry` (`name`, `role`, `nickname`), `load_channel_persona_map(persona_loader) -> dict[str, list[SpacePersonaEntry]]` |
 | `mltgnt.interfaces` | `PersonaProtocol` (structural persona type) |
 | `mltgnt.interfaces.media` | `Status` (`RECEIVED`, `WORKING`, `DONE`, `FAILED`, `CANCELLED`), `MediaClient` (`post(text, space, thread=None, *, extra=None) -> str \| None`, `update`, `set_status`, `upload`, `react`; failures return `None` or `False`) |
-| `mltgnt.interfaces.events` | `EventReceiver`, `RunEvent` (`kind`, `phase`, `run_id`, `conversation_id`, `persona`, `at`, `text=""`, `code=None`, `jobs_dir=None`), `emit_event(receivers, event) -> None` |
+| `mltgnt.interfaces.events` | `EventReceiver`, `RunEvent` (`kind`, `phase`, `run_id`, `conversation_id`, `persona`, `at`, `text=""`, `code=None`, `jobs_dir=None`, `job_id=None`), `emit_event(receivers, event) -> None` |
 | `mltgnt.interfaces.hub` | `HubAddress` (`host`, `persona`), `HubDisplay` (`name`, `icon_url`), `HubMessage`, `HubTransport`, `format_author(address)`, `parse_author(author)`, `split_sender_prefix(text)` |
 | `mltgnt.interfaces.id_map` | `resolve(conversation_id) -> (space, thread)`, `resolve_message_id`, `storage_key`, `to_conversation_id(space, thread)`, `to_message_id(space, native_id)` |
 | `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`, `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP` |
@@ -687,10 +687,12 @@ PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="",
     repo_root=None, persona_dir=None,
     actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
     declaration_context=None, declaration_values=None, persona_post_display=False, default_post_kwargs=None,
-    declaration_receivers=None, patrol_inbox_dir=None)
+    declaration_receivers=None, patrol_inbox_dir=None, event_receivers=())
 ```
 
 `slack` is a `MediaClient` or `None`. State and schedule paths come from `state_dir` / `yaml_path` / `jobs` or `config`; `yaml_path` may be a file or a directory of `*.yaml` files. A missing path or a non-IANA `timezone` raises `ConfigError`. See [Scheduler jobs](#scheduler-jobs).
+
+`event_receivers` are called with `RunEvent(kind="scheduled_post", phase="finished")` once after each successful post through the scheduler, including failure, skip and missed-window notices and patrol posts. Nothing is emitted for `notify: silent`, without a client, or when the client returns no message id. `conversation_id` is `<space>:<thread>`; the thread is the new message itself when the post starts one, and `""` when no id can be built. `job_id` is the schedule job id. A raising receiver is logged and does not affect the post.
 
 ### `mltgnt.media`
 
@@ -768,7 +770,7 @@ Built-in exceptions raised by the public API:
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
 | `HubTransport` | `mltgnt.interfaces.hub` | `send`, `poll`, `revise`, `guard_context` for hub HTTP relay | `HubClient`, `UrllibTransport`, `HubSubscriber` |
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
-| `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `persona_turn(event_receivers=...)` |
+| `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `persona_turn(event_receivers=...)`, `PersonaScheduler(event_receivers=...)` |
 | `AskReceiver` | `mltgnt.ask` | `Callable[[Ask], None]` | `post_ask`, `answer_from_reaction`, `expire_asks` (`receivers=`) |
 | `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> Outcome` | `PersonaScheduler(actions={name: fn})` |
 | `PersonaProtocol` | `mltgnt.interfaces` | Structural persona type. `Persona` satisfies it | Skill runner, routing |

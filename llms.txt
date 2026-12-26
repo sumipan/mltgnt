@@ -57,6 +57,7 @@ Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints 
 
 ## Host hooks
 
+- `PersonaScheduler(event_receivers=...)` receives `RunEvent(kind="scheduled_post")` (with `job_id`) after each successful scheduled post. See [Scheduler jobs](README.md#scheduler-jobs).
 - Scheduler built-in actions: `noop`, `skill`, `patrol`, optional `memory_dream`, `memory_reflect` and `turn`; a job key `daily_thread` puts a group's posts of one day in one thread. See [Scheduler jobs](README.md#scheduler-jobs).
 - The schedule path (`yaml_path` / `SchedulerConfig.schedule_yaml`) may be a file or a directory of `*.yaml` files; duplicate job ids raise `SCHEDULE_INVALID`. See [Scheduler jobs](README.md#scheduler-jobs).
 - `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]` and `ack_reply_result(...)`. See [Scheduler jobs](README.md#scheduler-jobs).
