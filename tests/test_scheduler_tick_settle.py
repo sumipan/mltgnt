@@ -351,6 +351,42 @@ def test_reload_picks_up_new_job_and_drops_removed_one(tmp_path):
     assert probe.ran == ["new"]
 
 
+def _directory_scheduler(tmp_path, probe):
+    d = tmp_path / "schedules"
+    d.mkdir()
+    (d / "a.yaml").write_text("jobs:\n" + job_yaml("one", **SCHEDULED), encoding="utf-8")
+    sched = PersonaScheduler(
+        FakeClient(),
+        state_dir=tmp_path / "state",
+        yaml_path=d,
+        timezone="UTC",
+        repo_root=tmp_path,
+        actions={"probe": probe},
+    )
+    sched.reload_jobs()
+    return sched, d
+
+
+def test_reload_with_directory_picks_up_added_file(tmp_path):
+    probe = Probe()
+    sched, d = _directory_scheduler(tmp_path, probe)
+    (d / "b.yaml").write_text("jobs:\n" + job_yaml("two", **SCHEDULED), encoding="utf-8")
+    sched.reload_jobs()
+    tick(sched, at(9, 0))
+    assert sorted(probe.ran) == ["one", "two"]
+
+
+def test_reload_with_directory_duplicate_id_keeps_previous_jobs(tmp_path, caplog):
+    probe = Probe()
+    sched, d = _directory_scheduler(tmp_path, probe)
+    (d / "c.yaml").write_text("jobs:\n" + job_yaml("one", **SCHEDULED), encoding="utf-8")
+    with caplog.at_level(logging.ERROR):
+        sched.reload_jobs()
+    assert any(r.levelno >= logging.ERROR for r in caplog.records)
+    tick(sched, at(9, 0))
+    assert probe.ran == ["one"]
+
+
 @pytest.mark.parametrize(
     "content",
     [

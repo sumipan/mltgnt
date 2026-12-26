@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://github.com/sumipan/mltgnt/schemas/schedule.schema.json",
   "title": "mltgnt schedule",
-  "description": "Schedule YAML for PersonaScheduler. Describes key names, types, and allowed values only. Combination rules (required time fields per mode, overnight fuzzy_window rejection, space needing notify: post, chain_every_run needing mode: chained and depends_on, every_week_on mode limits) are not expressed in the schema and stay in the loader checks in mltgnt.scheduler.",
+  "description": "Schedule YAML for PersonaScheduler. When the scheduler is given a directory, each *.yaml file in it has this shape. Duplicate job ids (within a file or across files) are checked by the loader, not by the schema. Describes key names, types, and allowed values only. Combination rules (required time fields per mode, overnight fuzzy_window rejection, space needing notify: post, chain_every_run needing mode: chained and depends_on, every_week_on mode limits) are not expressed in the schema and stay in the loader checks in mltgnt.scheduler.",
   "type": "object",
   "additionalProperties": false,
   "properties": {

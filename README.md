@@ -434,11 +434,11 @@ The first ten fields in the dataclass (`work_request_markers` through `exclude_s
 
 ### Scheduler jobs
 
-The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgnt schema show schedule` prints its JSON Schema.
+The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgnt schema show schedule` prints its JSON Schema. The scheduler path may also be a directory: its direct `*.yaml` files (file name order, no subdirectories) each have this shape and are joined into one job list.
 
 | Key | Default | Rule |
 |-----|---------|------|
-| `id`, `mode`, `action` | required | `mode`: `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; overnight windows are rejected), `chained` (runs once every `depends_on` job is done) |
+| `id`, `mode`, `action` | required | `id` must be unique across the whole schedule, otherwise `SCHEDULE_INVALID`. `mode`: `scheduled` (needs `every_day_at`), `interval` (needs `interval_minutes > 0`), `fuzzy_window` (needs `window_start` and `window_end`; overnight windows are rejected), `chained` (runs once every `depends_on` job is done) |
 | `notify`, `notify_silent` | `silent`, `false` | `silent` or `post` (sends to `space`, else the scheduler's channel); `notify_silent` must be a bool and adds `silent: True` to posts |
 | `timezone`, `enabled`, `persona`, `space` | scheduler time zone, `true`, `null`, `null` | IANA name; `enabled` must be a bool (`true` or `false`); `space` is the post channel and needs `notify: post` |
 | `every_day_at`, `window_start`, `window_end`, `interval_minutes` | `null` | `HH:MM`; minutes for `interval_minutes` |
@@ -664,7 +664,7 @@ PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="",
     declaration_receivers=None, patrol_inbox_dir=None)
 ```
 
-`slack` is a `MediaClient` or `None`. State and schedule paths come from `state_dir` / `yaml_path` / `jobs` or `config`, and a missing path or a non-IANA `timezone` raises `ConfigError`. See [Scheduler jobs](#scheduler-jobs).
+`slack` is a `MediaClient` or `None`. State and schedule paths come from `state_dir` / `yaml_path` / `jobs` or `config`; `yaml_path` may be a file or a directory of `*.yaml` files. A missing path or a non-IANA `timezone` raises `ConfigError`. See [Scheduler jobs](#scheduler-jobs).
 
 ### `mltgnt.media`
 
@@ -713,7 +713,7 @@ An instance may carry another code than its class default.
 |------|----------------|
 | `MLTGNT_ERROR`, `USAGE_INVALID` | A plain `MltgntError` with no specific code; an unknown option or missing argument on the command line |
 | `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, or a hub server room mapping has unknown keys; the hint names the field or lists the allowed keys |
-| `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid or has unknown keys; `run-once` names an unknown job or one whose running marker exists |
+| `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid, has unknown keys or repeats a job id; `run-once` names an unknown job or one whose running marker exists |
 | `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
 | `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails |
 | `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_SKIP_CONFLICT`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed or conflict; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |

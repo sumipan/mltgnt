@@ -269,3 +269,15 @@ def test_interval_zero_message_unchanged(tmp_path):
     p = _write(tmp_path, _job_yaml("    interval_minutes: 0\n"))
     with pytest.raises(ScheduleConfigError, match="interval requires interval_minutes > 0"):
         load_schedule_jobs(p, default_timezone="UTC")
+
+
+def test_duplicate_id_in_one_file(tmp_path):
+    job = "  - id: dup\n    mode: interval\n    action: x\n    interval_minutes: 5\n"
+    path = _write(tmp_path, "jobs:\n" + job + job)
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(path, default_timezone="UTC")
+    _assert_compat(ei.value)
+    assert ei.value.code == "SCHEDULE_INVALID"
+    assert "dup" in str(ei.value)
+    assert path.name in str(ei.value)
+    assert ei.value.hint

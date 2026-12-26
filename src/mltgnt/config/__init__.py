@@ -176,7 +176,12 @@ class MemoryConfig:
 
 @dataclass(frozen=True)
 class SchedulerConfig:
-    """Paths and settings for the scheduler."""
+    """Paths and settings for the scheduler.
+
+    ``schedule_yaml`` may be a schedule YAML file or a directory whose direct
+    ``*.yaml`` children are read in file name order. Job ids must be unique
+    across all of them.
+    """
 
     schedule_yaml: Path
     state_dir: Path

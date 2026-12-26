@@ -14,23 +14,16 @@ from mltgnt.scheduler.models import (
 logger = logging.getLogger(__name__)
 
 
-def load_schedule_jobs(
-    yaml_path: Path,
+def _load_schedule_file(
+    path: Path,
     *,
     default_timezone: str,
 ) -> list[ScheduleJob]:
-    if not yaml_path.is_file():
-        logger.warning(
-            "schedule file not found: %s; "
-            "create the file or fix the path passed to the scheduler",
-            yaml_path,
-        )
-        return []
     try:
-        data = yaml.safe_load(yaml_path.read_text(encoding="utf-8"))
+        data = yaml.safe_load(path.read_text(encoding="utf-8"))
     except UnicodeDecodeError as e:
         raise ScheduleConfigError(
-            f"schedule.yaml: file is not UTF-8 text: {yaml_path}",
+            f"schedule.yaml: file is not UTF-8 text: {path}",
             hint="save the schedule file as UTF-8",
         ) from e
     except yaml.YAMLError as e:
@@ -61,3 +54,56 @@ def load_schedule_jobs(
             )
         jobs.append(ScheduleJob.from_dict(entry, default_timezone=default_timezone))
     return jobs
+
+
+def load_schedule_jobs(
+    yaml_path: Path,
+    *,
+    default_timezone: str,
+) -> list[ScheduleJob]:
+    tagged: list[tuple[str, ScheduleJob]] = []
+    if yaml_path.is_file():
+        for job in _load_schedule_file(yaml_path, default_timezone=default_timezone):
+            tagged.append((yaml_path.name, job))
+    elif yaml_path.is_dir():
+        files = sorted(
+            (
+                p
+                for p in yaml_path.iterdir()
+                if p.name.endswith(".yaml") and p.is_file()
+            ),
+            key=lambda p: p.name,
+        )
+        if not files:
+            logger.warning(
+                "schedule directory has no *.yaml files: %s; "
+                "add a schedule file or fix the path passed to the scheduler",
+                yaml_path,
+            )
+            return []
+        for path in files:
+            try:
+                file_jobs = _load_schedule_file(path, default_timezone=default_timezone)
+            except ScheduleConfigError as e:
+                raise ScheduleConfigError(
+                    f"{path.name}: {e}", code=e.code, hint=e.hint
+                ) from e
+            for job in file_jobs:
+                tagged.append((path.name, job))
+    else:
+        logger.warning(
+            "schedule file not found: %s; "
+            "create the file or fix the path passed to the scheduler",
+            yaml_path,
+        )
+        return []
+    seen: dict[str, str] = {}
+    for this_file, job in tagged:
+        first_file = seen.get(job.id)
+        if first_file is not None:
+            raise ScheduleConfigError(
+                f"schedule: duplicate job id {job.id!r} in {first_file} and {this_file}",
+                hint=f"rename or remove one of the two jobs with id {job.id!r}; job ids must be unique because state files are named after them",
+            )
+        seen[job.id] = this_file
+    return [job for _, job in tagged]
