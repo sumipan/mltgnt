@@ -107,9 +107,7 @@ mltgnt skill lint quickstart/skills
 
 See `## CLI Reference` and `## Protocols / Extension Points` for more.
 
-## Architecture
-
-### Concepts
+## Concepts
 
 - **Persona**: a Markdown file that defines a character (name, sections, phrases); `mltgnt.persona` loads and validates it, and the turn flow uses it to build prompts.
 - **Memory**: per-persona episodic log, semantic store, and dream summaries (`mltgnt.memory`); a reflection job updates it from recent episodes.
@@ -118,6 +116,84 @@ See `## CLI Reference` and `## Protocols / Extension Points` for more.
 - **Conversation and turn**: a conversation is a media-agnostic thread with a queue, session ledger and persona binding; a turn is one `TurnInput` handled by a `TurnHandler` into a `TurnResult`.
 - **Media**: a chat medium (Slack, WebChat, hub) behind the `MediaClient` Protocol; `MediaBridge` turns each inbound `MediaEvent` into one turn and posts the result.
 - **Bridges**: adapters to ghdag (LLM calls, DAG jobs, file I/O, git commits, audit hooks) and notes-tree git helpers.
+
+### Skills
+
+A skill is a directory with a `SKILL.md`: YAML frontmatter that declares what the skill needs and returns, and a body.
+
+- **LLM skill**: no top-level `run`. The body is the prompt.
+- **Script skill**: has a top-level `run`. The command runs without an LLM, and the body is documentation.
+
+Only `description` is required. `mltgnt schema show skill-frontmatter` prints every key.
+
+Variables in the body of an LLM skill:
+
+| Variable | Value |
+|---|---|
+| `$ARGUMENTS` | All arguments |
+| `$0`, `$1`, ... | One argument, split on single spaces; `$0` is the first; empty when missing |
+| `$PERSONA` | Persona name |
+| `$SKILL_DIR` | Absolute path of the skill directory |
+| `$REPO_ROOT` | `HostRoots.host`; empty when host roots are not set |
+| names in `SkillConfig.passthrough_env` | The environment variable, empty when unset |
+
+The names above the last row win over `passthrough_env`. Any other `$NAME` stays as it is. When host roots are not set and the environment variable `REPO_ROOT` is set, a body that uses `$REPO_ROOT` raises `ConfigError` (`ENV_REMOVED`).
+
+### Status line
+
+A reply can end with `PIPELINE_STATUS: <WORD>`. The words a skill may use are listed in `produces.status_markers`; an entry that is also a declaration name is not a status word. Four words are always accepted: `SKIPPED` (the run is skipped), `INVALID_STATE` (the run failed), `REJECTED` and `ALREADY_APPLIED` (the run is ok).
+
+In a scheduled skill job, when the skill declares words and the line is missing or has another word, an LLM skill is asked once more for the status word only; the rest of the first reply is kept. A script skill is not asked again. If the word is still missing or unknown, the run fails with `CONTRACT_VIOLATION`. A skill that declares no words is not checked, and `enforce_status_markers: false` turns the check off (see [Scheduler jobs](#scheduler-jobs)).
+
+### Declarations and commands
+
+A declaration lets the LLM ask for an action without running it. The LLM writes `NAME: <payload>` on its own line, and mltgnt runs the declared handler.
+
+- The last argument of the handler is the path of a JSON file with `name`, `payload` and `context`.
+- The handler prints a JSON object. `text` (a string) and `artifacts` (a list of strings) are read from it, and both may be left out. A non-zero exit code, empty output, or output that is not such an object fails the run with `DECLARATION_FAILED`.
+- A declaration with `approval: true` must have `run`, and runs only after a person approves it (see [Patrol](#patrol)).
+
+`commands` are tools the LLM may call while it writes the reply. Host commands registered in `SkillConfig.named_commands` for a capability in the skill's `requires` are tools too. When the engine supports a list of allowed tools, mltgnt puts the commands in that list, next to a fixed set of file tools and the MCP tools of the skill's capabilities. For other engines, the LLM writes the call in a fenced `mltgnt-tool` block and mltgnt runs it, up to 4 calls; one more call fails with `COMMAND_TOOL_ROUNDS_EXCEEDED`.
+
+### Checking a skill
+
+`mltgnt skill lint <dir>` checks the frontmatter against the schema and these rules:
+
+| Code | Severity | Checks |
+|---|---|---|
+| `V3` | error | When `name` is set, it matches the directory name |
+| `V13` | note (shown with `--all`) | A skill with `scripts/` has a `README.md` |
+| `V14` | error | A skill with `scripts/` declares `side_effects` |
+| `V17` | warning | `side_effects.writes` paths are relative to the host root |
+| `V18` | error | A `consumes` producer exists in the same tree |
+| `V19` | error | Relative `run` paths (top level, `turn_context`, declarations, commands) exist, and a command name belongs to one skill |
+
+The command exits 1 when it prints an error line; warnings and notes do not change the exit code.
+
+`side_effects` does not block writes. The scheduler uses `side_effects.writes` to audit what a run wrote and to choose the notes files to commit (see [Notes commit](#notes-commit)).
+
+`mltgnt skill portable` gives each skill a stage: `2` when nothing ties it to a host, `1` when only `scripts/_host.py` does, `0` otherwise.
+
+### Patrol
+
+A patrol job looks at something regularly and speaks only when it is worth it. The observe skill returns candidates, code decides which of them may be mentioned now, and the speak skill writes the post about those.
+
+- **The decision is made per candidate.** A candidate is left out when the user replied in the thread of a patrol post about it today (until the end of `active_hours`), it reached its daily limit, it waits for an approval, or the quiet rules apply (busy, the user wrote recently, a recent post, the daily post limit). The quiet rules do not apply to an `urgent` candidate. A candidate that was already mentioned comes back outside the speak windows only when its `signature` changes.
+- **An approval covers one action.** A post can propose one declaration with `approval: true`. It expires at the end of `active_hours`.
+- **The answer is applied at the next run.** Approved actions run at the start of the next patrol run, before the active hours check, and the result (or `<NAME>: failed`) is posted in the same thread.
+- **A rejected proposal stays quiet** while the candidate has the same `signature`. A pending proposal holds its candidate whatever the `signature`.
+
+### Before the scheduler starts
+
+The scheduler checks the enabled jobs at startup and refuses to start when:
+
+- a skill job's skill has a declaration without `run` or `memory`, and the host registered no receiver for it in `declaration_receivers` (`SKILL_DECLARATION_INVALID`)
+- a skill job's skill has `requires`, and `SkillConfig(provided_capabilities=...)` is not set (`SKILL_REQUIRES_UNCHECKED`)
+- a `chained` job without `every_day_at` depends on a job that writes no daily state (`mode: interval` or `chain_every_run: true`), and `chain_every_run` is not set on the chained job
+
+A missing capability, environment variable (`env_passthrough`) or program (`bin`) is different: the scheduler starts, and that run is skipped with `REQUIRES_UNMET`.
+
+## Architecture
 
 ### Packages
 
