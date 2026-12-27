@@ -312,7 +312,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.conversation.thread_index` | Conversation-layer thread index. |
 | `mltgnt.conversation.thread_persona_store` | JSONL persistence for conversation-bound personas. |
 | `mltgnt.conversation.thread_queue` | Conversation-layer wait queue. |
-| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only. Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. |
+| `mltgnt.daemon._pidlock` | PID file lock used internally by `DaemonRunner`: an exclusive `fcntl.flock` on the PID file, released by the OS when the process exits (including a crash or `SIGKILL`). The PID written into the file is informational only; `holder_pid()` reads it for error messages and returns `None` when it cannot (missing, empty, not a positive number). Without `fcntl` (Windows) it falls back to checking whether the recorded PID is alive. |
 | `mltgnt.daemon._runner` | Supervises registered `DaemonComponent`s with restart/backoff on exit. |
 | `mltgnt.env` | Single owner of process environment reads for src/mltgnt. |
 | `mltgnt.exceptions` | mltgnt.exceptions — shared exception type hierarchy. |
@@ -939,7 +939,7 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 - `ModuleNotFoundError: No module named 'slack_bolt'` (an `ImportError`): install the extra (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`). `mltgnt hub serve` prints `error[DEPENDENCY_FAILED]: fastapi is not installed; install the extra: pip install 'mltgnt[hub]'` and exits `3`.
 - `error[CONVERSATION_NOT_CONFIGURED]: thread_index is not configured; call mltgnt.conversation.configure() first`: call `mltgnt.conversation.configure(ConversationConfig(...))` before using the queue, session or thread stores.
 - `ENV_REMOVED`: `REPO_ROOT is no longer read`: unset it and call `mltgnt.config.set_host_roots(HostRoots(notes=..., host=...))`. `THREAD_PERSONA_TTL_DAYS is no longer read`: unset it and set `ConversationConfig.thread_persona_ttl_days`. `MLTGNT_DEFAULT_ENGINE is no longer read`: unset it and set `ops.engine` in each persona definition that needs another engine.
-- `mltgnt run` prints `error[DEPENDENCY_FAILED]: Another instance is already running.` and exits `3`: another process holds the PID lock. Stop it, or pass a different `--pid-file`.
+- `mltgnt run` prints `error[DEPENDENCY_FAILED]: Another instance is already running (pid 12345, PID file /tmp/mltgnt_daemon.pid).` followed by `hint: stop the process that holds the PID lock, or pass a different --pid-file`, and exits `3`: another process holds the PID lock. Stop it, or pass a different `--pid-file`. The `pid` part is left out when the PID file has no valid PID.
 - Memory files are written but never committed: add `.ghdag/vcs.yml` with `sinks.memory` (see [Configuration](#configuration)).
 - `error[CONVERSATION_FORMAT_OUTDATED]: conversation stores are not format version 2: ...`: run the command in the `hint:` line (`mltgnt conversation migrate --queue-dir ... --sessions-dir ... --thread-index-dir ...`); `--dry-run` previews it.
 

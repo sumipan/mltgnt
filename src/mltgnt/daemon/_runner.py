@@ -51,8 +51,17 @@ class DaemonRunner:
         6. Release PID lock
         """
         if not self._pid_lock.acquire():
-            self._logger.error("Another instance is already running.")
-            raise DependencyError("Another instance is already running.")
+            pid = self._pid_lock.holder_pid()
+            path = self._pid_lock.path
+            if pid is not None:
+                message = f"Another instance is already running (pid {pid}, PID file {path})."
+            else:
+                message = f"Another instance is already running (PID file {path})."
+            self._logger.error("%s", message)
+            raise DependencyError(
+                message,
+                hint="stop the process that holds the PID lock, or pass a different --pid-file",
+            )
 
         if threading.current_thread() is threading.main_thread():
             def _signal_handler(signum, frame):

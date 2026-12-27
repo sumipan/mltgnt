@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import signal
 
 import pytest
@@ -94,7 +95,7 @@ def test_stop_error_does_not_prevent_other_stops(tmp_path):
     ]
 
 
-def test_second_runner_on_same_pid_file_is_refused(tmp_path):
+def test_second_runner_on_same_pid_file_is_refused(tmp_path, caplog):
     events = []
     second_events = []
     caught = []
@@ -111,7 +112,13 @@ def test_second_runner_on_same_pid_file_is_refused(tmp_path):
         holder["first"].stop()
 
     holder["first"] = _runner(tmp_path, [Fake("a", events, on_start=try_second)])
-    holder["first"].run()
+    with caplog.at_level("ERROR", logger="mltgnt.daemon"):
+        holder["first"].run()
 
     assert len(caught) == 1 and isinstance(caught[0], DependencyError)
     assert second_events == []
+    message = str(caught[0])
+    assert str(tmp_path / "d.pid") in message
+    assert f"pid {os.getpid()}" in message
+    assert "--pid-file" in caught[0].hint
+    assert message in [r.getMessage() for r in caplog.records]

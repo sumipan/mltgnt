@@ -24,6 +24,24 @@ class PidLock:
         self._pid_file = pid_file
         self._fd: int | None = None
 
+    @property
+    def path(self) -> Path:
+        """The PID file path given to the constructor."""
+        return self._pid_file
+
+    def holder_pid(self) -> int | None:
+        """Read the PID recorded in the PID file, or None if it cannot be read.
+
+        Read-only: never takes or changes the lock. The file may be missing,
+        empty or partial while the holder starts or releases, so any failure
+        yields None.
+        """
+        try:
+            pid = int(self._pid_file.read_text(encoding="utf-8").strip())
+        except (OSError, UnicodeDecodeError, ValueError):
+            return None
+        return pid if pid > 0 else None
+
     def acquire(self) -> bool:
         """Acquire the lock. True on success; False if another process holds it."""
         if fcntl is None:
