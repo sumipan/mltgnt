@@ -205,3 +205,26 @@ def test_lint_turn_context_errors(tmp_path, capsys, front):
     code, out, _ = _run(capsys, "skill", "lint", tmp_path)
     assert code == 1
     assert len(_lines(out, str(tmp_path / "tc"), "cannot load")) == 1
+
+
+@pytest.mark.parametrize("make", [_nodesc, _badyaml])
+def test_lint_json_load_hint(tmp_path, capsys, make):
+    make(tmp_path)
+    _, out, _ = _run(capsys, "skill", "lint", tmp_path, "--json")
+    load = [r for r in json.loads(out) if r["code"] == "LOAD"]
+    assert len(load) == 1 and load[0]["hint"]
+
+
+def test_lint_json_skill_path_relative(tmp_path, capsys, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    _skill(
+        Path("skills"),
+        "consumer",
+        "name: consumer\ndescription: ok\nbogus_key: 1\nconsumes:\n  - producer: nosuch",
+    )
+    _, out, _ = _run(capsys, "skill", "lint", "skills", "--json")
+    rows = json.loads(out)
+    codes = {r["code"] for r in rows}
+    assert {"SCHEMA", "V18"} <= codes
+    expected = str(Path("skills") / "consumer" / "SKILL.md")
+    assert all(r["skill"] == expected for r in rows)

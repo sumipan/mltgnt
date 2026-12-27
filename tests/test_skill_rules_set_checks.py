@@ -130,3 +130,10 @@ def test_turn_context_missing_run_path_reported(tmp_path):
     _write_set(tmp_path, "a", "turn_context:\n  run: [scripts/missing.py]\n")
     found = _set_findings(tmp_path)
     assert [f.path for _, f in found] == ["turn_context/run/0"]
+
+
+def test_rule_tables_have_hints():
+    from mltgnt.skill.rules import SET_RULES, SKILL_RULES
+
+    for rule in SKILL_RULES + SET_RULES:
+        assert isinstance(rule.hint, str) and rule.hint, rule.code

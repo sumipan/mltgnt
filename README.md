@@ -681,7 +681,7 @@ jobs:
 | `persona fence` | `persona_dir`; `--ledger PATH`; `--code PATH` (repeatable) |
 | `schema show` | `NAME`: `skill-frontmatter`, `hub-server-config`, `persona-frontmatter` or `schedule` |
 
-`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array.
+`skill lint` prints one line per finding as `<SKILL.md>: <severity>: <code>: <message>`, where severity is `error`, `warning` or `note`. By default only `error` and `warning` lines are shown; `--all` adds `note` lines (rule V13). V13 is suppressed only without `--all`. `--json` prints the findings as a JSON array; each row has the keys `skill`, `code`, `severity`, `path`, `message` and `hint`. `skill` follows the directory passed on the command line for every finding (also for the tree-wide rules V18 and V19), and every rule-table finding and every `LOAD` finding has a hint.
 
 
 #### Exit codes

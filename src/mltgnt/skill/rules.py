@@ -192,15 +192,15 @@ def _check_v19(metas: Mapping[str, SkillMeta]) -> list[tuple[Path, str, str]]:
 
 
 SKILL_RULES: tuple[Rule, ...] = (
-    Rule("V3", "error", None, _check_v3),
-    Rule("V13", "note", None, _check_v13),
-    Rule("V14", "error", None, _check_v14),
-    Rule("V17", "warning", None, _check_v17),
+    Rule("V3", "error", "set name to the directory name, or rename the directory", _check_v3),
+    Rule("V13", "note", "add README.md next to SKILL.md that explains the scripts", _check_v13),
+    Rule("V14", "error", "add side_effects to the frontmatter and list what the scripts write", _check_v14),
+    Rule("V17", "warning", "write the path relative to the host root, without a leading / or ~", _check_v17),
 )
 
 SET_RULES: tuple[Rule, ...] = (
-    Rule("V18", "error", None, _check_v18),
-    Rule("V19", "error", None, _check_v19),
+    Rule("V18", "error", "add a skill with that name to this tree, or fix the producer name", _check_v18),
+    Rule("V19", "error", "create the file under the skill directory or fix the run path; give each command a unique name", _check_v19),
 )
 
 FENCE_RULES: tuple[Rule, ...] = (

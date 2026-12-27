@@ -212,14 +212,24 @@ def _lint_json_row(skill_path: Path, finding: Finding) -> dict[str, object]:
     }
 
 
-def _lint_load_error_row(skill_path: Path, exc: Exception) -> dict[str, object]:
+def _load_hint(exc: Exception, *, stage: str) -> str:
+    if stage == "md_read":
+        if isinstance(exc, UnicodeDecodeError):
+            return "save SKILL.md as UTF-8"
+        return "fix the YAML frontmatter between the --- lines"
+    return "fix the frontmatter field named in the message; a skill needs a description"
+
+
+def _lint_load_error_row(
+    skill_path: Path, exc: Exception, *, hint: str
+) -> dict[str, object]:
     return {
         "skill": str(skill_path),
         "code": "LOAD",
         "severity": "error",
         "path": "",
         "message": f"cannot load: {exc}",
-        "hint": None,
+        "hint": hint,
     }
 
 
@@ -237,6 +247,7 @@ def _lint(args: argparse.Namespace) -> int:
     issues = 0
     metas: dict[str, SkillMeta] = {}
     json_rows: list[dict[str, object]] = []
+    display_path: dict[Path, Path] = {}
 
     def emit(skill_path: Path, finding: Finding) -> None:
         nonlocal issues
@@ -255,7 +266,10 @@ def _lint(args: argparse.Namespace) -> int:
             md = md_read(str(rel), repo_root=base)
         except Exception as exc:
             if as_json:
-                json_rows.append(_lint_load_error_row(skill_file, exc))
+                json_rows.append(_lint_load_error_row(
+                        skill_file, exc, hint=_load_hint(exc, stage="md_read")
+                    )
+                )
             else:
                 print(f"{skill_file}: error: cannot load: {exc}")
             issues += 1
@@ -264,7 +278,10 @@ def _lint(args: argparse.Namespace) -> int:
             meta = build_meta(md.frontmatter, skill_file)
         except Exception as exc:
             if as_json:
-                json_rows.append(_lint_load_error_row(skill_file, exc))
+                json_rows.append(_lint_load_error_row(
+                        skill_file, exc, hint=_load_hint(exc, stage="build_meta")
+                    )
+                )
             else:
                 print(f"{skill_file}: error: cannot load: {exc}")
             issues += 1
@@ -272,12 +289,13 @@ def _lint(args: argparse.Namespace) -> int:
 
         if meta.name not in metas:
             metas[meta.name] = meta
+            display_path[meta.path] = skill_file
 
         for finding in lint_skill_meta(md.frontmatter, skill_file):
             emit(skill_file, finding)
 
     for skill_path, finding in lint_skill_set(metas):
-        emit(skill_path, finding)
+        emit(display_path.get(skill_path, skill_path), finding)
 
     if as_json:
         json.dump(json_rows, sys.stdout, ensure_ascii=False)
