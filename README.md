@@ -296,6 +296,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.skill.rules` | Skill lint rules table (shape-external checks). |
 | `mltgnt.skill.runner` | mltgnt.skill.runner — variable substitution and prompt composition. |
 | `mltgnt.skill.schema` | JSON Schema validation for SKILL.md frontmatter. |
+| `mltgnt.skill.script_loader` | Import a skill script without module name clashes. |
 | `mltgnt.skill.signals` | Split skill output into body, status lines, and declarations. |
 
 ## Configuration
@@ -486,7 +487,7 @@ Patrol observation (`mltgnt.patrol.rules.Observation`):
 |-----|------|------|
 | `busy`, `candidates` | bool, list | required |
 | `last_user_at`, `context` | ISO 8601 with timezone or `null`, object | optional; `context` goes to the speak skill |
-| candidate `id`, `signature`, `urgent`, `title`, `detail` | non-empty unique string, non-empty string, bool, string, object | first three required; `urgent` skips busy, recent-user, spacing, cap and window rules |
+| candidate `id`, `signature`, `urgent`, `title`, `detail` | non-empty unique string, non-empty string, bool, string, object | first three required; `urgent` skips `busy`, the recent user activity rule (`after_user_min`), the spacing between posts (`between_posts_min`), `daily_cap` and the speak window; `per_target_daily_cap`, acknowledged targets and targets held by an approval still apply |
 
 ```
 observe_skill prints: {"busy": false, "last_user_at": null, "context": {}, "candidates": [{"id": "inbox-3", "signature": "v1", "urgent": false, "title": "Unread mail", "detail": {}}]}
@@ -770,7 +771,7 @@ Built-in exceptions raised by the public API:
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
 | `HubTransport` | `mltgnt.interfaces.hub` | `send`, `poll`, `revise`, `guard_context` for hub HTTP relay | `HubClient`, `UrllibTransport`, `HubSubscriber` |
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
-| `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `persona_turn(event_receivers=...)`, `PersonaScheduler(event_receivers=...)` |
+| `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `PersonaTurnHandler(event_receivers=...)`, `PersonaScheduler(event_receivers=...)` |
 | `AskReceiver` | `mltgnt.ask` | `Callable[[Ask], None]` | `post_ask`, `answer_from_reaction`, `expire_asks` (`receivers=`) |
 | `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> Outcome` | `PersonaScheduler(actions={name: fn})` |
 | `PersonaProtocol` | `mltgnt.interfaces` | Structural persona type. `Persona` satisfies it | Skill runner, routing |
