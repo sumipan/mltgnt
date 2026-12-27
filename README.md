@@ -218,6 +218,58 @@ All packages live under `src/mltgnt/`.
 | `schemas` | Bundled JSON Schema documents (shown by `mltgnt schema show`) |
 | `skill` | Skill discovery, matching, lint rules, variable substitution, execution, catalog |
 
+### Memory in the prompt
+
+When `PersonaTurnConfig.memory` is set, `build_memory_context` builds the memory part of the prompt without calling an LLM. It has up to three sections:
+
+1. **Core**: active entries of the semantic store, up to `core_max_bytes`. `caveat` and `commitment` entries are always included, even when they alone exceed the limit (a warning is logged). The space left is filled with `preference`, `self`, `fact` and `reflection` entries, in this order, newest first; an entry that does not fit is skipped.
+2. **This thread**: the last `thread_tail_entries` episodes of the thread. `PersonaTurnConfig` sets this to 0, so the section is off unless you set it.
+3. **Other threads**: episodes of other threads from the last `recent_hours`, at most `recent_entries` in total and `recent_per_thread_entries` per thread, then the newest that fit in 2,000 characters (an episode longer than 1,200 characters is cut). `recent_scope` decides which threads: `thread` (default) adds none, `peer` adds those with the same `author_id` (none when the turn has no `author_id`), `persona` adds all. Use `peer` where several people talk to one persona.
+
+If the memory cannot be read during a turn, a warning is logged and the turn goes on without it. For the fields see [Public API](#public-api); for the files see [Memory files](#memory-files).
+
+### Reflection
+
+A `memory_reflect` job lets an LLM read new episodes and update the semantic store of each persona. Personas are handled one after another; a failed LLM call or a bad reply for one persona does not stop the others. See [Scheduler jobs](#scheduler-jobs) for the job settings.
+
+1. Take the episodes after the saved position, oldest first, up to `max_chars` characters (default 100,000). Episodes with the same timestamp are not split. The rest is left for the next run.
+2. Ask the LLM, as a ghdag job, which entries to add, which to supersede, and for a short reflection.
+3. Check the reply: valid JSON, the kind and subject of each entry, at most 5 additions, only ids of active entries to supersede, and at most 1,024 bytes of `caveat` and `commitment` entries after the reply.
+4. If the check fails, ask once more with the list of problems. The second reply is checked without the two size limits; when it has more than 5 additions, the ones after the fifth are dropped.
+5. Apply the reply: supersede, then add (an addition that is invalid, a duplicate, or of kind `reflection` is skipped), then store the reflection as a `reflection` entry. Superseded entries stay in the file but are no longer active. Only the newest 7 reflections stay active. Then save the position and reset the failure count.
+
+When a persona fails, its position does not move, so the same episodes are read again next time, and its failure count goes up by one. The job fails with `REFLECT_FAILED` when a persona has failed `failure_threshold` times in a row (default 3).
+
+### One turn
+
+`PersonaTurnHandler.handle` works in this order:
+
+1. `before_llm` may answer the turn; nothing else runs then.
+2. Choose the persona: `persona_by_space` first, then `persona`.
+3. Build the prompt: memory, the history of the conversation, the message, the instruction, the `turn_context` text of the skills, and `extend_prompt`. The history is limited to `history_turns` messages and 6,000 characters; the newest are kept.
+4. Run the LLM as a ghdag task. On failure, `on_error` may choose the reply; otherwise the reply is `(error: <code>)`, and the turn is not written to the episodes.
+5. `postprocess` may change the reply or return a `RewriteRequest`. A rewrite adds the `addendum` to the prompt and runs the LLM again. After `max_rewrites` rewrites (default 0), or when a rewrite run fails, the `fallback` of the request is used.
+6. Write the turn to the episodes, unless `memory` is not set, the reply is empty, or `TurnInput.record` is false.
+
+With `session_mode="resume"`, the next turn continues the engine session of the previous one and sends only what is new: the current time, the memory part only when it changed, the history after this persona's last reply, the message, and the `turn_context` and `extend_prompt` text. A new session is started when:
+
+- there is no earlier session for this conversation, persona, engine and model (`new`)
+- the last turn is older than `session_idle_max_sec` (`idle`)
+- the session already has `session_turns_max` turns (`turns`)
+- the persona text or the instruction changed (`fixed_changed`)
+- the history is not empty but has no earlier reply of this persona (`history_gap`)
+
+When the engine cannot continue the session, the same turn is run once more in a new session with the full prompt. For media-specific settings see [Media settings](#media-settings).
+
+### After a restart
+
+`MediaBridge` keeps a record of each running turn, with the process id, in `MediaConfig.pending_dir`, and deletes it when the turn ends. When a new `MediaBridge` starts, it looks in the background for records whose process is gone:
+
+- If the LLM task was already queued, it waits for the task until the original deadline and posts the task output to the same thread. `postprocess` does not run, and the turn is not written to the episodes.
+- Otherwise, or when the task did not succeed, it posts `LanguagePack.turn_interrupted_text`, which asks the user to send the message again (see [LanguagePack](#languagepack)).
+
+In both cases, messages that arrived in the meantime are handled as the next turn.
+
 
 ### Modules
 
