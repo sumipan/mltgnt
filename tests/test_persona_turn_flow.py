@@ -557,6 +557,39 @@ def test_command_tool_engine_gets_permission_and_tool_contract(
     assert "demo-cmd" in fake.calls[0].prompt
 
 
+def test_default_turn_job_passes_permission_model_and_key(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mltgnt.agent import persona_turn
+
+    directory = tmp_path / "personas"
+    directory.mkdir()
+    (directory / "alpha.md").write_text(
+        "---\npersona:\n  name: alpha\nops:\n  engine: claude\n  model: model-x\n---\n"
+        f"{_PERSONA_BODY}",
+        encoding="utf-8",
+    )
+    calls = []
+
+    def fake_run_job(*args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(outcome="ok", body="hi", code=None, detail=None)
+
+    monkeypatch.setattr(persona_turn.ghdag_bridge, "run_job", fake_run_job)
+    config = _config(tmp_path, directory, permission="perm")
+    result = PersonaTurnHandler(config, now=_now).handle(_turn())
+
+    assert result.text == "hi"
+    args, kwargs = calls[0]
+    assert len(args) == 7
+    assert args[1] == "claude"
+    assert args[2] == "model-x"
+    assert args[4]
+    assert args[5] == tmp_path / "jobs"
+    assert args[6] == tmp_path / "done"
+    assert kwargs == {"permission": "perm"}
+
+
 def test_engine_without_command_tools_does_not_get_tool_contract(tmp_path, persona_dir):
     roots = _roots(tmp_path)
     _write_command_skill(roots.host, "demo-cmd")

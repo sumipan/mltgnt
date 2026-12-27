@@ -185,5 +185,7 @@ def test_default_turn_job_passes_permission_model_and_key(tmp_path, monkeypatch)
     )
     assert (ok, text) == (True, "hi")
     args, kwargs = calls[0]
-    assert args[:6] == ("prompt", "eng", "model-x", 12.0, "key-1", tmp_path / "jobs")
+    assert args == (
+        "prompt", "eng", "model-x", 12.0, "key-1", tmp_path / "jobs", tmp_path / "done"
+    )
     assert kwargs == {"permission": "perm"}
