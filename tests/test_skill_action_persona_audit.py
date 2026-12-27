@@ -145,7 +145,8 @@ def _run(tmp_path, repo_root, meta, job) -> Outcome:
 
 
 def _audit(repo_root: Path, event: str) -> list[dict]:
-    path = repo_root / "jobs" / "audit.jsonl"
+    assert not (repo_root / "jobs" / "audit.jsonl").exists()
+    path = repo_root / "jobs" / "mltgnt-records.jsonl"
     if not path.exists():
         return []
     rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x]
@@ -175,6 +176,27 @@ def test_without_persona_the_system_default_engine_is_used(tmp_path, repo_root, 
     fake.replies.append("ok")
     _run(tmp_path, repo_root, _meta(tmp_path), _job())
     assert fake.steps[0].engine == system_default_engine()
+
+
+def test_configured_records_path_receives_skill_result(tmp_path, repo_root, fake):
+    fake.replies.append("ok")
+    target = tmp_path / "elsewhere" / "records.jsonl"
+    target.parent.mkdir()
+    persona_dir = tmp_path / "personas"
+    persona_dir.mkdir(exist_ok=True)
+    out = run_skill(
+        _job(),
+        persona_dir=persona_dir,
+        skill_registry={"demo": _meta(tmp_path)},
+        default_tz="UTC",
+        repo_root=repo_root,
+        records_path=target,
+    )
+    assert out.outcome == "ok"
+    rows = [json.loads(x) for x in target.read_text(encoding="utf-8").splitlines() if x]
+    assert [r for r in rows if r.get("event_type") == "skill_result"]
+    assert not (repo_root / "jobs" / "mltgnt-records.jsonl").exists()
+    assert not (repo_root / "jobs" / "audit.jsonl").exists()
 
 
 # --- 2. refused job arguments ------------------------------------------------

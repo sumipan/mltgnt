@@ -215,6 +215,26 @@ def test_successful_compaction_appends_one_audit_record(_storage):
     assert record["remaining_turns"] == result.after_turns
 
 
+def test_default_audit_path_is_the_records_file_next_to_sessions(_storage):
+    conv.configure(
+        ConversationConfig(
+            queue_dir=_storage / "queue",
+            sessions_dir=_storage / "sessions",
+            ledger_dir=_storage / "ledger",
+            thread_index_dir=_storage / "thread_index",
+            thread_persona_path=_storage / "thread_persona.jsonl",
+            audit_path=None,
+        )
+    )
+    _write_turns(12)
+    compact(CID, llm_call=_llm())
+    records = _storage / "mltgnt-records.jsonl"
+    lines = records.read_text(encoding="utf-8").splitlines()
+    assert len(lines) == 1
+    assert json.loads(lines[0])["conversation_id"] == CID
+    assert not (_storage / "audit.jsonl").exists()
+
+
 def test_compact_uses_configured_llm_factory():
     _write_turns(12)
     llm = _llm("from factory")

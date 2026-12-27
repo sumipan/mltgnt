@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from mltgnt.config import MemoryConfig
+from mltgnt.config import MemoryConfig, SchedulerConfig
 from mltgnt.exceptions import ConfigError
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.id_map import to_conversation_id
@@ -136,7 +136,8 @@ def test_persona_display_posts_with_persona_username_and_icon(tmp_path):
 # 4. Thread continuation (patrol)
 
 
-def test_patrol_continues_earlier_post_as_thread(tmp_path, monkeypatch):
+def _patrol_setup(tmp_path, monkeypatch):
+    """Fake patrol skills; return the list of kwargs each fake run_skill received."""
     import mltgnt.scheduler.actions.patrol as patrol_mod
 
     class FixedDatetime(datetime):
@@ -158,30 +159,74 @@ def test_patrol_continues_earlier_post_as_thread(tmp_path, monkeypatch):
         "candidates": [{"id": "t1", "signature": "s", "urgent": True, "title": "T"}],
         "context": {},
     })
+    received: list[dict] = []
 
-    def fake_run_skill(job, **_kw):
+    def fake_run_skill(job, **kw):
+        received.append(kw)
         if job.action_args["skill"] == "observe":
             return Outcome.ok(observation)
         return Outcome.ok('PATROL_TARGETS: ["t1"]\n\nlook here')
 
     monkeypatch.setattr("mltgnt.scheduler.runner.run_skill", fake_run_skill)
-    sched, client = build(
-        tmp_path,
-        job_yaml(
-            "p", mode="interval", interval_minutes=5, action="patrol",
-            notify="post", action_args={
-                "observe_skill": "observe",
-                "speak_skill": "speak",
-                "quiet": {"active_hours": [0, 24]},
-            },
-        ),
+    return received
+
+
+def _patrol_job() -> str:
+    return job_yaml(
+        "p", mode="interval", interval_minutes=5, action="patrol",
+        notify="post", action_args={
+            "observe_skill": "observe",
+            "speak_skill": "speak",
+            "quiet": {"active_hours": [0, 24]},
+        },
     )
+
+
+def _decisions(path: Path) -> list[dict]:
+    rows = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x]
+    return [r for r in rows if r.get("event_type") == "patrol_decision"]
+
+
+def test_patrol_continues_earlier_post_as_thread(tmp_path, monkeypatch):
+    received = _patrol_setup(tmp_path, monkeypatch)
+    sched, client = build(tmp_path, _patrol_job())
     sched.run_once("p")
     sched.run_once("p")
     assert len(client.calls) == 2
     first_id = "C1:1"
     assert client.calls[0][2] is None
     assert client.calls[1][2] == id_map.resolve_message_id(first_id)[1]
+    default_file = tmp_path / "jobs" / "mltgnt-records.jsonl"
+    assert _decisions(default_file)
+    assert not (tmp_path / "jobs" / "audit.jsonl").exists()
+    assert received
+    assert all(kw["records_path"] == default_file for kw in received)
+
+
+def test_scheduler_config_records_path_receives_patrol_lines(tmp_path, monkeypatch):
+    received = _patrol_setup(tmp_path, monkeypatch)
+    (tmp_path / "schedule.yaml").write_text(
+        "jobs:\n" + _patrol_job(), encoding="utf-8"
+    )
+    target = tmp_path / "elsewhere" / "records.jsonl"
+    sched = PersonaScheduler(
+        FakeClient(),
+        config=SchedulerConfig(
+            schedule_yaml=tmp_path / "schedule.yaml",
+            state_dir=tmp_path / "state",
+            timezone="UTC",
+            records_path=target,
+        ),
+        repo_root=tmp_path,
+        persona_dir=tmp_path / "personas",
+    )
+    sched.reload_jobs()
+    sched.run_once("p")
+    assert _decisions(target)
+    assert not (tmp_path / "jobs" / "mltgnt-records.jsonl").exists()
+    assert not (tmp_path / "jobs" / "audit.jsonl").exists()
+    assert received
+    assert all(kw["records_path"] == target for kw in received)
 
 
 # 5. record_memory

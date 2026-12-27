@@ -9,6 +9,8 @@ from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
+from ghdag.io import append_jsonl
+
 from mltgnt.ask.service import expire_asks, post_ask
 from mltgnt.ask.store import AskOption, AskStore, AskStoreError
 from mltgnt.config.language import get_language_pack
@@ -172,8 +174,7 @@ def append_patrol_audit(
         entry["detail"] = detail
     try:
         audit_path.parent.mkdir(parents=True, exist_ok=True)
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, entry)
     except OSError as exc:
         _log.warning("audit append failed: %s", exc)
 
@@ -201,8 +202,7 @@ def append_patrol_approval_audit(
     }
     try:
         audit_path.parent.mkdir(parents=True, exist_ok=True)
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, entry)
     except OSError as exc:
         _log.warning("approval audit append failed: %s", exc)
 

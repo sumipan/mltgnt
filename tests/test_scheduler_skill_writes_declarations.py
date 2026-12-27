@@ -131,7 +131,8 @@ def _run(tmp_path, repo_root, meta, *, job=None, **kw) -> Outcome:
 
 
 def _audit(repo_root: Path, event: str) -> list[dict]:
-    path = repo_root / "jobs" / "audit.jsonl"
+    assert not (repo_root / "jobs" / "audit.jsonl").exists()
+    path = repo_root / "jobs" / "mltgnt-records.jsonl"
     if not path.exists():
         return []
     records = [json.loads(x) for x in path.read_text(encoding="utf-8").splitlines() if x]

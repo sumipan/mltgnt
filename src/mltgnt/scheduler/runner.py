@@ -14,6 +14,7 @@ from typing import TYPE_CHECKING, Any, Callable, Optional
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
+from mltgnt.config import default_records_path
 from mltgnt.exceptions import ConfigError, MltgntError
 from mltgnt.interfaces.events import EventReceiver, RunEvent, emit_event
 from mltgnt.interfaces.id_map import resolve_message_id, to_conversation_id
@@ -185,6 +186,11 @@ class PersonaScheduler(BaseRunner):
         self.salt = self._salt
         self.repo_root = repo_root or Path(".")
         self.persona_dir = persona_dir or (self.repo_root / "agents")
+        self._records_path = (
+            config.records_path
+            if config is not None and config.records_path is not None
+            else default_records_path(self.repo_root)
+        )
         self.paths = SchedulePaths(self._state_dir)
         self._state_keep_days = state_keep_days
         self._jobs_override = jobs
@@ -252,6 +258,7 @@ class PersonaScheduler(BaseRunner):
             default_tz=self._default_tz,
             repo_root=self.repo_root,
             declaration_context=self._declaration_context,
+            records_path=self._records_path,
         )
 
         if memory_config is not None and memory_config.use_dream_summary:
@@ -284,6 +291,7 @@ class PersonaScheduler(BaseRunner):
                     persona_dir=self.persona_dir,
                     repo_root=self.repo_root,
                     commit_debounce_sec=memory_config.commit_debounce_sec,
+                    records_path=self._records_path,
                 )
 
             self._actions["memory_reflect"] = _memory_reflect_action
@@ -315,11 +323,12 @@ class PersonaScheduler(BaseRunner):
                     repo_root=self.repo_root,
                     declaration_context=self._declaration_context,
                     keep_approval_lines=True,
+                    records_path=self._records_path,
                 ),
                 post=self._post_with_id,
                 record_memory=self._patrol_memory_fn,
                 state_dir=self._state_dir,
-                audit_path=self.repo_root / "jobs" / "audit.jsonl",
+                audit_path=self._records_path,
                 skill_registry=self._skill_registry,
                 default_tz=self._default_tz,
                 space_for_job=self.notify_channel,

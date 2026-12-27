@@ -17,10 +17,11 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from ghdag.dag import DONE_FANOUT_CHILD_FAILED
+from ghdag.io import append_jsonl
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.bridges import notes_git
-from mltgnt.config import get_host_roots, get_notes_commit_config
+from mltgnt.config import default_records_path, get_host_roots, get_notes_commit_config
 from mltgnt.scheduler.fanout import fanout_prompt_suffix
 from mltgnt.scheduler.models import ScheduleJob
 from mltgnt.skill.models import ExitStatus, SkillMeta, SkillRunResult
@@ -188,8 +189,7 @@ def _write_declaration_approval_audit(
         "declaration": declaration,
     }
     try:
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, record)
     except OSError as e:
         _log.warning("declaration_approval_audit: write failed: %s", e)
 
@@ -223,8 +223,7 @@ def _write_side_effect_audit(
         ],
     }
     try:
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, record)
     except OSError as e:
         _log.warning("side_effect_audit: write failed: %s", e)
 
@@ -247,8 +246,7 @@ def _write_context_injection_audit(
         "memory_bytes": memory_bytes,
     }
     try:
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, record)
     except OSError as e:
         _log.warning("context_injection_audit: write failed: %s", e)
 
@@ -328,8 +326,7 @@ def _write_fanout_audit(
         "ok": ok,
     }
     try:
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, record)
     except OSError as e:
         _log.warning("skill_fanout_audit: write failed: %s", e)
 
@@ -352,8 +349,7 @@ def _write_skill_result_audit(
         "diagnostics": diagnostics,
     }
     try:
-        with audit_path.open("a", encoding="utf-8") as f:
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+        append_jsonl(audit_path, record)
     except OSError as e:
         _log.warning("skill_result_audit: write failed: %s", e)
 
@@ -600,7 +596,7 @@ def _prepare_llm_skill_run(
 
 def _write_llm_skill_post_run_audits(
     *,
-    repo_root: Path,
+    records_path: Path,
     skill_name: str,
     job_id: str,
     knowledge_count_audit: int,
@@ -609,7 +605,7 @@ def _write_llm_skill_post_run_audits(
     diagnostics: list[str],
 ) -> None:
     exit_code = _exit_code_for(outcome)
-    audit_path = repo_root / "jobs" / "audit.jsonl"
+    audit_path = records_path
     if knowledge_count_audit > 0 or memory_bytes_audit > 0:
         _write_context_injection_audit(
             audit_path,
@@ -693,6 +689,7 @@ def _process_run_declarations_outcome(
     run_lines: tuple,
     fired_at: datetime,
     repo_root: Path,
+    records_path: Path,
     context: dict[str, Any],
     keep_approval_lines: bool = False,
 ) -> Outcome:
@@ -729,7 +726,7 @@ def _process_run_declarations_outcome(
             else:
                 extras.append(f"{line.declaration.name}: not run (approval required)")
                 _write_declaration_approval_audit(
-                    repo_root / "jobs" / "audit.jsonl",
+                    records_path,
                     skill_name=skill_name,
                     job_id=job.id,
                     declaration=line.declaration.name,
@@ -759,6 +756,7 @@ def _outcome_from_output(
     decl_context: dict[str, Any] | None,
     fired_at: datetime,
     repo_root: Path,
+    records_path: Path,
     keep_approval_lines: bool = False,
 ) -> Outcome:
     from mltgnt.skill.declarations import split_declarations
@@ -789,6 +787,7 @@ def _outcome_from_output(
             run_lines=run_lines,
             fired_at=fired_at,
             repo_root=repo_root,
+            records_path=records_path,
             context=decl_context,
             keep_approval_lines=keep_approval_lines,
         )
@@ -840,6 +839,7 @@ def run_skill(
     repo_root: Path,
     declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
     keep_approval_lines: bool = False,
+    records_path: Path | None = None,
 ) -> Outcome:
     """Run a scheduled skill job and return a structured Outcome (Issue #9705).
 
@@ -879,6 +879,7 @@ def run_skill(
             repo_root=repo_root,
             declaration_context=declaration_context,
             keep_approval_lines=keep_approval_lines,
+            records_path=records_path,
         )
     finally:
         if before is not None and cfg is not None and roots is not None:
@@ -910,6 +911,7 @@ def _run_skill_job(
     repo_root: Path,
     declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
     keep_approval_lines: bool = False,
+    records_path: Path | None = None,
 ) -> Outcome:
     skill_name, meta, aa, task_timeout_sec = (
         parts.skill_name,
@@ -918,6 +920,8 @@ def _run_skill_job(
         parts.task_timeout_sec,
     )
     enforce = bool(aa.get("enforce_status_markers", True))
+    if records_path is None:
+        records_path = default_records_path(repo_root)
 
     if meta.run:
         from mltgnt.bridges.ghdag_bridge import run_job_with_reply
@@ -975,6 +979,7 @@ def _run_skill_job(
             decl_context=decl_context,
             fired_at=fired_at,
             repo_root=repo_root,
+            records_path=records_path,
             keep_approval_lines=keep_approval_lines,
         )
 
@@ -1038,7 +1043,7 @@ def _run_skill_job(
     expected_markers = run_output.expected_markers
     base_idem = f"scheduler:{job.id}:{fired_at.isoformat()}"
     audit_ctx: dict[str, Any] = {
-        "repo_root": repo_root,
+        "records_path": records_path,
         "skill_name": skill_name,
         "job_id": job.id,
         "knowledge_count_audit": prep.knowledge_count_audit,
@@ -1107,7 +1112,7 @@ def _run_skill_job(
             job_outcome.detail or ""
         ):
             _write_fanout_audit(
-                repo_root / "jobs" / "audit.jsonl",
+                records_path,
                 skill_name=skill_name,
                 job_id=job.id,
                 children=None,
@@ -1162,7 +1167,7 @@ def _run_skill_job(
         actual = _compute_write_diff(before_writes, after_writes)
         snapshot_skipped = _merge_snapshot_skipped(before_skipped, after_skipped)
         _write_side_effect_audit(
-            repo_root / "jobs" / "audit.jsonl",
+            records_path,
             skill_name=skill_name,
             job_id=job.id,
             declared_writes=write_patterns,
@@ -1171,7 +1176,7 @@ def _run_skill_job(
         )
 
     if aa.get("enable_fanout", False):
-        audit_path = repo_root / "jobs" / "audit.jsonl"
+        audit_path = records_path
         # wait_result strips the reply block from the body; count from the reply.
         reply_children = getattr(job_reply, "children", None) or ()
         children = (
@@ -1195,6 +1200,7 @@ def _run_skill_job(
         decl_context=decl_context,
         fired_at=fired_at,
         repo_root=repo_root,
+        records_path=records_path,
         keep_approval_lines=keep_approval_lines,
     )
     marker_diagnostics = [f"marker={final.status}"] if final.status else []

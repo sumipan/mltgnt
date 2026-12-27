@@ -70,7 +70,7 @@ class Env:
             commit_debounce_sec=None,
         )
         self.state_file = self.memory_dir / ".reflect-state.json"
-        self.audit_file = self.repo_root / "jobs" / "audit.jsonl"
+        self.audit_file = self.repo_root / "jobs" / "mltgnt-records.jsonl"
 
     def persona(self, stem: str, n: int = 1) -> None:
         (self.memory_dir / stem).mkdir(parents=True, exist_ok=True)
@@ -209,6 +209,26 @@ def test_valid_reply_is_applied_and_state_advances(env):
     assert env.run(_job(), again).outcome == "ok"
     assert again.calls == []
     assert [a["outcome"] for a in env.audit()] == ["applied", "no_episodes"]
+    assert not (env.repo_root / "jobs" / "audit.jsonl").exists()
+
+
+def test_configured_records_path_receives_the_audit_line(env, tmp_path):
+    env.persona("alice")
+    target = tmp_path / "elsewhere" / "records.jsonl"
+    out = run_reflect_action(
+        _job(),
+        memory_dir=env.memory_dir,
+        persona_dir=env.persona_dir,
+        repo_root=env.repo_root,
+        commit_debounce_sec=None,
+        now=NOW,
+        enqueue=Recorder(_ok(_reply("likes tea"))),
+        records_path=target,
+    )
+    assert out.outcome == "ok"
+    rows = [json.loads(x) for x in target.read_text().splitlines() if x]
+    assert [r["kind"] for r in rows] == ["memory_reflect"]
+    assert not env.audit_file.exists()
 
 
 def test_new_episodes_after_apply_are_reflected_again(env):

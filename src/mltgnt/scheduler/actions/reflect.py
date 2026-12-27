@@ -9,6 +9,9 @@ from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from ghdag.io import append_jsonl
+
+from mltgnt.config import default_records_path
 from mltgnt.memory import DEFAULT_COMMIT_DEBOUNCE_SEC, format_timestamp, serialize_entry, to_storage_datetime
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflect_job import (
@@ -207,8 +210,7 @@ def append_reflect_audit(
         "procedure_notes": procedure_notes if procedure_notes is not None else [],
         "ts": format_timestamp(timestamp),
     }
-    with audit_path.open("a", encoding="utf-8") as f:
-        f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+    append_jsonl(audit_path, entry)
 
 
 def _default_reflect_enqueue(
@@ -247,6 +249,7 @@ def run_reflect_action(
     commit_debounce_sec: float | None = DEFAULT_COMMIT_DEBOUNCE_SEC,
     now: datetime | None = None,
     enqueue: Callable[..., Outcome] | None = None,
+    records_path: Path | None = None,
 ) -> Outcome:
     enqueue_fn = enqueue or _default_reflect_enqueue
 
@@ -269,7 +272,7 @@ def run_reflect_action(
     timeout = float(job.timeout_seconds or 600)
     jobs_dir = repo_root / "jobs"
     exec_done_dir = jobs_dir / "done"
-    audit_path = jobs_dir / "audit.jsonl"
+    audit_path = records_path if records_path is not None else default_records_path(repo_root)
     state_file = memory_dir / ".reflect-state.json"
     fired_iso = format_timestamp(resolved_now)
     targets = _resolve_targets(job, memory_dir)

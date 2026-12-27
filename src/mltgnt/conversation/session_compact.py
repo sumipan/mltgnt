@@ -11,9 +11,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from ghdag.io import file_lock
+from ghdag.io import append_jsonl, file_lock
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt.config import RECORDS_FILE_NAME
 from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import (
@@ -132,7 +133,7 @@ def audit_path() -> Path:
     if _active_config is not None and _active_config.audit_path is not None:
         return _active_config.audit_path
     if _active_config is not None:
-        return _active_config.sessions_dir.parent / "audit.jsonl"
+        return _active_config.sessions_dir.parent / RECORDS_FILE_NAME
     raise NotConfiguredError(
         "session_compact is not configured; call mltgnt.conversation.configure() first",
         hint="call mltgnt.conversation.configure(ConversationConfig(...))",
@@ -142,8 +143,7 @@ def audit_path() -> Path:
 def _append_audit(record: dict) -> None:
     audit = audit_path()
     audit.parent.mkdir(parents=True, exist_ok=True)
-    with open(audit, "a", encoding="utf-8") as f:
-        f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    append_jsonl(audit, record)
 
 
 def _no_op_compaction(turn_entries: list[dict]) -> CompactionResult:

@@ -33,6 +33,8 @@ __all__ = [
     "NotesCommitConfig",
     "PersonaConfig",
     "SchedulerConfig",
+    "RECORDS_FILE_NAME",
+    "default_records_path",
     "SkillConfig",
     "set_host_roots",
     "set_notes_commit_config",
@@ -172,6 +174,14 @@ class MemoryConfig:
             )
 
 
+RECORDS_FILE_NAME = "mltgnt-records.jsonl"
+
+
+def default_records_path(repo_root: Path) -> Path:
+    """Default file for mltgnt's own job records: ``<repo_root>/jobs/mltgnt-records.jsonl``."""
+    return repo_root / "jobs" / RECORDS_FILE_NAME
+
+
 @dataclass(frozen=True)
 class SchedulerConfig:
     """Paths and settings for the scheduler.
@@ -185,6 +195,7 @@ class SchedulerConfig:
     state_dir: Path
     timezone: str
     salt: str = ""
+    records_path: Path | None = None  # None: default_records_path(repo_root)
 
 
 @dataclass(frozen=True)
