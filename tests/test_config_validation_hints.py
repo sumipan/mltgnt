@@ -12,7 +12,7 @@ from mltgnt.exceptions import ConfigError
 
 
 def _conflict(tmp_path: Path) -> None:
-    SkillConfig(requires_skip_message=lambda name, missing: None, notify_requires_skip=False)
+    SkillConfig(requires_skip_message=lambda name, missing: None)
 
 
 def _capability(tmp_path: Path) -> None:
@@ -40,7 +40,7 @@ def _roots_already_set(tmp_path: Path) -> None:
 
 
 CASES: list[tuple[str, Callable[[Path], None], tuple[str, ...]]] = [
-    ("SKILL_REQUIRES_SKIP_CONFLICT", _conflict, ("notify_requires_skip",)),
+    ("CONFIG_INVALID", _conflict, ("notify_requires_skip=False",)),
     ("SKILL_CAPABILITY_TOOLS_INVALID", _capability, ("mcp__",)),
     ("SKILL_NAMED_COMMANDS_INVALID", _named, ("list-items", "lowercase")),
     ("NOTES_COMMIT_CONFIG_INVALID", _notes, ("pre_commit",)),

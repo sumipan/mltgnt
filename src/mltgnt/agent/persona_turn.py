@@ -61,7 +61,7 @@ class _TurnPersona:
     mem_dir: Path | None
 
 
-def _default_persona_enqueue(
+def _run_turn_job(
     prompt: str,
     engine: str,
     model: str | None,
@@ -106,7 +106,6 @@ __all__ = [
     "RewriteRequest",
 ]
 
-EnqueueFn = Callable[..., tuple[bool, str]]
 ExtendPromptFn = Callable[[TurnInput], str]
 NowFn = Callable[[], datetime]
 BeforeLlmFn = Callable[[TurnInput], TurnResult | None]
@@ -123,6 +122,7 @@ _REMOVED_ARG_HINTS: dict[str, str] = {
         "TurnInput(record=False) for a turn that must not be recorded."
     ),
     "episode_id": "Pass TurnInput(message_id=...) instead.",
+    "enqueue": "Do not pass enqueue; mltgnt runs the turn job itself.",
 }
 FallbackFn = Callable[[], TurnResult | str]
 
@@ -183,7 +183,7 @@ class PersonaTurnHandler:
 
     Host hooks (use these instead of overriding ``handle`` or ``_*`` methods):
     ``instruction``, ``extend_prompt``, ``postprocess``,
-    ``before_llm``, ``on_error``, ``resolve_space``, ``enqueue``, ``now``,
+    ``before_llm``, ``on_error``, ``resolve_space``, ``now``,
     ``event_receivers``, ``turn_context_skills`` (allow list of skill names for
     ``turn_context`` text); and on each
     :class:`RewriteRequest`, ``fallback`` and optional ``then``.
@@ -204,7 +204,6 @@ class PersonaTurnHandler:
         before_llm: BeforeLlmFn | None = None,
         on_error: OnErrorFn | None = None,
         resolve_space: ResolveSpaceFn | None = None,
-        enqueue: EnqueueFn = _default_persona_enqueue,
         now: NowFn | None = None,
         event_receivers: Sequence[EventReceiver] = (),
         turn_context_skills: Collection[str] | None = None,
@@ -212,11 +211,13 @@ class PersonaTurnHandler:
         resolve_persona: object = _REMOVED,
         memory_dir: object = _REMOVED,
         episode_id: object = _REMOVED,
+        enqueue: object = _REMOVED,
     ) -> None:
         removed_args = {
             "resolve_persona": resolve_persona,
             "memory_dir": memory_dir,
             "episode_id": episode_id,
+            "enqueue": enqueue,
         }
         for _name, _value in removed_args.items():
             if _value is not _REMOVED:
@@ -251,7 +252,6 @@ class PersonaTurnHandler:
         self._before_llm = before_llm
         self._on_error = on_error
         self._resolve_space = resolve_space
-        self._enqueue = enqueue
         self._now = now or (lambda: datetime.now(UTC))
 
     def handle(self, turn: TurnInput) -> TurnResult:
@@ -901,7 +901,7 @@ class PersonaTurnHandler:
                 )
             )
         try:
-            ok, content = self._enqueue(
+            ok, content = _run_turn_job(
                 prompt,
                 engine,
                 model,

@@ -174,8 +174,19 @@ def _config(tmp_path, persona_dir, memory=None, **kw) -> PersonaTurnConfig:
     )
 
 
+_MP: list = []
+
+
+@pytest.fixture(autouse=True)
+def _monkeypatch_holder(monkeypatch):
+    _MP[:] = [monkeypatch]
+    yield
+    _MP.clear()
+
+
 def _handler(config, enqueue, **hooks) -> PersonaTurnHandler:
-    return PersonaTurnHandler(config, enqueue=enqueue, now=_now, **hooks)
+    _MP[0].setattr("mltgnt.agent.persona_turn._run_turn_job", enqueue)
+    return PersonaTurnHandler(config, now=_now, **hooks)
 
 
 def _turn(text="hello there", **kw) -> TurnInput:

@@ -75,17 +75,19 @@ def test_scheduler_append_memory_fn_removed(tmp_path, extra):
     assert "record_memory=True" in _hint(ei.value)
 
 
-def test_scheduler_declaration_conflict(tmp_path):
+@pytest.mark.parametrize(
+    "name, expected",
+    [
+        ("notify_channel_resolver", "persona_channels"),
+        ("declaration_context", "declaration_values"),
+    ],
+)
+def test_scheduler_removed_function_arguments(tmp_path, name, expected):
     with pytest.raises(ConfigError) as ei:
         PersonaScheduler(
-            None,
-            state_dir=tmp_path,
-            jobs=[],
-            timezone="UTC",
-            declaration_context=object(),
-            declaration_values={},
+            None, state_dir=tmp_path, jobs=[], timezone="UTC", **{name: lambda *a: None}
         )
-    assert "declaration_context" in _hint(ei.value)
+    assert expected in _hint(ei.value)
 
 
 def _turn_config(tmp_path, **kw):
@@ -157,3 +159,31 @@ def test_cli_factory_wrong_type(tmp_path, monkeypatch, capsys):
     )
     _, _, hint = err.partition("\nhint: ")
     assert "PersonaScheduler" in hint
+
+
+def test_persona_turn_enqueue_removed(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaTurnHandler(_turn_config(tmp_path, persona="p"), enqueue=lambda *a, **k: (True, ""))
+    assert "mltgnt runs the turn job itself" in _hint(ei.value)
+
+
+def test_default_turn_job_passes_permission_model_and_key(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+
+    from mltgnt.agent import persona_turn
+
+    calls = []
+
+    def fake_run_job(*args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(outcome="ok", body="hi", code=None, detail=None)
+
+    monkeypatch.setattr(persona_turn.ghdag_bridge, "run_job", fake_run_job)
+    ok, text = persona_turn._run_turn_job(
+        "prompt", "eng", "model-x", 12.0, "key-1", tmp_path / "jobs", tmp_path / "done",
+        permission="perm",
+    )
+    assert (ok, text) == (True, "hi")
+    args, kwargs = calls[0]
+    assert args[:6] == ("prompt", "eng", "model-x", 12.0, "key-1", tmp_path / "jobs")
+    assert kwargs == {"permission": "perm"}

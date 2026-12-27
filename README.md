@@ -52,7 +52,7 @@ Extras install as `mltgnt[<name>]` in the same pip line form.
 
 ## Quick Start
 
-This example needs no LLM and no network. It loads a persona, appends a memory entry, runs one persona turn with a scripted caller, and writes a skill that the CLI then checks.
+This example needs no LLM and no network. It loads a persona, appends a memory entry, runs one persona turn with a scripted reply, and writes a skill that the CLI then checks.
 
 ```python
 from datetime import UTC, datetime
@@ -60,7 +60,7 @@ from pathlib import Path
 
 from mltgnt.agent.persona_turn import PersonaTurnConfig, PersonaTurnHandler
 from mltgnt.config import MemoryConfig
-from mltgnt.interfaces.turn import TurnInput
+from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.memory import append_memory_entry, read_memory_tail_text
 from mltgnt.persona import load_persona
 
@@ -87,7 +87,7 @@ handler = PersonaTurnHandler(
         persona_dir=agents, jobs_dir=root / "jobs", exec_done_dir=root / "done",
         memory=memory, persona="guide",
     ),
-    enqueue=lambda prompt, *args, **kwargs: (True, "- UTC"),
+    before_llm=lambda turn: TurnResult(kind="reply", text="- UTC"),
 )
 result = handler.handle(TurnInput(conversation_id="demo:thread-1", text="Which timezone?"))
 print(result.text)                               # - UTC
@@ -328,7 +328,7 @@ All of them are frozen dataclasses.
 | `PersonaConfig` | - | `weight_map` (copy of `DEFAULT_WEIGHT_MAP`), `section_aliases` (copy of `get_language_pack().persona_section_aliases` when the config is built; empty with `EN`), `exclude_stems` (`frozenset()`) |
 | `MemoryConfig` | `chat_dir` | `chat_memory_dir` (`None`), `inject_max_bytes` (`10240`), `inject_max_entries` (`12`), `preferences_max_bytes` (`5120`), `lock_timeout_sec` (`30.0`), `lock_stale_threshold_sec` (`None`; unused, logs a warning when set), `raw_days` (`7`), `mid_weeks` (`3`), `compact_threshold_bytes` (`40960`), `compact_target_bytes` (`25600`), `preferences_section_name` (`"User’s preferences and tendencies"`), `protected_layers` (`("caveat",)`), `dream_model` (`""`), `dream_engine` (`""`), `use_dream_summary` (`False`), `dream_dir_name` (`"memory"`), `commit_debounce_sec` (`300.0`), `global_dream_exclude_personas` (`()`) |
 | `SchedulerConfig` | `schedule_yaml`, `state_dir`, `timezone` | `salt` (`""`) |
-| `SkillConfig` | - | `passthrough_env` (`()`), `provided_capabilities` (`None`), `requires_skip_message` (`None`), `notify_requires_skip` (`True`), `capability_tools` (`{}`), `named_commands` (`{}`). Set with `set_skill_config(...)`; read with `get_skill_config()` |
+| `SkillConfig` | - | `passthrough_env` (`()`), `provided_capabilities` (`None`), `notify_requires_skip` (`True`), `capability_tools` (`{}`), `named_commands` (`{}`). Set with `set_skill_config(...)`; read with `get_skill_config()` |
 | `NotesCommitConfig` | - | `subject_prefix` (`"notes"`), `pre_commit` (`()`). Enable with `set_notes_commit_config(...)`; read with `get_notes_commit_config()`. See [Notes commit](#notes-commit) |
 | `ConversationConfig` | `queue_dir`, `sessions_dir`, `ledger_dir`, `thread_index_dir`, `thread_persona_path` | `posts_dir` (`None`), `audit_path` (`None`), `stale_after_sec` (`3600`), `max_queued` (`20`), `cleanup_ttl_days` (`14`), `thread_persona_ttl_days` (`30`) |
 | `HostRoots` | `notes`, `host` | - (set with `set_host_roots(...)`; read with `get_host_roots()`, which returns `None` when not set) |
@@ -592,7 +592,7 @@ PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec
     persona=None, persona_by_space={})   # recent_scope: "thread" | "peer" | "persona"; session_mode: "fresh" | "resume"
 PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=None,
     before_llm=None, on_error=None, resolve_space=None,
-    enqueue=<run_job default>, now=None, event_receivers=(), turn_context_skills=None)
+    now=None, event_receivers=(), turn_context_skills=None)
 ```
 
 `PersonaTurnHandler` adds the `turn_context` text of the skills the persona may use (see [`mltgnt.skill.declarations`](#mltgntskilldeclarations)), in skill name order, before the `extend_prompt` text, on fresh and resumed turns. The commands run once per turn, including a resumed turn that falls back to a fresh prompt. `turn_context_skills` limits the skills further: `None` applies the persona rule only; a collection of names is intersected with the persona rule (a persona without a `skills` list allows all, so the collection alone applies); an empty collection means no command runs. A plain `str` raises `ConfigError`.
@@ -681,10 +681,10 @@ The command runs with the host root as working directory, no standard input, and
 
 ```text
 PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None,
-    notify_channel_resolver=None, persona_channels=None, default_channel=None, record_memory=False,
+    persona_channels=None, default_channel=None, record_memory=False,
     repo_root=None, persona_dir=None,
     actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
-    declaration_context=None, declaration_values=None, persona_post_display=False, default_post_kwargs=None,
+    declaration_values=None, persona_post_display=False, default_post_kwargs=None,
     declaration_receivers=None, patrol_inbox_dir=None, event_receivers=())
 ```
 
@@ -743,7 +743,7 @@ An instance may carry another code than its class default.
 | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid, has unknown keys or repeats a job id; `run-once` names an unknown job or one whose running marker exists |
 | `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
 | `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails, or a declaration entry is invalid at load time |
-| `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_SKIP_CONFLICT`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed or conflict; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
+| `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
 | `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
 | `ASK_INPUT_INVALID` | An argument passed to `post_ask` or `AskStore` is invalid (naive datetime, bad options, duplicate `message_id`); the hint says what to pass |

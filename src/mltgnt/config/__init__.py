@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 import re
 from collections.abc import Callable, Collection, Mapping
-from dataclasses import dataclass, field
+from dataclasses import InitVar, dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import TypeVar, overload
@@ -79,9 +79,7 @@ DEFAULT_WEIGHT_MAP = _CanonicalWeightMap(
 )
 
 
-_HINT_SKILL_REQUIRES_SKIP_CONFLICT = (
-    "Either drop requires_skip_message or keep notify_requires_skip=True."
-)
+_REMOVED = object()
 _HINT_SKILL_CAPABILITY_TOOLS = (
     'Example: capability_tools={"search": ("mcp__server__tool",)}; keys are non-empty '
     "capability names, values are tuples of names of the form mcp__<server>__<tool>."
@@ -205,16 +203,9 @@ class SkillConfig:
     ``requires`` prevent scheduler startup and such skills are not run;
     ``env_passthrough`` and ``bin`` are still checked on each run.
 
-    requires_skip_message: optional formatter for skip notifications; receives the
-    skill name and a ``missing`` list that contains capability names in ``requires``
-    order, then ``env:<NAME>`` entries for unsatisfied ``env_passthrough``, then
-    ``bin:<NAME>`` entries for missing binaries. Return ``None`` to post nothing;
-    the skipped mark and the log line stay.
-
     notify_requires_skip: when false, ``mltgnt.skill.requires.requires_skip_message``
-    returns ``None`` without calling ``requires_skip_message``. Skipped marks and
-    log lines are unchanged. Do not set this false together with a non-``None``
-    ``requires_skip_message`` callback.
+    returns ``None`` and no skip notice is posted. Skipped marks and log lines are
+    unchanged.
 
     capability_tools: maps capability names (as in ``requires``) to MCP tool names
     allowed when assembling persona permissions. Empty by default.
@@ -225,17 +216,16 @@ class SkillConfig:
 
     passthrough_env: tuple[str, ...] = ()
     provided_capabilities: Callable[[], Collection[str]] | None = None
-    requires_skip_message: Callable[[str, list[str]], str | None] | None = None
+    requires_skip_message: InitVar[object] = _REMOVED
     notify_requires_skip: bool = True
     capability_tools: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
     named_commands: Mapping[str, tuple[str, ...]] = field(default_factory=dict, hash=False)
 
-    def __post_init__(self) -> None:
-        if self.requires_skip_message is not None and not self.notify_requires_skip:
+    def __post_init__(self, requires_skip_message: object) -> None:
+        if requires_skip_message is not _REMOVED:
             raise ConfigError(
-                "requires_skip_message and notify_requires_skip=False are mutually exclusive",
-                code="SKILL_REQUIRES_SKIP_CONFLICT",
-                hint=_HINT_SKILL_REQUIRES_SKIP_CONFLICT,
+                "SkillConfig no longer accepts requires_skip_message",
+                hint="Set notify_requires_skip=False to turn the notice off.",
             )
         value = self.passthrough_env
         if isinstance(value, str):

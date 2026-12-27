@@ -126,8 +126,5 @@ def requires_skip_message(skill_name: str, missing: list[str]) -> str | None:
     config = get_skill_config()
     if not config.notify_requires_skip:
         return None
-    custom = config.requires_skip_message
-    if custom is not None:
-        return custom(skill_name, missing)
     joined = ", ".join(missing)
     return f"Skipped skill '{skill_name}': missing: {joined}"

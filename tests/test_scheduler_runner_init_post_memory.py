@@ -88,33 +88,6 @@ def write_persona(tmp_path: Path, name: str, slack: str = "") -> None:
     )
 
 
-# 1. Constructor conflicts
-
-
-@pytest.mark.parametrize(
-    "kwargs",
-    [
-        dict(notify_channel_resolver=lambda j: "C", persona_channels={"a": "C"}),
-        dict(notify_channel_resolver=lambda j: "C", default_channel="C"),
-    ],
-    ids=[
-        "resolver-persona-channels",
-        "resolver-default-channel",
-    ],
-)
-def test_conflicting_constructor_arguments_are_rejected(tmp_path, kwargs):
-    with pytest.raises(ConfigError) as ei:
-        PersonaScheduler(
-            FakeClient(),
-            state_dir=tmp_path / "state",
-            jobs=[],
-            timezone="UTC",
-            repo_root=tmp_path,
-            **kwargs,
-        )
-    assert ei.value.code == "CONFIG_INVALID"
-
-
 # 2. Interval jobs
 
 INTERVAL = dict(mode="interval", interval_minutes=10)

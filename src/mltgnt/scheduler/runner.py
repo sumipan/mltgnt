@@ -40,6 +40,8 @@ _APPEND_MEMORY_FN_REMOVED: Any = object()
 _REMOVED_ARG_HINTS: dict[str, str] = {
     "default_slack_post_kwargs": "Pass default_post_kwargs={...} instead.",
     "persona_post_kwargs_resolver": "Pass persona_post_display=True instead.",
+    "notify_channel_resolver": "Pass persona_channels={...} and default_channel=... instead.",
+    "declaration_context": "Pass declaration_values={...} instead.",
 }
 
 
@@ -76,7 +78,7 @@ class PersonaScheduler(BaseRunner):
         salt: str = "",
         timezone: str | None = None,
         jobs: Optional[list[ScheduleJob]] = None,
-        notify_channel_resolver: Optional[Callable[[ScheduleJob], str]] = None,
+        notify_channel_resolver: object = _APPEND_MEMORY_FN_REMOVED,
         persona_channels: Mapping[str, str] | None = None,
         default_channel: str | None = None,
         record_memory: bool = False,
@@ -86,7 +88,7 @@ class PersonaScheduler(BaseRunner):
         memory_config: Optional["MemoryConfig"] = None,
         turn_handler: Optional["TurnHandler"] = None,
         state_keep_days: int = 30,
-        declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None,
+        declaration_context: object = _APPEND_MEMORY_FN_REMOVED,
         declaration_values: Mapping[str, str] | None = None,
         persona_post_display: bool = False,
         default_post_kwargs: Mapping[str, str] | None = None,
@@ -100,6 +102,8 @@ class PersonaScheduler(BaseRunner):
         for _name, _value in (
             ("default_slack_post_kwargs", default_slack_post_kwargs),
             ("persona_post_kwargs_resolver", persona_post_kwargs_resolver),
+            ("notify_channel_resolver", notify_channel_resolver),
+            ("declaration_context", declaration_context),
         ):
             if _value is not _APPEND_MEMORY_FN_REMOVED:
                 raise ConfigError(
@@ -197,17 +201,6 @@ class PersonaScheduler(BaseRunner):
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
-        if notify_channel_resolver is not None and (
-            persona_channels is not None or default_channel is not None
-        ):
-            raise ConfigError(
-                "cannot set both notify_channel_resolver and "
-                "persona_channels or default_channel",
-                hint=(
-                    "Pass either notify_channel_resolver=... or "
-                    "persona_channels=/default_channel=, not both."
-                ),
-            )
         if record_memory and memory_config is None:
             raise ConfigError(
                 "record_memory requires memory_config",
@@ -216,15 +209,9 @@ class PersonaScheduler(BaseRunner):
 
         self._memory_config = memory_config
         # Injected callbacks for OSS separation
-        self._notify_channel_resolver = notify_channel_resolver
         self._persona_channels = persona_channels
         self._default_channel = default_channel
         self._record_memory = record_memory
-        if declaration_context is not None and declaration_values is not None:
-            raise ConfigError(
-                "cannot set both declaration_context and declaration_values",
-                hint="Pass either declaration_context=... or declaration_values=..., not both.",
-            )
         self._persona_post_display = persona_post_display
         self._default_post_kwargs = (
             dict(default_post_kwargs) if default_post_kwargs is not None else None
@@ -240,7 +227,7 @@ class PersonaScheduler(BaseRunner):
             )
         else:
             self._patrol_memory_fn = None
-        resolved_declaration_context = declaration_context
+        resolved_declaration_context: Callable[[ScheduleJob, datetime], dict[str, Any]] | None = None
         if declaration_values is not None:
             values = dict(declaration_values)
 
@@ -513,8 +500,6 @@ class PersonaScheduler(BaseRunner):
     def notify_channel(self, job: ScheduleJob) -> str:
         if job.space:
             return job.space
-        if self._notify_channel_resolver is not None:
-            return self._notify_channel_resolver(job)
         if (
             self._persona_channels is not None
             and job.persona

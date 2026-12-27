@@ -419,15 +419,22 @@ def test_persona_post_display_failure_falls_back(tmp_path):
     assert client.calls[0][3] == {"username": "dflt"}
 
 
-def test_notify_channel_resolver_used_without_space(tmp_path):
-    sched, client = make(
-        tmp_path,
-        [job(space=None, notify="post")],
+def test_job_without_space_posts_to_persona_channel_or_default(tmp_path):
+    kw = dict(
         actions={"act": lambda j: Outcome.ok("body")},
-        notify_channel_resolver=lambda j: "CR",
+        persona_channels={"known": "PC"},
+        default_channel="DC",
+    )
+    sched, client = make(
+        tmp_path, [job(space=None, notify="post", persona="known")], **kw
     )
     run_tick(sched)
-    assert client.calls[0][1] == "CR"
+    assert client.calls[0][1] == "PC"
+    sched, client = make(
+        tmp_path / "b", [job(space=None, notify="post", persona="other")], **kw
+    )
+    run_tick(sched)
+    assert client.calls[0][1] == "DC"
 
 
 def test_silent_job_posts_nothing_but_runs(tmp_path):

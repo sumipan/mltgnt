@@ -158,8 +158,19 @@ def _config(tmp_path, persona_dir, **kw) -> PersonaTurnConfig:
     )
 
 
+_MP: list = []
+
+
+@pytest.fixture(autouse=True)
+def _monkeypatch_holder(monkeypatch):
+    _MP[:] = [monkeypatch]
+    yield
+    _MP.clear()
+
+
 def _handler(config, enqueue, **hooks) -> PersonaTurnHandler:
-    return PersonaTurnHandler(config, enqueue=enqueue, now=_now, **hooks)
+    _MP[0].setattr("mltgnt.agent.persona_turn._run_turn_job", enqueue)
+    return PersonaTurnHandler(config, now=_now, **hooks)
 
 
 def _turn(text="hello there", conv=CONV, **kw) -> TurnInput:
@@ -354,7 +365,7 @@ def test_persona_by_space_picks_mapped_persona_or_default(tmp_path, persona_dir)
     config = _config(
         tmp_path, persona_dir, persona="alpha", persona_by_space={"space-b": "beta"}
     )
-    handler = PersonaTurnHandler(config, enqueue=fake, now=_now)
+    handler = _handler(config, fake)
 
     handler.handle(_turn(conv="space-b:thread-1"))
     handler.handle(_turn(conv="space-c:thread-1"))
@@ -366,7 +377,7 @@ def test_unlisted_space_without_default_persona_is_a_config_error(tmp_path, pers
     _write_persona(persona_dir, "beta")
     fake = Enqueue()
     config = _config(tmp_path, persona_dir, persona=None, persona_by_space={"space-b": "beta"})
-    handler = PersonaTurnHandler(config, enqueue=fake, now=_now)
+    handler = _handler(config, fake)
 
     with pytest.raises(ConfigError, match="space-z"):
         handler.handle(_turn(conv="space-z:thread-1"))
@@ -377,9 +388,7 @@ def test_resolve_space_hook_decides_the_persona_space(tmp_path, persona_dir):
     _write_persona(persona_dir, "beta")
     fake = Enqueue()
     config = _config(tmp_path, persona_dir, persona_by_space={"custom": "beta"})
-    handler = PersonaTurnHandler(
-        config, enqueue=fake, now=_now, resolve_space=lambda turn: ("custom", "t")
-    )
+    handler = _handler(config, fake, resolve_space=lambda turn: ("custom", "t"))
 
     handler.handle(_turn())
 
