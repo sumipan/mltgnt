@@ -12,11 +12,13 @@ from mltgnt.exceptions import MltgntError
 from mltgnt.skill.command_tools import (
     MAX_TOOL_ROUNDS,
     CommandTool,
+    MultipleToolCalls,
     named_command_tools,
     run_tool,
     run_tool_loop,
     skill_command_tools,
     split_tool_call,
+    tool_contract,
     write_command_shims,
 )
 from mltgnt.skill.models import SkillCommand, SkillMeta
@@ -57,12 +59,20 @@ def sh_tool(name: str, script: str, **kw) -> CommandTool:
 # 1. split_tool_call
 
 
-def test_split_removes_last_fence_and_parses_json():
+def test_split_two_blocks_returns_multiple_calls():
     text = f"first\n{fence('{\"tool\": \"a\"}')}\nmiddle\n{fence('{\"tool\": \"b\"}')}\n"
     stripped, call = split_tool_call(text)
-    assert call == {"tool": "b"}
-    assert '"tool": "a"' in stripped
-    assert '"tool": "b"' not in stripped
+    assert call == MultipleToolCalls(bodies=('{"tool": "a"}', '{"tool": "b"}'))
+    assert "mltgnt-tool" not in stripped
+    assert "first" in stripped and "middle" in stripped
+
+
+def test_tool_contract_says_one_block_per_reply():
+    out = tool_contract({"t": sh_tool("t", "true")})
+    assert (
+        "Put at most one mltgnt-tool block in a reply; "
+        "a reply with more blocks runs none of them."
+    ) in out
 
 
 def test_split_without_fence_returns_text_unchanged():
@@ -240,3 +250,41 @@ def test_loop_stops_after_max_rounds(tmp_path):
     assert ok is False
     assert "COMMAND_TOOL_ROUNDS_EXCEEDED" in text
     assert len(llm.prompts) == MAX_TOOL_ROUNDS + 1
+
+
+def _two_file_reply(tmp_path):
+    return "\n".join(
+        fence('{"tool": "t", "args": ["%s"]}' % (tmp_path / n)) for n in ("a", "b")
+    )
+
+
+def test_loop_refuses_reply_with_two_blocks(tmp_path):
+    tools = {"t": sh_tool("t", 'touch "$1"')}
+    llm = ScriptedLLM([(True, _two_file_reply(tmp_path)), (True, "done")])
+    assert run_tool_loop("task", tools, llm, cwd=tmp_path) == (True, "done")
+    assert not (tmp_path / "a").exists()
+    assert not (tmp_path / "b").exists()
+    assert "COMMAND_TOOL_MULTIPLE_CALLS" in llm.prompts[1]
+    assert "found 2" in llm.prompts[1]
+
+
+def test_loop_runs_single_block_after_refusal(tmp_path):
+    tools = {"t": sh_tool("t", 'touch "$1"; echo made-token')}
+    single = fence('{"tool": "t", "args": ["%s"]}' % (tmp_path / "a"))
+    llm = ScriptedLLM(
+        [(True, _two_file_reply(tmp_path)), (True, single), (True, "final")]
+    )
+    assert run_tool_loop("task", tools, llm, cwd=tmp_path) == (True, "final")
+    assert (tmp_path / "a").exists()
+    assert not (tmp_path / "b").exists()
+    assert "made-token" in llm.prompts[2]
+
+
+def test_loop_counts_refused_reply_as_a_round(tmp_path):
+    tools = {"t": sh_tool("t", 'touch "$1"')}
+    llm = ScriptedLLM([(True, _two_file_reply(tmp_path))])
+    ok, text = run_tool_loop("task", tools, llm, cwd=tmp_path)
+    assert (ok, text) == (False, "COMMAND_TOOL_ROUNDS_EXCEEDED")
+    assert len(llm.prompts) == MAX_TOOL_ROUNDS + 1
+    assert not (tmp_path / "a").exists()
+    assert not (tmp_path / "b").exists()

@@ -21,6 +21,13 @@ _FENCED_TOOL_RE = re.compile(r"```mltgnt-tool\s*(.*?)\s*```", re.DOTALL)
 
 
 @dataclass(frozen=True)
+class MultipleToolCalls:
+    """A reply that held two or more ``mltgnt-tool`` blocks (none of them runs)."""
+
+    bodies: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class CommandTool:
     name: str
     argv: tuple[str, ...]
@@ -104,6 +111,8 @@ def tool_contract(tools: Mapping[str, CommandTool]) -> str:
         '{"tool": "<name>", "args": ["<arg>", ...]}',
         "```",
         "",
+        "Put at most one mltgnt-tool block in a reply; a reply with more blocks runs none of them.",
+        "",
         "Available tools:",
     ]
     for name in sorted(tools):
@@ -119,13 +128,24 @@ def tool_contract(tools: Mapping[str, CommandTool]) -> str:
 
 
 def split_tool_call(text: str) -> tuple[str, object | None]:
-    """Strip the last ``mltgnt-tool`` fence and parse its body."""
+    """Strip the ``mltgnt-tool`` fence and parse its body.
+
+    With no fence the text is returned unchanged with ``None``. With one fence
+    the parsed JSON (or the raw body when it is not JSON) is returned. With two
+    or more fences every fence is removed and a ``MultipleToolCalls`` holding
+    the stripped bodies in reply order is returned.
+    """
     matches = list(_FENCED_TOOL_RE.finditer(text))
     if not matches:
         return text, None
-    last = matches[-1]
-    stripped = text[: last.start()] + text[last.end() :]
-    body = last.group(1).strip()
+    stripped = _FENCED_TOOL_RE.sub("", text) if len(matches) > 1 else (
+        text[: matches[0].start()] + text[matches[0].end() :]
+    )
+    if len(matches) > 1:
+        return stripped.strip(), MultipleToolCalls(
+            bodies=tuple(m.group(1).strip() for m in matches)
+        )
+    body = matches[0].group(1).strip()
     try:
         return stripped.strip(), json.loads(body)
     except json.JSONDecodeError:
@@ -146,6 +166,12 @@ def run_tool(
     timeout: float = 60.0,
 ) -> str:
     """Validate *call*, run the matching command, return a result string."""
+    if isinstance(call, MultipleToolCalls):
+        return (
+            "[ERROR] COMMAND_TOOL_MULTIPLE_CALLS: one reply may hold only one "
+            f"mltgnt-tool call; found {len(call.bodies)}; none of them ran. "
+            "Send the calls again, one per reply."
+        )
     if not isinstance(call, dict):
         return "[ERROR] COMMAND_TOOL_INVALID: call must be a JSON object"
 
@@ -202,13 +228,14 @@ def run_tool(
 
 
 def tool_call_appendix(call: object, result: str) -> str:
-    if isinstance(call, str):
-        body = call
+    if isinstance(call, MultipleToolCalls):
+        fences = "\n".join(f"```mltgnt-tool\n{b}\n```" for b in call.bodies)
     else:
-        body = json.dumps(call, ensure_ascii=False)
+        body = call if isinstance(call, str) else json.dumps(call, ensure_ascii=False)
+        fences = f"```mltgnt-tool\n{body}\n```"
     return (
         "\n\n[command tool call]\n"
-        f"```mltgnt-tool\n{body}\n```\n\n"
+        f"{fences}\n\n"
         f"[command tool result]\n{result}"
     )
 
