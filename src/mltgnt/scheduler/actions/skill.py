@@ -11,7 +11,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from typing import Any
 
 from zoneinfo import ZoneInfo
@@ -416,6 +416,18 @@ class _SkillPersonaContext:
     model: str | None
     context_persona_name: str
     chat_persona_name: str
+
+
+def _job_tool_selection(
+    persona_skills: Collection[str] | None, skill_name: str
+) -> frozenset[str] | None:
+    """Skills whose commands a scheduled job may use: the persona's list plus the running skill.
+
+    ``None`` (no list or an empty list) keeps meaning "all skills".
+    """
+    if not persona_skills:
+        return None
+    return frozenset(persona_skills) | {skill_name}
 
 
 def _resolve_skill_persona_context(
@@ -1013,7 +1025,8 @@ def _run_skill_job(
 
     persona_skills = None
     if persona_ctx.persona is not None:
-        persona_skills = persona_ctx.persona.fm.skills or None
+        persona_skills = persona_ctx.persona.fm.skills
+    tool_selection = _job_tool_selection(persona_skills, skill_name)
 
     roots = get_host_roots()
     use_command_tools = (
@@ -1028,7 +1041,7 @@ def _run_skill_job(
         permission = assemble_job_permission_if_roots(
             persona_ctx.engine,
             skill_registry,
-            persona_skills,
+            tool_selection,
         )
     else:
         permission = None
@@ -1051,7 +1064,7 @@ def _run_skill_job(
     }
     if use_command_tools:
         assert roots is not None
-        tools = skill_command_tools(skill_registry, persona_skills)
+        tools = skill_command_tools(skill_registry, tool_selection)
         last_job: tuple[Outcome, Any] | None = None
 
         def call_llm(working_prompt: str, round_no: int) -> tuple[bool, str]:

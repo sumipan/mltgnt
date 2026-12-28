@@ -557,6 +557,25 @@ def test_command_tool_engine_gets_permission_and_tool_contract(
     assert "demo-cmd" in fake.calls[0].prompt
 
 
+def test_chat_turn_does_not_offer_unlisted_skill_command(tmp_path):
+    engine = _command_tool_engine()
+    roots = _roots(tmp_path)
+    _write_command_skill(roots.host, "demo-cmd")
+    directory = tmp_path / "personas"
+    directory.mkdir(parents=True)
+    (directory / "alpha.md").write_text(
+        f"---\npersona:\n  name: alpha\nops:\n  engine: {engine}\n"
+        f"  skills: [other-skill]\n---\n{_PERSONA_BODY}",
+        encoding="utf-8",
+    )
+    fake = FakeEnqueue()
+    handler = _handler(_config(tmp_path, directory), fake)
+
+    handler.handle(_turn())
+
+    assert "demo-cmd" not in fake.calls[0].prompt
+
+
 def test_default_turn_job_passes_permission_model_and_key(tmp_path, monkeypatch):
     from types import SimpleNamespace
 

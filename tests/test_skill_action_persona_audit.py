@@ -64,7 +64,12 @@ def fake(monkeypatch) -> Fake:
 
     def _enqueue(self, steps, *a, **k):
         f.steps.extend(
-            SimpleNamespace(engine=s.engine, model=s.model, prompt=s.template)
+            SimpleNamespace(
+                engine=s.engine,
+                model=s.model,
+                prompt=s.template,
+                permission=getattr(s, "permission", None),
+            )
             for s in steps
         )
         return [line]
@@ -121,24 +126,27 @@ def _job(**args) -> ScheduleJob:
     )
 
 
-def _persona(tmp_path: Path, name: str = "fixture-alpha") -> Path:
+def _persona(
+    tmp_path: Path, name: str = "fixture-alpha", skills: list[str] | None = None
+) -> Path:
     pdir = tmp_path / "personas"
     pdir.mkdir(exist_ok=True)
+    skills_line = f"  skills: [{', '.join(skills)}]\n" if skills else ""
     (pdir / f"{name}.md").write_text(
         f"---\npersona:\n  name: {name}\nops:\n  engine: {PERSONA_ENGINE}\n"
-        f"  model: {PERSONA_MODEL}\n---\n{PERSONA_BODY}",
+        f"  model: {PERSONA_MODEL}\n{skills_line}---\n{PERSONA_BODY}",
         encoding="utf-8",
     )
     return pdir
 
 
-def _run(tmp_path, repo_root, meta, job) -> Outcome:
+def _run(tmp_path, repo_root, meta, job, skill_registry=None) -> Outcome:
     pdir = tmp_path / "personas"
     pdir.mkdir(exist_ok=True)
     return run_skill(
         job,
         persona_dir=pdir,
-        skill_registry={"demo": meta},
+        skill_registry=skill_registry if skill_registry is not None else {"demo": meta},
         default_tz="UTC",
         repo_root=repo_root,
     )
@@ -351,3 +359,132 @@ def test_command_tool_rounds_are_limited(tmp_path, repo_root, fake, monkeypatch)
     out = _run(tmp_path, repo_root, meta, _job(engine=_command_engine()))
     assert out.outcome == "failed"
     assert out.code == "COMMAND_TOOL_ROUNDS_EXCEEDED"
+
+
+# --- 6b. the running skill joins the persona's listed skills -----------------
+
+
+def _assembled_engine() -> str:
+    return next(e for e in ENGINE_SPECS if not uses_command_tools(e) and e != "shell")
+
+
+def _named_meta(tmp_path: Path, name: str, command: str) -> SkillMeta:
+    return _meta(
+        tmp_path,
+        name=name,
+        commands=[SkillCommand(name=command, run=(command, "x"))],
+    )
+
+
+def _selection_registry(tmp_path: Path) -> dict[str, SkillMeta]:
+    return {
+        "demo": _named_meta(tmp_path, "demo", "demo-say"),
+        "other": _named_meta(tmp_path, "other", "other-say"),
+        "stranger": _named_meta(tmp_path, "stranger", "stranger-say"),
+    }
+
+
+def _roots_setup(tmp_path, monkeypatch) -> None:
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    monkeypatch.setattr(mltgnt.config, "_host_roots", HostRoots(notes=notes, host=host))
+
+
+def _call(name: str) -> str:
+    return f'```mltgnt-tool\n{{"tool": "{name}", "args": []}}\n```'
+
+
+def _run_selection(tmp_path, repo_root, engine, skills):
+    reg = _selection_registry(tmp_path)
+    _persona(tmp_path, skills=skills)
+    job = _job(engine=engine, persona="fixture-alpha")
+    return reg, lambda: _run(tmp_path, repo_root, reg["demo"], job, skill_registry=reg)
+
+
+def test_job_allowed_tools_include_running_and_listed_skill(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.append("done")
+    _reg, run = _run_selection(tmp_path, repo_root, _assembled_engine(), ["other"])
+    assert run().outcome == "ok"
+    allowed = " ".join(fake.steps[0].permission.allowed_tools)
+    assert "Bash(demo-say" in allowed
+    assert "Bash(other-say" in allowed
+    assert "stranger-say" not in allowed
+
+
+def test_job_allowed_tools_cover_all_skills_without_persona_list(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.append("done")
+    _reg, run = _run_selection(tmp_path, repo_root, _assembled_engine(), None)
+    assert run().outcome == "ok"
+    allowed = " ".join(fake.steps[0].permission.allowed_tools)
+    for name in ("demo-say", "other-say", "stranger-say"):
+        assert f"Bash({name}" in allowed
+
+
+def test_job_command_tool_runs_the_running_skills_command(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.extend([_call("demo-say"), "final"])
+    _reg, run = _run_selection(tmp_path, repo_root, _command_engine(), ["other"])
+    reg = _reg
+    reg["demo"].commands[0] = SkillCommand(name="demo-say", run=("printf", "demo-out"))
+    out = run()
+    assert out.outcome == "ok"
+    assert len(fake.steps) == 2
+    assert "demo-out" in fake.steps[1].prompt
+
+
+def test_job_command_tool_offers_listed_skill_but_not_stranger(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.extend([_call("other-say"), _call("stranger-say"), "final"])
+    reg, run = _run_selection(tmp_path, repo_root, _command_engine(), ["other"])
+    reg["other"].commands[0] = SkillCommand(name="other-say", run=("printf", "other-out"))
+    reg["stranger"].commands[0] = SkillCommand(
+        name="stranger-say", run=("printf", "stranger-out")
+    )
+    run()
+    assert "other-out" in fake.steps[1].prompt
+    assert all("stranger-out" not in s.prompt for s in fake.steps)
+
+
+def test_job_command_tool_offers_every_skill_without_persona_list(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.extend([_call("stranger-say"), "final"])
+    reg, run = _run_selection(tmp_path, repo_root, _command_engine(), None)
+    reg["stranger"].commands[0] = SkillCommand(
+        name="stranger-say", run=("printf", "stranger-out")
+    )
+    run()
+    assert "stranger-out" in fake.steps[1].prompt
+
+
+def test_job_does_not_change_the_persona_skills_list(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.append("done")
+    _reg, run = _run_selection(tmp_path, repo_root, _assembled_engine(), ["other"])
+    run()
+    from mltgnt.persona import load_persona
+
+    persona = load_persona("fixture-alpha", persona_dir=tmp_path / "personas")
+    assert persona.fm.skills == ["other"]
+    from mltgnt.scheduler.actions.skill import _job_tool_selection
+
+    listed = ["other"]
+    assert _job_tool_selection(listed, "demo") == frozenset({"other", "demo"})
+    assert listed == ["other"]
+    assert _job_tool_selection([], "demo") is None
+    assert _job_tool_selection(None, "demo") is None

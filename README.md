@@ -153,7 +153,7 @@ A declaration lets the LLM ask for an action without running it. The LLM writes 
 - The handler prints a JSON object. `text` (a string) and `artifacts` (a list of strings) are read from it, and both may be left out. A non-zero exit code, empty output, or output that is not such an object fails the run with `DECLARATION_FAILED`.
 - A declaration with `approval: true` must have `run`, and runs only after a person approves it (see [Patrol](#patrol)).
 
-`commands` are tools the LLM may call while it writes the reply. Host commands registered in `SkillConfig.named_commands` for a capability in the skill's `requires` are tools too. When the engine supports a list of allowed tools, mltgnt puts the commands in that list, next to a fixed set of file tools and the MCP tools of the skill's capabilities. For other engines, the LLM writes the call in a fenced `mltgnt-tool` block and mltgnt runs it, up to 4 calls; one more call fails with `COMMAND_TOOL_ROUNDS_EXCEEDED`.
+`commands` are tools the LLM may call while it writes the reply. Host commands registered in `SkillConfig.named_commands` for a capability in the skill's `requires` are tools too. When the engine supports a list of allowed tools, mltgnt puts the commands in that list, next to a fixed set of file tools and the MCP tools of the skill's capabilities. For other engines, the LLM writes the call in a fenced `mltgnt-tool` block and mltgnt runs it, up to 4 calls; one more call fails with `COMMAND_TOOL_ROUNDS_EXCEEDED`. A scheduled `skill` job without `permission` gets the commands of the persona's listed `skills` plus those of the skill it runs (all skills when the persona has no `skills` list); chat turns do not get the extra ones.
 
 ### Checking a skill
 
@@ -587,7 +587,7 @@ Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memo
 |-----|---------|--------|
 | `skill`, `persona` | required | Skill name and persona name |
 | `argv` | `[]` | Joined into `$ARGUMENTS`; without a placeholder, LLM skills get an `## Arguments` section. Upstream output is appended for LLM skills; script skills get its path in `MLTGNT_UPSTREAM_FILE` |
-| `engine`, `model`, `permission` | persona frontmatter, same, `null` | LLM engine and model; ghdag permission |
+| `engine`, `model`, `permission` | persona frontmatter, same, `null` | LLM engine and model; ghdag permission. Without `permission`, the job gets the commands of the persona's listed skills plus the skill it runs (all skills when the persona has no `skills` list) |
 | `task_timeout_sec`, `enable_fanout` | `null`, `false` | Positive seconds as the ghdag task limit (invalid values ignored with a warning); `enable_fanout` appends `fanout_prompt_suffix` so the engine may return a reply block with `children` |
 | `knowledge_count`, `memory_max_bytes`, `memory_exclude_source_tags` | `0`, `0`, `null` | Opt-in context from skill knowledge files and persona memory |
 | `enforce_status_markers` | `true` | P3/P4 violations become `CONTRACT_VIOLATION`; LLM skills get at most one repair prompt that may change only the status word, script skills get none. `false` skips the check |
