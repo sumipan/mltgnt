@@ -16,6 +16,14 @@ _CHAIN_FAILURE_VALUES = ("abort_notify", "silent")
 _FUZZY_METHODS = ("hash", "random")
 _WINDOW_MISSED_VALUES = ("notify", "silent", "mark_done")
 _NOTIFY_VALUES = ("silent", "post")
+SCHEDULE_ACTIONS: tuple[str, ...] = (
+    "noop",
+    "skill",
+    "turn",
+    "patrol",
+    "memory_dream",
+    "memory_reflect",
+)
 
 DAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
@@ -267,6 +275,14 @@ class ScheduleJob:
         jid = str(raw["id"])
         mode = str(raw["mode"])
         action = str(raw["action"])
+        if action not in SCHEDULE_ACTIONS:
+            raise ScheduleConfigError(
+                f"job {jid}: unknown action {action!r}",
+                hint=(
+                    f"use one of: {', '.join(SCHEDULE_ACTIONS)}; "
+                    "for application work, write a script-only skill and run it with `action: skill`"
+                ),
+            )
         notify = str(raw.get("notify", "silent"))
         tz = _check_timezone(jid, str(raw.get("timezone", default_timezone)))
         enabled_raw = raw.get("enabled", True)

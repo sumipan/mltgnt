@@ -14,7 +14,7 @@ from mltgnt.cli.main import main
 from mltgnt.cli.schema import _load_bundled_schema
 from mltgnt.exceptions import ScheduleConfigError
 from mltgnt.scheduler.loader import load_schedule_jobs
-from mltgnt.scheduler.models import DAY_NAMES, _JOB_KEYS, _SCHEDULE_TOP_KEYS, ScheduleJob
+from mltgnt.scheduler.models import DAY_NAMES, SCHEDULE_ACTIONS, _JOB_KEYS, _SCHEDULE_TOP_KEYS, ScheduleJob
 
 NAME = "schedule"
 SCHEMA = _load_bundled_schema(NAME)
@@ -49,6 +49,7 @@ def test_closed_objects() -> None:
 def test_enums_match_loader() -> None:
     props = JOB["properties"]
     assert props["mode"]["enum"] == ["scheduled", "fuzzy_window", "interval", "chained"]
+    assert props["action"]["enum"] == list(SCHEDULE_ACTIONS)
     assert props["notify"]["enum"] == ["silent", "post"]
     assert props["fuzzy_method"]["enum"] == ["hash", "random"]
     assert props["on_window_missed"]["enum"] == ["notify", "silent", "mark_done"]
@@ -87,6 +88,12 @@ def test_unknown_key_rejected(tmp_path: Path) -> None:
     ok = copy.deepcopy(base)
     ok["jobs"][0]["action_args"] = {"anything": {"x": 1}}
     assert _validator().is_valid(ok)
+
+
+def test_unknown_action_rejected() -> None:
+    bad = copy.deepcopy(SCHEMA["examples"][0])
+    bad["jobs"][0]["action"] = "health_check"
+    assert not _validator().is_valid(bad)
 
 
 def test_cli_show_schedule(capsys: pytest.CaptureFixture[str]) -> None:

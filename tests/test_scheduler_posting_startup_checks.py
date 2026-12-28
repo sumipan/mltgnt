@@ -59,6 +59,27 @@ def wait_for(cond, what="condition"):
     raise AssertionError(f"timed out waiting for {what}")
 
 
+_PROBE_NAMES = ('act',)
+
+
+def _as_skill(fields: dict) -> dict:
+    """Route a probe name through ``action: skill``; the probe is plugged in by ``_plug``."""
+    name = fields.get("action")
+    if name in _PROBE_NAMES:
+        fields["action"] = "skill"
+        fields["action_args"] = {**fields.get("action_args", {}), "probe": name}
+    return fields
+
+
+def _plug(sched, actions) -> None:
+    if not actions:
+        return
+    original = sched._actions["skill"]
+    sched._actions["skill"] = lambda j: (
+        actions[j.action_args["probe"]](j) if "probe" in j.action_args else original(j)
+    )
+
+
 def job(job_id="j1", **kw) -> ScheduleJob:
     d = {
         "id": job_id,
@@ -68,6 +89,7 @@ def job(job_id="j1", **kw) -> ScheduleJob:
         "interval_minutes": 60,
     }
     d.update(kw)
+    _as_skill(d)
     if d["notify"] == "post" and "space" not in d:
         d["space"] = "C1"
     return ScheduleJob.from_dict(d, default_timezone="UTC")
@@ -81,9 +103,9 @@ def make(tmp_path: Path, jobs, client=None, actions=None, **kw):
         repo_root=tmp_path,
         timezone="UTC",
         jobs=jobs,
-        actions=actions,
         **kw,
     )
+    _plug(sched, actions)
     sched.reload_jobs()
     return sched, client
 
@@ -451,8 +473,9 @@ def test_silent_job_posts_nothing_but_runs(tmp_path):
 def test_missing_client_skips_post(tmp_path):
     sched = PersonaScheduler(
         None, state_dir=tmp_path / "state", repo_root=tmp_path, timezone="UTC",
-        jobs=[job()], actions={"act": lambda j: Outcome.ok("body")},
+        jobs=[job()],
     )
+    _plug(sched, {"act": lambda j: Outcome.ok("body")})
     assert sched._post_with_id(job(), "x") is None
 
 

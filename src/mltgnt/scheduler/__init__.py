@@ -8,7 +8,6 @@ Design: Issue #118 §3 (T4)
 from __future__ import annotations
 
 from mltgnt.scheduler.models import (  # noqa: F401
-    ActionFn,
     DAY_NAMES,
     ScheduleJob,
     _parse_hhmm,

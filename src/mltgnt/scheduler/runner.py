@@ -27,6 +27,7 @@ from mltgnt.scheduler.loader import load_schedule_jobs
 from mltgnt.scheduler.models import (
     DAY_NAMES,
     ActionFn,
+    SCHEDULE_ACTIONS,
     ScheduleJob,
     _parse_hhmm,
     _to_minutes_since_midnight,
@@ -43,6 +44,10 @@ _REMOVED_ARG_HINTS: dict[str, str] = {
     "persona_post_kwargs_resolver": "Pass persona_post_display=True instead.",
     "notify_channel_resolver": "Pass persona_channels={...} and default_channel=... instead.",
     "declaration_context": "Pass declaration_values={...} instead.",
+    "actions": (
+        "Write a script-only skill and run it with action: skill. "
+        f"Available actions: {', '.join(SCHEDULE_ACTIONS)}."
+    ),
 }
 
 
@@ -66,7 +71,7 @@ class PersonaScheduler(BaseRunner):
     Intended to tick every 1 second. Started as a daemon thread from main.
 
     Persona-related callbacks are injected via __init__ (OSS split).
-    Host-specific actions are registered via actions=.
+    Scheduled application work runs as a skill (action: skill).
     """
 
     def __init__(
@@ -85,7 +90,7 @@ class PersonaScheduler(BaseRunner):
         record_memory: bool = False,
         repo_root: Optional[Path] = None,
         persona_dir: Optional[Path] = None,
-        actions: Optional[dict[str, "ActionFn"]] = None,
+        actions: object = _APPEND_MEMORY_FN_REMOVED,
         memory_config: Optional["MemoryConfig"] = None,
         turn_handler: Optional["TurnHandler"] = None,
         state_keep_days: int = 30,
@@ -105,6 +110,7 @@ class PersonaScheduler(BaseRunner):
             ("persona_post_kwargs_resolver", persona_post_kwargs_resolver),
             ("notify_channel_resolver", notify_channel_resolver),
             ("declaration_context", declaration_context),
+            ("actions", actions),
         ):
             if _value is not _APPEND_MEMORY_FN_REMOVED:
                 raise ConfigError(
@@ -247,7 +253,7 @@ class PersonaScheduler(BaseRunner):
         self._declaration_receivers = dict(declaration_receivers or {})
         self._patrol_inbox_dir = patrol_inbox_dir
         self._event_receivers = tuple(event_receivers)
-        self._actions: dict[str, ActionFn] = dict(actions or {})
+        self._actions: dict[str, ActionFn] = {}
 
         self._skill_registry = self._discover_skills()
 
@@ -350,7 +356,7 @@ class PersonaScheduler(BaseRunner):
     def register_action(self, name: str, fn: "ActionFn") -> None:
         raise ConfigError(
             "PersonaScheduler.register_action was removed",
-            hint="Pass actions={name: fn} at construction, or run a skill with action: skill.",
+            hint="Write a script-only skill and run it with action: skill.",
         )
 
     def _discover_skills(self) -> dict[str, "SkillMeta"]:

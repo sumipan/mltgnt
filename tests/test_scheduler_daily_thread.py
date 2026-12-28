@@ -30,7 +30,7 @@ class _Client:
 
 
 def _job(jid="j1", **kw) -> ScheduleJob:
-    d = {"id": jid, "action": "echo", "space": "C1", "notify": "post",
+    d = {"id": jid, "action": "noop", "space": "C1", "notify": "post",
          "mode": "scheduled", "every_day_at": "09:00", "daily_thread": "news"}
     d.update(kw)
     return ScheduleJob.from_dict(d, default_timezone="UTC")
@@ -130,7 +130,7 @@ def test_explicit_thread_skips_state(tmp_path, monkeypatch):
 
 def test_job_without_key_writes_nothing(tmp_path, monkeypatch):
     c = _Client()
-    d = {"id": "p", "action": "echo", "space": "C1", "notify": "post",
+    d = {"id": "p", "action": "noop", "space": "C1", "notify": "post",
          "mode": "scheduled", "every_day_at": "09:00"}
     a = ScheduleJob.from_dict(d, default_timezone="UTC")
     s = _sched(tmp_path, c, [a], monkeypatch)

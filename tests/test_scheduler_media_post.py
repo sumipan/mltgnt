@@ -20,22 +20,45 @@ class _BothClient:
         return {"ts": "999"}
 
 
+_PROBE_NAMES = ('echo',)
+
+
+def _as_skill(fields: dict) -> dict:
+    """Route a probe name through ``action: skill``; the probe is plugged in by ``_plug``."""
+    name = fields.get("action")
+    if name in _PROBE_NAMES:
+        fields["action"] = "skill"
+        fields["action_args"] = {**fields.get("action_args", {}), "probe": name}
+    return fields
+
+
+def _plug(sched, actions) -> None:
+    if not actions:
+        return
+    original = sched._actions["skill"]
+    sched._actions["skill"] = lambda j: (
+        actions[j.action_args["probe"]](j) if "probe" in j.action_args else original(j)
+    )
+
+
 def _job(**kw) -> ScheduleJob:
     d = {"id": "j1", "action": "echo", "space": "C1", "notify": "post", "mode": "scheduled", "every_day_at": "09:00"}
     d.update(kw)
+    _as_skill(d)
     return ScheduleJob.from_dict(d, default_timezone="UTC")
 
 
 def _sched(tmp_path, client, job, display=DISPLAY, actions=None):
     kw = {"default_post_kwargs": display} if display is not None else {}
-    return PersonaScheduler(
+    sched = PersonaScheduler(
         client,
         state_dir=tmp_path / "state",
         jobs=[job],
         timezone="UTC",
-        actions=actions,
         **kw,
     )
+    _plug(sched, actions)
+    return sched
 
 
 def test_post_with_display_options_uses_media_post_only(tmp_path):

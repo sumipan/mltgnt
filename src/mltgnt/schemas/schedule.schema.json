@@ -20,7 +20,7 @@
       "properties": {
         "id": {"type": "string"},
         "mode": {"type": "string", "enum": ["scheduled", "fuzzy_window", "interval", "chained"]},
-        "action": {"type": "string"},
+        "action": {"type": "string", "enum": ["noop", "skill", "turn", "patrol", "memory_dream", "memory_reflect"]},
         "notify": {"type": "string", "enum": ["silent", "post"]},
         "notify_silent": {"type": "boolean"},
         "daily_thread": {"type": "string", "minLength": 1},

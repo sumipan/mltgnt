@@ -51,9 +51,31 @@ class Probe:
         return self.result
 
 
+_PROBE_NAMES = ('probe', 'other')
+
+
+def _as_skill(fields: dict) -> dict:
+    """Route a probe name through ``action: skill``; the probe is plugged in by ``_plug``."""
+    name = fields.get("action")
+    if name in _PROBE_NAMES:
+        fields["action"] = "skill"
+        fields["action_args"] = {**fields.get("action_args", {}), "probe": name}
+    return fields
+
+
+def _plug(sched, actions) -> None:
+    if not actions:
+        return
+    original = sched._actions["skill"]
+    sched._actions["skill"] = lambda j: (
+        actions[j.action_args["probe"]](j) if "probe" in j.action_args else original(j)
+    )
+
+
 def job_yaml(job_id: str, **kw) -> str:
     fields = {"id": job_id, "action": "probe", "notify": "silent"}
     fields.update(kw)
+    _as_skill(fields)
     if fields.get("notify") == "post":
         fields.setdefault("space", "C1")
     lines = [f"  - {k}: {json.dumps(v)}" if i == 0 else f"    {k}: {json.dumps(v)}"
@@ -79,9 +101,9 @@ def build(tmp_path: Path, *jobs: str, actions=None, client=None, **kw):
         yaml_path=tmp_path / "schedule.yaml",
         timezone="UTC",
         repo_root=tmp_path,
-        actions=actions,
         **kw,
     )
+    _plug(sched, actions)
     sched.reload_jobs()
     return sched, client
 
@@ -361,8 +383,8 @@ def _directory_scheduler(tmp_path, probe):
         yaml_path=d,
         timezone="UTC",
         repo_root=tmp_path,
-        actions={"probe": probe},
     )
+    _plug(sched, {"probe": probe})
     sched.reload_jobs()
     return sched, d
 
@@ -391,7 +413,7 @@ def test_reload_with_directory_duplicate_id_keeps_previous_jobs(tmp_path, caplog
     "content",
     [
         "jobs: [unclosed\n",
-        "jobs:\n  - id: bad\n    action: probe\n    mode: nonsense\n",
+        "jobs:\n  - id: bad\n    action: noop\n    mode: nonsense\n",
     ],
     ids=["bad-yaml", "unknown-mode"],
 )

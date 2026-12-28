@@ -214,7 +214,7 @@ All packages live under `src/mltgnt/`.
 | `patrol` | Quiet-hours patrol gate, observation/speak skill pair, post targets, reply inbox, and `ack_reply` state helpers |
 | `persona` | Markdown persona loading, validation, compression, prompt execution |
 | `routing` | Space-to-persona resolution, triage helpers, agentic skill discovery |
-| `scheduler` | YAML-driven jobs. Always on: `noop`, `skill`, `patrol`. Optional: `memory_dream` (a memory config is given), `memory_reflect` (a memory config with `chat_memory_dir`), `turn` (a `turn_handler` is given). Custom `actions` and state pruning |
+| `scheduler` | YAML-driven jobs. Always on: `noop`, `skill`, `patrol`. Optional: `memory_dream` (a memory config is given), `memory_reflect` (a memory config with `chat_memory_dir`), `turn` (a `turn_handler` is given). State pruning; application work runs as a script-only skill (`action: skill`) |
 | `schemas` | Bundled JSON Schema documents (shown by `mltgnt schema show`) |
 | `skill` | Skill discovery, matching, lint rules, variable substitution, execution, catalog |
 
@@ -579,7 +579,7 @@ The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgn
 
 The scheduler keeps dated state in `done/`, `planned/`, `missed/`, `failed/`, `skipped/` and `daily_thread/` (`<group>_<YYYY-MM-DD>.json`, group percent-encoded) under `state_dir`, and deletes those files after `state_keep_days` (default `30`).
 
-Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Custom actions come from `actions=` and must return `Outcome` (otherwise `CONTRACT_VIOLATION`).
+Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Any other `action` name fails at load with `ScheduleConfigError`; for application work, write a script-only skill and run it with `action: skill`.
 
 `skill` action_args:
 
@@ -628,7 +628,7 @@ A speak reply with an `approval: true` declaration is stored as pending; pass th
 
 ```yaml
 jobs:
-  - {id: health-check, mode: interval, interval_minutes: 30, action: health_check}  # registered with actions=
+  - {id: health-check, mode: interval, interval_minutes: 30, action: skill, action_args: {skill: health-check}}
   - id: health-followup
     mode: chained
     depends_on: [health-check]
@@ -812,7 +812,7 @@ The command runs with the host root as working directory, no standard input, and
 PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="", timezone=None, jobs=None,
     persona_channels=None, default_channel=None, record_memory=False,
     repo_root=None, persona_dir=None,
-    actions=None, memory_config=None, turn_handler=None, state_keep_days=30,
+    memory_config=None, turn_handler=None, state_keep_days=30,
     declaration_values=None, persona_post_display=False, default_post_kwargs=None,
     declaration_receivers=None, patrol_inbox_dir=None, event_receivers=())
 ```
@@ -901,7 +901,6 @@ Built-in exceptions raised by the public API:
 | `EventHandler` | `mltgnt.media.hub.subscriber` | `handle_event(event: MediaEvent, **kwargs)`; called with `auto_reply=False` for rooms configured with `auto_reply: false` | `HubSubscriber` polls rooms and delivers inbound events |
 | `EventReceiver` | `mltgnt.interfaces.events` | `Callable[[RunEvent], None]` | `PersonaTurnHandler(event_receivers=...)`, `PersonaScheduler(event_receivers=...)` |
 | `AskReceiver` | `mltgnt.ask` | `Callable[[Ask], None]` | `post_ask`, `answer_from_reaction`, `expire_asks` (`receivers=`) |
-| `ActionFn` | `mltgnt.scheduler.models` | `(job: ScheduleJob) -> Outcome` | `PersonaScheduler(actions={name: fn})` |
 | `PersonaProtocol` | `mltgnt.interfaces` | Structural persona type. `Persona` satisfies it | Skill runner, routing |
 | `LanguagePack` | `mltgnt.config.language` | Frozen dataclass of locale vocabulary | See [LanguagePack](#languagepack) |
 

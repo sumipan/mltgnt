@@ -11,7 +11,7 @@ from mltgnt.scheduler.loader import load_schedule_jobs
 
 def _job(job_id: str, extra: str = "") -> str:
     return (
-        f"  - id: {job_id}\n    mode: interval\n    action: x\n"
+        f"  - id: {job_id}\n    mode: interval\n    action: noop\n"
         f"    interval_minutes: 5\n{extra}"
     )
 
@@ -57,7 +57,7 @@ def test_duplicate_id_across_files(tmp_path, extra):
     [
         ("jobs: [unclosed\n", "SCHEDULE_INVALID"),
         ("jobs: []\nbogus: 1\n", "SCHEDULE_UNKNOWN_KEY"),
-        ("jobs:\n  - id: bad\n    action: x\n    mode: nonsense\n", "SCHEDULE_INVALID"),
+        ("jobs:\n  - id: bad\n    action: noop\n    mode: nonsense\n", "SCHEDULE_INVALID"),
     ],
     ids=["bad-yaml", "unknown-top-key", "invalid-job"],
 )

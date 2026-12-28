@@ -137,11 +137,21 @@ def test_scheduler_removed_arguments(tmp_path, name, expected, value):
     assert expected in _hint(ei.value)
 
 
+def test_scheduler_actions_argument_removed(tmp_path):
+    with pytest.raises(ConfigError) as ei:
+        PersonaScheduler(
+            None, state_dir=tmp_path, jobs=[], timezone="UTC", actions={"x": lambda job: None}
+        )
+    assert "action: skill" in _hint(ei.value)
+
+
 def test_scheduler_register_action_removed(tmp_path):
     sched = PersonaScheduler(None, state_dir=tmp_path, jobs=[], timezone="UTC")
     with pytest.raises(ConfigError) as ei:
         sched.register_action("x", lambda job: None)
-    assert "actions=" in _hint(ei.value)
+    hint = _hint(ei.value)
+    assert "action: skill" in hint
+    assert "actions=" not in hint
     assert "x" not in sched._actions
 
 

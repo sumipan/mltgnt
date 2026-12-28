@@ -78,7 +78,7 @@ def test_load_schedule_jobs_behavior(tmp_path: Path) -> None:
         "jobs:\n"
         "  - id: a\n"
         "    mode: interval\n"
-        "    action: x\n"
+        "    action: noop\n"
         "    interval_minutes: 5\n",
         encoding="utf-8",
     )

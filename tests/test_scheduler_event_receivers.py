@@ -24,7 +24,7 @@ class _Client:
 
 
 def _job(jid="j1", **kw) -> ScheduleJob:
-    d = {"id": jid, "action": "echo", "space": "C1", "notify": "post",
+    d = {"id": jid, "action": "noop", "space": "C1", "notify": "post",
          "mode": "scheduled", "every_day_at": "09:00"}
     d.update(kw)
     return ScheduleJob.from_dict(d, default_timezone="UTC")

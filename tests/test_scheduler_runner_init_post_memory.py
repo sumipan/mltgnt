@@ -34,9 +34,31 @@ class FakeClient:
         return f"{space}:{len(self.calls)}"
 
 
+_PROBE_NAMES = ('probe', 'slow')
+
+
+def _as_skill(fields: dict) -> dict:
+    """Route a probe name through ``action: skill``; the probe is plugged in by ``_plug``."""
+    name = fields.get("action")
+    if name in _PROBE_NAMES:
+        fields["action"] = "skill"
+        fields["action_args"] = {**fields.get("action_args", {}), "probe": name}
+    return fields
+
+
+def _plug(sched, actions) -> None:
+    if not actions:
+        return
+    original = sched._actions["skill"]
+    sched._actions["skill"] = lambda j: (
+        actions[j.action_args["probe"]](j) if "probe" in j.action_args else original(j)
+    )
+
+
 def job_yaml(job_id: str, **kw) -> str:
     fields = {"id": job_id, "action": "probe", "notify": "silent"}
     fields.update(kw)
+    _as_skill(fields)
     if fields["notify"] == "post":
         fields.setdefault("space", "C1")
     lines = [
@@ -46,7 +68,7 @@ def job_yaml(job_id: str, **kw) -> str:
     return "\n".join(lines) + "\n"
 
 
-def build(tmp_path: Path, *jobs: str, client=None, **kw):
+def build(tmp_path: Path, *jobs: str, client=None, actions=None, **kw):
     (tmp_path / "schedule.yaml").write_text("jobs:\n" + "".join(jobs), encoding="utf-8")
     client = client if client is not None else FakeClient()
     sched = PersonaScheduler(
@@ -58,6 +80,7 @@ def build(tmp_path: Path, *jobs: str, client=None, **kw):
         persona_dir=tmp_path / "personas",
         **kw,
     )
+    _plug(sched, actions)
     sched.reload_jobs()
     return sched, client
 

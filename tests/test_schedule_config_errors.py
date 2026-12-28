@@ -8,14 +8,14 @@ from mltgnt.cli.main import main
 from mltgnt.exceptions import ConfigError, ScheduleConfigError
 from mltgnt.scheduler import PersonaScheduler
 from mltgnt.scheduler.loader import load_schedule_jobs
-from mltgnt.scheduler.models import _JOB_KEYS
+from mltgnt.scheduler.models import _JOB_KEYS, SCHEDULE_ACTIONS, ScheduleJob
 
 _UNKNOWN_TOP = "jobs: []\nbogus: 1\n"
 _UNKNOWN_JOB = (
     "jobs:\n"
     "  - id: a\n"
     "    mode: interval\n"
-    "    action: x\n"
+    "    action: noop\n"
     "    interval_minutes: 5\n"
     "    bogus: 1\n"
 )
@@ -56,7 +56,7 @@ def test_unknown_job_key(tmp_path):
         "- 1\n",
         "jobs:\n  - foo\n",
         "jobs:\n  - id: a\n    mode: interval\n",
-        "jobs:\n  - id: a\n    mode: scheduled\n    action: x\n    every_day_at: '25:00'\n",
+        "jobs:\n  - id: a\n    mode: scheduled\n    action: noop\n    every_day_at: '25:00'\n",
     ],
 )
 def test_invalid(tmp_path, text):
@@ -104,7 +104,7 @@ def _notify_job(extra: str) -> str:
         "jobs:\n"
         "  - id: a\n"
         "    mode: interval\n"
-        "    action: x\n"
+        "    action: noop\n"
         "    interval_minutes: 5\n" + extra
     )
 
@@ -193,7 +193,7 @@ def test_cli_run_once_slack_secretary(tmp_path, monkeypatch, capsys):
 
 
 def _job_yaml(extra: str, mode: str = "interval") -> str:
-    return f"jobs:\n  - id: a\n    mode: {mode}\n    action: x\n{extra}"
+    return f"jobs:\n  - id: a\n    mode: {mode}\n    action: noop\n{extra}"
 
 
 def _bad_cases(tmp_path):
@@ -272,7 +272,7 @@ def test_interval_zero_message_unchanged(tmp_path):
 
 
 def test_duplicate_id_in_one_file(tmp_path):
-    job = "  - id: dup\n    mode: interval\n    action: x\n    interval_minutes: 5\n"
+    job = "  - id: dup\n    mode: interval\n    action: noop\n    interval_minutes: 5\n"
     path = _write(tmp_path, "jobs:\n" + job + job)
     with pytest.raises(ScheduleConfigError) as ei:
         load_schedule_jobs(path, default_timezone="UTC")
@@ -281,3 +281,39 @@ def test_duplicate_id_in_one_file(tmp_path):
     assert "dup" in str(ei.value)
     assert path.name in str(ei.value)
     assert ei.value.hint
+
+
+_UNKNOWN_ACTION = (
+    "jobs:\n"
+    "  - id: hc\n"
+    "    mode: interval\n"
+    "    action: health_check\n"
+    "    interval_minutes: 5\n"
+)
+
+
+def _assert_unknown_action(err: ScheduleConfigError) -> None:
+    assert "hc" in str(err)
+    assert "health_check" in str(err)
+    for name in SCHEDULE_ACTIONS:
+        assert name in err.hint
+    assert "action: skill" in err.hint
+
+
+def test_unknown_action_from_dict():
+    raw = {"id": "hc", "mode": "interval", "action": "health_check", "interval_minutes": 5}
+    with pytest.raises(ScheduleConfigError) as ei:
+        ScheduleJob.from_dict(raw, default_timezone="UTC")
+    _assert_unknown_action(ei.value)
+
+
+def test_unknown_action_from_file(tmp_path):
+    with pytest.raises(ScheduleConfigError) as ei:
+        load_schedule_jobs(_write(tmp_path, _UNKNOWN_ACTION), default_timezone="UTC")
+    _assert_unknown_action(ei.value)
+
+
+def test_turn_job_loads_without_turn_handler(tmp_path):
+    text = _UNKNOWN_ACTION.replace("health_check", "turn")
+    jobs = load_schedule_jobs(_write(tmp_path, text), default_timezone="UTC")
+    assert [j.action for j in jobs] == ["turn"]

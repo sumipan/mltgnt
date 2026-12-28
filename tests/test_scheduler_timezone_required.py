@@ -11,7 +11,7 @@ from mltgnt.exceptions import ConfigError, ScheduleConfigError
 from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler import PersonaScheduler, ScheduleJob, load_schedule_jobs
 
-_BASE = {"id": "a", "mode": "interval", "action": "x", "interval_minutes": 5}
+_BASE = {"id": "a", "mode": "interval", "action": "noop", "interval_minutes": 5}
 
 
 def test_scheduler_config_requires_timezone(tmp_path):
@@ -55,9 +55,9 @@ def test_job_key_overrides_default(tmp_path):
     path = tmp_path / "s.yaml"
     path.write_text(
         "jobs:\n"
-        "  - id: a\n    mode: interval\n    action: x\n    interval_minutes: 5\n"
+        "  - id: a\n    mode: interval\n    action: noop\n    interval_minutes: 5\n"
         "    timezone: Europe/Paris\n"
-        "  - id: b\n    mode: interval\n    action: x\n    interval_minutes: 5\n",
+        "  - id: b\n    mode: interval\n    action: noop\n    interval_minutes: 5\n",
         encoding="utf-8",
     )
     jobs = load_schedule_jobs(path, default_timezone="UTC")
@@ -85,7 +85,8 @@ def test_schedule_job_requires_timezone():
 def test_scheduled_job_runs_in_scheduler_timezone(tmp_path):
     path = tmp_path / "s.yaml"
     path.write_text(
-        "jobs:\n  - id: daily\n    mode: scheduled\n    action: rec\n"
+        "jobs:\n  - id: daily\n    mode: scheduled\n    action: skill\n"
+        "    action_args: {probe: rec}\n"
         '    every_day_at: "09:00"\n',
         encoding="utf-8",
     )
@@ -102,8 +103,8 @@ def test_scheduled_job_runs_in_scheduler_timezone(tmp_path):
         state_dir=tmp_path / "state",
         yaml_path=path,
         timezone="UTC",
-        actions={"rec": rec},
     )
+    sched._actions["skill"] = rec
     sched.reload_jobs()
     sched.tick(datetime(2030, 1, 1, 9, 0, tzinfo=timezone.utc))
     assert ran.wait(5)
