@@ -6,6 +6,7 @@ import json
 import logging
 import threading
 from collections.abc import Callable, Mapping, Sequence
+from contextlib import ExitStack
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -357,11 +358,13 @@ def _post_result(
 def _drive(ask: Ask, deps: _Deps, *, resume: bool) -> None:
     lock = _lock_path(deps.state_dir, ask.message_id)
     lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        with file_lock(lock, timeout=0):
-            _drive_locked(ask, deps, resume=resume)
-    except TimeoutError:
-        _log.debug("chat approval %s is running elsewhere", ask.message_id)
+    with ExitStack() as stack:
+        try:
+            stack.enter_context(file_lock(lock, timeout=0))
+        except TimeoutError:
+            _log.debug("chat approval %s is running elsewhere", ask.message_id)
+            return
+        _drive_locked(ask, deps, resume=resume)
 
 
 def _drive_locked(ask: Ask, deps: _Deps, *, resume: bool) -> None:
@@ -431,11 +434,11 @@ def _drive_locked(ask: Ask, deps: _Deps, *, resume: bool) -> None:
             lines=tuple((i, *outcomes[i]) for i in sorted(outcomes)),
         )
 
-    if resume and deps.clock() >= ask.expires_at:
+    missing = ", ".join(
+        ln.declaration.name for i, ln in enumerate(rebuilt) if i not in outcomes
+    )
+    if resume and missing and deps.clock() >= ask.expires_at:
         parts = [outcomes[i][1] for i in sorted(outcomes)]
-        missing = ", ".join(
-            ln.declaration.name for i, ln in enumerate(rebuilt) if i not in outcomes
-        )
         parts.append(
             lang.chat_approval_resume_expired_line.replace("{declarations}", missing)
         )

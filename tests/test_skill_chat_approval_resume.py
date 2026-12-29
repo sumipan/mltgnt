@@ -205,3 +205,25 @@ def test_record_round_trip_and_bad_files(tmp_path, monkeypatch, caplog):
             assert _resume(tmp_path, client, skills) == ()
         assert path.name in caplog.text
     assert calls == []
+
+
+def test_resume_after_expiry_delivers_when_every_line_ran(tmp_path, monkeypatch):
+    client, post, skills, calls = _setup(tmp_path, monkeypatch)
+    real_post_result = ca._post_result
+
+    def stop_before_delivery(*args, **kw):
+        raise Stop()
+
+    monkeypatch.setattr(ca, "_post_result", stop_before_delivery)
+    with pytest.raises(Stop):
+        _resume(tmp_path, client, skills)
+    monkeypatch.setattr(ca, "_post_result", real_post_result)
+    before = len(client.posts)
+    calls.clear()
+    late = NOW + CHAT_APPROVAL_LIFETIME + timedelta(minutes=1)
+    _resume(tmp_path, client, skills, now=late)
+    assert calls == []
+    assert len(client.posts) == before + 1
+    text = client.posts[-1][0]
+    assert all(f"ok {n}" in text for n in NAMES)
+    assert LANG.chat_approval_resume_expired_line.split("{declarations}")[0] not in text
