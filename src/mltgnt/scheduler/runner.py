@@ -1159,6 +1159,15 @@ class PersonaScheduler(BaseRunner):
                     started_at=datetime.now(ZoneInfo(self._default_tz)),
                 )
             )
+        except OSError as exc:
+            with self._run_lock:
+                self._running.discard(job_id)
+            raise MltgntError(
+                f"cannot create running marker {running_path}: {exc}",
+                code="SCHEDULE_STATE_UNWRITABLE",
+                hint=f"Check that the state directory is writable: "
+                f"{self.paths.running_dir}",
+            ) from exc
         except BaseException:
             with self._run_lock:
                 self._running.discard(job_id)

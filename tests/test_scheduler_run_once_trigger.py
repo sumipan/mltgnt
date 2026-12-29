@@ -169,6 +169,20 @@ def test_run_once_refused_when_other_process_holds_marker(tmp_path):
         child.wait()
 
 
+def test_run_once_reports_unwritable_state_dir(tmp_path):
+    probe = Probe()
+    sched = build(tmp_path, probe)
+    paths = paths_of(tmp_path)
+    paths.running_dir.parent.mkdir(parents=True, exist_ok=True)
+    paths.running_dir.write_text("not a directory", encoding="utf-8")
+    with pytest.raises(MltgntError) as info:
+        sched.run_once("up")
+    assert info.value.code == "SCHEDULE_STATE_UNWRITABLE"
+    assert str(paths.running_dir) in info.value.hint
+    assert probe.count("up") == 0
+    sched._running.clear()
+
+
 def test_run_once_refused_while_tick_job_runs(tmp_path):
     gate, entered = threading.Event(), threading.Event()
     probe = Probe(gate=gate, entered=entered)
