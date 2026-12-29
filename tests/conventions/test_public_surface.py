@@ -211,6 +211,7 @@ CHAT_APPROVAL_NAMES = [
     "chat_approval_store",
     "post_approval_ask",
     "chat_approval_reaction_hook",
+    "resume_approved_asks",
 ]
 
 SINGLE_OWNER_NAMES: dict[str, str] = {

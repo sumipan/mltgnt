@@ -103,6 +103,13 @@ class LanguagePack:
     chat_approval_unreadable_text: str = (
         "Not run: the stored approval for this question could not be read."
     )
+    chat_approval_interrupted_line: str = (
+        "{declaration}: stopped by a restart while running; it may or may not have run."
+    )
+    chat_approval_resume_expired_line: str = (
+        "Not run: the run stopped and the question expired before it could go on. "
+        "These actions did not run: {declarations}"
+    )
     turn_interrupted_text: str = (
         "This reply was interrupted by a restart. Please send your message again."
     )
