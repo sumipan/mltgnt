@@ -258,7 +258,7 @@ def test_already_posted_reply_is_not_posted_again(config: MediaConfig) -> None:
     bridge.handle_event(_event())
     assert client.posts == []
     assistant = [t for t in session_store.load_turns(CONV) if t["role"] == "assistant"]
-    assert [t["text"] for t in assistant] == ["body"]
+    assert [t["content"] for t in assistant] == ["body"]
     assert ("m1", Status.DONE) in client.statuses
     assert len(seen) == 1 and seen[0][1] == "m-posted"
 
