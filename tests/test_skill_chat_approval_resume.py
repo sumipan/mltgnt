@@ -2,11 +2,14 @@
 from __future__ import annotations
 
 import logging
-from datetime import timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from ghdag.io import file_lock
 
+from mltgnt.config.language import get_language_pack
+from mltgnt.media._core.types import MediaReaction
 from mltgnt.skill import chat_approval as ca
 from mltgnt.skill.chat_approval import (
     CHAT_APPROVAL_LIFETIME,
@@ -15,19 +18,70 @@ from mltgnt.skill.chat_approval import (
     _RunRecord,
     _save_run,
     chat_approval_reaction_hook,
+    chat_approval_store,
+    post_approval_ask,
     resume_approved_asks,
 )
-from mltgnt.skill.declarations import DeclarationResult
+from mltgnt.skill.declarations import DeclaredLine, DeclarationResult
+from mltgnt.skill.models import Declaration, SkillMeta
 
-from tests.test_skill_chat_approval import (
-    LANG,
-    NOW,
-    FakeClient,
-    _decl,
-    _post,
-    _react,
-    _skills,
-)
+
+
+NOW = datetime(2025, 6, 15, 12, 0, tzinfo=UTC)
+LANG = get_language_pack()
+
+
+@dataclass
+class FakeClient:
+    posts: list = field(default_factory=list)
+    n: int = 0
+
+    def post(self, text, space, thread, *, extra=None):
+        self.n += 1
+        self.posts.append((text, space, thread))
+        return f"{space}:{self.n}"
+
+    def react(self, message_id, name):
+        return True
+
+    def update(self, message_id, text):
+        pass
+
+
+def _decl(name="SEND_IT", **kw):
+    base = dict(name=name, run=("true",), payload="text", approval=True)
+    base.update(kw)
+    return Declaration(**base)
+
+
+def _skills(tmp_path, decls=None):
+    d = tmp_path / "skills" / "mail"
+    d.mkdir(parents=True, exist_ok=True)
+    decls = decls if decls is not None else [_decl(), _decl("SEND_TOO")]
+    return {
+        "mail": SkillMeta(
+            name="mail", description="", argument_hint="", model=None,
+            path=d / "SKILL.md", run=(), declarations=list(decls),
+        )
+    }
+
+
+def _post(client, tmp_path, names=("SEND_IT",), **kw):
+    lines = [
+        DeclaredLine(skill="mail", skill_dir=tmp_path, declaration=_decl(n),
+                     payload=f"to {n}", raw="")
+        for n in names
+    ]
+    args = dict(
+        space="sp", thread="t1", body="Hello\n", lines=lines,
+        context={"k": "v"}, audience=["u1"], now=NOW,
+    )
+    args.update(kw)
+    return post_approval_ask(client, chat_approval_store(tmp_path / "state"), **args)
+
+
+def _react(post, name="white_check_mark", author="u1"):
+    return MediaReaction(space_id="sp", message_id=post.message_id, name=name, author=author)
 
 NAMES = ("A", "B", "C")
 
