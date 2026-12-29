@@ -12,7 +12,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 
-from ghdag.io import file_lock
+from mltgnt.config import file_lock
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.ask import (
