@@ -547,6 +547,8 @@ Invalid JSON, HTTP errors, or malformed payloads hide the meter region and leave
 
 `mltgnt.config.language.LanguagePack` is a frozen dataclass that holds locale vocabulary. `EN` is the only pack that ships with mltgnt and the default; import it with `from mltgnt.config.language import EN`. Functions that take `pack=None`, and configs that leave out `language`, use the current pack from `get_language_pack()`.
 
+Setting `chat_approval_action_line` or `chat_approval_action_payload_line` to an empty string leaves that line out of the approval question; when every line is left out, the question is the reply, the heading and the choices. The declarations still run on approval.
+
 To use another locale, define your own `LanguagePack` and call `set_language_pack(pack)` once at startup, before you build any `MediaConfig` or `PersonaConfig`. Passing anything other than a `LanguagePack` raises `TypeError`.
 
 | Group | Fields | Used by |

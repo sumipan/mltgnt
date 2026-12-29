@@ -527,3 +527,56 @@ def test_persona_not_a_string_is_unreadable(tmp_path, calls):
     _hook(tmp_path, client)(_react(post))
     assert calls == []
     assert client.posts[-1][0] == LANG.chat_approval_unreadable_text
+
+
+def _pack(**kw):
+    import dataclasses
+
+    return dataclasses.replace(get_language_pack(), **kw)
+
+
+def _mixed_lines(tmp_path):
+    return [
+        DeclaredLine(skill="mail", skill_dir=tmp_path, declaration=_decl("SEND_IT"),
+                     payload="x", raw=""),
+        DeclaredLine(skill="mail", skill_dir=tmp_path, declaration=_decl("SEND_TOO"),
+                     payload=None, raw=""),
+    ]
+
+
+def test_empty_templates_leave_no_hole_after_heading(tmp_path):
+    client = FakeClient()
+    pack = _pack(chat_approval_action_line="", chat_approval_action_payload_line="")
+    _post(client, tmp_path, lines=_mixed_lines(tmp_path), language=pack)
+    text = client.posts[0][0]
+    head = "Hello\n\n" + pack.chat_approval_heading
+    assert text.startswith(head + "\n\n")
+    assert not text.startswith(head + "\n\n\n")
+
+
+def test_empty_payload_template_keeps_plain_line_adjacent(tmp_path):
+    client = FakeClient()
+    pack = _pack(chat_approval_action_payload_line="")
+    _post(client, tmp_path, lines=_mixed_lines(tmp_path), language=pack)
+    expected = pack.chat_approval_action_line.replace("{declaration}", "SEND_TOO")
+    assert client.posts[0][0].startswith(
+        "Hello\n\n" + pack.chat_approval_heading + "\n" + expected + "\n\n"
+    )
+
+
+def test_default_pack_question_text_is_exact(tmp_path):
+    client = FakeClient()
+    _post(client, tmp_path, names=("SEND_IT", "SEND_TOO"))
+    assert client.posts[0][0].startswith(
+        "Hello\n\n" + LANG.chat_approval_heading
+        + "\n- SEND_IT: to SEND_IT\n- SEND_TOO: to SEND_TOO\n\n"
+    )
+
+
+def test_empty_templates_still_run_every_declaration(tmp_path, calls):
+    client = FakeClient()
+    pack = _pack(chat_approval_action_line="", chat_approval_action_payload_line="")
+    post = _post(client, tmp_path, names=("SEND_IT", "SEND_TOO"), language=pack)
+    assert post.pending == ("SEND_IT", "SEND_TOO")
+    _hook(tmp_path, client)(_react(post))
+    assert [c[0] for c in calls] == ["SEND_IT", "SEND_TOO"]

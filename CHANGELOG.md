@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- `post_approval_ask` leaves out an action line that renders to an empty string, so setting `chat_approval_action_line` and `chat_approval_action_payload_line` to `""` no longer leaves empty lines between the heading and the choices. The default texts and the stored declarations are unchanged.
+
 ### Added
 
 - Opt-in follow-up turn after a chat approval: declaration key `continue_turn` (needs `approval: true`; invalid use raises `DeclarationError`), new `MediaBridge.start_turn(space, thread, text, *, persona_id=None, key)` returning `"ran"`, `"queued"` or `"failed"`, `start_turn=` of `chat_approval_reaction_hook` and `persona_id=` of `post_approval_ask`. When every line ran, the hook starts one turn instead of posting the result text; without `start_turn`, on failure, or when a line failed it posts the result as before. `LanguagePack` gains `chat_approval_follow_up_text` and `chat_approval_follow_up_line`. Approvals stored before this change still run.

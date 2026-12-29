@@ -204,13 +204,12 @@ def post_approval_ask(
 
     ask: Ask | None = None
     if callable(getattr(client, "react", None)):
-        text = (
-            body.rstrip()
-            + "\n\n"
-            + language.chat_approval_heading
-            + "\n"
-            + "\n".join(_action_line(ln, language) for ln in pending)
-        )
+        action_lines = [
+            rendered for rendered in (_action_line(ln, language) for ln in pending) if rendered != ""
+        ]
+        text = body.rstrip() + "\n\n" + language.chat_approval_heading
+        if action_lines:
+            text += "\n" + "\n".join(action_lines)
         ask = post_ask(
             client,
             store,
