@@ -127,3 +127,14 @@ def test_declaration_item_keys_match_schema_properties() -> None:
         ):
             read.add(node.left.value)
     assert read == set(load_schema()["properties"]["declarations"]["items"]["properties"])
+
+
+def _decl_findings(decl: dict) -> list:
+    return validate_frontmatter({"description": "d", "declarations": [decl]})
+
+
+def test_schema_continue_turn_needs_approval() -> None:
+    ok = {"name": "X", "run": ["h"], "approval": True, "continue_turn": True}
+    assert not _decl_findings(ok)
+    assert _decl_findings({"name": "X", "run": ["h"], "continue_turn": True})
+    assert _decl_findings({**ok, "continue_turn": "yes"})

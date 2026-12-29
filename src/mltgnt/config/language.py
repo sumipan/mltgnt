@@ -95,6 +95,11 @@ class LanguagePack:
     chat_approval_changed_line: str = (
         "{declaration}: not run, the declaration changed after the question was asked."
     )
+    chat_approval_follow_up_text: str = (
+        "[approval result] A person approved these actions and they ran:\n"
+        "{results}\nTell the person what was done and continue."
+    )
+    chat_approval_follow_up_line: str = "- {declaration}: {result}"
     chat_approval_unreadable_text: str = (
         "Not run: the stored approval for this question could not be read."
     )

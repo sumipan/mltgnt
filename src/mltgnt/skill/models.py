@@ -50,6 +50,7 @@ class Declaration:
     needs: tuple[str, ...] = ()
     approval: bool = False
     memory: bool = False
+    continue_turn: bool = False
 
 
 @dataclass(frozen=True)

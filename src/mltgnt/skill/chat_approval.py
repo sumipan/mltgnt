@@ -61,6 +61,7 @@ class _StoredApproval:
     context: dict[str, Any]
     lines: tuple[_StoredLine, ...]
     extra: dict[str, Any] | None
+    persona: str | None = None
 
 
 def chat_approval_store(state_dir: Path) -> AskStore:
@@ -83,6 +84,7 @@ def _dump_payload(
     pending: Sequence[DeclaredLine],
     context: Mapping[str, Any],
     extra: Mapping[str, Any] | None,
+    persona_id: str | None = None,
 ) -> dict:
     payload: dict[str, Any] = {
         "kind": _KIND,
@@ -101,6 +103,8 @@ def _dump_payload(
     }
     if extra is not None:
         payload["extra"] = dict(extra)
+    if persona_id is not None:
+        payload["persona"] = persona_id
     return payload
 
 
@@ -116,6 +120,9 @@ def _parse_payload(raw: Any) -> tuple[_StoredApproval | None, str]:
     extra = raw.get("extra")
     if extra is not None and not isinstance(extra, dict):
         return None, "extra is not an object"
+    persona = raw.get("persona")
+    if persona is not None and not isinstance(persona, str):
+        return None, "persona is not a string"
     lines: list[_StoredLine] = []
     for item in items:
         if not isinstance(item, dict):
@@ -133,7 +140,7 @@ def _parse_payload(raw: Any) -> tuple[_StoredApproval | None, str]:
         ):
             return None, "line has wrong field types"
         lines.append(_StoredLine(skill, name, kind, tuple(run), item.get("payload")))
-    return _StoredApproval(context, tuple(lines), extra), ""
+    return _StoredApproval(context, tuple(lines), extra, persona), ""
 
 
 def _idempotency_key(message_id: str, index: int) -> str:
@@ -168,6 +175,7 @@ def post_approval_ask(
     expires_at: datetime | None = None,
     language: LanguagePack | None = None,
     extra: Mapping[str, Any] | None = None,
+    persona_id: str | None = None,
 ) -> ChatApprovalPost:
     if language is None:
         language = get_language_pack()
@@ -182,7 +190,7 @@ def post_approval_ask(
             "audience is empty",
             hint="pass the user ids that may approve, usually the author of the message",
         )
-    payload = _dump_payload(pending, context, extra)
+    payload = _dump_payload(pending, context, extra, persona_id)
     try:
         json.dumps(payload)
     except (TypeError, ValueError) as exc:
@@ -247,6 +255,7 @@ def chat_approval_reaction_hook(
     clock: Callable[[], datetime] | None = None,
     runner: Callable[[Callable[[], None]], None] | None = None,
     language: LanguagePack | None = None,
+    start_turn: Callable[..., str] | None = None,
 ) -> Callable[[Any], None]:
     now_factory = clock or (lambda: datetime.now(UTC))
     run_in = runner or _default_runner
@@ -313,6 +322,8 @@ def chat_approval_reaction_hook(
             post_result(ask, "\n".join(failures), stored.extra)
             return
         results: list[str] = []
+        shown: list[tuple[str, str]] = []
+        all_done = True
         for index, (line, _item) in enumerate(rebuilt):
             name = line.declaration.name
             try:
@@ -331,14 +342,53 @@ def chat_approval_reaction_hook(
                 )
                 result = DeclarationResult(status="failed", detail=str(exc))
             if result.status == "done":
-                results.append(
-                    result.text.strip()
-                    or lang.chat_approval_done_line.replace("{declaration}", name)
+                done_text = result.text.strip() or lang.chat_approval_done_line.replace(
+                    "{declaration}", name
                 )
+                results.append(done_text)
+                shown.append((name, done_text))
             else:
+                all_done = False
                 results.append(
                     lang.chat_approval_failed_line.replace("{declaration}", name)
                     .replace("{detail}", result.detail or result.status)
+                )
+        wants = any(line.declaration.continue_turn for line, _ in rebuilt)
+        if wants and all_done:
+            if start_turn is None:
+                _log.warning(
+                    "continue_turn set on %s but no start_turn connected; posting the result",
+                    ", ".join(line.declaration.name for line, _ in rebuilt),
+                )
+            else:
+                follow_up = lang.chat_approval_follow_up_text.replace(
+                    "{results}",
+                    "\n".join(
+                        lang.chat_approval_follow_up_line.replace(
+                            "{declaration}", n
+                        ).replace("{result}", r)
+                        for n, r in shown
+                    ),
+                )
+                try:
+                    outcome = start_turn(
+                        ask.space,
+                        ask.thread or ask.message_id,
+                        follow_up,
+                        persona_id=stored.persona,
+                        key="chat-approval-follow-up-" + ask.message_id,
+                    )
+                except Exception:
+                    _log.exception(
+                        "chat approval follow-up turn raised for %s", ask.message_id
+                    )
+                    outcome = "failed"
+                if outcome in ("ran", "queued"):
+                    return
+                _log.error(
+                    "chat approval follow-up turn for %s did not start (%s); posting the result",
+                    ask.message_id,
+                    outcome,
                 )
         post_result(ask, "\n".join(results), stored.extra)
 

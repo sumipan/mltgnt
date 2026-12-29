@@ -224,9 +224,24 @@
             "type": "boolean",
             "default": false,
             "description": "When true, the payload of this line is stored in persona memory in place of the posted text of a scheduled job. Needs payload text, no run, and at most one such entry per skill."
+          },
+          "continue_turn": {
+            "type": "boolean",
+            "default": false,
+            "description": "When true, after a person approves and every line of the question ran, the conversation goes on with one follow-up turn instead of posting the result text. Needs approval: true."
           }
         },
         "allOf": [
+          {
+            "if": {
+              "required": ["continue_turn"],
+              "properties": {"continue_turn": {"const": true}}
+            },
+            "then": {
+              "required": ["approval"],
+              "properties": {"approval": {"const": true}}
+            }
+          },
           {
             "if": {
               "required": ["memory"],

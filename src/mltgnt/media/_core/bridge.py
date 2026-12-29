@@ -14,7 +14,7 @@ import threading
 import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from uuid import uuid4
 
 from mltgnt._source_markers import strip_leading_source_marker
@@ -85,6 +85,45 @@ class MediaBridge:
         if result is None or result.kind != "task" or not result.task_ref:
             self.release(event.space_id, event.conversation_id)
         return result
+
+    def start_turn(
+        self,
+        space: str,
+        thread: str,
+        text: str,
+        *,
+        persona_id: str | None = None,
+        key: str,
+    ) -> Literal["ran", "queued", "failed"]:
+        """Start one turn in a thread without an inbound message.
+
+        ``"ran"``: the turn ran now. ``"queued"``: a turn is in progress, the text
+        runs with the next drained turn (which has no ``persona_id``). ``"failed"``:
+        the inbox is full or the handler raised. ``key`` is a unique string; a second
+        admission of the same key while queued is dropped.
+        """
+        conversation_id = id_map.to_conversation_id(space, thread)
+        admission = thread_queue.admit(conversation_id, text, message_ts=key, author="")
+        if admission.status == "queued":
+            return "queued"
+        if admission.status != "accepted":
+            _log.error(
+                "[bridge] start_turn rejected conversation_id=%s status=%s",
+                conversation_id,
+                admission.status,
+            )
+            return "failed"
+        turn = TurnInput(
+            conversation_id=conversation_id,
+            text=text,
+            history=self._history(conversation_id),
+            persona_id=persona_id,
+            author_id=None,
+        )
+        result = self._run_turn(space, turn, ())
+        if result is None or result.kind != "task" or not result.task_ref:
+            self.release(space, conversation_id)
+        return "failed" if result is None else "ran"
 
     def handle_reaction(self, reaction: MediaReaction) -> None:
         """Forward a user reaction to hooks; no turn and no outbound media writes."""

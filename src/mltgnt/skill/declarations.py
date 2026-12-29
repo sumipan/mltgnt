@@ -432,6 +432,20 @@ def parse_declaration_item(item: dict) -> Declaration:
                 "is consumed by its handler and never reaches the recording step"
             ),
         )
+    continue_raw = item.get("continue_turn", False)
+    if not isinstance(continue_raw, bool):
+        raise DeclarationError(
+            [f"declaration {name!r} continue_turn must be true or false: {continue_raw!r}"],
+            hint="use `continue_turn: true` or `continue_turn: false`",
+        )
+    if continue_raw and approval_raw is not True:
+        raise DeclarationError(
+            [f"declaration {name!r} with continue_turn requires approval: true"],
+            hint=(
+                "set `approval: true` on the declaration, or remove `continue_turn`; "
+                "a follow-up turn starts only after a person approves"
+            ),
+        )
     return Declaration(
         name=name,
         run=run_tuple,
@@ -439,6 +453,7 @@ def parse_declaration_item(item: dict) -> Declaration:
         needs=tuple(needs_raw),
         approval=approval_raw,
         memory=memory_raw,
+        continue_turn=continue_raw,
     )
 
 

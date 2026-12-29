@@ -4,6 +4,7 @@
 
 ### Added
 
+- Opt-in follow-up turn after a chat approval: declaration key `continue_turn` (needs `approval: true`; invalid use raises `DeclarationError`), new `MediaBridge.start_turn(space, thread, text, *, persona_id=None, key)` returning `"ran"`, `"queued"` or `"failed"`, `start_turn=` of `chat_approval_reaction_hook` and `persona_id=` of `post_approval_ask`. When every line ran, the hook starts one turn instead of posting the result text; without `start_turn`, on failure, or when a line failed it posts the result as before. `LanguagePack` gains `chat_approval_follow_up_text` and `chat_approval_follow_up_line`. Approvals stored before this change still run.
 - `TurnResult.posted_message_id` (only for `kind="reply"`): a handler that already posted the reply returns its id, and `MediaBridge` does not post `text` again but records it in the history, marks the message done and runs `after_post`. `post_ask` and `post_approval_ask` take `extra=` (such as the persona display name and icon) and pass it to `client.post` only when set; `post_approval_ask` stores it so the "not run" notice and the result after approval use it too. Approvals stored before this change stay readable.
 
 ## [0.158.0] - 2026-12-29

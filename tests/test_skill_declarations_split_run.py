@@ -445,3 +445,24 @@ def test_run_marked_lines_not_enqueued(tmp_path, ghdag, mark):
     assert res.status == mark
     assert ghdag.orders == []
     assert not (tmp_path / "jobs" / "declarations").exists()
+
+
+def test_parse_continue_turn_accepted():
+    d = parse_declaration_item({"name": "X", "run": ["h"], "approval": True, "continue_turn": True})
+    assert d.continue_turn is True
+    assert parse_declaration_item({"name": "X"}).continue_turn is False
+
+
+@pytest.mark.parametrize(
+    "item",
+    [
+        {"name": "X", "run": ["h"], "approval": True, "continue_turn": "yes"},
+        {"name": "X", "run": ["h"], "continue_turn": True},
+        {"name": "X", "run": ["h"], "approval": False, "continue_turn": True},
+    ],
+)
+def test_parse_continue_turn_invalid(item):
+    with pytest.raises(DeclarationError) as ei:
+        parse_declaration_item(item)
+    assert ei.value.code == "SKILL_DECLARATION_INVALID"
+    assert ei.value.hint

@@ -374,3 +374,122 @@ def _break_extra(raw):
 
     walk(data)
     return json.dumps(data)
+
+
+# continue_turn: follow-up turn after approval
+
+
+class FakeStart:
+    def __init__(self, outcome="ran", raises=False):
+        self.outcome = outcome
+        self.raises = raises
+        self.calls = []
+
+    def __call__(self, space, thread, text, *, persona_id=None, key):
+        self.calls.append((space, thread, text, persona_id, key))
+        if self.raises:
+            raise RuntimeError("boom")
+        return self.outcome
+
+
+def _cont_skills(tmp_path):
+    return _skills(tmp_path, [_decl(continue_turn=True)])
+
+
+def test_continue_turn_starts_turn_and_posts_no_result(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path, persona_id="guide")
+    start = FakeStart()
+    _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post))
+    assert len(calls) == 1
+    assert len(start.calls) == 1
+    space, thread, text, persona, key = start.calls[0]
+    assert (space, thread, persona) == ("sp", "t1", "guide")
+    marker = LANG.chat_approval_follow_up_text.split("{results}")[0]
+    assert text.startswith(marker)
+    assert "SEND_IT" in text and "sent" in text
+    assert key.startswith("chat-approval-follow-up-")
+    assert len(client.posts) == 1
+
+
+def test_no_continue_turn_posts_result(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = FakeStart()
+    _hook(tmp_path, client, start_turn=start)(_react(post))
+    assert start.calls == []
+    assert client.posts[-1] == ("sent", "sp", "t1")
+
+
+def test_continue_turn_not_called_when_a_line_fails(tmp_path, monkeypatch):
+    monkeypatch.setattr(
+        "mltgnt.skill.chat_approval.run_declaration",
+        lambda line, **kw: DeclarationResult(status="failed", detail="bad"),
+    )
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = FakeStart()
+    _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post))
+    assert start.calls == []
+    assert "failed" in client.posts[-1][0]
+
+
+@pytest.mark.parametrize("name", ["x", "hourglass"])
+def test_continue_turn_not_called_on_cancel(tmp_path, calls, name):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = FakeStart()
+    _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post, name=name))
+    assert start.calls == [] and calls == []
+
+
+def test_continue_turn_once_for_double_reaction(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = FakeStart()
+    hook = _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)
+    hook(_react(post))
+    hook(_react(post))
+    assert len(start.calls) == 1
+
+
+@pytest.mark.parametrize("case", ["none", "failed", "raises"])
+def test_continue_turn_falls_back_to_result_post(tmp_path, calls, case):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = {
+        "none": None,
+        "failed": FakeStart("failed"),
+        "raises": FakeStart(raises=True),
+    }[case]
+    _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post))
+    assert client.posts[-1] == ("sent", "sp", "t1")
+
+
+def test_queued_start_posts_no_result(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=FakeStart("queued"))(_react(post))
+    assert len(client.posts) == 1
+
+
+def test_payload_without_persona_still_runs(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = FakeStart()
+    _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post))
+    assert start.calls[0][3] is None
+
+
+def test_persona_not_a_string_is_unreadable(tmp_path, calls):
+    import json
+    client = FakeClient()
+    post = _post(client, tmp_path, persona_id="guide")
+    path = tmp_path / "state" / "chat-approval-asks" / "asks.json"
+    raw = path.read_text()
+    assert '"persona": "guide"' in raw
+    path.write_text(raw.replace('"persona": "guide"', '"persona": 5'))
+    json.loads(path.read_text())
+    _hook(tmp_path, client)(_react(post))
+    assert calls == []
+    assert client.posts[-1][0] == LANG.chat_approval_unreadable_text
