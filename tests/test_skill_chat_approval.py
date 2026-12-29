@@ -431,7 +431,8 @@ def test_continue_turn_not_called_when_a_line_fails(tmp_path, monkeypatch):
     start = FakeStart()
     _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post))
     assert start.calls == []
-    assert "failed" in client.posts[-1][0]
+    expected = LANG.chat_approval_failed_line.replace("{declaration}", "SEND_IT").replace("{detail}", "bad")
+    assert client.posts[-1][0] == expected
 
 
 @pytest.mark.parametrize("name", ["x", "hourglass"])
@@ -441,6 +442,39 @@ def test_continue_turn_not_called_on_cancel(tmp_path, calls, name):
     start = FakeStart()
     _hook(tmp_path, client, skills=_cont_skills(tmp_path), start_turn=start)(_react(post, name=name))
     assert start.calls == [] and calls == []
+    assert len(client.posts) == 1
+
+
+def test_continue_turn_not_called_on_expiry(tmp_path, calls):
+    late = NOW + CHAT_APPROVAL_LIFETIME + timedelta(minutes=1)
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    expire_asks(client=client, store=chat_approval_store(tmp_path / "state"),
+                receivers=(), now=late)
+    start = FakeStart()
+    hook = chat_approval_reaction_hook(
+        tmp_path / "state", client, skills=_cont_skills(tmp_path),
+        jobs_dir=tmp_path / "jobs", exec_done_dir=tmp_path / "done",
+        clock=lambda: late, runner=lambda fn: fn(), start_turn=start,
+    )
+    hook(_react(post))
+    assert start.calls == [] and calls == []
+    assert len(client.posts) == 1
+
+
+def test_continue_turn_not_called_on_late_reaction(tmp_path, calls):
+    late = NOW + CHAT_APPROVAL_LIFETIME + timedelta(minutes=1)
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    start = FakeStart()
+    hook = chat_approval_reaction_hook(
+        tmp_path / "state", client, skills=_cont_skills(tmp_path),
+        jobs_dir=tmp_path / "jobs", exec_done_dir=tmp_path / "done",
+        clock=lambda: late, runner=lambda fn: fn(), start_turn=start,
+    )
+    hook(_react(post))
+    assert start.calls == [] and calls == []
+    assert len(client.posts) == 1
 
 
 def test_continue_turn_once_for_double_reaction(tmp_path, calls):
