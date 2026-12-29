@@ -11,7 +11,7 @@ from typing import Any, Iterator, Literal
 from ghdag.io import file_lock
 
 from mltgnt.exceptions import MltgntError
-from mltgnt.scheduler.state import atomic_write_text
+from mltgnt._atomic_write import atomic_write_text
 
 AskStatus = Literal["open", "answered", "expired"]
 
