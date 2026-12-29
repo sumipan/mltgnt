@@ -381,7 +381,6 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). |
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. |
 | `mltgnt.memory.turn_records` | Episode dedupe keys and tool trace formatting for turn records. |
-| `mltgnt.skill.chat_approval` | Reaction approval for `approval: true` declarations of a chat reply (`post_approval_ask`, `chat_approval_reaction_hook`, `chat_approval_store`). |
 | `mltgnt.patrol.asks` | Patrol stamp asks (`patrol_ask_store`, `apply_patrol_ask_answer`, `patrol_reaction_hook` for `HookRegistry.on_reaction`). |
 | `mltgnt.patrol.contract` | Patrol speak reply parsing (`Reply`, `Violation`, `parse_reply`). |
 | `mltgnt.patrol.replies` | JSONL inbox for human thread replies (patrol ack pipeline). |
@@ -411,6 +410,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.skill._fence` | Host skill-name fence checks (private). |
 | `mltgnt.skill._import_fence` | Skill script import fence checks (private). |
 | `mltgnt.skill._portable` | Portable skill stage checks (private). |
+| `mltgnt.skill.chat_approval` | Reaction approval for `approval: true` declarations of a chat reply (`post_approval_ask`, `chat_approval_reaction_hook`, `chat_approval_store`). |
 | `mltgnt.skill.catalog` | Build a skills catalog from git history and SKILL.md at a fixed revision. |
 | `mltgnt.skill.command_tools` | Skill command declarations as LLM-invoked tools. |
 | `mltgnt.skill.commands` | mltgnt.skill.commands — SKILL.md commands frontmatter parse and argv resolution. |
@@ -774,6 +774,7 @@ DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) an
 | Module | Names |
 |--------|-------|
 | `mltgnt.skill` | `SkillMeta`, `check_fence(skills_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[tuple[str, Finding]]`, `check_import_fence(skills_dir, tools_ledger, ledger, packages, *, tools_ref=None, ledger_ref=None) -> list[str]`, `check_portable(skills_dir, ledger, packages, root_envs, *, ledger_ref=None) -> tuple[list[SkillStage], list[tuple[str, Finding]]]`, `discover(paths, entry_file="SKILL.md", *, diagnostics_dir=None) -> dict[str, SkillMeta]`, `load(meta) -> SkillFile`, `missing_requires(skills, *, provided) -> dict[str, list[str]]`, `run(skill, persona, arguments, chat_input, extra_context=None) -> SkillRunResult`, `load_script(path) -> ModuleType` (imports a script below a `scripts/` directory; sibling modules such as `_host` resolve against that directory only, and `sys.path` and the sibling `sys.modules` entries are restored afterwards) |
+| `mltgnt.skill.chat_approval` | `CHAT_APPROVAL_LIFETIME`, `ChatApprovalPost` (`ask`, `message_id`, `pending`), `chat_approval_store(state_dir) -> AskStore`, `post_approval_ask(client, store, *, space, thread, body, lines, context, audience, now, expires_at=None, language=None) -> ChatApprovalPost`, `chat_approval_reaction_hook(state_dir, client, *, skills, jobs_dir, exec_done_dir, timeout=120.0, clock=None, runner=None, language=None)` |
 
 `Outcome` (`ok`, `skipped`, `failed`) is only importable from `mltgnt.skill.outcome`; Scheduled skill runs use `run_skill` in `mltgnt.scheduler.actions.skill`.
 
@@ -807,7 +808,6 @@ The command runs with the host root as working directory, no standard input, and
 |--------|-------|
 | `mltgnt.scheduler` | `PersonaScheduler`, `ScheduleJob` (`ScheduleJob.from_dict(raw, default_timezone=...)`), `atomic_write_text(path, text)`, `load_schedule_jobs(yaml_path, *, default_timezone) -> list[ScheduleJob]` |
 | `mltgnt.patrol` | `ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`, `ack_reply_result(state_dir, job_id, space, thread, now, *, text=None) -> AckReplyResult` (`target_ids`, `approval_id`) |
-| `mltgnt.skill.chat_approval` | `CHAT_APPROVAL_LIFETIME`, `ChatApprovalPost` (`ask`, `message_id`, `pending`), `chat_approval_store(state_dir) -> AskStore`, `post_approval_ask(client, store, *, space, thread, body, lines, context, audience, now, expires_at=None, language=None) -> ChatApprovalPost`, `chat_approval_reaction_hook(state_dir, client, *, skills, jobs_dir, exec_done_dir, timeout=120.0, clock=None, runner=None, language=None)` |
 | `mltgnt.patrol.asks` | `apply_patrol_ask_answer(state_dir, ask, now)`, `patrol_ask_store(state_dir) -> AskStore`, `patrol_reaction_hook(state_dir, client, *, clock=None)` |
 
 ```text

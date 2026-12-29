@@ -217,12 +217,14 @@ def test_answer_after_restart_uses_disk_only(tmp_path, calls):
     assert calls[0][2]["context"] == {"k": "v"}
 
 
-@pytest.mark.parametrize("case", ["removed", "run", "approval", "payload"])
+@pytest.mark.parametrize("case", ["removed", "skill_removed", "run", "approval", "payload"])
 def test_missing_or_changed_declaration_fails_without_running(tmp_path, calls, case):
     client = FakeClient()
     post = _post(client, tmp_path, names=("SEND_IT", "SEND_TOO"))
     if case == "removed":
         skills = {}
+    elif case == "skill_removed":
+        skills = _skills(tmp_path, [_decl()])
     else:
         change = {"run": dict(run=("false",)), "approval": dict(approval=False),
                   "payload": dict(payload="json")}[case]
