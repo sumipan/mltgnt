@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## [0.158.0] - 2026-12-29
+
 ### Breaking changes
 
 - `PersonaScheduler(actions={...})` is removed; passing it raises `ConfigError` (`CONFIG_INVALID`). A schedule `action` must now be one of `noop`, `skill`, `turn`, `patrol`, `memory_dream` or `memory_reflect`; any other value fails at load with `ScheduleConfigError` (`SCHEDULE_INVALID`) and the schema `action` is an enum. Before: `PersonaScheduler(actions={"health_check": fn})` with `action: health_check`. After: a script-only skill `health-check` run with `action: skill` and `action_args: {skill: health-check}`. `ActionFn` is no longer imported by `mltgnt.scheduler`.
@@ -77,6 +79,41 @@
 ### Changed
 
 - `ConfigError` raised by `SkillConfig`, `NotesCommitConfig`, `HostRoots` and `set_host_roots` now carries a `hint` with a correct example; codes and messages are unchanged.
+- env: route environment reads outside media through mltgnt.env
+- ghdag: use ghdag public cancel, engine-paused and done-code names
+- persona: remove unused formatter and resolve modules
+- media: remove Matrix references outside its package
+- agent: remove unused deterministic_gate, dispatch_decision and dispatch_preflight modules
+- media: share safe_asset_path, parse_event_id and _validate_identifier
+- remove unused validate_tool_refs, slack_post_kwargs_from_meta and other dead code
+- media: remove the Matrix medium
+- skill: remove the unused matcher module and its helper types
+- **Breaking:** routing: remove unused agentic_discover and judge_for_discover
+- **Breaking:** memory: remove unused relevance, sufficiency and iterative read functions
+- readme: reorder sections and remove repeated and historical text
+- readme: rewrite intro parts from pyproject and add a test that runs the Quick Start
+- readme: align Architecture and Extension Points sections with the code
+- readme: align Configuration section with the code
+- readme: remove rows for pipeline and skill I/O type check that no longer exist
+- env: read media environment through mltgnt.env and reject unknown room keys with HUB_UNKNOWN_KEY
+- readme: rewrite Scheduler jobs section to match the code
+- readme: rewrite CLI Reference and Public API to match the code
+- readme: mark signature listings as text and fold per-command exit codes into the exit code table
+- readme: fix doubled period in skill lint paragraph
+- readme: rewrite Error Reference, add Troubleshooting, and rewrite llms.txt to match the source
+- cli: import fence checks from public package exports
+- readme: point import guidance at public modules and check the tables against __all__
+- agent: remove the unused work loop and rewrite the Quick Start around PersonaTurnHandler
+- readme: list the files mltgnt writes in the memory directories
+- **Breaking:** api: remove callable forms of post kwargs, persona routing, memory dir and episode id
+- remove unused modules and helpers
+- readme: document on_inbound hook exception behaviour
+- readme: list missing __all__ names and SKILL_SCRIPT_* codes
+- readme: fix trailing cell in SKILL_SCRIPT error code row
+- readme: fix EventReceiver user, add script_loader row, correct urgent rules
+- readme: add Concepts section on skills, status line, patrol and startup checks
+- readme: explain memory, reflection, turn flow and restart recovery in Architecture
+- skill: place chat_approval rows with the skill modules; test removed declaration
 
 ### Internal
 
@@ -86,6 +123,60 @@
 - Environment reads outside `media` go through `mltgnt.env`. A convention test rejects new `os.environ` / `os.getenv` reads elsewhere. Behavior does not change.
 - `HubMediaConfig` and `WebChatMediaConfig` now raise `MediaConfigError` (a `ConfigError` and `ValueError`, code `MEDIA_CONFIG_INVALID`, hint `field: <name>`) for invalid field values, instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.
 - Patrol `quiet` settings and observations now raise `PatrolConfigError` (a `ConfigError` and `ValueError`, code `PATROL_CONFIG_INVALID`, hint `field: <name>`) instead of a bare `ValueError`. The messages are unchanged and existing `except ValueError` handlers keep working.
+
+### Added
+
+- media: raise MediaConfigError from media config validation
+- config: add hints to ConfigError raised by skill, notes commit and host roots config
+- patrol: raise PatrolConfigError with field hints for quiet config and observation
+- errors: add hints to PersonaScheduler, PersonaTurnHandler and schedule run-once ConfigError
+- memory: stamp dream summary updated_at in the scheduler time zone
+- memory: list imported names in __all__ of memory format, commit and dream modules
+- memory: list imported names in __all__ of remaining memory and session modules
+- config: list imported names in __all__ across the package and add a whole-package convention test
+- io: write four remaining files atomically and report os.O_EXCL in the ghdag.io convention test
+- api: drop internal helpers from public exports and remove PersonaTurnHandler should_record
+- hub: raise HubMessageError with code and hint for invalid hub envelope fields
+- skill: remove MLTGNT_DEFAULT_ENGINE and reject unknown frontmatter keys on load
+- scheduler: remove append_memory_fn from PersonaScheduler in favor of record_memory
+- memory: use flock via ghdag.io.file_lock for the persona memory lock
+- scheduler: load a directory of schedule files and reject duplicate job ids
+- skill: let a declaration with memory: true replace the text a scheduled job records
+- scheduler: add daily_thread job key to group a day's posts in one thread
+- skill: add turn_context frontmatter that adds text to each conversation turn
+- scheduler: report scheduled posts to event_receivers as RunEvent
+- skill: add load_script to import skill scripts with per-skill sibling modules
+- skill: add turn_context_skills allow list and conversation env for turn_context scripts
+- ci: raise numpy and scikit-learn lower bounds and test them in lowest-deps
+- ask: raise AskInputError and MediaConfigError with hints for argument errors
+- **Breaking:** config: remove enqueue, notify_channel_resolver, declaration_context and requires_skip_message arguments
+- skill: add lint hints for V3/V13/V14/V17/V18/V19 and LOAD, unify skill path
+- daemon: name PID file and holder PID in lock refusal error
+- **Breaking:** scheduler: write mltgnt job records to mltgnt-records.jsonl
+- scheduler: give scheduled skill jobs the commands of the skill they run
+- **Breaking:** scheduler: reject custom actions; unknown action fails at load
+- skill: refuse replies holding more than one mltgnt-tool block
+- skill: approve chat-reply declarations by reaction question
+
+### Fixed
+
+- cli: name the failing flag in factory resolution errors
+- conversation: report unreadable store directories as CONVERSATION_STORE_READ_FAILED
+- conversation: wrap store planning read errors and align hints and docs
+- hub: add hints to hub server config errors and handle non-UTF-8 files
+- cli: add hints to skill and fence ConfigError and handle non-UTF-8 explain result
+- cli: point unrecognized-argument hint at the called subcommand
+- session_compact: skip compaction when the LLM returns an empty summary
+- scheduler: report non-integer timeout/interval and non-UTF-8 schedule files as ScheduleConfigError
+- skill: raise DependencyError with hints from catalog build failures
+- conversation: raise NotConfiguredError with hint from thread_index and session_compact
+- scheduler: reject wrong-typed id, enabled, depends_on, on_chain_failure and add hints to schedule errors
+- memory: import file_lock via mltgnt.config to satisfy the L3 ghdag contract
+- ci: launch pytest via console script and collect whole suite in affected-tests stage
+- scheduler: annotate post extra kwargs as dict[str, Any] for mypy
+- skill: pass the turn_context env deny list in from the agent layer
+- media: treat an on_inbound hook exception as handled so no turn starts
+- ask: import atomic_write_text from the layer below scheduler
 
 ## v0.157.0 - 2026-12-25
 
