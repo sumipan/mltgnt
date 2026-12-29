@@ -8,6 +8,7 @@ import threading
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -625,7 +626,7 @@ def resume_approved_asks(
             continue
         _log.info("resuming chat approval %s", ask.message_id)
         handed.append(ask.message_id)
-        run_in(lambda a=ask: _drive(a, deps, resume=True))
+        run_in(partial(_drive, ask, deps, resume=True))
     _remove_orphans(state_dir, {a.message_id for a in asks})
     if not handed:
         _log.debug("no chat approval run to resume")
