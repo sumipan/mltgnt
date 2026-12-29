@@ -31,10 +31,12 @@ class FakeClient:
     posts: list = field(default_factory=list)
     reacts: list = field(default_factory=list)
     updates: list = field(default_factory=list)
+    extras: list = field(default_factory=list)
     n: int = 0
 
-    def post(self, text, space, thread):
+    def post(self, text, space, thread, *, extra=None):
         self.n += 1
+        self.extras.append(extra)
         self.posts.append((text, space, thread))
         return f"{space}:{self.n}"
 
@@ -49,8 +51,10 @@ class FakeClient:
 class NoReactClient:
     def __init__(self):
         self.posts = []
+        self.extras = []
 
-    def post(self, text, space, thread):
+    def post(self, text, space, thread, *, extra=None):
+        self.extras.append(extra)
         self.posts.append((text, space, thread))
         return "m1"
 
@@ -297,3 +301,76 @@ def test_default_runner_does_not_block_hook(tmp_path, monkeypatch):
         if t.name == "mltgnt-chat-approval":
             t.join(5)
     assert client.posts[-1][0] == "sent"
+
+
+E = {"username": "persona", "icon_emoji": ":cat:"}
+
+
+def test_extra_reaches_question_and_result(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path, extra=E)
+    assert client.extras == [E]
+    _hook(tmp_path, client)(_react(post))
+    assert client.posts[-1][0] == "sent"
+    assert client.extras == [E, E]
+
+
+def test_extra_reaches_failure_list(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path, extra=E)
+    _hook(tmp_path, client, skills={})(_react(post))
+    assert "not run" in client.posts[-1][0]
+    assert client.extras[-1] == E
+
+
+def test_extra_reaches_not_run_notice(tmp_path):
+    client = NoReactClient()
+    _post(client, tmp_path, extra=E)
+    assert client.extras == [E]
+
+
+def test_payload_without_extra_still_runs(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path)
+    path = tmp_path / "state" / "chat-approval-asks" / "asks.json"
+    assert '"extra"' not in path.read_text()
+    _hook(tmp_path, client)(_react(post))
+    assert [c[1] for c in calls] == ["to SEND_IT"]
+    assert client.extras == [None, None]
+
+
+def test_unserialisable_extra_raises_and_posts_nothing(tmp_path):
+    client = FakeClient()
+    with pytest.raises(AskInputError):
+        _post(client, tmp_path, extra={"x": object()})
+    assert client.posts == []
+
+
+def test_extra_not_an_object_is_unreadable(tmp_path, calls):
+    client = FakeClient()
+    post = _post(client, tmp_path, extra=E)
+    path = tmp_path / "state" / "chat-approval-asks" / "asks.json"
+    raw = path.read_text()
+    assert '"extra": {' in raw
+    path.write_text(_break_extra(raw))
+    _hook(tmp_path, client)(_react(post))
+    assert calls == []
+    assert client.posts[-1][0] == LANG.chat_approval_unreadable_text
+
+
+def _break_extra(raw):
+    import json
+    data = json.loads(raw)
+
+    def walk(o):
+        if isinstance(o, dict):
+            if o.get("kind") == "chat_declaration_approval":
+                o["extra"] = "oops"
+            for v in o.values():
+                walk(v)
+        elif isinstance(o, list):
+            for v in o:
+                walk(v)
+
+    walk(data)
+    return json.dumps(data)

@@ -246,3 +246,25 @@ def test_handler_failure_marks_message_failed_and_leaves_conversation_idle(confi
     assert ("m1", Status.FAILED) in client.statuses
     assert client.posts == []
     assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_already_posted_reply_is_not_posted_again(config: MediaConfig) -> None:
+    client = RecordingClient()
+    handler = ScriptedHandler(TurnResult(kind="reply", text="body", posted_message_id="m-posted"))
+    hooks = HookRegistry()
+    seen: list[tuple[TurnResult, str | None]] = []
+    hooks.after_post(lambda result, mid: seen.append((result, mid)))
+    bridge = _bridge(client, handler, config, hooks)
+    bridge.handle_event(_event())
+    assert client.posts == []
+    assistant = [t for t in session_store.load_turns(CONV) if t["role"] == "assistant"]
+    assert [t["text"] for t in assistant] == ["body"]
+    assert ("m1", Status.DONE) in client.statuses
+    assert len(seen) == 1 and seen[0][1] == "m-posted"
+
+
+def test_posted_message_id_validation() -> None:
+    with pytest.raises(TypeError):
+        TurnResult(kind="task", task_ref="t", posted_message_id="m1")
+    with pytest.raises(TypeError):
+        TurnResult(kind="reply", posted_message_id="")

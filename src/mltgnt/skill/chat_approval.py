@@ -60,14 +60,31 @@ class _StoredLine:
 class _StoredApproval:
     context: dict[str, Any]
     lines: tuple[_StoredLine, ...]
+    extra: dict[str, Any] | None
 
 
 def chat_approval_store(state_dir: Path) -> AskStore:
     return AskStore(state_dir / "chat-approval-asks")
 
 
-def _dump_payload(pending: Sequence[DeclaredLine], context: Mapping[str, Any]) -> dict:
-    return {
+def _post(
+    client: MediaClient,
+    text: str,
+    space: str,
+    thread: str | None,
+    extra: Mapping[str, Any] | None,
+) -> str | None:
+    if extra is not None:
+        return client.post(text, space, thread, extra=extra)
+    return client.post(text, space, thread)
+
+
+def _dump_payload(
+    pending: Sequence[DeclaredLine],
+    context: Mapping[str, Any],
+    extra: Mapping[str, Any] | None,
+) -> dict:
+    payload: dict[str, Any] = {
         "kind": _KIND,
         "version": _VERSION,
         "context": dict(context),
@@ -82,6 +99,9 @@ def _dump_payload(pending: Sequence[DeclaredLine], context: Mapping[str, Any]) -
             for line in pending
         ],
     }
+    if extra is not None:
+        payload["extra"] = dict(extra)
+    return payload
 
 
 def _parse_payload(raw: Any) -> tuple[_StoredApproval | None, str]:
@@ -93,6 +113,9 @@ def _parse_payload(raw: Any) -> tuple[_StoredApproval | None, str]:
     items = raw.get("lines")
     if not isinstance(context, dict) or not isinstance(items, list) or not items:
         return None, "context or lines missing"
+    extra = raw.get("extra")
+    if extra is not None and not isinstance(extra, dict):
+        return None, "extra is not an object"
     lines: list[_StoredLine] = []
     for item in items:
         if not isinstance(item, dict):
@@ -110,7 +133,7 @@ def _parse_payload(raw: Any) -> tuple[_StoredApproval | None, str]:
         ):
             return None, "line has wrong field types"
         lines.append(_StoredLine(skill, name, kind, tuple(run), item.get("payload")))
-    return _StoredApproval(context, tuple(lines)), ""
+    return _StoredApproval(context, tuple(lines), extra), ""
 
 
 def _idempotency_key(message_id: str, index: int) -> str:
@@ -144,6 +167,7 @@ def post_approval_ask(
     now: datetime,
     expires_at: datetime | None = None,
     language: LanguagePack | None = None,
+    extra: Mapping[str, Any] | None = None,
 ) -> ChatApprovalPost:
     if language is None:
         language = get_language_pack()
@@ -158,13 +182,13 @@ def post_approval_ask(
             "audience is empty",
             hint="pass the user ids that may approve, usually the author of the message",
         )
-    payload = _dump_payload(pending, context)
+    payload = _dump_payload(pending, context, extra)
     try:
         json.dumps(payload)
     except (TypeError, ValueError) as exc:
         raise AskInputError(
-            f"context or payload is not JSON-serialisable: {exc}",
-            hint="pass JSON values only; the context is stored on disk until the answer",
+            f"context, payload or extra is not JSON-serialisable: {exc}",
+            hint="pass JSON values only; the context, payload and extra are stored on disk until the answer",
         ) from exc
     names = tuple(ln.declaration.name for ln in pending)
     if expires_at is None:
@@ -191,6 +215,7 @@ def post_approval_ask(
             audience=audience,
             payload=payload,
             language=language,
+            extra=extra,
         )
     if ask is not None:
         return ChatApprovalPost(ask=ask, message_id=ask.message_id, pending=names)
@@ -201,7 +226,7 @@ def post_approval_ask(
             "{declarations}", ", ".join(names)
         )
     )
-    message_id = client.post(notice, space, thread)
+    message_id = _post(client, notice, space, thread, extra)
     if message_id is None:
         _log.error("could not post the not-run notice for %s", ", ".join(names))
     return ChatApprovalPost(ask=None, message_id=message_id, pending=names)
@@ -228,8 +253,8 @@ def chat_approval_reaction_hook(
     lang = language or get_language_pack()
     store = chat_approval_store(state_dir)
 
-    def post_result(ask: Ask, text: str) -> None:
-        if client.post(text, ask.space, ask.thread or ask.message_id) is None:
+    def post_result(ask: Ask, text: str, extra: Mapping[str, Any] | None) -> None:
+        if _post(client, text, ask.space, ask.thread or ask.message_id, extra) is None:
             _log.error(
                 "chat approval result post failed for %s; result lost: %s",
                 ask.message_id,
@@ -242,7 +267,7 @@ def chat_approval_reaction_hook(
             _log.warning(
                 "chat approval %s unreadable: %s", ask.message_id, reason
             )
-            post_result(ask, lang.chat_approval_unreadable_text)
+            post_result(ask, lang.chat_approval_unreadable_text, None)
             return
         rebuilt: list[tuple[DeclaredLine, _StoredLine]] = []
         failures: list[str] = []
@@ -285,7 +310,7 @@ def chat_approval_reaction_hook(
                 )
             )
         if failures:
-            post_result(ask, "\n".join(failures))
+            post_result(ask, "\n".join(failures), stored.extra)
             return
         results: list[str] = []
         for index, (line, _item) in enumerate(rebuilt):
@@ -315,7 +340,7 @@ def chat_approval_reaction_hook(
                     lang.chat_approval_failed_line.replace("{declaration}", name)
                     .replace("{detail}", result.detail or result.status)
                 )
-        post_result(ask, "\n".join(results))
+        post_result(ask, "\n".join(results), stored.extra)
 
     def receiver(ask: Ask) -> None:
         payload = ask.payload

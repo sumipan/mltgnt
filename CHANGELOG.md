@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `TurnResult.posted_message_id` (only for `kind="reply"`): a handler that already posted the reply returns its id, and `MediaBridge` does not post `text` again but records it in the history, marks the message done and runs `after_post`. `post_ask` and `post_approval_ask` take `extra=` (such as the persona display name and icon) and pass it to `client.post` only when set; `post_approval_ask` stores it so the "not run" notice and the result after approval use it too. Approvals stored before this change stay readable.
+
 ## [0.158.0] - 2026-12-29
 
 ### Breaking changes

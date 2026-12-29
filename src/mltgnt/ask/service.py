@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import datetime
 from typing import Any, Protocol
 
@@ -107,6 +107,7 @@ def post_ask(
     audience: Sequence[str] = (),
     payload: Any = None,
     language: LanguagePack | None = None,
+    extra: Mapping[str, Any] | None = None,
 ) -> Ask | None:
     _validate_post_args(options, now, expires_at)
     if language is None:
@@ -121,7 +122,10 @@ def post_ask(
         for stamp, opt in zip(full_stamps, full_options, strict=True)
     ]
     body = text + "\n\n" + "\n".join(lines)
-    message_id = client.post(body, space, thread)
+    if extra is not None:
+        message_id = client.post(body, space, thread, extra=extra)
+    else:
+        message_id = client.post(body, space, thread)
     if message_id is None:
         return None
     for stamp in full_stamps:

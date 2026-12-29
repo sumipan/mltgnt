@@ -217,14 +217,18 @@ class MediaBridge:
                 self._set_status(message_ids, Status.WORKING)
                 return result
             reply_text = strip_leading_source_marker(result.text)
-            try:
-                posted = self._post(reply_text, space, thread, result.post_options)
-            except ValueError:
-                _log.error(
-                    "[bridge] reply post rejected conversation_id=%s", turn.conversation_id
-                )
-                self._set_status(message_ids, Status.FAILED)
-                return result
+            if result.posted_message_id is not None:
+                posted: str | None = result.posted_message_id
+            else:
+                try:
+                    posted = self._post(reply_text, space, thread, result.post_options)
+                except ValueError:
+                    _log.error(
+                        "[bridge] reply post rejected conversation_id=%s",
+                        turn.conversation_id,
+                    )
+                    self._set_status(message_ids, Status.FAILED)
+                    return result
             if posted:
                 session_store.append_turn(
                     turn.conversation_id, "assistant", reply_text, turn.persona_id

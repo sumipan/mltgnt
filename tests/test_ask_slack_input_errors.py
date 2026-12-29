@@ -130,3 +130,48 @@ def test_update_unknown_extra(tmp_path: Path):
     assert info.value.code == "MEDIA_EXTRA_UNKNOWN_KEY"
     assert "blocks" in info.value.hint
     _check(info.value)
+
+
+class _PostClient:
+    def __init__(self, with_extra):
+        self.calls = []
+        self._with_extra = with_extra
+
+    def react(self, message_id, name):
+        return True
+
+    def update(self, message_id, text):
+        return True
+
+
+def _fake_client(accepts_extra):
+    class C(_PostClient):
+        if accepts_extra:
+            def post(self, text, space, thread=None, *, extra=None):
+                self.calls.append((space, thread, extra))
+                return "m1"
+        else:
+            def post(self, text, space, thread=None):
+                self.calls.append((space, thread))
+                return "m1"
+
+    return C(accepts_extra)
+
+
+def _post_with(client, tmp_path, **kw):
+    return post_ask(
+        client, AskStore(tmp_path / "asks"), space="C1", thread=None, text="q",
+        options=(OPT,), now=NOW, expires_at=LATER, **kw,
+    )
+
+
+def test_post_ask_passes_extra(tmp_path):
+    client = _fake_client(True)
+    assert _post_with(client, tmp_path, extra={"username": "p"}) is not None
+    assert client.calls == [("C1", None, {"username": "p"})]
+
+
+def test_post_ask_without_extra_uses_three_arguments(tmp_path):
+    client = _fake_client(False)
+    assert _post_with(client, tmp_path) is not None
+    assert client.calls == [("C1", None)]
