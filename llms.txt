@@ -40,7 +40,7 @@ Stability: the `__all__` lists of these modules, `mltgnt.interfaces.media`, `mlt
 Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints help and exits `0`. Arguments and exit codes: [CLI Reference](README.md#cli-reference).
 
 - `mltgnt run --components MODULE:FUNCTION`: start host-provided daemon components under a PID lock (`--pid-file PATH` optional)
-- `mltgnt schedule run-once JOB_ID --scheduler MODULE:FUNCTION`: run one scheduled job once and print its `Outcome` (`--notify`, `--json` optional)
+- `mltgnt schedule run-once JOB_ID --scheduler MODULE:FUNCTION`: run one scheduled job once and print its `Outcome` (`--notify`, `--chain`, `--json` optional)
 - `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
 - `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
 - `mltgnt memory migrate --chat-dir PATH --timezone NAME`: migrate memory JSONL to the current storage format (`--dry-run`, `--skip-unreadable` optional)

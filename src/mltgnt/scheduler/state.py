@@ -2,11 +2,40 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
+import os
 import urllib.parse
+import uuid
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 from mltgnt._atomic_write import atomic_write_text as _atomic_write_text
+
+
+_log = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True)
+class RunningMarker:
+    """Contents of ``<state_dir>/running/<job_id>.json``."""
+
+    job_id: str
+    pid: int
+    started_at: datetime
+
+
+def pid_alive(pid: int) -> bool:
+    """Return True when a process with ``pid`` exists."""
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -43,6 +72,76 @@ class SchedulePaths:
 
     def running_path(self, job_id: str) -> Path:
         return self.running_dir / f"{job_id}.json"
+
+    def read_running(self, job_id: str) -> RunningMarker | None:
+        """Return the marker for ``job_id``; ``None`` when missing or unreadable."""
+        path = self.running_path(job_id)
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+            if not isinstance(data, dict):
+                return None
+            pid = data["pid"]
+            if isinstance(pid, bool) or not isinstance(pid, int):
+                return None
+            return RunningMarker(
+                job_id=str(data["job_id"]),
+                pid=pid,
+                started_at=datetime.fromisoformat(str(data["started_at"])),
+            )
+        except (OSError, ValueError, KeyError, TypeError):
+            return None
+
+    def claim_running(self, marker: RunningMarker) -> RunningMarker | None:
+        """Create the marker exclusively.
+
+        Returns ``None`` on success, or the holder when a live process owns it.
+        Markers of dead processes and unreadable markers are replaced.
+        """
+        path = self.running_path(marker.job_id)
+        self.running_dir.mkdir(parents=True, exist_ok=True)
+        payload = json.dumps(
+            {
+                "job_id": marker.job_id,
+                "started_at": marker.started_at.isoformat(timespec="seconds"),
+                "pid": marker.pid,
+            }
+        )
+        tmp = self.running_dir / f".{marker.job_id}.{uuid.uuid4().hex}.tmp"
+        try:
+            atomic_write_text(tmp, payload)
+            for attempt in range(2):
+                try:
+                    os.link(tmp, path)
+                    return None
+                except FileExistsError:
+                    pass
+                holder = self.read_running(marker.job_id)
+                if holder is not None and pid_alive(holder.pid):
+                    return holder
+                if attempt == 1:
+                    break
+                reason = (
+                    "unreadable marker"
+                    if holder is None
+                    else f"process {holder.pid} is not running"
+                )
+                _log.warning(
+                    "removing stale running file %s: %s", path, reason
+                )
+                path.unlink(missing_ok=True)
+            holder = self.read_running(marker.job_id)
+            if holder is not None:
+                return holder
+            return RunningMarker(marker.job_id, 0, marker.started_at)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+    def release_running(self, job_id: str, pid: int) -> None:
+        """Remove the marker only when it names ``pid``."""
+        holder = self.read_running(job_id)
+        if holder is None or holder.pid != pid:
+            return
+        self.running_path(job_id).unlink(missing_ok=True)
 
     def done_path(self, job_id: str, d: date) -> Path:
         return self.done_dir / f"{job_id}_{d.isoformat()}.done"

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import subprocess
+import sys
 import threading
 import time
 from datetime import UTC, date, datetime
@@ -545,7 +548,14 @@ def test_declaration_receiver_failure_marks_job_failed(tmp_path):
 def test_start_clears_stale_running_files(tmp_path):
     stale = paths(tmp_path).running_path("old")
     stale.parent.mkdir(parents=True)
-    stale.write_text('{"job_id": "old", "pid": 1}', encoding="utf-8")
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    stale.write_text(
+        json.dumps(
+            {"job_id": "old", "pid": child.pid, "started_at": "2030-01-15T12:00:00+00:00"}
+        ),
+        encoding="utf-8",
+    )
     sched, client = make(tmp_path, [job()], actions={"act": lambda j: Outcome.ok("t")})
     sched.start_background()
     try:

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import logging
 import os
+import subprocess
+import sys
 import threading
 from datetime import date, datetime, timezone, UTC
 from pathlib import Path
@@ -216,8 +218,15 @@ def test_start_background_clears_only_foreign_running_markers(tmp_path):
     paths.running_dir.mkdir(parents=True)
     stale = paths.running_path("stale")
     mine = paths.running_path("mine")
-    stale.write_text(json.dumps({"job_id": "stale", "pid": os.getpid() + 1}))
-    mine.write_text(json.dumps({"job_id": "mine", "pid": os.getpid()}))
+    child = subprocess.Popen([sys.executable, "-c", "pass"])
+    child.wait()
+    started = "2030-01-15T12:00:00+00:00"
+    stale.write_text(
+        json.dumps({"job_id": "stale", "pid": child.pid, "started_at": started})
+    )
+    mine.write_text(
+        json.dumps({"job_id": "mine", "pid": os.getpid(), "started_at": started})
+    )
     sched.start_background()
     try:
         assert not stale.exists()
@@ -359,6 +368,18 @@ def test_run_once_unknown_job_raises(tmp_path):
     with pytest.raises(MltgntError) as info:
         sched.run_once("missing")
     assert info.value.code == "SCHEDULE_JOB_NOT_FOUND"
+
+
+def test_run_once_unknown_job_hint_lists_valid_ids(tmp_path):
+    sched, _ = build(
+        tmp_path,
+        job_yaml("a", **SCHEDULED) + job_yaml("b", **SCHEDULED),
+        actions={"probe": Probe()},
+    )
+    with pytest.raises(MltgntError) as info:
+        sched.run_once("missing")
+    assert info.value.code == "SCHEDULE_JOB_NOT_FOUND"
+    assert "Valid job ids: a, b" in info.value.hint
 
 
 # 7. reload_jobs

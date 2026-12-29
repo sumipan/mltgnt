@@ -647,7 +647,7 @@ jobs:
 | Command | Purpose |
 |---------|---------|
 | `mltgnt run` | Start host-provided daemon components under a PID lock until SIGINT or SIGTERM |
-| `mltgnt schedule run-once` | Run one scheduled job once, the way the scheduler runs it, without writing daemon state |
+| `mltgnt schedule run-once` | Run one scheduled job once, the way the scheduler runs it, without writing daemon state; refuses a job that is already running |
 | `mltgnt memory dream show` | Print `<chat-dir>/<persona>/memory/dream.json` as `=== <category> (source_entries: N) ===` sections |
 | `mltgnt memory dream forget` | Delete one category from a persona's dream summary |
 | `mltgnt memory migrate` | Migrate episodic and semantic JSONL under `--chat-dir` to the current storage format |
@@ -669,7 +669,7 @@ jobs:
 | Command | Arguments |
 |---------|-----------|
 | `run` | `--components MODULE:FUNCTION` (factory returning `DaemonComponent` objects, for example `myhost.daemon:components`); `--pid-file PATH` (default `/tmp/mltgnt_daemon.pid`) |
-| `schedule run-once` | `job_id`; `--scheduler MODULE:FUNCTION` (factory returning an unstarted `PersonaScheduler`); `--notify` (optional, post notifications); `--json` (optional, one JSON object on stdout) |
+| `schedule run-once` | `job_id`; `--scheduler MODULE:FUNCTION` (factory returning an unstarted `PersonaScheduler`); `--notify` (optional, post notifications); `--chain` (optional, also run chain_every_run dependents and wait for them); `--json` (optional, one JSON object on stdout) |
 | `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice |
 | `memory dream forget` | `persona`; `--category NAME`; `--chat-dir PATH`. Codes `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND` |
 | `memory migrate` | `--chat-dir PATH`; `--timezone NAME` (IANA zone for timestamps stored without one); `--dry-run` (optional); `--skip-unreadable` (optional, move unreadable lines to `<file>.unreadable.jsonl`) |
@@ -875,7 +875,7 @@ An instance may carry another code than its class default.
 |------|----------------|
 | `MLTGNT_ERROR`, `USAGE_INVALID` | A plain `MltgntError` with no specific code; an unknown option or missing argument on the command line |
 | `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY`, `MEDIA_EXTRA_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, a hub server room mapping has unknown keys, or `SlackClient` gets unknown `extra` keys; the hint names the field or lists the allowed keys (for `extra`, the allowed `extra` keys) |
-| `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid, has unknown keys or repeats a job id; `run-once` names an unknown job or one whose running marker exists |
+| `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING` | The schedule YAML is invalid, has unknown keys or repeats a job id; `run-once` names an unknown job (the hint lists the valid ids) or one whose running marker is held by a live process |
 | `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
 | `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter does not parse or has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails, or a declaration entry is invalid at load time |
 | `SKILL_SCRIPT_NOT_FOUND`, `SKILL_SCRIPT_OUTSIDE_SCRIPTS` | `load_script` gets a path that is not an existing file or cannot be loaded; the file has no parent directory named `scripts` (expected layout `<skill>/scripts/<name>.py`) |

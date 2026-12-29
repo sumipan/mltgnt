@@ -34,7 +34,13 @@ from mltgnt.scheduler.models import (
 )
 from mltgnt.memory import format_timestamp
 from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
-from mltgnt.scheduler.state import SchedulePaths, _hash_offset, atomic_write_text
+from mltgnt.scheduler.state import (
+    RunningMarker,
+    SchedulePaths,
+    _hash_offset,
+    atomic_write_text,
+    pid_alive,
+)
 
 _log = logging.getLogger(__name__)
 
@@ -54,6 +60,29 @@ _REMOVED_ARG_HINTS: dict[str, str] = {
 def exit_code_for_outcome(outcome: Outcome) -> int:
     """Map a skill ``Outcome`` to the process exit code used by scheduled skill runs."""
     return _exit_code_for(outcome)
+
+
+class _ChainWait:
+    """Tracks chained jobs started by one ``run_once`` call so it can wait for them."""
+
+    def __init__(self, jobs: Sequence[ScheduleJob], notify: bool) -> None:
+        self.jobs = list(jobs)
+        self.notify = notify
+        self._cond = threading.Condition()
+        self._count = 0
+
+    def add(self) -> None:
+        with self._cond:
+            self._count += 1
+
+    def done(self) -> None:
+        with self._cond:
+            self._count -= 1
+            self._cond.notify_all()
+
+    def wait(self) -> None:
+        with self._cond:
+            self._cond.wait_for(lambda: self._count <= 0)
 
 
 def _writes_daily_marks(job: ScheduleJob) -> bool:
@@ -210,6 +239,7 @@ class PersonaScheduler(BaseRunner):
         self._interval_last_fired: dict[str, datetime] = self.paths.load_all_interval_last_fired()
         self._running: set[str] = set()
         self._run_lock = threading.Lock()
+        self._busy_logged: dict[str, int] = {}
         self._stop = threading.Event()
         self._thread: Optional[threading.Thread] = None
 
@@ -861,31 +891,39 @@ class PersonaScheduler(BaseRunner):
 
         raise ValueError(f"Unsupported action: {job.action}")
 
-    def _fire_chain_every_run(self, upstream: ScheduleJob, d: date, output: str) -> None:
+    def _fire_chain_every_run(
+        self,
+        upstream: ScheduleJob,
+        d: date,
+        output: str,
+        chain_wait: Optional[_ChainWait] = None,
+    ) -> None:
         """Spawn every ``chain_every_run`` job that depends on ``upstream``.
 
         Unlike date-marked chains, these fire after *each* successful run of the
         upstream job and receive its output text as ``upstream_output``.
         """
-        with self._jobs_lock:
-            dependents = [
-                j
-                for j in self._jobs
-                if j.chain_every_run and j.enabled and upstream.id in j.depends_on
-            ]
+        if chain_wait is not None:
+            candidates = chain_wait.jobs
+        else:
+            with self._jobs_lock:
+                candidates = list(self._jobs)
+        dependents = [
+            j
+            for j in candidates
+            if j.chain_every_run and j.enabled and upstream.id in j.depends_on
+        ]
         for dep in dependents:
             _log.info("chain_every_run: %s -> %s", upstream.id, dep.id)
-            self._spawn_job(dep, d, upstream_output=output)
+            self._spawn_job(dep, d, upstream_output=output, chain_wait=chain_wait)
 
-    def _write_running(self, job_id: str) -> None:
+    def _write_running(self, job_id: str) -> Optional[RunningMarker]:
+        """Claim the running marker; return the holder when another process owns it."""
         try:
-            started_at = datetime.now(ZoneInfo(self._default_tz)).isoformat(
-                timespec="seconds"
+            started_at = datetime.now(ZoneInfo(self._default_tz))
+            return self.paths.claim_running(
+                RunningMarker(job_id=job_id, pid=os.getpid(), started_at=started_at)
             )
-            payload = json.dumps(
-                {"job_id": job_id, "started_at": started_at, "pid": os.getpid()}
-            )
-            atomic_write_text(self.paths.running_path(job_id), payload)
         except OSError as exc:
             _log.warning(
                 "failed to write running file for %s: %s; "
@@ -893,10 +931,11 @@ class PersonaScheduler(BaseRunner):
                 job_id,
                 exc,
             )
+            return None
 
     def _remove_running(self, job_id: str) -> None:
         try:
-            self.paths.running_path(job_id).unlink(missing_ok=True)
+            self.paths.release_running(job_id, os.getpid())
         except OSError as exc:
             _log.warning(
                 "failed to remove running file for %s: %s; "
@@ -905,21 +944,38 @@ class PersonaScheduler(BaseRunner):
                 exc,
             )
 
+    def _busy_reason(self, job_id: str) -> Optional[str]:
+        with self._run_lock:
+            if job_id in self._running:
+                return "running in this scheduler"
+        marker = self.paths.read_running(job_id)
+        if marker is not None and marker.pid != os.getpid() and pid_alive(marker.pid):
+            return f"running in process {marker.pid} since {marker.started_at.isoformat()}"
+        return None
+
+    def _is_busy(self, job: ScheduleJob) -> bool:
+        reason = self._busy_reason(job.id)
+        if reason is None:
+            return False
+        marker = self.paths.read_running(job.id)
+        holder = marker.pid if marker is not None else 0
+        if self._busy_logged.get(job.id) != holder:
+            self._busy_logged[job.id] = holder
+            _log.info("skip %s: %s", job.id, reason)
+        return True
+
     def _clear_stale_running(self) -> None:
         running_dir = self.paths.running_dir
         if not running_dir.is_dir():
             return
-        my_pid = os.getpid()
         for path in running_dir.glob("*.json"):
-            remove = True
-            try:
-                data = json.loads(path.read_text(encoding="utf-8"))
-                if isinstance(data, dict) and data.get("pid") == my_pid:
-                    remove = False
-            except (OSError, json.JSONDecodeError, TypeError, ValueError):
-                pass
-            if not remove:
+            marker = self.paths.read_running(path.stem)
+            if marker is not None and pid_alive(marker.pid):
                 continue
+            if marker is None:
+                _log.warning(
+                    "removing unreadable running file %s", path
+                )
             try:
                 path.unlink(missing_ok=True)
             except OSError as exc:
@@ -940,6 +996,7 @@ class PersonaScheduler(BaseRunner):
         marks_state: bool,
         notify: bool,
         fire_chain: bool,
+        chain_wait: Optional[_ChainWait] = None,
     ) -> Outcome:
         try:
             if job_run.action == "skill":
@@ -1018,7 +1075,7 @@ class PersonaScheduler(BaseRunner):
                         job, msg, True, fired_at, memory_text=memory_note
                     )
                 if fire_chain:
-                    self._fire_chain_every_run(job, d, msg)
+                    self._fire_chain_every_run(job, d, msg, chain_wait=chain_wait)
                 return outcome
             if outcome.outcome == "skipped":
                 if marks_state:
@@ -1055,23 +1112,20 @@ class PersonaScheduler(BaseRunner):
                 self._record_to_memory(job, fail_text, False, fired_at)
             return Outcome.failed("UNHANDLED_EXCEPTION", reason)
 
-    def run_once(self, job_id: str, *, notify: bool = False) -> Outcome:
+    def run_once(
+        self, job_id: str, *, notify: bool = False, chain: bool = False
+    ) -> Outcome:
         jobs = self._load_all_jobs()
         job = next((j for j in jobs if j.id == job_id), None)
         if job is None:
-            hint = None
+            ids = ", ".join(sorted(j.id for j in jobs))
+            hint = f"Valid job ids: {ids}." if ids else "No jobs are defined."
             if self._yaml_path is not None:
-                hint = f"Check schedule definition at {self._yaml_path}"
+                hint += f" Defined in {self._yaml_path}."
             raise MltgntError(
                 f"schedule job not found: {job_id!r}",
                 code="SCHEDULE_JOB_NOT_FOUND",
                 hint=hint,
-            )
-        running_path = self.paths.running_path(job_id)
-        if running_path.is_file():
-            raise MltgntError(
-                f"job is already running (marker file: {running_path})",
-                code="SCHEDULE_JOB_RUNNING",
             )
         registry = self._discover_skills()
         missing = self._missing_declaration_receivers([job], registry)
@@ -1087,17 +1141,59 @@ class PersonaScheduler(BaseRunner):
                     "capability names your host provides."
                 ),
             )
-        fired_at = datetime.now(ZoneInfo(self._default_tz))
-        d = datetime.now(ZoneInfo(job.timezone)).date()
-        return self._settle(
-            job,
-            job,
-            d,
-            fired_at,
-            marks_state=False,
-            notify=notify,
-            fire_chain=False,
-        )
+        running_path = self.paths.running_path(job_id)
+        with self._run_lock:
+            if job_id in self._running:
+                raise MltgntError(
+                    f"job is already running in this scheduler "
+                    f"(process {os.getpid()}; marker file: {running_path})",
+                    code="SCHEDULE_JOB_RUNNING",
+                    hint="Wait for the running job to finish, then run it again.",
+                )
+            self._running.add(job_id)
+        try:
+            holder = self.paths.claim_running(
+                RunningMarker(
+                    job_id=job_id,
+                    pid=os.getpid(),
+                    started_at=datetime.now(ZoneInfo(self._default_tz)),
+                )
+            )
+        except BaseException:
+            with self._run_lock:
+                self._running.discard(job_id)
+            raise
+        if holder is not None:
+            with self._run_lock:
+                self._running.discard(job_id)
+            raise MltgntError(
+                f"job is already running in process {holder.pid} "
+                f"since {holder.started_at.isoformat()} "
+                f"(marker file: {running_path})",
+                code="SCHEDULE_JOB_RUNNING",
+                hint="Wait for the running job to finish, then run it again.",
+            )
+        waiter = _ChainWait(jobs, notify) if chain else None
+        try:
+            fired_at = datetime.now(ZoneInfo(self._default_tz))
+            d = datetime.now(ZoneInfo(job.timezone)).date()
+            outcome = self._settle(
+                job,
+                job,
+                d,
+                fired_at,
+                marks_state=False,
+                notify=notify,
+                fire_chain=chain,
+                chain_wait=waiter,
+            )
+        finally:
+            with self._run_lock:
+                self._running.discard(job_id)
+            self._remove_running(job_id)
+        if waiter is not None:
+            waiter.wait()
+        return outcome
 
     def _spawn_job(
         self,
@@ -1105,6 +1201,7 @@ class PersonaScheduler(BaseRunner):
         d: date,
         on_finish: Optional[Callable[[], None]] = None,
         upstream_output: Optional[str] = None,
+        chain_wait: Optional[_ChainWait] = None,
     ) -> None:
         # chain_every_run jobs behave like interval jobs for state marks:
         # they may run many times per day, so never write done/skipped/failed.
@@ -1120,8 +1217,9 @@ class PersonaScheduler(BaseRunner):
                     d,
                     fired_at,
                     marks_state=marks_state,
-                    notify=True,
+                    notify=chain_wait.notify if chain_wait is not None else True,
                     fire_chain=True,
+                    chain_wait=chain_wait,
                 )
             finally:
                 with self._run_lock:
@@ -1129,20 +1227,36 @@ class PersonaScheduler(BaseRunner):
                 self._remove_running(job.id)
                 if on_finish:
                     on_finish()
+                if chain_wait is not None:
+                    chain_wait.done()
+
+        def refuse(reason: str) -> None:
+            if upstream_output is not None:
+                _log.error(
+                    "chain_every_run dropped: %s is %s; "
+                    "upstream output discarded (%d chars); "
+                    "lengthen upstream interval or shorten downstream",
+                    job.id,
+                    reason,
+                    len(upstream_output),
+                )
+            else:
+                _log.info("not starting %s: %s", job.id, reason)
 
         with self._run_lock:
             if job.id in self._running:
-                if upstream_output is not None:
-                    _log.error(
-                        "chain_every_run dropped: %s is still running; "
-                        "upstream output discarded (%d chars); "
-                        "lengthen upstream interval or shorten downstream",
-                        job.id,
-                        len(upstream_output),
-                    )
+                refuse("still running")
                 return
             self._running.add(job.id)
-        self._write_running(job.id)
+        holder = self._write_running(job.id)
+        if holder is not None:
+            with self._run_lock:
+                self._running.discard(job.id)
+            refuse(f"running in process {holder.pid} since {holder.started_at.isoformat()}")
+            return
+        self._busy_logged.pop(job.id, None)
+        if chain_wait is not None:
+            chain_wait.add()
         threading.Thread(target=runner, name=f"sec-sched-{job.id}", daemon=True).start()
 
     def tick(self, now: Optional[datetime] = None) -> None:
@@ -1214,8 +1328,7 @@ class PersonaScheduler(BaseRunner):
                     continue
                 if dep_status == "pending":
                     continue
-                with self._run_lock:
-                    if job.id in self._running:
+                if self._is_busy(job):
                         continue
                 self._scheduled_fired_slot[job.id] = slot
                 self._spawn_job(job, d)
@@ -1228,8 +1341,7 @@ class PersonaScheduler(BaseRunner):
                     elapsed = (now - last).total_seconds() / 60
                     if elapsed < job.interval_minutes:
                         continue
-                with self._run_lock:
-                    if job.id in self._running:
+                if self._is_busy(job):
                         continue
                 self._interval_last_fired[job.id] = now
                 self.paths.write_interval_last_fired(job.id, now)
@@ -1258,8 +1370,7 @@ class PersonaScheduler(BaseRunner):
                     continue
                 if dep_status == "pending":
                     continue
-                with self._run_lock:
-                    if job.id in self._running:
+                if self._is_busy(job):
                         continue
                 slot = (d, local.hour, local.minute)
                 if self._fuzzy_last_dispatch_slot.get(job.id) == slot:
@@ -1280,8 +1391,7 @@ class PersonaScheduler(BaseRunner):
                     self._mark_skipped(job, d)
                     continue
                 if dep_status == "ok":
-                    with self._run_lock:
-                        if job.id in self._running:
+                    if self._is_busy(job):
                             continue
                     slot = (d, local.hour, local.minute)
                     if self._fuzzy_last_dispatch_slot.get(job.id) == slot:
@@ -1295,8 +1405,7 @@ class PersonaScheduler(BaseRunner):
                     if local.hour == th and local.minute == tm:
                         slot = (d, th, tm)
                         if self._scheduled_fired_slot.get(job.id) != slot:
-                            with self._run_lock:
-                                if job.id in self._running:
+                            if self._is_busy(job):
                                     continue
                             self._scheduled_fired_slot[job.id] = slot
                             self._spawn_job(job, d)

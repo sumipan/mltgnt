@@ -30,6 +30,14 @@ def register(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) ->
         help="Post notifications the same way as the daemon scheduler",
     )
     run_once_parser.add_argument(
+        "--chain",
+        action="store_true",
+        help=(
+            "Also run the chain_every_run jobs that depend on this job, "
+            "with its output, and wait for them"
+        ),
+    )
+    run_once_parser.add_argument(
         "--json",
         action="store_true",
         help="Print a single JSON object on stdout",
@@ -92,7 +100,9 @@ def execute(args: argparse.Namespace) -> int:
             hint="The --scheduler function must return an unstarted PersonaScheduler.",
         )
 
-    outcome = scheduler.run_once(args.job_id, notify=args.notify)
+    outcome = scheduler.run_once(
+        args.job_id, notify=args.notify, chain=args.chain
+    )
     exit_code = exit_code_for_outcome(outcome)
     _print_outcome(args.job_id, outcome, exit_code, as_json=args.json)
     return exit_code
