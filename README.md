@@ -151,7 +151,7 @@ A declaration lets the LLM ask for an action without running it. The LLM writes 
 
 - The last argument of the handler is the path of a JSON file with `name`, `payload` and `context`.
 - The handler prints a JSON object. `text` (a string) and `artifacts` (a list of strings) are read from it, and both may be left out. A non-zero exit code, empty output, or output that is not such an object fails the run with `DECLARATION_FAILED`.
-- A declaration with `approval: true` must have `run`, and runs only after a person approves it (see [Patrol](#patrol)).
+- A declaration with `approval: true` must have `run`, and runs only after a person approves it (see [Patrol](#patrol)). In a chat turn, the host passes the body and lines from `split_declarations` to `mltgnt.skill.chat_approval.post_approval_ask(client, chat_approval_store(state_dir), space=..., thread=..., body=..., lines=..., context=..., audience=..., now=...)`; one reply makes one reaction question that lists every pending action, and `audience` (required, never empty) names who may approve. The host registers `chat_approval_reaction_hook(state_dir, client, skills=..., jobs_dir=..., exec_done_dir=...)` on `HookRegistry.on_reaction` and calls `expire_asks(client=client, store=chat_approval_store(state_dir), receivers=(), now=now)` on a timer. The question lasts 24 hours (`CHAT_APPROVAL_LIFETIME`; pass `expires_at` to change it). The approve reaction runs every line once, in reply order, and posts the result in the thread; cancel, expiry or a reaction from outside the audience runs nothing. A typed reply is not an approval on this path. When the medium cannot take reactions, the user gets the reply with a "not run" line and nothing is stored. If a skill or declaration changed or was removed before the answer, no line runs.
 
 `commands` are tools the LLM may call while it writes the reply. Host commands registered in `SkillConfig.named_commands` for a capability in the skill's `requires` are tools too. When the engine supports a list of allowed tools, mltgnt puts the commands in that list, next to a fixed set of file tools and the MCP tools of the skill's capabilities. For other engines, the LLM writes the call in a fenced `mltgnt-tool` block and mltgnt runs it, up to 4 calls; one more call fails with `COMMAND_TOOL_ROUNDS_EXCEEDED`. A reply may hold only one `mltgnt-tool` block: a reply with more than one runs none of them, the LLM gets `COMMAND_TOOL_MULTIPLE_CALLS` as the tool result, and the refused reply uses one of the 4 calls. A scheduled `skill` job without `permission` gets the commands of the persona's listed `skills` plus those of the skill it runs (all skills when the persona has no `skills` list); chat turns do not get the extra ones.
 
@@ -381,6 +381,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.memory.semantic` | mltgnt.memory.semantic — semantic memory store (``semantic.jsonl``). |
 | `mltgnt.memory.tools` | mltgnt.memory.tools — ``remember`` / ``recall`` / ``forget`` tool executor. |
 | `mltgnt.memory.turn_records` | Episode dedupe keys and tool trace formatting for turn records. |
+| `mltgnt.skill.chat_approval` | Reaction approval for `approval: true` declarations of a chat reply (`post_approval_ask`, `chat_approval_reaction_hook`, `chat_approval_store`). |
 | `mltgnt.patrol.asks` | Patrol stamp asks (`patrol_ask_store`, `apply_patrol_ask_answer`, `patrol_reaction_hook` for `HookRegistry.on_reaction`). |
 | `mltgnt.patrol.contract` | Patrol speak reply parsing (`Reply`, `Violation`, `parse_reply`). |
 | `mltgnt.patrol.replies` | JSONL inbox for human thread replies (patrol ack pipeline). |
@@ -555,7 +556,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 | Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |
 | Media | `approval_words` | Patrol approval replies via `mltgnt.config.language.is_approval` |
 | Memory tools | `memory_core_heading`, `memory_thread_tail_heading`, `memory_recent_heading` | `mltgnt.memory.context` |
-| Prompts | `patrol_approval_hint`, `patrol_ask_text`, `patrol_ask_approve_label`; `ask_option_line`, `ask_cancel_label`, `ask_answered_line`, `ask_expired_line`, `ask_unsupported_text`; `turn_interrupted_text` | `mltgnt.scheduler.actions.patrol`; `mltgnt.ask.service`; `mltgnt.media._core.bridge` |
+| Prompts | `patrol_approval_hint`, `patrol_ask_text`, `patrol_ask_approve_label`; `ask_option_line`, `ask_cancel_label`, `ask_answered_line`, `ask_expired_line`, `ask_unsupported_text`; `chat_approval_heading`, `chat_approval_action_line`, `chat_approval_action_payload_line`, `chat_approval_approve_label`, `chat_approval_unsupported_line`, `chat_approval_done_line`, `chat_approval_failed_line`, `chat_approval_missing_line`, `chat_approval_changed_line`, `chat_approval_unreadable_text`; `turn_interrupted_text` | `mltgnt.scheduler.actions.patrol`; `mltgnt.ask.service`; `mltgnt.skill.chat_approval`; `mltgnt.media._core.bridge` |
 | Not read by mltgnt | `work_request_markers`, `create_request_markers`, `deferred_patterns`, `remember_trigger_words`, `forget_trigger_words`, `phase1_meta_prefixes`, `phase1_meta_markers`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | Not read by mltgnt |
 
 The first ten fields in the dataclass (`work_request_markers` through `exclude_stems`) are required. All other fields have English defaults or empty defaults.
@@ -806,6 +807,7 @@ The command runs with the host root as working directory, no standard input, and
 |--------|-------|
 | `mltgnt.scheduler` | `PersonaScheduler`, `ScheduleJob` (`ScheduleJob.from_dict(raw, default_timezone=...)`), `atomic_write_text(path, text)`, `load_schedule_jobs(yaml_path, *, default_timezone) -> list[ScheduleJob]` |
 | `mltgnt.patrol` | `ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`, `ack_reply_result(state_dir, job_id, space, thread, now, *, text=None) -> AckReplyResult` (`target_ids`, `approval_id`) |
+| `mltgnt.skill.chat_approval` | `CHAT_APPROVAL_LIFETIME`, `ChatApprovalPost` (`ask`, `message_id`, `pending`), `chat_approval_store(state_dir) -> AskStore`, `post_approval_ask(client, store, *, space, thread, body, lines, context, audience, now, expires_at=None, language=None) -> ChatApprovalPost`, `chat_approval_reaction_hook(state_dir, client, *, skills, jobs_dir, exec_done_dir, timeout=120.0, clock=None, runner=None, language=None)` |
 | `mltgnt.patrol.asks` | `apply_patrol_ask_answer(state_dir, ask, now)`, `patrol_ask_store(state_dir) -> AskStore`, `patrol_reaction_hook(state_dir, client, *, clock=None)` |
 
 ```text

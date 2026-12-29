@@ -1,0 +1,338 @@
+"""Reaction approval for declarations of a chat reply that need approval."""
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import threading
+from collections.abc import Callable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from mltgnt.ask import (
+    Ask,
+    AskInputError,
+    AskOption,
+    AskStore,
+    answer_from_reaction,
+    post_ask,
+)
+from mltgnt.config.language import LanguagePack, get_language_pack
+from mltgnt.interfaces.media import MediaClient
+from mltgnt.skill.declarations import DeclaredLine, DeclarationResult, run_declaration
+from mltgnt.skill.models import SkillMeta
+
+__all__ = [
+    "CHAT_APPROVAL_LIFETIME",
+    "ChatApprovalPost",
+    "chat_approval_store",
+    "post_approval_ask",
+    "chat_approval_reaction_hook",
+]
+
+_log = logging.getLogger(__name__)
+
+CHAT_APPROVAL_LIFETIME = timedelta(hours=24)
+
+_KIND = "chat_declaration_approval"
+_VERSION = 1
+
+
+@dataclass(frozen=True)
+class ChatApprovalPost:
+    ask: Ask | None
+    message_id: str | None
+    pending: tuple[str, ...]
+
+
+@dataclass(frozen=True)
+class _StoredLine:
+    skill: str
+    declaration: str
+    payload_kind: str
+    run: tuple[str, ...]
+    payload: Any
+
+
+@dataclass(frozen=True)
+class _StoredApproval:
+    context: dict[str, Any]
+    lines: tuple[_StoredLine, ...]
+
+
+def chat_approval_store(state_dir: Path) -> AskStore:
+    return AskStore(state_dir / "chat-approval-asks")
+
+
+def _dump_payload(pending: Sequence[DeclaredLine], context: Mapping[str, Any]) -> dict:
+    return {
+        "kind": _KIND,
+        "version": _VERSION,
+        "context": dict(context),
+        "lines": [
+            {
+                "skill": line.skill,
+                "declaration": line.declaration.name,
+                "payload_kind": line.declaration.payload,
+                "run": list(line.declaration.run),
+                "payload": line.payload,
+            }
+            for line in pending
+        ],
+    }
+
+
+def _parse_payload(raw: Any) -> tuple[_StoredApproval | None, str]:
+    if not isinstance(raw, dict) or raw.get("kind") != _KIND:
+        return None, "payload is not a chat approval"
+    if raw.get("version") != _VERSION:
+        return None, f"unsupported version {raw.get('version')!r}"
+    context = raw.get("context")
+    items = raw.get("lines")
+    if not isinstance(context, dict) or not isinstance(items, list) or not items:
+        return None, "context or lines missing"
+    lines: list[_StoredLine] = []
+    for item in items:
+        if not isinstance(item, dict):
+            return None, "line is not an object"
+        skill = item.get("skill")
+        name = item.get("declaration")
+        kind = item.get("payload_kind")
+        run = item.get("run")
+        if not (
+            isinstance(skill, str)
+            and isinstance(name, str)
+            and isinstance(kind, str)
+            and isinstance(run, list)
+            and all(isinstance(r, str) for r in run)
+        ):
+            return None, "line has wrong field types"
+        lines.append(_StoredLine(skill, name, kind, tuple(run), item.get("payload")))
+    return _StoredApproval(context, tuple(lines)), ""
+
+
+def _idempotency_key(message_id: str, index: int) -> str:
+    digest = hashlib.sha256(json.dumps([message_id, index]).encode()).hexdigest()
+    return "chat-approval-" + digest
+
+
+def _action_line(line: DeclaredLine, language: LanguagePack) -> str:
+    name = line.declaration.name
+    if line.payload is None:
+        return language.chat_approval_action_line.replace("{declaration}", name)
+    if isinstance(line.payload, str):
+        shown = line.payload
+    else:
+        shown = json.dumps(line.payload, ensure_ascii=False)
+    return language.chat_approval_action_payload_line.replace(
+        "{declaration}", name
+    ).replace("{payload}", shown)
+
+
+def post_approval_ask(
+    client: MediaClient,
+    store: AskStore,
+    *,
+    space: str,
+    thread: str | None,
+    body: str,
+    lines: Sequence[DeclaredLine],
+    context: Mapping[str, Any],
+    audience: Sequence[str],
+    now: datetime,
+    expires_at: datetime | None = None,
+    language: LanguagePack | None = None,
+) -> ChatApprovalPost:
+    if language is None:
+        language = get_language_pack()
+    pending = [ln for ln in lines if ln.declaration.approval and ln.mark == "ok"]
+    if not pending:
+        raise AskInputError(
+            "no declaration line needs approval",
+            hint="post the reply as usual; call post_approval_ask only when a line has approval: true",
+        )
+    if not audience:
+        raise AskInputError(
+            "audience is empty",
+            hint="pass the user ids that may approve, usually the author of the message",
+        )
+    payload = _dump_payload(pending, context)
+    try:
+        json.dumps(payload)
+    except (TypeError, ValueError) as exc:
+        raise AskInputError(
+            f"context or payload is not JSON-serialisable: {exc}",
+            hint="pass JSON values only; the context is stored on disk until the answer",
+        ) from exc
+    names = tuple(ln.declaration.name for ln in pending)
+    if expires_at is None:
+        expires_at = now + CHAT_APPROVAL_LIFETIME
+
+    ask: Ask | None = None
+    if callable(getattr(client, "react", None)):
+        text = (
+            body.rstrip()
+            + "\n\n"
+            + language.chat_approval_heading
+            + "\n"
+            + "\n".join(_action_line(ln, language) for ln in pending)
+        )
+        ask = post_ask(
+            client,
+            store,
+            space=space,
+            thread=thread,
+            text=text,
+            options=(AskOption("approve", language.chat_approval_approve_label),),
+            now=now,
+            expires_at=expires_at,
+            audience=audience,
+            payload=payload,
+            language=language,
+        )
+    if ask is not None:
+        return ChatApprovalPost(ask=ask, message_id=ask.message_id, pending=names)
+    notice = (
+        body.rstrip()
+        + "\n\n"
+        + language.chat_approval_unsupported_line.replace(
+            "{declarations}", ", ".join(names)
+        )
+    )
+    message_id = client.post(notice, space, thread)
+    if message_id is None:
+        _log.error("could not post the not-run notice for %s", ", ".join(names))
+    return ChatApprovalPost(ask=None, message_id=message_id, pending=names)
+
+
+def _default_runner(fn: Callable[[], None]) -> None:
+    threading.Thread(target=fn, name="mltgnt-chat-approval", daemon=False).start()
+
+
+def chat_approval_reaction_hook(
+    state_dir: Path,
+    client: MediaClient,
+    *,
+    skills: Mapping[str, SkillMeta],
+    jobs_dir: Path,
+    exec_done_dir: Path,
+    timeout: float = 120.0,
+    clock: Callable[[], datetime] | None = None,
+    runner: Callable[[Callable[[], None]], None] | None = None,
+    language: LanguagePack | None = None,
+) -> Callable[[Any], None]:
+    now_factory = clock or (lambda: datetime.now(UTC))
+    run_in = runner or _default_runner
+    lang = language or get_language_pack()
+    store = chat_approval_store(state_dir)
+
+    def post_result(ask: Ask, text: str) -> None:
+        if client.post(text, ask.space, ask.thread or ask.message_id) is None:
+            _log.error(
+                "chat approval result post failed for %s; result lost: %s",
+                ask.message_id,
+                text,
+            )
+
+    def run_approved(ask: Ask) -> None:
+        stored, reason = _parse_payload(ask.payload)
+        if stored is None:
+            _log.warning(
+                "chat approval %s unreadable: %s", ask.message_id, reason
+            )
+            post_result(ask, lang.chat_approval_unreadable_text)
+            return
+        rebuilt: list[tuple[DeclaredLine, _StoredLine]] = []
+        failures: list[str] = []
+        for item in stored.lines:
+            meta = skills.get(item.skill)
+            decl = None
+            if meta is not None:
+                decl = next(
+                    (d for d in meta.declarations if d.name == item.declaration),
+                    None,
+                )
+            if meta is None or decl is None:
+                failures.append(
+                    lang.chat_approval_missing_line.replace(
+                        "{declaration}", item.declaration
+                    ).replace("{skill}", item.skill)
+                )
+                continue
+            if (
+                not decl.approval
+                or tuple(decl.run) != item.run
+                or decl.payload != item.payload_kind
+            ):
+                failures.append(
+                    lang.chat_approval_changed_line.replace(
+                        "{declaration}", item.declaration
+                    )
+                )
+                continue
+            rebuilt.append(
+                (
+                    DeclaredLine(
+                        skill=item.skill,
+                        skill_dir=meta.path.parent,
+                        declaration=decl,
+                        payload=item.payload,
+                        raw="",
+                    ),
+                    item,
+                )
+            )
+        if failures:
+            post_result(ask, "\n".join(failures))
+            return
+        results: list[str] = []
+        for index, (line, _item) in enumerate(rebuilt):
+            name = line.declaration.name
+            try:
+                result = run_declaration(
+                    line,
+                    context=dict(stored.context),
+                    jobs_dir=jobs_dir,
+                    exec_done_dir=exec_done_dir,
+                    timeout=timeout,
+                    idempotency_key=_idempotency_key(ask.message_id, index),
+                    approved=True,
+                )
+            except Exception as exc:
+                _log.exception(
+                    "chat approval run of %s failed for %s", name, ask.message_id
+                )
+                result = DeclarationResult(status="failed", detail=str(exc))
+            if result.status == "done":
+                results.append(
+                    result.text.strip()
+                    or lang.chat_approval_done_line.replace("{declaration}", name)
+                )
+            else:
+                results.append(
+                    lang.chat_approval_failed_line.replace("{declaration}", name)
+                    .replace("{detail}", result.detail or result.status)
+                )
+        post_result(ask, "\n".join(results))
+
+    def receiver(ask: Ask) -> None:
+        payload = ask.payload
+        if not isinstance(payload, dict) or payload.get("kind") != _KIND:
+            return
+        if ask.answer_key != "approve":
+            return
+        run_in(lambda: run_approved(ask))
+
+    def hook(reaction: Any) -> None:
+        answer_from_reaction(
+            reaction,
+            client=client,
+            store=store,
+            receivers=(receiver,),
+            now=now_factory(),
+            language=language,
+        )
+
+    return hook

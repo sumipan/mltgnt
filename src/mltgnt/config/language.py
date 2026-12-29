@@ -79,6 +79,25 @@ class LanguagePack:
     )
     patrol_ask_text: str = "Run {declaration} [{approval_id}]?"
     patrol_ask_approve_label: str = "Run"
+    chat_approval_heading: str = "Waiting for your approval:"
+    chat_approval_action_line: str = "- {declaration}"
+    chat_approval_action_payload_line: str = "- {declaration}: {payload}"
+    chat_approval_approve_label: str = "Run"
+    chat_approval_unsupported_line: str = (
+        "Not run: this medium cannot take reactions, "
+        "so these actions could not be approved: {declarations}"
+    )
+    chat_approval_done_line: str = "{declaration}: done"
+    chat_approval_failed_line: str = "{declaration}: failed ({detail})"
+    chat_approval_missing_line: str = (
+        "{declaration}: not run, the skill {skill} or this declaration no longer exists."
+    )
+    chat_approval_changed_line: str = (
+        "{declaration}: not run, the declaration changed after the question was asked."
+    )
+    chat_approval_unreadable_text: str = (
+        "Not run: the stored approval for this question could not be read."
+    )
     turn_interrupted_text: str = (
         "This reply was interrupted by a restart. Please send your message again."
     )

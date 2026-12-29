@@ -18,6 +18,7 @@
 
 ### Other changes
 
+- New `mltgnt.skill.chat_approval` (`post_approval_ask`, `chat_approval_reaction_hook`, `chat_approval_store`, `ChatApprovalPost`, `CHAT_APPROVAL_LIFETIME`): the `approval: true` declarations of one chat reply become one reaction question, and an approve reaction from the audience runs them once. `LanguagePack` gains ten `chat_approval_*` fields with English defaults.
 - A scheduled `skill` job without `permission` now also gets the commands (and their `requires` tools) of the skill it runs, next to those of the persona's listed `skills`. Chat turns are unchanged. A persona without a `skills` list still gets all skills.
 
 - The PID-lock refusal of `mltgnt run` / `DaemonRunner.run` now names the PID file and, when readable, the PID of the holder, and carries a hint to stop the holder or pass a different `--pid-file`. The log line has the same text. `PidLock` gains `path` and `holder_pid()`. Error code (`DEPENDENCY_FAILED`) and exit code (`3`) are unchanged.

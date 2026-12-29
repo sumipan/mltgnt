@@ -205,9 +205,18 @@ ASK_NAMES = [
     "expire_asks",
 ]
 
+CHAT_APPROVAL_NAMES = [
+    "CHAT_APPROVAL_LIFETIME",
+    "ChatApprovalPost",
+    "chat_approval_store",
+    "post_approval_ask",
+    "chat_approval_reaction_hook",
+]
+
 SINGLE_OWNER_NAMES: dict[str, str] = {
     "Outcome": "mltgnt.skill.outcome",
     **{name: "mltgnt.ask" for name in ASK_NAMES},
+    **{name: "mltgnt.skill.chat_approval" for name in CHAT_APPROVAL_NAMES},
 }
 
 
@@ -246,3 +255,11 @@ def test_ask_names_importable_from_package():
     assert sorted(mltgnt.ask.__all__) == sorted(ASK_NAMES)
     for name in ASK_NAMES:
         assert hasattr(mltgnt.ask, name)
+
+
+def test_chat_approval_names_importable():
+    import mltgnt.skill.chat_approval as mod
+
+    assert sorted(mod.__all__) == sorted(CHAT_APPROVAL_NAMES)
+    for name in CHAT_APPROVAL_NAMES:
+        assert hasattr(mod, name)
