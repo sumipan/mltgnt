@@ -2,9 +2,12 @@
 
 ## Unreleased
 
+## [0.158.1] - 2026-12-30
+
 ### Changed
 
 - `post_approval_ask` leaves out an action line that renders to an empty string, so setting `chat_approval_action_line` and `chat_approval_action_payload_line` to `""` no longer leaves empty lines between the heading and the choices. The default texts and the stored declarations are unchanged.
+- scheduler: list SCHEDULE_STATE_UNWRITABLE in the error code table
 
 ### Added
 
@@ -12,6 +15,19 @@
 - `mltgnt schedule run-once --chain` and `PersonaScheduler.run_once(chain=True)` also run the `chain_every_run` jobs that depend on the job, with its output, and wait for them. `run_once` now claims the running marker exclusively (new `RunningMarker`, `pid_alive`, `SchedulePaths.claim_running`, `read_running`, `release_running`), so two calls cannot run the same job at once and the live scheduler skips a job another process is running. `start_background` keeps markers of live processes and removes only those of finished or unreadable ones. The `SCHEDULE_JOB_NOT_FOUND` hint lists the valid job ids. When the state directory is not writable, `run_once` raises a `MltgntError` with code `SCHEDULE_STATE_UNWRITABLE`.
 - Opt-in follow-up turn after a chat approval: declaration key `continue_turn` (needs `approval: true`; invalid use raises `DeclarationError`), new `MediaBridge.start_turn(space, thread, text, *, persona_id=None, key)` returning `"ran"`, `"queued"` or `"failed"`, `start_turn=` of `chat_approval_reaction_hook` and `persona_id=` of `post_approval_ask`. When every line ran, the hook starts one turn instead of posting the result text; without `start_turn`, on failure, or when a line failed it posts the result as before. `LanguagePack` gains `chat_approval_follow_up_text` and `chat_approval_follow_up_line`. Approvals stored before this change still run.
 - `TurnResult.posted_message_id` (only for `kind="reply"`): a handler that already posted the reply returns its id, and `MediaBridge` does not post `text` again but records it in the history, marks the message done and runs `after_post`. `post_ask` and `post_approval_ask` take `extra=` (such as the persona display name and icon) and pass it to `client.post` only when set; `post_approval_ask` stores it so the "not run" notice and the result after approval use it too. Approvals stored before this change stay readable.
+- turn: let a handler return an already posted reply; add extra to approval posts
+- skill: continue the conversation after a chat approval
+- scheduler: let run_once act as an outside trigger with --chain and an exclusive running marker
+- skill: resume approved chat questions whose run stopped before delivery
+
+### Fixed
+
+- skill: leave empty action lines out of the approval question
+- scheduler: report an unwritable state directory from run_once as a MltgntError
+- skill: bind the resumed ask with partial so mypy can infer the runner callable
+- skill: import file_lock from mltgnt.config instead of ghdag
+- skill: define resume test helpers locally instead of importing from tests
+- skill: treat only a failed lock as running elsewhere and skip the expired note when every line ran
 
 ## [0.158.0] - 2026-12-29
 
