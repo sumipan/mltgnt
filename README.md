@@ -374,7 +374,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt.memory.dream.selector` | mltgnt.memory.dream.selector — select personas for synthesis. |
 | `mltgnt.memory.dream.synthesizer` | mltgnt.memory.dream.synthesizer — synthesize DreamSummary via LLM. |
 | `mltgnt.memory.episodes` | mltgnt.memory.episodes — append user/assistant turn pairs to episodic memory. |
-| `mltgnt.memory.migrate` | mltgnt.memory.migrate — move a memory store to format version 2. |
+| `mltgnt.memory.migrate` | mltgnt.memory.migrate — move a memory store to format version 2 and remove legacy tool-trace paragraphs. |
 | `mltgnt.memory.reflect_job` | mltgnt.memory.reflect_job — deterministic collect / validate / apply steps of the reflection job. |
 | `mltgnt.memory.reflection` | mltgnt.memory.reflection — reflection prompt, parser and applier. |
 | `mltgnt.memory.scoring` | mltgnt.memory.scoring — public access to `score_entries` / `ScoredEntry` (loads numpy). |
@@ -484,7 +484,7 @@ All of them are frozen dataclasses.
 | `.<file name>.<random>.tmp` | beside the file being replaced | `ghdag.io.atomic_write_text`; left only if the process dies during the write | No: temporary |
 | `<file name>.unreadable.jsonl` | beside the migrated file | `mltgnt memory migrate --skip-unreadable` | Your choice: lines that could not be read |
 | `dream.json` | `<persona dir>/<dream_dir_name>/` | `write_dream`; `<persona dir>` is the directory the caller passes, and `mltgnt memory dream` uses `<--chat-dir>/<persona>` | Yes: dream summary |
-| `<store>.bak-v1-<YYYYmmddHHMMSS>` | next to the `--chat-dir` directory | `mltgnt memory migrate`, a copy of the whole store | Your choice: backup |
+| `<store>.bak-v1-<YYYYmmddHHMMSS>` | next to the `--chat-dir` directory | `mltgnt memory migrate`, a copy of the whole store before any file is rewritten | Your choice: backup |
 
 If you keep these directories in git, ignore the lock files, the temporary files and the search index. The lock files hold no data, so ignoring them loses nothing:
 
@@ -650,7 +650,7 @@ jobs:
 | `mltgnt schedule run-once` | Run one scheduled job once, the way the scheduler runs it, without writing daemon state; refuses a job that is already running |
 | `mltgnt memory dream show` | Print `<chat-dir>/<persona>/memory/dream.json` as `=== <category> (source_entries: N) ===` sections |
 | `mltgnt memory dream forget` | Delete one category from a persona's dream summary |
-| `mltgnt memory migrate` | Migrate episodic and semantic JSONL under `--chat-dir` to the current storage format |
+| `mltgnt memory migrate` | Migrate episodic and semantic JSONL under `--chat-dir` to the current storage format and remove legacy tool-trace paragraphs from episodes (also in a store that is already current) |
 | `mltgnt conversation migrate` | Rename queue, session and thread-index entries to reversible storage keys |
 | `mltgnt hub serve` | Run the hub relay server from a YAML config (`hub` extra) |
 | `mltgnt skill lint` | Validate `SKILL.md` files under a skills tree |
@@ -672,7 +672,7 @@ jobs:
 | `schedule run-once` | `job_id`; `--scheduler MODULE:FUNCTION` (factory returning an unstarted `PersonaScheduler`); `--notify` (optional, post notifications); `--chain` (optional, also run chain_every_run dependents and wait for them); `--json` (optional, one JSON object on stdout) |
 | `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice |
 | `memory dream forget` | `persona`; `--category NAME`; `--chat-dir PATH`. Codes `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND` |
-| `memory migrate` | `--chat-dir PATH`; `--timezone NAME` (IANA zone for timestamps stored without one); `--dry-run` (optional); `--skip-unreadable` (optional, move unreadable lines to `<file>.unreadable.jsonl`) |
+| `memory migrate` | `--chat-dir PATH`; `--timezone NAME` (IANA zone for timestamps stored without one); `--dry-run` (optional); `--skip-unreadable` (optional, move unreadable lines to `<file>.unreadable.jsonl`). Stop every process that writes to the store before running `mltgnt memory migrate`; a record appended while a file is being rewritten is lost. |
 | `conversation migrate` | `--queue-dir PATH`; `--sessions-dir PATH`; `--thread-index-dir PATH`; `--dry-run` (optional) |
 | `hub serve` | `config` (hub server YAML; `mltgnt schema show hub-server-config` lists the keys) |
 | `skill lint` | `skills_dir`; `--all` (optional); `--json` (optional) |

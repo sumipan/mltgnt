@@ -43,7 +43,7 @@ Console script `mltgnt` (`python -m mltgnt` is equivalent). No arguments prints 
 - `mltgnt schedule run-once JOB_ID --scheduler MODULE:FUNCTION`: run one scheduled job once and print its `Outcome` (`--notify`, `--chain`, `--json` optional)
 - `mltgnt memory dream show PERSONA --chat-dir PATH`: print a persona dream summary
 - `mltgnt memory dream forget PERSONA --category NAME --chat-dir PATH`: remove one dream category
-- `mltgnt memory migrate --chat-dir PATH --timezone NAME`: migrate memory JSONL to the current storage format (`--dry-run`, `--skip-unreadable` optional)
+- `mltgnt memory migrate --chat-dir PATH --timezone NAME`: migrate memory JSONL to the current storage format and remove legacy tool-trace paragraphs from episodes (`--dry-run`, `--skip-unreadable` optional)
 - `mltgnt conversation migrate --queue-dir PATH --sessions-dir PATH --thread-index-dir PATH`: migrate conversation stores to the current format (`--dry-run` optional)
 - `mltgnt hub serve CONFIG_YAML`: run the hub relay server (requires `mltgnt[hub]`)
 - `mltgnt skill lint SKILLS_DIR`: validate `SKILL.md` files

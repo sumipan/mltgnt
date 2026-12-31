@@ -44,6 +44,7 @@ __all__ = [
     "require_source",
     "require_store_version",
     "source_label",
+    "strip_legacy_tool_trace_paragraphs",
     "to_storage_datetime",
     "write_store_marker",
 ]
@@ -278,7 +279,12 @@ def require_store_version(chat_memory_dir: Path) -> None:
 # -- display -----------------------------------------------------------------
 
 
-def _strip_legacy_tool_trace_paragraphs(content: str) -> str:
+def strip_legacy_tool_trace_paragraphs(content: str) -> str:
+    """Drop leading paragraphs whose first line starts with `[tool: ` or `[result: `.
+
+    These are tool traces stored in content by older releases. Used by display
+    and by `mltgnt memory migrate`; later paragraphs stay.
+    """
     paragraphs = content.split("\n\n")
     while paragraphs:
         first_line = paragraphs[0].splitlines()[0] if paragraphs[0].splitlines() else ""
@@ -291,7 +297,7 @@ def _strip_legacy_tool_trace_paragraphs(content: str) -> str:
 
 def _strip_leading_markers(content: str) -> str:
     """Drop legacy tool-trace paragraphs and a leading standalone source-tag line."""
-    text = _strip_legacy_tool_trace_paragraphs(content)
+    text = strip_legacy_tool_trace_paragraphs(content)
     text = strip_leading_source_marker(text)
     return text.strip()
 

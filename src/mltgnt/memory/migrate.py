@@ -1,4 +1,4 @@
-"""mltgnt.memory.migrate — move a memory store to format version 2.
+"""mltgnt.memory.migrate — move a memory store to format version 2 and remove legacy tool-trace paragraphs.
 
 This is the only place that reads the old (version 1) forms:
 
@@ -13,11 +13,17 @@ Targets per persona: episodes (``<name>.jsonl``, ``<name>/episodes.jsonl``,
 ``<name>/episodes/YYYY-MM.jsonl``), semantic memory (``<name>/semantic.jsonl``)
 and the reflection state (``.reflect-state.json`` at the store or persona
 level). Every other file is left alone and reported as ignored.
+
+Episodes whose content starts with ``[tool: `` / ``[result: `` paragraphs lose
+those paragraphs (``preferences`` entries are left as they are). On a version 2
+store only episode files are read, and the command does nothing when no record
+needs it.
 """
 from __future__ import annotations
 
 import json
 import re
+import dataclasses
 import shutil
 from dataclasses import dataclass, field
 from datetime import datetime
@@ -36,6 +42,7 @@ from mltgnt.memory._format import (
     entry_to_json,
     format_timestamp,
     read_store_version,
+    strip_legacy_tool_trace_paragraphs,
     write_store_marker,
 )
 from mltgnt.memory.semantic import SemanticEntry
@@ -64,6 +71,7 @@ class FileReport:
     path: Path
     kind: str
     migrated: int = 0
+    trace_stripped: int = 0
     unreadable: list[tuple[int, str]] = field(default_factory=list)  # (line number, reason)
 
 
@@ -76,10 +84,15 @@ class MigrateReport:
     dry_run: bool = False
     stopped: bool = False
     backup_dir: Path | None = None
+    cleanup_only: bool = False
 
     @property
     def unreadable_count(self) -> int:
         return sum(len(f.unreadable) for f in self.files)
+
+    @property
+    def trace_stripped_count(self) -> int:
+        return sum(f.trace_stripped for f in self.files)
 
     def render(self) -> str:
         """Human-readable summary (one line per file)."""
@@ -88,17 +101,32 @@ class MigrateReport:
         lines: list[str] = []
         for f in self.files:
             rel = f.path.relative_to(self.chat_dir)
-            lines.append(
-                f"{rel} [{f.kind}]: migrate {f.migrated}, unreadable {len(f.unreadable)}"
-            )
+            if self.cleanup_only:
+                lines.append(
+                    f"{rel} [{f.kind}]: tool trace removed {f.trace_stripped}, "
+                    f"unreadable {len(f.unreadable)}"
+                )
+            else:
+                lines.append(
+                    f"{rel} [{f.kind}]: migrate {f.migrated}, "
+                    f"tool trace removed {f.trace_stripped}, unreadable {len(f.unreadable)}"
+                )
             lines.extend(f"  line {n}: {reason}" for n, reason in f.unreadable)
         lines.extend(f"{p.relative_to(self.chat_dir)}: ignored" for p in self.ignored)
         if self.dry_run:
-            lines.append(f"dry run: nothing written ({self.unreadable_count} unreadable line(s))")
+            lines.append(
+                f"dry run: nothing written ({self.trace_stripped_count} record(s) with tool trace, "
+                f"{self.unreadable_count} unreadable line(s))"
+            )
         elif self.stopped:
             lines.append(
                 f"stopped: {self.unreadable_count} unreadable line(s); nothing written "
                 "(use --skip-unreadable to move them aside)"
+            )
+        elif self.cleanup_only:
+            lines.append(
+                f"removed legacy tool-trace paragraphs from {self.trace_stripped_count} record(s); "
+                f"format version {STORE_VERSION} unchanged; backup: {self.backup_dir}"
             )
         else:
             lines.append(f"migrated to format version {STORE_VERSION}; backup: {self.backup_dir}")
@@ -158,12 +186,34 @@ def _optional_str(data: dict[str, Any], name: str) -> str | None:
     return value
 
 
-def _migrate_episode_line(line: str, tz: ZoneInfo) -> str:
+def _strip_trace(entry: MemoryEntry) -> tuple[MemoryEntry, bool]:
+    """Return ``entry`` with legacy tool-trace paragraphs removed from content.
+
+    ``preferences`` entries are returned as they are, because display shows
+    their content without stripping.
+    """
+    if entry.source == "preferences":
+        return entry, False
+    new = strip_legacy_tool_trace_paragraphs(entry.content)
+    if new == entry.content:
+        return entry, False
+    return dataclasses.replace(entry, content=new), True
+
+
+def _clean_episode_line(line: str, tz: ZoneInfo) -> tuple[str, bool]:
+    """Strip the tool trace of a line that must already be version 2."""
+    entry, stripped = _strip_trace(entry_from_json(line))
+    return (entry_to_json(entry), True) if stripped else (line, False)
+
+
+def _migrate_episode_line(line: str, tz: ZoneInfo) -> tuple[str, bool]:
     try:
-        entry_from_json(line)
-        return line
+        current = entry_from_json(line)
     except MemoryFormatError:
         pass
+    else:
+        entry, stripped = _strip_trace(current)
+        return (entry_to_json(entry), True) if stripped else (line, False)
     try:
         data = json.loads(line)
     except json.JSONDecodeError as exc:
@@ -187,10 +237,11 @@ def _migrate_episode_line(line: str, tz: ZoneInfo) -> str:
         peer=_optional_str(data, "peer"),
         tool_trace=_optional_str(data, "tool_trace"),
     )
-    return entry_to_json(entry)
+    entry, stripped = _strip_trace(entry)
+    return entry_to_json(entry), stripped
 
 
-def _migrate_semantic_line(line: str, tz: ZoneInfo) -> str:
+def _migrate_semantic_line(line: str, tz: ZoneInfo) -> tuple[str, bool]:
     try:
         data = json.loads(line)
     except json.JSONDecodeError as exc:
@@ -202,7 +253,7 @@ def _migrate_semantic_line(line: str, tz: ZoneInfo) -> str:
         entry = SemanticEntry.from_dict(data)
     except MemoryFormatError as exc:
         raise _unreadable(str(exc)) from None
-    return json.dumps(entry.to_dict(), ensure_ascii=False)
+    return json.dumps(entry.to_dict(), ensure_ascii=False), False
 
 
 # -- files -------------------------------------------------------------------
@@ -216,20 +267,27 @@ class _Plan:
     changed: bool = False
 
 
-def _plan_jsonl(path: Path, kind: str, tz: ZoneInfo) -> _Plan:
+def _plan_jsonl(path: Path, kind: str, tz: ZoneInfo, *, current: bool = False) -> _Plan:
     plan = _Plan(FileReport(path=path, kind=kind))
-    convert = _migrate_episode_line if kind == EPISODES else _migrate_semantic_line
+    if kind != EPISODES:
+        convert = _migrate_semantic_line
+    elif current:
+        convert = _clean_episode_line
+    else:
+        convert = _migrate_episode_line
     for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         if not line.strip():
             continue
         try:
-            out = convert(line, tz)
+            out, stripped = convert(line, tz)
         except MemoryFormatError as exc:
             plan.report.unreadable.append((lineno, str(exc)))
             plan.unreadable_lines.append(line)
             plan.changed = True
             continue
         plan.report.migrated += 1
+        if stripped:
+            plan.report.trace_stripped += 1
         plan.changed = plan.changed or out != line
         plan.out_lines.append(out)
     return plan
@@ -309,6 +367,38 @@ def _write_plan(plan: _Plan) -> None:
         _replace_text(path, "".join(line + "\n" for line in plan.out_lines))
 
 
+def _backup(chat_dir: Path, tz: ZoneInfo) -> Path:
+    stamp = datetime.now(tz).strftime("%Y%m%d%H%M%S")
+    backup = chat_dir.with_name(f"{chat_dir.name}.bak-v1-{stamp}")
+    shutil.copytree(chat_dir, backup)
+    return backup
+
+
+def _clean_current(
+    chat_dir: Path, tz: ZoneInfo, report: MigrateReport, *, skip_unreadable: bool
+) -> MigrateReport:
+    targets, report.ignored = _classify(chat_dir)
+    plans = [
+        _plan_jsonl(path, kind, tz, current=True) for path, kind in targets if kind == EPISODES
+    ]
+    if not sum(p.report.trace_stripped for p in plans):
+        report.already_current = True
+        report.ignored = []
+        return report
+    report.cleanup_only = True
+    report.files = [p.report for p in plans]
+    if report.unreadable_count and not skip_unreadable:
+        report.stopped = True
+        return report
+    if report.dry_run:
+        return report
+    report.backup_dir = _backup(chat_dir, tz)
+    for plan in plans:
+        if plan.changed:
+            _write_plan(plan)
+    return report
+
+
 def migrate_store(
     chat_dir: Path,
     tz: ZoneInfo,
@@ -318,9 +408,15 @@ def migrate_store(
 ) -> MigrateReport:
     """Migrate the memory store ``chat_dir`` to format version 2.
 
-    - a version 2 store: nothing is done (``already_current``)
+    - a version 2 store: only episode files are read; semantic memory and
+      reflection state are left alone. When no record has legacy tool-trace
+      paragraphs, nothing is done (``already_current``). Otherwise
+      ``cleanup_only`` is set, unreadable lines without ``skip_unreadable``
+      stop the run, ``dry_run`` writes nothing, and a real run backs up the
+      store, rewrites the changed episode files and keeps the version marker
     - any unreadable line without ``skip_unreadable``: nothing is written (``stopped``)
     - ``dry_run``: nothing is written; the report has the per-file counts
+    - a version 1 store also loses the tool-trace paragraphs of episodes
     - otherwise the store is copied to ``<chat_dir>.bak-v1-<YYYYmmddHHMMSS>``,
       every file is replaced through a tmp file, unreadable lines (only with
       ``skip_unreadable``) go to ``<file>.unreadable.jsonl``, and the version
@@ -331,8 +427,7 @@ def migrate_store(
         raise FileNotFoundError(f"memory store not found: {chat_dir}")
     report = MigrateReport(chat_dir=chat_dir, dry_run=dry_run)
     if read_store_version(chat_dir) == STORE_VERSION:
-        report.already_current = True
-        return report
+        return _clean_current(chat_dir, tz, report, skip_unreadable=skip_unreadable)
     targets, report.ignored = _classify(chat_dir)
     plans = [
         _plan_reflect_state(path, tz) if kind == REFLECT_STATE else _plan_jsonl(path, kind, tz)
@@ -344,10 +439,7 @@ def migrate_store(
         return report
     if dry_run:
         return report
-    stamp = datetime.now(tz).strftime("%Y%m%d%H%M%S")
-    backup = chat_dir.with_name(f"{chat_dir.name}.bak-v1-{stamp}")
-    shutil.copytree(chat_dir, backup)
-    report.backup_dir = backup
+    report.backup_dir = _backup(chat_dir, tz)
     for plan in plans:
         if plan.changed:
             _write_plan(plan)

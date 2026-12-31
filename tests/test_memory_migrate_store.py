@@ -263,3 +263,117 @@ def test_render_after_completed_run_names_backup(store):
     _write(store / "alice.jsonl", _v1() + "\n")
     r = _run(store)
     assert str(r.backup_dir) in r.render()
+
+
+# tool-trace cleanup
+
+from mltgnt.memory import assemble_entries_text  # noqa: E402
+from mltgnt.memory._format import MemoryEntry, entry_to_json, write_store_marker  # noqa: E402
+
+_TRACE = "[tool: search(q)]\n\n[result: ok]\n\nanswer\n\n[tool: later]"
+
+
+def _entry(content, source="slack", minute=0, **over) -> MemoryEntry:
+    return MemoryEntry(
+        ts=datetime(2025, 3, 4, 9, minute, tzinfo=TZ), role="assistant", content=content,
+        source=source, **over,
+    )
+
+
+def _v2_store(store: Path, entries, name="alice.jsonl") -> Path:
+    write_store_marker(store)
+    return _write(store / name, "".join(entry_to_json(e) + "\n" for e in entries))
+
+
+def _traced(minute=0) -> MemoryEntry:
+    return _entry(
+        _TRACE, minute=minute, key="k1", ref=MemoryRef(space="S", thread="T", message="M"),
+        peer="bob", tool_trace="trace",
+    )
+
+
+def test_v2_cleanup_strips_and_keeps_other_fields(store):
+    before = _traced()
+    f = _v2_store(store, [before])
+    r = _run(store)
+    after = parse_jsonl(f)[0]
+    assert after.content == "answer\n\n[tool: later]"
+    for name in ("ts", "role", "source", "key", "ref", "peer", "tool_trace"):
+        assert getattr(after, name) == getattr(before, name)
+    assert r.files[0].trace_stripped == 1
+    assert r.cleanup_only is True
+    assert "version" in (store / ".memory-format.json").read_text()
+    assert '2' in (store / ".memory-format.json").read_text()
+
+
+def test_v2_cleanup_keeps_other_lines_and_files(store):
+    plain = entry_to_json(_entry("plain", minute=1))
+    only = _entry("[tool: a]\n\n[result: b]", minute=2)
+    f = _v2_store(store, [_traced(), _entry("plain", minute=1), only])
+    sem = _write(store / "alice" / "semantic.jsonl", "not even json\n")
+    rs = _write(store / ".reflect-state.json", "{oops")
+    sem_b, rs_b = sem.read_bytes(), rs.read_bytes()
+    before = _snapshot(store)
+    r = _run(store)
+    assert plain in f.read_text().splitlines()
+    assert parse_jsonl(f)[2].content == ""
+    assert sem.read_bytes() == sem_b and rs.read_bytes() == rs_b
+    assert len(_backups(store)) == 1
+    assert _snapshot(_backups(store)[0]) == before
+    out = r.render()
+    assert str(r.backup_dir) in out and "alice.jsonl" in out
+    assert "migrated to format version" not in out
+    # second run
+    snap = _snapshot(store)
+    r2 = _run(store)
+    assert r2.already_current is True
+    assert _snapshot(store) == snap
+    assert len(_backups(store)) == 1
+
+
+def test_v2_cleanup_display_unchanged_and_preferences_kept(store):
+    pref = _entry("[tool: x]\n\nkeep", source="preferences", minute=5)
+    f = _v2_store(store, [_traced(), _entry("[tool: a]\n\nhi", minute=1), pref])
+    before = assemble_entries_text(parse_jsonl(f))
+    _run(store)
+    entries = parse_jsonl(f)
+    assert assemble_entries_text(entries) == before
+    assert entries[2].content == "[tool: x]\n\nkeep"
+
+
+def test_v1_migration_strips_trace(store):
+    f = _write(store / "alice.jsonl", _v1(content="[tool: a]\n\nbody") + "\n")
+    r = _run(store)
+    assert parse_jsonl(f)[0].content == "body"
+    assert r.files[0].trace_stripped == 1
+
+
+def test_v2_dry_run(store):
+    _v2_store(store, [_traced(0), _traced(1)])
+    before = _snapshot(store)
+    r = _run(store, dry_run=True)
+    assert _snapshot(store) == before
+    assert _backups(store) == []
+    assert r.backup_dir is None
+    assert sum(f.trace_stripped for f in r.files) == 2
+    assert "2" in r.render()
+
+
+def test_v2_unreadable_stops_or_is_moved_aside(store):
+    f = _v2_store(store, [_traced()])
+    with f.open("a", encoding="utf-8") as h:
+        h.write("{bad\n")
+    before = _snapshot(store)
+    r = _run(store)
+    assert r.stopped is True
+    assert _snapshot(store) == before
+    r = _run(store, skip_unreadable=True)
+    assert (store / "alice.jsonl.unreadable.jsonl").read_text() == "{bad\n"
+    assert parse_jsonl(f)[0].content == "answer\n\n[tool: later]"
+
+
+def test_v2_unreadable_without_trace_is_already_current(store):
+    f = _v2_store(store, [_entry("plain")])
+    with f.open("a", encoding="utf-8") as h:
+        h.write("{bad\n")
+    assert _run(store).already_current is True
