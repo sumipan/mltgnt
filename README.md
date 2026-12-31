@@ -730,6 +730,8 @@ PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=
 
 `PersonaTurnHandler` adds the `turn_context` text of the skills the persona may use (see [`mltgnt.skill.declarations`](#mltgntskilldeclarations)), in skill name order, before the `extend_prompt` text, on fresh and resumed turns. The commands run once per turn, including a resumed turn that falls back to a fresh prompt. `turn_context_skills` limits the skills further: `None` applies the persona rule only; a collection of names is intersected with the persona rule (a persona without a `skills` list allows all, so the collection alone applies); an empty collection means no command runs. A plain `str` raises `ConfigError`.
 
+Normally leave `PersonaTurnConfig.permission` unset. Each chat turn then gets a permission built from the declarations of the skills the persona may use (all skills when the persona has no `skills` list) and, for engines without a native tool list, the skill commands through the `mltgnt-tool` block. This needs the host roots to be configured; without them no permission is built. Pass `permission` only when the host must restrict the tools for one chat entry point in a way the skill declarations cannot express. A passed value is used as is: the permission built from the skill declarations is not used, the two are not merged, and the skill commands are not offered through the `mltgnt-tool` block either.
+
 ### `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.daemon`
 
 | Module | Names |
