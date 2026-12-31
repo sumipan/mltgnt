@@ -12,7 +12,7 @@ from typing import Any
 import pytest
 
 import mltgnt.config
-from mltgnt.config import get_language_pack, set_language_pack
+from mltgnt.config import HostRoots, get_language_pack, set_language_pack
 from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.persona import load_persona
 from mltgnt.scheduler.actions.skill import (
@@ -195,9 +195,16 @@ def test_light_on_script_skill(tmp_path, enqueued):
     assert enqueued == []
 
 
-def test_engine_and_model_same(tmp_path, enqueued):
+def test_engine_and_model_same(tmp_path, enqueued, monkeypatch):
     (tmp_path / "repo" / "jobs").mkdir(parents=True)
-    pdir, _ = _persona(tmp_path, FULL, extra_ops="  engine: codex\n  model: m1")
+    notes = tmp_path / "notes"
+    host = tmp_path / "host"
+    notes.mkdir()
+    host.mkdir()
+    monkeypatch.setattr(mltgnt.config, "_host_roots", HostRoots(notes=notes, host=host))
+    pdir, _ = _persona(
+        tmp_path, FULL, extra_ops=f"  engine: claude\n  model: m1\n  skills: [{SKILL}]"
+    )
     seen = []
     for args in ({}, {"persona_weight": "light"}):
         enqueued.clear()
@@ -208,7 +215,8 @@ def test_engine_and_model_same(tmp_path, enqueued):
         )
         assert out.outcome == "ok", out
         seen.append([(s.engine, s.model, repr(s.permission)) for s in enqueued])
-    assert seen[0] == seen[1] and seen[0][0][:2] == ("codex", "m1")
+    assert seen[0] == seen[1] and seen[0][0][:2] == ("claude", "m1")
+    assert seen[0][0][2] != "None"
 
 
 class _NoKw:
