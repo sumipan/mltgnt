@@ -12,6 +12,10 @@
 - `mltgnt memory migrate` also removes legacy tool-trace paragraphs (leading paragraphs starting with `[tool: ` or `[result: `) from episode content, in a version 1 store and in a store that is already version 2 (only episode files are read; the version stays 2, a backup is written, and nothing happens when no record needs it). `preferences` entries are left as they are. Stop every process that writes to the store before running it; a record appended while a file is being rewritten is lost.
 - README explains `PersonaTurnConfig.permission` for chat turns
 
+### Fixed
+
+- Recovery after a restart no longer posts a raw `mltgnt-tool` block as the answer: it posts the interrupted notice and marks the messages failed. The recovered reply and the notice now carry the persona display name and icon, and are posted again without them when the client rejects them.
+
 ## [0.158.1] - 2026-12-30
 
 ### Changed

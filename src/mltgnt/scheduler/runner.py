@@ -42,6 +42,8 @@ from mltgnt.scheduler.state import (
     pid_alive,
 )
 
+from mltgnt._turn_display import persona_post_options
+
 _log = logging.getLogger(__name__)
 
 _APPEND_MEMORY_FN_REMOVED: Any = object()
@@ -648,13 +650,7 @@ class PersonaScheduler(BaseRunner):
                 from mltgnt.persona import load_persona
 
                 fm = load_persona(job.persona, persona_dir=self.persona_dir).fm
-                post_kwargs = {}
-                if fm.slack_username is not None:
-                    post_kwargs["username"] = fm.slack_username
-                if fm.slack_icon_emoji is not None:
-                    post_kwargs["icon_emoji"] = fm.slack_icon_emoji
-                if fm.slack_icon_url is not None:
-                    post_kwargs["icon_url"] = fm.slack_icon_url
+                post_kwargs = persona_post_options(fm)
             except Exception as e:
                 _log.warning(
                     "Persona load failed %s: %s; fix the persona file",

@@ -2,7 +2,7 @@
 
 A reply is posted to the event's thread right away. A delegated task is saved as a
 pending record (``state`` / ``space`` / ``thread`` / ``conversation_id`` /
-``message_ids`` / ``persona_id``) and the conversation stays running until the
+``message_ids`` / ``persona_id`` / optional ``post_options``) and the conversation stays running until the
 whoever detects job completion calls ``deliver_result``. Messages queued meanwhile run as the next turn.
 """
 
@@ -18,6 +18,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 from mltgnt._source_markers import strip_leading_source_marker
+from mltgnt._turn_display import display_listener
 from mltgnt.conversation import session_store, thread_queue
 from mltgnt.interfaces.media import MediaClient, Status
 from mltgnt.interfaces.turn import HistoryMessage, TurnHandler, TurnInput, TurnResult
@@ -137,6 +138,16 @@ class MediaBridge:
         Returns the posted message id; None when ``uid`` is unknown (already
         delivered) or the post failed (the pending record is kept for a retry).
         """
+        return self._deliver(uid, body, post_options=post_options, plain_retry=False)
+
+    def _deliver(
+        self,
+        uid: str,
+        body: str,
+        *,
+        post_options: dict[str, Any] | None = None,
+        plain_retry: bool = True,
+    ) -> str | None:
         pending = self._pending.consume(uid)
         if pending is None:
             return None
@@ -147,7 +158,10 @@ class MediaBridge:
         extra = post_options if post_options is not None else pending.get("post_options")
         posted_body = strip_leading_source_marker(body)
         try:
-            posted = self._post(posted_body, space, thread, extra)
+            if plain_retry:
+                posted = self._post_recovery(posted_body, space, thread, extra)
+            else:
+                posted = self._post(posted_body, space, thread, extra)
         except ValueError:
             _log.error("[bridge] result post rejected uid=%s", uid)
             self._pending.save(uid, pending)
@@ -179,6 +193,32 @@ class MediaBridge:
         if extra is not None:
             return self._client.post(text, space, thread, extra=extra)
         return self._client.post(text, space, thread)
+
+    def _post_recovery(
+        self,
+        text: str,
+        space: str,
+        thread: str | None,
+        extra: Mapping[str, Any] | None,
+    ) -> str | None:
+        """Post with ``extra``; post once more without it when that fails."""
+        if extra is None:
+            return self._post(text, space, thread, None)
+        try:
+            posted = self._post(text, space, thread, extra)
+        except ValueError:
+            posted = None
+        if posted:
+            return posted
+        _log.debug("[bridge] recovery post with options failed; posting without them")
+        return self._post(text, space, thread, None)
+
+    @staticmethod
+    def _holds_tool_call(body: str) -> bool:
+        from mltgnt.skill.command_tools import split_tool_call
+
+        # One extra closing fence makes a block with a missing closing fence match too.
+        return split_tool_call(body + "\n```")[1] is not None
 
     def _set_status(self, message_ids: Sequence[str], status: Status) -> None:
         for message_id in message_ids:
@@ -223,8 +263,16 @@ class MediaBridge:
             }
             self._pending.save(turn_uid, updated)
 
+        def on_display(options: dict[str, str]) -> None:
+            record = self._pending.load(turn_uid)
+            if record is None:
+                return
+            updated = dict(record)
+            updated["post_options"] = dict(options)
+            self._pending.save(turn_uid, updated)
+
         try:
-            with ghdag_bridge.task_listener(on_enqueued):
+            with ghdag_bridge.task_listener(on_enqueued), display_listener(on_display):
                 try:
                     result = self._handler.handle(turn)
                 except Exception:
@@ -304,6 +352,12 @@ class MediaBridge:
             thread = claimed.get("thread") or None
             conversation_id = str(claimed.get("conversation_id") or "")
             message_ids = [str(m) for m in claimed.get("message_ids") or [] if m]
+            options = claimed.get("post_options")
+            if options is not None and not isinstance(options, dict):
+                _log.warning(
+                    "[bridge] in-flight post_options is not a dict uid=%s; ignoring them", uid
+                )
+                options = None
             task_info = claimed.get("task")
             recovered = False
             if isinstance(task_info, dict):
@@ -324,7 +378,13 @@ class MediaBridge:
                         Path(exec_done_raw),
                         timeout=remaining,
                     )
-                    if outcome.outcome == "ok":
+                    if outcome.outcome == "ok" and self._holds_tool_call(outcome.body):
+                        _log.error(
+                            "[bridge] recovered output holds a tool call task=%s conversation_id=%s",
+                            task_uuid,
+                            conversation_id,
+                        )
+                    elif outcome.outcome == "ok":
                         running_record: dict[str, Any] = {
                             "state": "running",
                             "space": space,
@@ -333,13 +393,13 @@ class MediaBridge:
                             "message_ids": message_ids,
                             "persona_id": claimed.get("persona_id"),
                         }
-                        if claimed.get("post_options") is not None:
-                            running_record["post_options"] = claimed["post_options"]
+                        if options is not None:
+                            running_record["post_options"] = options
                         self._pending.save(task_uuid, running_record)
-                        self.deliver_result(task_uuid, outcome.body)
+                        self._deliver(task_uuid, outcome.body, plain_retry=True)
                         recovered = True
             if not recovered:
-                self._post(language.turn_interrupted_text, space, thread, None)
+                self._post_recovery(language.turn_interrupted_text, space, thread, options)
                 self._set_status(message_ids, Status.FAILED)
                 self.release(space, conversation_id)
 

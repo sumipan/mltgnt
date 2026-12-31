@@ -265,8 +265,9 @@ When the engine cannot continue the session, the same turn is run once more in a
 
 `MediaBridge` keeps a record of each running turn, with the process id, in `MediaConfig.pending_dir`, and deletes it when the turn ends. When a new `MediaBridge` starts, it looks in the background for records whose process is gone:
 
-- If the LLM task was already queued, it waits for the task until the original deadline and posts the task output to the same thread. `postprocess` does not run, and the turn is not written to the episodes.
-- Otherwise, or when the task did not succeed, it posts `LanguagePack.turn_interrupted_text`, which asks the user to send the message again (see [LanguagePack](#languagepack)).
+- If the LLM task was already queued, it waits for the task until the original deadline and posts the task output to the same thread with the persona display name and icon from the persona's `ops.slack` frontmatter (Slack uses them, webchat ignores them, and a client that rejects them gets the post without them). `postprocess` does not run, and the turn is not written to the episodes.
+- If the task output holds an `mltgnt-tool` block (closed or not), it does not post the output and does not run the tool. It posts `turn_interrupted_text` with the same options, marks the messages failed and stores no assistant reply.
+- Otherwise, or when the task did not succeed, it posts `LanguagePack.turn_interrupted_text` (with the same display options), which asks the user to send the message again (see [LanguagePack](#languagepack)).
 
 In both cases, messages that arrived in the meantime are handled as the next turn.
 
@@ -284,6 +285,7 @@ Inventory of the `src/mltgnt/**/*.py` modules (roles from module docstrings). Pa
 | `mltgnt._fence_common` | Shared fence scan helpers (outside importlinter layers). |
 | `mltgnt._punctuation` | Unicode-property punctuation predicates shared across packages. |
 | `mltgnt._source_markers` | Internal helpers for leading source-origin marker lines in assistant text. |
+| `mltgnt._turn_display` | Internal channel that carries the persona post options from `PersonaTurnHandler` to `MediaBridge`. |
 | `mltgnt.agent.__init__` | mltgnt.agent — persona turn flow (see mltgnt.agent.persona_turn). |
 | `mltgnt.agent.persona_turn` | Standard one-turn persona conversation flow. |
 | `mltgnt.agent.turn_session` | Session resume decisions for persona turns. |
