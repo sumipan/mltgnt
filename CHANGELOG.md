@@ -4,6 +4,7 @@
 
 ### Changed
 
+- `PersonaTurnHandler` writes the attachments of `TurnInput` into the prompt, in a fresh, resumed, retried and rewritten run: a heading and one line per attachment after the message text (name and `uri`; an attachment without a `uri` gets a could-not-be-read line). `build_resume_prompt` takes a required keyword `attachments`. `LanguagePack` gains `attachments_heading`, `attachment_line` and `attachment_unreadable_line`. An application that already adds its own attachment text to the prompt will send it twice until it removes that text.
 - `mltgnt memory migrate` also removes legacy tool-trace paragraphs (leading paragraphs starting with `[tool: ` or `[result: `) from episode content, in a version 1 store and in a store that is already version 2 (only episode files are read; the version stays 2, a backup is written, and nothing happens when no record needs it). `preferences` entries are left as they are. Stop every process that writes to the store before running it; a record appended while a file is being rewritten is lost.
 
 ## [0.158.1] - 2026-12-30

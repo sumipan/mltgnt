@@ -12,7 +12,11 @@ from typing import Any, Literal, Protocol, runtime_checkable
 
 @dataclass(frozen=True)
 class Attachment:
-    """Media-agnostic attachment reference."""
+    """Media-agnostic attachment reference.
+
+    `PersonaTurnHandler` writes every attachment into the prompt: its name and
+    `uri`, or a could-not-be-read line when `uri` is empty.
+    """
 
     name: str
     content_type: str | None = None
@@ -30,7 +34,12 @@ class HistoryMessage:
 
 @dataclass(frozen=True)
 class TurnInput:
-    """Neck input from the conversation layer inward."""
+    """Neck input from the conversation layer inward.
+
+    `PersonaTurnHandler` writes every entry of `attachments` into the prompt
+    after the message text (name and `uri`, or a could-not-be-read line when
+    `uri` is empty).
+    """
 
     conversation_id: str
     text: str

@@ -120,6 +120,9 @@ class LanguagePack:
     ask_unsupported_text: str = (
         "This medium cannot take reactions, so this question was withdrawn."
     )
+    attachments_heading: str = "Attachments sent with this message:"
+    attachment_line: str = "- {name}: {uri}"
+    attachment_unreadable_line: str = "- {name}: could not be read"
 
 
 _EN_WORK_REQUEST_MARKERS: tuple[str, ...] = (

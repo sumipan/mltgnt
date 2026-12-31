@@ -246,12 +246,12 @@ When a persona fails, its position does not move, so the same episodes are read 
 
 1. `before_llm` may answer the turn; nothing else runs then.
 2. Choose the persona: `persona_by_space` first, then `persona`.
-3. Build the prompt: memory, the history of the conversation, the message, the instruction, the `turn_context` text of the skills, and `extend_prompt`. The history is limited to `history_turns` messages and 6,000 characters; the newest are kept.
+3. Build the prompt: memory, the history of the conversation, the message, the attachments of `TurnInput` (one line each with the name and `uri`; an attachment without a `uri` gets a line that says it could not be read), the instruction, the `turn_context` text of the skills, and `extend_prompt`. The history is limited to `history_turns` messages and 6,000 characters; the newest are kept.
 4. Run the LLM as a ghdag task. On failure, `on_error` may choose the reply; otherwise the reply is `(error: <code>)`, and the turn is not written to the episodes.
 5. `postprocess` may change the reply or return a `RewriteRequest`. A rewrite adds the `addendum` to the prompt and runs the LLM again. After `max_rewrites` rewrites (default 0), or when a rewrite run fails, the `fallback` of the request is used.
 6. Write the turn to the episodes, unless `memory` is not set, the reply is empty, or `TurnInput.record` is false.
 
-With `session_mode="resume"`, the next turn continues the engine session of the previous one and sends only what is new: the current time, the memory part only when it changed, the history after this persona's last reply, the message, and the `turn_context` and `extend_prompt` text. A new session is started when:
+With `session_mode="resume"`, the next turn continues the engine session of the previous one and sends only what is new: the current time, the memory part only when it changed, the history after this persona's last reply, the message, its attachments, and the `turn_context` and `extend_prompt` text. A new session is started when:
 
 - there is no earlier session for this conversation, persona, engine and model (`new`)
 - the last turn is older than `session_idle_max_sec` (`idle`)
@@ -555,7 +555,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 |-------|--------|---------|
 | Persona text | `compress_prompt_template`, `v21_required_sections`, `v21_example_section`, `meta_header_needles`, `dedupe_opener_re`, `persona_cut_re`, `persona_end_re`, `exclude_stems` | `mltgnt.persona`, persona listing |
 | Persona headings | `persona_section_aliases` (default `{}`) | Maps localized headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
-| Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix` | `mltgnt.conversation.thread_queue`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |
+| Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix`, `attachments_heading`, `attachment_line`, `attachment_unreadable_line` | `mltgnt.conversation.thread_queue`, `mltgnt.agent.persona_turn`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |
 | Media | `approval_words` | Patrol approval replies via `mltgnt.config.language.is_approval` |
 | Memory tools | `memory_core_heading`, `memory_thread_tail_heading`, `memory_recent_heading` | `mltgnt.memory.context` |
 | Prompts | `patrol_approval_hint`, `patrol_ask_text`, `patrol_ask_approve_label`; `ask_option_line`, `ask_cancel_label`, `ask_answered_line`, `ask_expired_line`, `ask_unsupported_text`; `chat_approval_heading`, `chat_approval_action_line`, `chat_approval_action_payload_line`, `chat_approval_approve_label`, `chat_approval_unsupported_line`, `chat_approval_done_line`, `chat_approval_follow_up_text`, `chat_approval_follow_up_line`, `chat_approval_failed_line`, `chat_approval_missing_line`, `chat_approval_changed_line`, `chat_approval_unreadable_text`, `chat_approval_interrupted_line`, `chat_approval_resume_expired_line`; `turn_interrupted_text` | `mltgnt.scheduler.actions.patrol`; `mltgnt.ask.service`; `mltgnt.skill.chat_approval`; `mltgnt.media._core.bridge` |

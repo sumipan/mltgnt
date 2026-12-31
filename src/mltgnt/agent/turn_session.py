@@ -11,7 +11,8 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Literal
 
-from mltgnt.interfaces.turn import HistoryMessage
+from mltgnt.config.language import LanguagePack, get_language_pack
+from mltgnt.interfaces.turn import Attachment, HistoryMessage
 from mltgnt.memory.context import fit_newest
 
 SwitchReason = Literal[
@@ -93,6 +94,24 @@ def decide(
     return SessionDecision(record.task_uuid, "none", new_history)
 
 
+def attachment_block(
+    attachments: Sequence[Attachment],
+    pack: LanguagePack | None = None,
+) -> str:
+    """Prompt block naming the attachments of a turn; "" when there are none."""
+    if not attachments:
+        return ""
+    lp = pack if pack is not None else get_language_pack()
+    lines = [lp.attachments_heading]
+    for att in attachments:
+        name = " ".join(att.name.splitlines())
+        if att.uri:
+            lines.append(lp.attachment_line.format(name=name, uri=att.uri))
+        else:
+            lines.append(lp.attachment_unreadable_line.format(name=name))
+    return "\n".join(lines)
+
+
 def build_resume_prompt(
     *,
     now_text: str,
@@ -100,6 +119,7 @@ def build_resume_prompt(
     new_history: Sequence[HistoryMessage],
     history_max_chars: int,
     turn_text: str,
+    attachments: Sequence[Attachment],
     extra: str,
 ) -> str:
     parts: list[str] = [f"Current time: {now_text}"]
@@ -117,6 +137,9 @@ def build_resume_prompt(
             parts.append("\n".join(lines))
     if turn_text:
         parts.append(turn_text)
+    block = attachment_block(attachments)
+    if block:
+        parts.append(block)
     if extra:
         parts.append(extra)
     return "\n\n".join(parts)

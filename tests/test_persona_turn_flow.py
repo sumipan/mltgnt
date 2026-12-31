@@ -792,3 +792,87 @@ def test_turn_context_script_sees_conversation_and_persona(
     monkeypatch.setattr(pt, "load_project_config", lambda: _Cfg())
     prompt = _prompt(tmp_path, persona_dir)
     assert f"ENV {CONV} alpha" in prompt
+
+
+# --- attachments ----------------------------------------------------------------
+
+
+def _atts():
+    from mltgnt.interfaces.turn import Attachment
+
+    return (
+        Attachment(name="a.png", uri="file:///a.png"),
+        Attachment(name="b.png", uri="file:///b.png"),
+    )
+
+
+def test_attachments_follow_the_message_text_in_order(tmp_path, persona_dir):
+    fake = FakeEnqueue()
+    _handler(_config(tmp_path, persona_dir), fake, instruction="INSTR").handle(
+        _turn("look at these", attachments=_atts())
+    )
+    prompt = fake.calls[0].prompt
+    block = (
+        "Attachments sent with this message:\n"
+        "- a.png: file:///a.png\n- b.png: file:///b.png"
+    )
+    assert "look at these\n\n" + block + "\n\nINSTR" in prompt
+
+
+def test_attachment_without_uri_is_named_as_unreadable(tmp_path, persona_dir):
+    from mltgnt.interfaces.turn import Attachment
+
+    fake = FakeEnqueue()
+    atts = (Attachment(name="none.png", uri=None), Attachment(name="empty.png", uri=""))
+    _handler(_config(tmp_path, persona_dir), fake).handle(_turn("x", attachments=atts))
+    prompt = fake.calls[0].prompt
+    assert "- none.png: could not be read" in prompt
+    assert "- empty.png: could not be read" in prompt
+
+
+def test_attachment_name_with_line_break_stays_on_one_line(tmp_path, persona_dir):
+    from mltgnt.interfaces.turn import Attachment
+
+    fake = FakeEnqueue()
+    atts = (Attachment(name="a\nb {x}.png", uri="file:///a"),)
+    _handler(_config(tmp_path, persona_dir), fake).handle(_turn("x", attachments=atts))
+    assert "- a b {x}.png: file:///a" in fake.calls[0].prompt.splitlines()
+
+
+def test_attachment_block_is_added_when_text_is_empty(tmp_path, persona_dir):
+    fake = FakeEnqueue()
+    _handler(_config(tmp_path, persona_dir), fake).handle(_turn("", attachments=_atts()))
+    assert "- a.png: file:///a.png" in fake.calls[0].prompt
+
+
+def test_no_attachments_leaves_the_prompt_without_a_block(tmp_path, persona_dir):
+    fake = FakeEnqueue()
+    handler = _handler(_config(tmp_path, persona_dir), fake, instruction="INSTR")
+    handler.handle(_turn("hello"))
+    handler.handle(_turn("hello", attachments=()))
+    assert "Attachments sent" not in fake.calls[1].prompt
+    assert fake.calls[0].prompt == fake.calls[1].prompt
+
+
+def test_attachment_wording_comes_from_the_current_language_pack(tmp_path, persona_dir):
+    import dataclasses
+
+    from mltgnt.config.language import EN, set_language_pack
+    from mltgnt.interfaces.turn import Attachment
+
+    pack = dataclasses.replace(
+        EN,
+        attachments_heading="FILES:",
+        attachment_line="* {name} @ {uri}",
+        attachment_unreadable_line="* {name} unreadable",
+    )
+    fake = FakeEnqueue()
+    atts = (Attachment(name="a", uri="u"), Attachment(name="b"))
+    set_language_pack(pack)
+    try:
+        _handler(_config(tmp_path, persona_dir), fake).handle(
+            _turn("x", attachments=atts)
+        )
+    finally:
+        set_language_pack(EN)
+    assert "FILES:\n* a @ u\n* b unreadable" in fake.calls[0].prompt

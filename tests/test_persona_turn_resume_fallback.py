@@ -595,3 +595,73 @@ def test_resumed_turn_context_env_and_fallback_once(tmp_path, persona_dir):
     assert fake.calls[2].from_task is None
     assert f"ENV {CONV} alpha" in fake.calls[2].prompt
     assert len(counter.read_text().splitlines()) == 1
+
+
+# --- attachments ----------------------------------------------------------------
+
+
+def _att_turn(text="hello there"):
+    from mltgnt.interfaces.turn import Attachment
+
+    return _turn(
+        text,
+        attachments=(
+            Attachment(name="a.png", uri="file:///a.png"),
+            Attachment(name="b.png", uri=None),
+        ),
+    )
+
+
+_ATT_LINES = ("- a.png: file:///a.png", "- b.png: could not be read")
+
+
+def _has_block(prompt: str) -> bool:
+    return all(line in prompt.splitlines() for line in _ATT_LINES)
+
+
+def test_resumed_prompt_carries_the_attachment_block(tmp_path, persona_dir):
+    fake = Enqueue(replies=[(True, "first"), (True, "second")])
+    handler = _handler(
+        _config(tmp_path, persona_dir, session_mode="resume"),
+        fake,
+        extend_prompt=lambda turn: "EXTRA-CONTEXT",
+    )
+    handler.handle(_turn("one"))
+    handler.handle(_att_turn("two"))
+
+    assert fake.calls[1].from_task == "uuid-1"
+    prompt = fake.calls[1].prompt
+    assert _has_block(prompt)
+    assert prompt.index("two") < prompt.index("Attachments sent") < prompt.index("EXTRA-CONTEXT")
+
+
+def test_fresh_retry_after_failed_resume_carries_the_attachment_block(tmp_path, persona_dir):
+    fake = Enqueue(
+        replies=[(True, "first"), (True, "second")],
+        resume_errors={1: "RESUME_UNAVAILABLE"},
+    )
+    handler = _handler(_config(tmp_path, persona_dir, session_mode="resume"), fake)
+    handler.handle(_turn("one"))
+    handler.handle(_att_turn("two"))
+
+    assert [c.from_task for c in fake.calls][1] == "uuid-1"
+    assert len(fake.calls) == 3
+    assert fake.calls[2].from_task is None
+    assert _has_block(fake.calls[1].prompt)
+    assert _has_block(fake.calls[2].prompt)
+
+
+@MODES
+def test_rewrite_rerun_carries_the_attachment_block(tmp_path, persona_dir, mode):
+    fake = Enqueue(replies=[(True, "raw"), (True, "second")])
+    handler = _handler(
+        _config(tmp_path, persona_dir, session_mode=mode, max_rewrites=1),
+        fake,
+        postprocess=_ask_once("", _rewrite()),
+    )
+    handler.handle(_att_turn())
+
+    assert len(fake.calls) == 2
+    assert _has_block(fake.calls[0].prompt)
+    assert _has_block(fake.calls[1].prompt)
+    assert fake.calls[1].prompt.endswith(ADDENDUM)

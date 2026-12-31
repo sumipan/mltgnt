@@ -546,6 +546,7 @@ class PersonaTurnHandler:
                 new_history=decision.new_history,
                 history_max_chars=_HISTORY_MAX_CHARS,
                 turn_text=turn.text,
+                attachments=turn.attachments,
                 extra=extra,
             )
 
@@ -1173,6 +1174,9 @@ class PersonaTurnHandler:
                 parts.append("\n".join(lines))
         if turn.text:
             parts.append(turn.text)
+        block = turn_session.attachment_block(turn.attachments)
+        if block:
+            parts.append(block)
         if self._instruction:
             parts.append(self._instruction)
         if skill_context:
