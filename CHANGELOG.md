@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `skill` scheduler action: new `action_args` key `persona_weight`. `light` puts only the persona's `## Light` section into the prompt (fallback to the default text with a warning when the section is missing or empty); any other value, `light` without `persona`, or `light` on a script skill is a `USAGE_ERROR`. `Persona.format_prompt` gains `light_only` and `mltgnt.skill.run` gains `persona_weight`.
+
 ### Changed
 
 - `PersonaTurnHandler` writes the attachments of `TurnInput` into the prompt, in a fresh, resumed, retried and rewritten run: a heading and one line per attachment after the message text (name and `uri`; an attachment without a `uri` gets a could-not-be-read line). `build_resume_prompt` takes a required keyword `attachments`. `LanguagePack` gains `attachments_heading`, `attachment_line` and `attachment_unreadable_line`. An application that already adds its own attachment text to the prompt will send it twice until it removes that text.

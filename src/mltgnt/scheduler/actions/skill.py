@@ -517,6 +517,24 @@ class _LlmSkillPrep:
     fired_at: datetime
 
 
+def _persona_weight_arg(
+    job: ScheduleJob, aa: dict[str, Any], *, has_persona: bool
+) -> tuple[str | None, str]:
+    from mltgnt.skill import runner as skill_runner
+
+    raw = aa.get("persona_weight")
+    if raw is None:
+        return None, ""
+    if not isinstance(raw, str) or raw != skill_runner.PERSONA_WEIGHT_LIGHT:
+        return None, (
+            f"job {job.id}: action_args.persona_weight must be "
+            f"{skill_runner.PERSONA_WEIGHT_LIGHT!r} (got {raw!r})"
+        )
+    if not has_persona:
+        return None, f"job {job.id}: action_args.persona_weight requires action_args.persona"
+    return raw, ""
+
+
 def _prepare_llm_skill_run(
     job: ScheduleJob,
     *,
@@ -533,6 +551,11 @@ def _prepare_llm_skill_run(
     from mltgnt.skill import runner as skill_runner
     from mltgnt.skill.context import build_extra_context
 
+    persona_weight, weight_err = _persona_weight_arg(
+        job, aa, has_persona=persona_ctx.persona is not None
+    )
+    if weight_err:
+        return None, weight_err
     skill_file = load(meta)
     argv_str = _pipeline_argv(job)
     knowledge_count_cfg = aa.get("knowledge_count", 0)
@@ -564,6 +587,7 @@ def _prepare_llm_skill_run(
         argv_str,
         chat_input,
         extra_context=extra_context,
+        persona_weight=persona_weight,
     )
     prompt = next(
         m["content"] for m in run_output.chat_input.messages if m["role"] == "system"
@@ -936,6 +960,11 @@ def _run_skill_job(
         records_path = default_records_path(repo_root)
 
     if meta.run:
+        if aa.get("persona_weight") is not None:
+            return Outcome.failed(
+                "USAGE_ERROR",
+                f"job {job.id}: action_args.persona_weight applies only to LLM skills",
+            )
         from mltgnt.bridges.ghdag_bridge import run_job_with_reply
 
         fired_at = datetime.now(ZoneInfo(default_tz))

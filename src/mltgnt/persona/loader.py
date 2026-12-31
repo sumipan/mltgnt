@@ -70,7 +70,9 @@ class Persona:
         self._prompt_filters = [(n, f) for n, f in self._prompt_filters if n != name]
         self._prompt_filters.append((name, fn))
 
-    def format_prompt(self, instruction: str, *, weight: str = "heavy") -> str:
+    def format_prompt(
+        self, instruction: str, *, weight: str = "heavy", light_only: bool = False
+    ) -> str:
         ctx: dict[str, Any] = {"now": datetime.now(_TZ), "persona": self}
         prefix = ""
         for _, fn in self._prompt_filters:
@@ -83,9 +85,20 @@ class Persona:
                     return wv
             return None
 
+        light_text = self.sections.get("Light", "") if light_only else ""
+        if light_only and not light_text.strip():
+            logger.warning(
+                "[persona] %r: persona_weight light requested but the persona "
+                "has no Light section; using the default persona text",
+                self.name,
+            )
+            light_only = False
+
         # Warn + fallback when sections are missing from weight_map
-        unknown = [k for k in self.sections if _weight_for(k) is None]
-        if unknown:
+        unknown = [] if light_only else [k for k in self.sections if _weight_for(k) is None]
+        if light_only:
+            body_part = f"## Light\n\n{light_text}"
+        elif unknown:
             key = (self.name, tuple(unknown))
             if key not in _warned_unknown_sections:
                 logger.warning(

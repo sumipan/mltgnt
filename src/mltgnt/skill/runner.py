@@ -7,7 +7,7 @@ from __future__ import annotations
 
 import re
 from copy import deepcopy
-
+from typing import Protocol, cast
 
 from mltgnt.config import get_host_roots, get_skill_config
 from mltgnt.env import read_env
@@ -17,6 +17,12 @@ from mltgnt.interfaces.types import ChatInput, Message
 from mltgnt.skill.models import SkillFile, SkillRunResult
 
 _VAR_PATTERN = re.compile(r"\$(\d+|\w+)")
+
+PERSONA_WEIGHT_LIGHT = "light"
+
+
+class _LightFormatPersona(Protocol):
+    def format_prompt(self, instruction: str, *, light_only: bool = ...) -> str: ...
 
 
 def has_arguments_placeholder(body: str) -> bool:
@@ -99,6 +105,8 @@ def run(
     arguments: str,
     chat_input: ChatInput,
     extra_context: str | None = None,
+    *,
+    persona_weight: str | None = None,
 ) -> SkillRunResult:
     """
     Substitute skill-body variables and compose with persona instructions into SkillRunResult.
@@ -108,6 +116,10 @@ def run(
         chat_input.model: prefer skill.meta.model; else inherit chat_input.model
         chat_input.messages: system prompt (persona + skill body) + original user message
     """
+    if persona_weight is not None and persona_weight != PERSONA_WEIGHT_LIGHT:
+        raise ValueError(
+            f"persona_weight must be {PERSONA_WEIGHT_LIGHT!r} or None (got {persona_weight!r})"
+        )
     skill_dir = str(skill.meta.path.parent.resolve())
     persona_name = persona.name if persona is not None else ""
     body_substituted = _substitute(
@@ -123,6 +135,10 @@ def run(
 
     if persona is None:
         system_content = body_substituted
+    elif persona_weight == PERSONA_WEIGHT_LIGHT:
+        system_content = cast(_LightFormatPersona, persona).format_prompt(
+            body_substituted, light_only=True
+        )
     else:
         system_content = persona.format_prompt(body_substituted)
     system_message: Message = {"role": "system", "content": system_content}
