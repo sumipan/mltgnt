@@ -10,6 +10,7 @@ ALLOWED_MODULES = frozenset(
         "mltgnt._fence_common",
         "mltgnt._punctuation",
         "mltgnt._source_markers",
+        "mltgnt._turn_display",
     }
 )
 ALLOWED_NAMES: frozenset[tuple[str, str, str]] = frozenset()

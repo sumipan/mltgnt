@@ -19,6 +19,7 @@ from uuid import uuid4
 from ghdag.config import load_project_config
 from ghdag.dag import DONE_RESUME_FAILED
 
+from mltgnt._turn_display import announce_display, persona_post_options
 from mltgnt.agent import turn_session
 from mltgnt.bridges.ghdag_bridge import RESUME_UNAVAILABLE, Permission, ResumeRun
 from mltgnt.bridges import ghdag_bridge
@@ -261,6 +262,7 @@ class PersonaTurnHandler:
                 return early
 
         tp = self._resolve_turn_persona(turn)
+        announce_display(persona_post_options(tp.persona.fm))
         receivers = self._event_receivers
         turn_run_id: str | None = None
         if receivers:

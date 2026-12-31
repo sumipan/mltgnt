@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Fixed
+
+- Recovery after a restart no longer posts a raw `mltgnt-tool` block as the answer: it posts the interrupted notice and marks the messages failed. The recovered reply and the notice now carry the persona display name and icon, and are posted again without them when the client rejects them.
+
 ### Changed
 
 - README explains `PersonaTurnConfig.permission` for chat turns

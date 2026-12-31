@@ -33,10 +33,17 @@ class RecordingClient:
         self.posts: list[tuple[str, str, str | None]] = []
         self.statuses: list[tuple[str, Status]] = []
         self.fail_post = False
+        self.extras: list[Any] = []
+        self.extra_mode = "accept"  # "none": post returns None / "raise": ValueError when extra is set
 
     def post(self, text: str, space: str, thread: str | None = None, *, extra: Any = None) -> str | None:
         if self.fail_post:
             return None
+        if extra is not None and self.extra_mode == "none":
+            return None
+        if extra is not None and self.extra_mode == "raise":
+            raise ValueError("bad extra")
+        self.extras.append(extra)
         self.posts.append((text, space, thread))
         return f"{space}:posted-{len(self.posts)}"
 
@@ -268,3 +275,108 @@ def test_posted_message_id_validation() -> None:
         TurnResult(kind="task", task_ref="t", posted_message_id="m1")
     with pytest.raises(TypeError):
         TurnResult(kind="reply", posted_message_id="")
+
+
+# --- tool blocks, stored options, plain retry ------------------------------------
+
+OPTIONS = {"username": "Alpha", "icon_emoji": ":a:", "icon_url": "http://x/a.png"}
+_CLOSED = 'interim words\n```mltgnt-tool\n{"tool": "x"}\n```\n'
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        _CLOSED,
+        _CLOSED + 'more\n```mltgnt-tool\n{"tool": "y"}\n```\n',
+        "interim words\n```mltgnt-tool\nnot json at all\n```\n",
+        'interim words\n```mltgnt-tool\n{"tool": "x"}\n',
+    ],
+)
+def test_recovery_does_not_post_tool_block_output(config, tmp_path, dead_pid, monkeypatch, body) -> None:
+    store = PendingStore(config.pending_dir)
+    store.save("turn-x", _record(dead_pid, _task(tmp_path)))
+    _make_running()
+    _fake_wait(monkeypatch, "success", body)
+    ran: list[Any] = []
+    monkeypatch.setattr("mltgnt.skill.command_tools.run_tool", lambda *a, **k: ran.append(a))
+    results: list[Any] = []
+    hooks = HookRegistry()
+    hooks.on_result(lambda uid, text: results.append(text))
+    client = RecordingClient()
+    handler = ScriptedHandler()
+    _bridge(client, handler, config, hooks)
+    assert client.posts == [(config.language.turn_interrupted_text, SPACE, THREAD)]
+    assert [s for _, s in client.statuses] == [Status.FAILED, Status.FAILED]
+    assert {m for m, _ in client.statuses} == {"m1", "m2"}
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+    assert store.load("turn-x") is None and store.load("job-1") is None
+    assert [t for t in session_store.load_turns(CONV) if t.get("role") == "assistant"] == []
+    assert ran == [] and handler.calls == [] and results == []
+
+
+def test_recovery_posts_reply_and_notice_with_stored_options(config, tmp_path, dead_pid, monkeypatch) -> None:
+    store = PendingStore(config.pending_dir)
+    rec = _record(dead_pid, _task(tmp_path))
+    rec["post_options"] = dict(OPTIONS)
+    store.save("turn-x", rec)
+    _make_running()
+    _fake_wait(monkeypatch, "success", "complete reply")
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    assert client.posts == [("complete reply", SPACE, THREAD)]
+    assert client.extras == [OPTIONS]
+
+
+@pytest.mark.parametrize("kind", ["missing", "tool"])
+def test_interrupted_notice_uses_stored_options(config, tmp_path, dead_pid, monkeypatch, kind) -> None:
+    store = PendingStore(config.pending_dir)
+    rec = _record(dead_pid, _task(tmp_path) if kind == "tool" else None)
+    rec["post_options"] = dict(OPTIONS)
+    store.save("turn-x", rec)
+    _make_running()
+    _fake_wait(monkeypatch, "success", _CLOSED)
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    assert client.posts == [(config.language.turn_interrupted_text, SPACE, THREAD)]
+    assert client.extras == [OPTIONS]
+
+
+@pytest.mark.parametrize("mode", ["none", "raise"])
+@pytest.mark.parametrize("kind", ["reply", "notice"])
+def test_recovery_posts_plain_when_options_rejected(config, tmp_path, dead_pid, monkeypatch, mode, kind) -> None:
+    store = PendingStore(config.pending_dir)
+    rec = _record(dead_pid, _task(tmp_path) if kind == "reply" else None)
+    rec["post_options"] = dict(OPTIONS)
+    store.save("turn-x", rec)
+    _make_running()
+    _fake_wait(monkeypatch, "success", "complete reply")
+    client = RecordingClient()
+    client.extra_mode = mode
+    _bridge(client, ScriptedHandler(), config)
+    expected = "complete reply" if kind == "reply" else config.language.turn_interrupted_text
+    assert client.posts == [(expected, SPACE, THREAD)]
+    assert client.extras == [None]
+
+
+def test_recovery_ignores_post_options_that_are_not_a_dict(config, tmp_path, dead_pid, monkeypatch, caplog) -> None:
+    store = PendingStore(config.pending_dir)
+    rec = _record(dead_pid, _task(tmp_path))
+    rec["post_options"] = ["not", "a", "dict"]
+    store.save("turn-x", rec)
+    _make_running()
+    _fake_wait(monkeypatch, "success", "complete reply")
+    client = RecordingClient()
+    with caplog.at_level("WARNING"):
+        _bridge(client, ScriptedHandler(), config)
+    assert client.posts == [("complete reply", SPACE, THREAD)]
+    assert client.extras == [None]
+    assert any("turn-x" in r.getMessage() for r in caplog.records if r.levelname == "WARNING")
+
+
+def test_recovery_without_post_options_posts_without_extra(config, tmp_path, dead_pid, monkeypatch) -> None:
+    PendingStore(config.pending_dir).save("turn-x", _record(dead_pid, _task(tmp_path)))
+    _make_running()
+    _fake_wait(monkeypatch, "success", "complete reply")
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    assert client.extras == [None]
