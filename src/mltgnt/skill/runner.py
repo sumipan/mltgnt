@@ -116,10 +116,6 @@ def run(
         chat_input.model: prefer skill.meta.model; else inherit chat_input.model
         chat_input.messages: system prompt (persona + skill body) + original user message
     """
-    if persona_weight is not None and persona_weight != PERSONA_WEIGHT_LIGHT:
-        raise ValueError(
-            f"persona_weight must be {PERSONA_WEIGHT_LIGHT!r} or None (got {persona_weight!r})"
-        )
     skill_dir = str(skill.meta.path.parent.resolve())
     persona_name = persona.name if persona is not None else ""
     body_substituted = _substitute(
@@ -135,6 +131,10 @@ def run(
 
     if persona is None:
         system_content = body_substituted
+    elif persona_weight is not None and persona_weight != PERSONA_WEIGHT_LIGHT:
+        raise ValueError(
+            f"persona_weight must be {PERSONA_WEIGHT_LIGHT!r} or None (got {persona_weight!r})"
+        )
     elif persona_weight == PERSONA_WEIGHT_LIGHT:
         system_content = cast(_LightFormatPersona, persona).format_prompt(
             body_substituted, light_only=True

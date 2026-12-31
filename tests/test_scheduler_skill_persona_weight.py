@@ -4,6 +4,7 @@ from __future__ import annotations
 import dataclasses
 import json
 import logging
+import re
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -98,6 +99,10 @@ def _prompt(tmp_path, persona, **args) -> str:
     return prep.prompt
 
 
+def _norm(text: str) -> str:
+    return re.sub(r"Current datetime:[^\n]*", "Current datetime: X", text)
+
+
 def _run(tmp_path, pdir, **args):
     return run_skill(
         _job(**args), persona_dir=pdir, skill_registry={SKILL: _skill(tmp_path)},
@@ -114,7 +119,7 @@ def test_default_prompt_unchanged(tmp_path):
             load(meta), None, "", ChatInput(source="s", session_key="k", messages=[Message(role="user", content="")])
         ).chat_input.messages[0]["content"]
         assert "--- User instruction ---" in got
-        assert got.endswith(p.format_prompt(instr).split("--- User instruction ---")[1])
+        assert _norm(got) == _norm(p.format_prompt(instr))
 
 
 def test_light_only_light_section(tmp_path):
@@ -154,7 +159,7 @@ def test_light_fallback_warns_once(tmp_path, caplog, body):
         got = _prompt(tmp_path, p, persona_weight="light")
     warns = [r for r in caplog.records if r.levelno == logging.WARNING and "pwfall" in r.getMessage()]
     assert len(warns) == 1
-    assert got.split("User instruction")[1] == base.split("User instruction")[1]
+    assert _norm(got) == _norm(base)
     assert "BGTEXT" in got
 
 
@@ -169,6 +174,7 @@ def test_invalid_value(tmp_path, enqueued, bad):
 
 def test_light_without_persona(tmp_path, enqueued):
     out = _run(tmp_path, tmp_path / "personas", persona_weight="light")
+    assert out.code == "USAGE_ERROR"
     assert "job-w" in out.detail and "persona_weight" in out.detail
     assert enqueued == []
 
@@ -184,6 +190,7 @@ def test_light_on_script_skill(tmp_path, enqueued):
         _job(persona_weight="light"), persona_dir=tmp_path / "personas",
         skill_registry={SKILL: meta}, default_tz="UTC", repo_root=tmp_path,
     )
+    assert out.code == "USAGE_ERROR"
     assert "job-w" in out.detail and "persona_weight" in out.detail
     assert enqueued == []
 
@@ -200,8 +207,8 @@ def test_engine_and_model_same(tmp_path, enqueued):
             repo_root=tmp_path / "repo",
         )
         assert out.outcome == "ok", out
-        seen.append([(s.engine, s.model) for s in enqueued])
-    assert seen[0] == seen[1] and seen[0][0] == ("codex", "m1")
+        seen.append([(s.engine, s.model, repr(s.permission)) for s in enqueued])
+    assert seen[0] == seen[1] and seen[0][0][:2] == ("codex", "m1")
 
 
 class _NoKw:
@@ -215,7 +222,7 @@ def test_run_plain_persona(tmp_path):
     ci = ChatInput(source="s", session_key="k", messages=[Message(role="user", content="hi")])
     res = skill_runner.run(load(_skill(tmp_path)), _NoKw(), "", ci)
     sys_msg = next(m for m in res.chat_input.messages if m["role"] == "system")["content"]
-    assert sys_msg.startswith("SYS:Do the thing.")
+    assert sys_msg == _NoKw().format_prompt("Do the thing.\n")
 
 
 def test_run_invalid_weight_raises(tmp_path):
