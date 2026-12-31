@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Changed
+
+- README explains `PersonaTurnConfig.permission` for chat turns
+
 ## [0.158.1] - 2026-12-30
 
 ### Changed
