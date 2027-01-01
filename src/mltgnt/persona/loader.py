@@ -17,10 +17,15 @@ from zoneinfo import ZoneInfo
 
 import yaml
 
-from mltgnt.bridges.files_adapter import md_read
 from mltgnt.config import DEFAULT_WEIGHT_MAP, PersonaConfig
 from mltgnt.config.language import get_language_pack
-from mltgnt.persona.schema import PersonaFM, parse_fm, unknown_keys_hint
+from mltgnt.persona.schema import (
+    PersonaFM,
+    frontmatter_type_errors,
+    parse_fm,
+    unknown_frontmatter_keys,
+    unknown_keys_hint,
+)
 
 PromptFilter = Callable[[str, dict[str, Any]], str]
 
@@ -29,6 +34,48 @@ _TZ = ZoneInfo("Asia/Tokyo")
 logger = logging.getLogger(__name__)
 
 _warned_unknown_sections: set[tuple[str, tuple[str, ...]]] = set()
+
+_FRONTMATTER_RE = re.compile(r"^---\n(.*?)^---\n?", re.DOTALL | re.MULTILINE)
+
+
+def _read_persona_file(path: Path) -> tuple[dict[str, Any], str]:
+    """Read a persona file; return (frontmatter mapping, body text).
+
+    Raise PersonaValidationError (code PERSONA_INVALID, with hint) when the
+    file is not UTF-8 text, has no frontmatter, has broken YAML, or the
+    frontmatter is not a mapping.
+    """
+    from mltgnt.persona import PersonaValidationError
+
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as e:
+        raise PersonaValidationError(
+            f"persona file is not UTF-8 text: {path}",
+            hint="save the persona file as UTF-8",
+        ) from e
+    m = _FRONTMATTER_RE.match(raw)
+    if not m:
+        raise PersonaValidationError(
+            f"persona file has no YAML frontmatter: {path}",
+            hint=(
+                "start the file with a '---' line, persona: and "
+                f"name: {path.stem}, then a closing '---' line"
+            ),
+        )
+    try:
+        parsed = yaml.safe_load(m.group(1))
+    except yaml.YAMLError as e:
+        raise PersonaValidationError(
+            f"invalid YAML in persona frontmatter: {path}: {e}",
+            hint="fix the YAML syntax at the position shown in the message",
+        ) from e
+    if not isinstance(parsed, dict):
+        raise PersonaValidationError(
+            f"persona frontmatter is not a mapping in {path}: got {type(parsed).__name__}",
+            hint="write the frontmatter as key: value lines starting with persona:",
+        )
+    return parsed, raw[m.end():]
 
 
 def _default_datetime_filter(accumulated: str, ctx: dict[str, Any]) -> str:
@@ -148,24 +195,33 @@ def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
     if not path.exists():
         raise FileNotFoundError(f"Persona file not found: {path}")
 
-    try:
-        md = md_read(path.name, repo_root=path.parent)
-    except yaml.YAMLError as e:
-        raise PersonaValidationError(f"Failed to parse YAML frontmatter: {path}") from e
-
-    meta = md.frontmatter
+    meta, content = _read_persona_file(path)
     if "persona" not in meta:
-        raise PersonaValidationError(f"YAML frontmatter missing required key 'persona': {path}")
-
-    body = md.content.strip()
-    fm = parse_fm(meta, file_stem=path.stem)
-
-    if fm.unknown_keys:
         raise PersonaValidationError(
-            f"Unknown persona frontmatter key(s) in {path.name}: {', '.join(fm.unknown_keys)}",
-            code="PERSONA_UNKNOWN_KEY",
-            hint=unknown_keys_hint(fm.unknown_keys),
+            f"YAML frontmatter missing required key 'persona': {path}",
+            hint=f"add persona: with name: {path.stem}",
         )
+
+    body = content.strip()
+
+    unknown = unknown_frontmatter_keys(meta)
+    if unknown:
+        raise PersonaValidationError(
+            f"Unknown persona frontmatter key(s) in {path.name}: {', '.join(unknown)}",
+            code="PERSONA_UNKNOWN_KEY",
+            hint=unknown_keys_hint(unknown),
+        )
+
+    type_errors = frontmatter_type_errors(meta)
+    if type_errors:
+        raise PersonaValidationError(
+            f"Invalid persona frontmatter value(s) in {path.name}: "
+            + "; ".join(f"{e.path} must be {e.expected}, got {e.value!r}" for e in type_errors),
+            code="PERSONA_INVALID",
+            hint="; ".join(e.hint for e in type_errors),
+        )
+
+    fm = parse_fm(meta, file_stem=path.stem)
 
     aliases = config.section_aliases if config else get_language_pack().persona_section_aliases
     sections = _parse_sections(body, section_aliases=aliases)

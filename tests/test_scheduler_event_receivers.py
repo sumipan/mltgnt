@@ -27,6 +27,8 @@ def _job(jid="j1", **kw) -> ScheduleJob:
     d = {"id": jid, "action": "noop", "space": "C1", "notify": "post",
          "mode": "scheduled", "every_day_at": "09:00"}
     d.update(kw)
+    if d.get("space") is None:
+        d.pop("space", None)
     return ScheduleJob.from_dict(d, default_timezone="UTC")
 
 

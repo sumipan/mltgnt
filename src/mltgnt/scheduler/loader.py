@@ -39,11 +39,14 @@ def _load_schedule_file(
             hint="start the file with jobs:",
         )
     _reject_unknown_schedule_top_keys(data)
-    jobs_raw = data.get("jobs") or []
+    jobs_raw = data.get("jobs", [])
     if not isinstance(jobs_raw, list):
         raise ScheduleConfigError(
-            "schedule.yaml: jobs must be a list",
-            hint='write jobs as a list with one "- id: ..." entry per job',
+            f"schedule.yaml: jobs must be a list, got {jobs_raw!r}",
+            hint=(
+                'write jobs as a list with one "- id: ..." entry per job, '
+                "or jobs: [] for none"
+            ),
         )
     jobs: list[ScheduleJob] = []
     for index, entry in enumerate(jobs_raw):

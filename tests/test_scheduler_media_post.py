@@ -45,6 +45,8 @@ def _job(**kw) -> ScheduleJob:
     d = {"id": "j1", "action": "echo", "space": "C1", "notify": "post", "mode": "scheduled", "every_day_at": "09:00"}
     d.update(kw)
     _as_skill(d)
+    if d.get("space") is None:
+        d.pop("space", None)
     return ScheduleJob.from_dict(d, default_timezone="UTC")
 
 

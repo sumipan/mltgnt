@@ -317,3 +317,31 @@ def test_turn_job_loads_without_turn_handler(tmp_path):
     text = _UNKNOWN_ACTION.replace("health_check", "turn")
     jobs = load_schedule_jobs(_write(tmp_path, text), default_timezone="UTC")
     assert [j.action for j in jobs] == ["turn"]
+
+
+@pytest.mark.parametrize("value", ["null", '""', "0", "false", "{}", "bogus"])
+def test_jobs_must_be_list(tmp_path: Path, value: str) -> None:
+    with pytest.raises(ScheduleConfigError) as info:
+        load_schedule_jobs(_write(tmp_path, f"jobs: {value}\n"), default_timezone="UTC")
+    assert info.value.code == "SCHEDULE_INVALID"
+    assert "jobs must be a list" in str(info.value)
+    assert info.value.hint
+
+
+def test_missing_jobs_and_empty_file_mean_no_jobs(tmp_path: Path) -> None:
+    assert load_schedule_jobs(_write(tmp_path, "{}\n"), default_timezone="UTC") == []
+    assert load_schedule_jobs(_write(tmp_path, ""), default_timezone="UTC") == []
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "jobs: []\n1: x\n",
+        "jobs:\n  - id: a\n    mode: interval\n    action: noop\n    interval_minutes: 5\n    1: x\n",
+    ],
+)
+def test_non_string_key_is_unknown_key(tmp_path: Path, text: str) -> None:
+    with pytest.raises(ScheduleConfigError) as info:
+        load_schedule_jobs(_write(tmp_path, text), default_timezone="UTC")
+    assert info.value.code == "SCHEDULE_UNKNOWN_KEY"
+    assert info.value.hint

@@ -100,3 +100,10 @@ def test_phrases_empty_for_blank_name_or_no_dir(tmp_path: Path) -> None:
 def test_phrases_empty_for_malformed_files(tmp_path: Path, text: str) -> None:
     _write(tmp_path, text)
     assert load_persona_phrases("zed", persona_dir=tmp_path) == {}
+
+
+def test_parse_fm_non_string_top_key_is_unknown() -> None:
+    from mltgnt.persona.schema import unknown_frontmatter_keys
+
+    assert unknown_frontmatter_keys({"persona": {"name": "a"}, 1: "x"}) == ["1"]
+    assert parse_fm({"persona": {"name": "a"}, 1: "x"}, file_stem="a").unknown_keys == ["1"]

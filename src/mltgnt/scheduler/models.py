@@ -58,11 +58,107 @@ _JOB_KEYS: frozenset[str] = frozenset({
 
 _REQUIRED_EXAMPLES = {"id": "morning", "mode": "scheduled", "action": "noop"}
 
+# key -> (kind, example). Kinds: str, bool, int, mapping, str_list, day_or_days.
+_JOB_KEY_TYPES: dict[str, tuple[str, str]] = {
+    "id": ("str", "morning"),
+    "mode": ("str", "scheduled"),
+    "action": ("str", "noop"),
+    "notify": ("str", "post"),
+    "notify_silent": ("bool", "true"),
+    "daily_thread": ("str", "news"),
+    "timezone": ("str", "UTC"),
+    "enabled": ("bool", "true"),
+    "action_args": ("mapping", "{key: value}"),
+    "every_day_at": ("str", '"09:00"'),
+    "interval_minutes": ("int", "30"),
+    "window_start": ("str", '"09:00"'),
+    "window_end": ("str", '"11:00"'),
+    "fuzzy_method": ("str", "hash"),
+    "on_window_missed": ("str", "notify"),
+    "space": ("str", "general"),
+    "timeout_seconds": ("int", "600"),
+    "memory": ("bool", "true"),
+    "persona": ("str", "guide"),
+    "depends_on": ("str_list", "[morning]"),
+    "on_chain_failure": ("str", "abort_notify"),
+    "every_week_on": ("day_or_days", "[monday, friday]"),
+    "chain_every_run": ("bool", "true"),
+}
 
-def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[str]) -> str:
+_KIND_WORDS = {
+    "str": "a string",
+    "bool": "a bool",
+    "int": "an integer",
+    "mapping": "a mapping",
+    "str_list": "a list of strings",
+    "day_or_days": "a string or a list of strings",
+}
+
+
+def _is_job_int(value: Any) -> bool:
+    if isinstance(value, bool):
+        return False
+    if isinstance(value, int):
+        return True
+    if isinstance(value, str):
+        try:
+            int(value)
+        except ValueError:
+            return False
+        return True
+    return False
+
+
+def _kind_matches(kind: str, value: Any) -> bool:
+    if kind == "str":
+        return isinstance(value, str)
+    if kind == "bool":
+        return isinstance(value, bool)
+    if kind == "int":
+        return _is_job_int(value)
+    if kind == "mapping":
+        return isinstance(value, dict)
+    if kind == "str_list":
+        return isinstance(value, list) and all(isinstance(x, str) for x in value)
+    return isinstance(value, str) or (
+        isinstance(value, list) and all(isinstance(x, str) for x in value)
+    )
+
+
+def _check_job_types(jid: str, raw: dict[str, Any]) -> None:
+    """Reject values whose type differs from the schedule schema (None included)."""
+    keys = ["id"] + [k for k in raw if k != "id"]
+    for key in keys:
+        if key not in raw or key not in _JOB_KEY_TYPES:
+            continue
+        kind, example = _JOB_KEY_TYPES[key]
+        value = raw[key]
+        if value is None:
+            raise ScheduleConfigError(
+                f"job {jid}: {key} must not be null",
+                hint=f"use {key}: {example} or remove the key to use the default",
+            )
+        if _kind_matches(kind, value):
+            continue
+        path = key
+        expected = _KIND_WORDS[kind]
+        shown = value
+        if kind in ("str_list", "day_or_days") and isinstance(value, list):
+            for i, item in enumerate(value):
+                if not isinstance(item, str):
+                    path, expected, shown = f"{key}[{i}]", "a string", item
+                    break
+        raise ScheduleConfigError(
+            f"job {jid}: {path} must be {expected}, got {shown!r}",
+            hint=f"use {key}: {example}",
+        )
+
+
+def _unknown_keys_message(prefix: str, unknown: list[Any], allowed: frozenset[str]) -> str:
     parts: list[str] = []
     allowed_list = sorted(allowed)
-    for key in sorted(unknown):
+    for raw_key in sorted(unknown, key=str):
+        key = str(raw_key)
         part = key
         matches = difflib.get_close_matches(key, allowed_list, n=1)
         if matches:
@@ -72,7 +168,7 @@ def _unknown_keys_message(prefix: str, unknown: list[str], allowed: frozenset[st
 
 
 def _unknown_keys_error(
-    prefix: str, unknown: list[str], allowed: frozenset[str]
+    prefix: str, unknown: list[Any], allowed: frozenset[str]
 ) -> ScheduleConfigError:
     return ScheduleConfigError(
         _unknown_keys_message(prefix, unknown, allowed),
@@ -83,7 +179,7 @@ def _unknown_keys_error(
 
 def _reject_unknown_schedule_top_keys(data: dict[str, Any]) -> None:
     """Reject unknown top-level schedule YAML keys."""
-    unknown = sorted(k for k in data if k not in _SCHEDULE_TOP_KEYS)
+    unknown = sorted((k for k in data if k not in _SCHEDULE_TOP_KEYS), key=str)
     if unknown:
         raise _unknown_keys_error("schedule.yaml", unknown, _SCHEDULE_TOP_KEYS)
 
@@ -102,7 +198,7 @@ def _parse_hhmm(s: str) -> tuple[int, int]:
 
 def _parse_job_hhmm(jid: str, field_name: str, value: Any) -> tuple[int, int]:
     try:
-        return _parse_hhmm(str(value))
+        return _parse_hhmm(value)
     except ValueError as e:
         raise ScheduleConfigError(
             f"job {jid}: {field_name}: {e}",
@@ -111,13 +207,12 @@ def _parse_job_hhmm(jid: str, field_name: str, value: Any) -> tuple[int, int]:
 
 
 def _parse_job_int(jid: str, key: str, value: Any, example: str) -> int:
-    try:
-        return int(value)
-    except (ValueError, TypeError) as e:
+    if not _is_job_int(value):
         raise ScheduleConfigError(
             f"job {jid}: {key} must be an integer, got {value!r}",
             hint=f"use {key}: {example}",
-        ) from e
+        )
+    return int(value)
 
 
 def _to_minutes_since_midnight(h: int, m: int) -> int:
@@ -136,8 +231,6 @@ def _parse_every_week_on(jid: str, raw_value: Any) -> Optional[tuple[str, ...]]:
         return None
     if isinstance(raw_value, str):
         day = raw_value.strip().lower()
-        if not day:
-            return None
         if day not in DAY_NAMES:
             raise ScheduleConfigError(
                 f"job {jid}: every_week_on must be one of {DAY_NAMES}: {day!r}",
@@ -260,7 +353,7 @@ class ScheduleJob:
                 f"job {jid_removed}: slack_channel was removed",
                 hint=f"use notify: post with space: {channel_hint}",
             )
-        unknown_job = sorted(k for k in raw if k not in _JOB_KEYS)
+        unknown_job = sorted((k for k in raw if k not in _JOB_KEYS), key=str)
         if unknown_job:
             prefix = f"job {raw['id']}" if "id" in raw else "job <unknown>"
             raise _unknown_keys_error(prefix, unknown_job, _JOB_KEYS)
@@ -272,9 +365,15 @@ class ScheduleJob:
                     hint=f"add {required}: {_REQUIRED_EXAMPLES[required]}",
                 )
 
-        jid = str(raw["id"])
-        mode = str(raw["mode"])
-        action = str(raw["action"])
+        if not isinstance(raw["id"], str):
+            raise ScheduleConfigError(
+                f"job <unknown>: id must be a string, got {raw['id']!r}",
+                hint="use id: morning",
+            )
+        jid = raw["id"]
+        _check_job_types(jid, raw)
+        mode = raw["mode"]
+        action = raw["action"]
         if action not in SCHEDULE_ACTIONS:
             raise ScheduleConfigError(
                 f"job {jid}: unknown action {action!r}",
@@ -283,8 +382,8 @@ class ScheduleJob:
                     "for application work, write a script-only skill and run it with `action: skill`"
                 ),
             )
-        notify = str(raw.get("notify", "silent"))
-        tz = _check_timezone(jid, str(raw.get("timezone", default_timezone)))
+        notify = raw.get("notify", "silent")
+        tz = _check_timezone(jid, raw.get("timezone", default_timezone))
         enabled_raw = raw.get("enabled", True)
         if not isinstance(enabled_raw, bool):
             raise ScheduleConfigError(
@@ -292,7 +391,7 @@ class ScheduleJob:
                 hint="use enabled: true or enabled: false",
             )
         enabled = enabled_raw
-        args = raw.get("action_args") or {}
+        args = raw.get("action_args", {})
         if not isinstance(args, dict):
             raise ScheduleConfigError(
                 f"job {jid}: action_args must be a dict",
@@ -319,22 +418,12 @@ class ScheduleJob:
         interval_min = raw.get("interval_minutes")
         ws = raw.get("window_start")
         we = raw.get("window_end")
-        fuzzy_method = str(raw.get("fuzzy_method", "hash"))
-        on_missed = str(raw.get("on_window_missed", "notify"))
+        fuzzy_method = raw.get("fuzzy_method", "hash")
+        on_missed = raw.get("on_window_missed", "notify")
         space = raw.get("space")
-        space = str(space).strip() if space else None
+        space = space.strip() if space else None
 
-        depends_on_raw = raw.get("depends_on")
-        if depends_on_raw is None:
-            depends_on: list[str] = []
-        elif isinstance(depends_on_raw, list):
-            depends_on = [str(x) for x in depends_on_raw]
-        else:
-            example = depends_on_raw if isinstance(depends_on_raw, str) and depends_on_raw else "<job id>"
-            raise ScheduleConfigError(
-                f"job {jid}: depends_on must be a list of job ids, got {depends_on_raw!r}",
-                hint=f"use depends_on: [{example}]",
-            )
+        depends_on: list[str] = list(raw.get("depends_on", []))
         chain_failure_raw = raw.get("on_chain_failure", "abort_notify")
         if (
             not isinstance(chain_failure_raw, str)
@@ -346,7 +435,7 @@ class ScheduleJob:
                 hint="use " + " or ".join(f"on_chain_failure: {v}" for v in _CHAIN_FAILURE_VALUES),
             )
         on_chain_failure = chain_failure_raw
-        chain_every_run = bool(raw.get("chain_every_run", False))
+        chain_every_run = raw.get("chain_every_run", False)
         if chain_every_run:
             if mode != "chained":
                 raise ScheduleConfigError(
@@ -375,7 +464,7 @@ class ScheduleJob:
         elif mode == "fuzzy_window":
             if not ws or not we:
                 raise ScheduleConfigError(
-                    f"job {jid}: fuzzy_window requires window_start/end",
+                    f"job {jid}: fuzzy_window requires window_start and window_end",
                     hint='add window_start: "09:00" and window_end: "11:00"',
                 )
             sh, sm = _parse_job_hhmm(jid, "window_start", ws)
@@ -443,9 +532,9 @@ class ScheduleJob:
             )
         notify_silent = notify_silent_raw
 
-        memory = bool(raw.get("memory", False))
+        memory = raw.get("memory", False)
         persona = raw.get("persona")
-        persona = str(persona).strip() if persona else None
+        persona = persona.strip() if persona else None
 
         every_week_on = _parse_every_week_on(jid, raw.get("every_week_on"))
         if every_week_on is not None and mode in ("interval", "chained"):
@@ -464,12 +553,12 @@ class ScheduleJob:
             timezone=tz,
             enabled=enabled,
             action_args=args,
-            every_day_at=str(every) if every else None,
+            every_day_at=every if every else None,
             interval_minutes=(
                 _parse_job_int(jid, "interval_minutes", interval_min, "30") if interval_min else None
             ),
-            window_start=str(ws) if ws else None,
-            window_end=str(we) if we else None,
+            window_start=ws if ws else None,
+            window_end=we if we else None,
             fuzzy_method=fuzzy_method,
             on_window_missed=on_missed,
             space=space,

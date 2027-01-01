@@ -95,6 +95,7 @@ def job(job_id="j1", **kw) -> ScheduleJob:
     _as_skill(d)
     if d["notify"] == "post" and "space" not in d:
         d["space"] = "C1"
+    d = {k: v for k, v in d.items() if v is not None}
     return ScheduleJob.from_dict(d, default_timezone="UTC")
 
 

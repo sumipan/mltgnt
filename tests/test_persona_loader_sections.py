@@ -105,3 +105,56 @@ def test_load_persona_invalid_yaml_raises(tmp_path: Path) -> None:
     (tmp_path / "zed.md").write_text("---\npersona: [unclosed\n---\n## Tone\nx\n", encoding="utf-8")
     with pytest.raises(PersonaValidationError, match="YAML"):
         load_persona("zed", persona_dir=tmp_path)
+
+
+def _write_bytes(tmp_path: Path, name: str, data: bytes) -> Path:
+    p = tmp_path / name
+    p.write_bytes(data)
+    return p
+
+
+@pytest.mark.parametrize(
+    ("data", "message"),
+    [
+        (b"---\npersona:\n  name: zed\n\xff\xfe\n---\n", "not UTF-8 text"),
+        (b"## Tone\nx\n", "no YAML frontmatter"),
+        (b"---\n- a\n- b\n---\n", "not a mapping"),
+        (b"---\n---\n", "not a mapping"),
+        (b"---\npersona: [unclosed\n---\n", "invalid YAML"),
+        (b"---\nname: zed\n---\n", "missing required key 'persona'"),
+    ],
+)
+def test_unreadable_persona_file_errors(tmp_path: Path, data: bytes, message: str) -> None:
+    p = _write_bytes(tmp_path, "zed.md", data)
+    with pytest.raises(PersonaValidationError) as info:
+        load_persona("zed", persona_dir=tmp_path)
+    assert message in str(info.value)
+    assert str(p) in str(info.value)
+    assert info.value.code == "PERSONA_INVALID"
+    assert info.value.hint
+
+
+@pytest.mark.parametrize(
+    "data",
+    [b"---\npersona: [unclosed\n---\n", b"\xff\xfe\x00bad"],
+)
+def test_alias_scan_names_unreadable_file(tmp_path: Path, data: bytes) -> None:
+    bad = _write_bytes(tmp_path, "aaa.md", data)
+    (tmp_path / "zed.md").write_text(
+        "---\npersona:\n  name: zed\n  aliases: [zz]\n---\n", encoding="utf-8"
+    )
+    with pytest.raises(PersonaValidationError) as info:
+        load_persona("zz", persona_dir=tmp_path)
+    assert str(bad) in str(info.value)
+    assert info.value.hint
+
+
+def test_wrong_value_type_names_path(tmp_path: Path) -> None:
+    (tmp_path / "zed.md").write_text(
+        "---\npersona:\n  name: zed\nops:\n  skills: [a, 1]\n  engine: 3\n---\n", encoding="utf-8"
+    )
+    with pytest.raises(PersonaValidationError) as info:
+        load_persona("zed", persona_dir=tmp_path)
+    assert info.value.code == "PERSONA_INVALID"
+    assert "ops.skills[1]" in str(info.value) and "ops.engine" in str(info.value)
+    assert info.value.hint

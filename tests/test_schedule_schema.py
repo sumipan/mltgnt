@@ -14,7 +14,7 @@ from mltgnt.cli.main import main
 from mltgnt.cli.schema import _load_bundled_schema
 from mltgnt.exceptions import ScheduleConfigError
 from mltgnt.scheduler.loader import load_schedule_jobs
-from mltgnt.scheduler.models import DAY_NAMES, SCHEDULE_ACTIONS, _JOB_KEYS, _SCHEDULE_TOP_KEYS, ScheduleJob
+from mltgnt.scheduler.models import DAY_NAMES, SCHEDULE_ACTIONS, _JOB_KEY_TYPES, _JOB_KEYS, _SCHEDULE_TOP_KEYS, ScheduleJob
 
 NAME = "schedule"
 SCHEMA = _load_bundled_schema(NAME)
@@ -102,3 +102,98 @@ def test_cli_show_schedule(capsys: pytest.CaptureFixture[str]) -> None:
     assert info.value.code == 0
     out = capsys.readouterr().out
     assert json.loads(out) == json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Loader vs schema: every value replaced one at a time
+# ---------------------------------------------------------------------------
+
+_VARIANTS = [None, "", "word", 7, True, ["x"], {"k": "v"}]
+
+BASE_SCHEDULE = {
+    "jobs": [
+        {
+            "id": "morning", "mode": "scheduled", "action": "skill", "notify": "post",
+            "notify_silent": False, "daily_thread": "news", "timezone": "UTC",
+            "enabled": True, "action_args": {"skill": "x"}, "every_day_at": "09:00",
+            "space": "general", "timeout_seconds": 300, "memory": True, "persona": "guide",
+            "every_week_on": ["monday", "friday"],
+        },
+        {
+            "id": "lunch", "mode": "fuzzy_window", "action": "noop",
+            "window_start": "11:00", "window_end": "13:00", "fuzzy_method": "hash",
+            "on_window_missed": "silent", "every_week_on": "monday",
+        },
+        {"id": "poll", "mode": "interval", "action": "noop", "interval_minutes": 30},
+        {
+            "id": "after", "mode": "chained", "action": "noop", "depends_on": ["morning"],
+            "on_chain_failure": "silent", "chain_every_run": True,
+        },
+    ]
+}
+
+
+def _walk(node, path=()):
+    yield path
+    if path and path[-1] == "action_args":
+        return
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _walk(v, (*path, k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _walk(v, (*path, i))
+
+
+def test_base_schedule_uses_every_key(tmp_path: Path) -> None:
+    assert _validator().is_valid(BASE_SCHEDULE)
+    used = {k for job in BASE_SCHEDULE["jobs"] for k in job}
+    assert used == set(_JOB_KEYS)
+    assert len(load_schedule_jobs(_write(BASE_SCHEDULE, tmp_path), default_timezone="UTC")) == 4
+
+
+def test_loader_rejects_what_schema_rejects(tmp_path: Path) -> None:
+    checked = 0
+    for path in _walk(BASE_SCHEDULE):
+        if not path or len(path) == 2:  # skip the root and whole job entries
+            continue
+        for variant in _VARIANTS:
+            doc = copy.deepcopy(BASE_SCHEDULE)
+            node = doc
+            for part in path[:-1]:
+                node = node[part]
+            node[path[-1]] = copy.deepcopy(variant)
+            if _validator().is_valid(doc):
+                continue
+            checked += 1
+            # the name the message must contain: the job key, or "jobs"
+            needle = path[2] if len(path) >= 3 else "jobs"
+            with pytest.raises(ScheduleConfigError) as info:
+                load_schedule_jobs(_write(doc, tmp_path), default_timezone="UTC")
+            assert info.value.code
+            assert info.value.hint
+            assert needle in str(info.value), (path, variant, str(info.value))
+    assert checked > 150
+
+
+def test_empty_jobs_and_missing_jobs_load(tmp_path: Path) -> None:
+    assert load_schedule_jobs(_write({"jobs": []}, tmp_path), default_timezone="UTC") == []
+    assert load_schedule_jobs(_write({}, tmp_path, "b.yaml"), default_timezone="UTC") == []
+
+
+_KIND_TO_SCHEMA = {
+    "str": "string", "bool": "boolean", "int": "integer",
+    "mapping": "object", "str_list": "array",
+}
+
+
+def test_job_type_table_parity() -> None:
+    assert set(_JOB_KEY_TYPES) == set(_JOB_KEYS)
+    for key, (kind, _example) in _JOB_KEY_TYPES.items():
+        prop = JOB["properties"][key]
+        if kind == "day_or_days":
+            assert {"string", "array"} == {
+                "string" if "$ref" in alt else alt["type"] for alt in prop["oneOf"]
+            }
+        else:
+            assert _KIND_TO_SCHEMA[kind] == prop["type"], key

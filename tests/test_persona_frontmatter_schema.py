@@ -16,9 +16,11 @@ from mltgnt.persona.schema import (
     _KNOWN_OPS_KEYS,
     _KNOWN_OPS_SLACK_KEYS,
     _KNOWN_PERSONA_KEYS,
+    _FM_FIELD_TYPES,
     _KNOWN_TOP_KEYS,
     parse_fm,
 )
+from mltgnt.persona import PersonaValidationError, load_persona
 
 NAME = "persona-frontmatter"
 SCHEMA = _load_bundled_schema(NAME)
@@ -91,3 +93,98 @@ def test_cli_show_persona_frontmatter(capsys: pytest.CaptureFixture[str]) -> Non
     assert info.value.code == 0
     out = capsys.readouterr().out
     assert json.loads(out) == json.loads(SCHEMA_FILE.read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# Loader vs schema: every value replaced one at a time
+# ---------------------------------------------------------------------------
+
+_VARIANTS = [None, "", "word", 7, True, ["x"], {"k": "v"}]
+
+
+def _walk(node, path=()):
+    """Yield the path of every value (and list item), skipping inside ops.phrases."""
+    yield path
+    if path == ("ops", "phrases"):
+        return
+    if isinstance(node, dict):
+        for k, v in node.items():
+            yield from _walk(v, (*path, k))
+    elif isinstance(node, list):
+        for i, v in enumerate(node):
+            yield from _walk(v, (*path, i))
+
+
+def _dotted(path) -> str:
+    out = ""
+    for part in path:
+        out += f"[{part}]" if isinstance(part, int) else (f".{part}" if out else part)
+    return out
+
+
+def _set(doc, path, value):
+    node = doc
+    for part in path[:-1]:
+        node = node[part]
+    node[path[-1]] = value
+
+
+def test_loader_rejects_what_schema_rejects(tmp_path: Path) -> None:
+    base = SCHEMA["examples"][0]
+    checked = 0
+    for path in _walk(base):
+        if not path:
+            continue
+        for variant in _VARIANTS:
+            doc = copy.deepcopy(base)
+            _set(doc, path, copy.deepcopy(variant))
+            if _validator().is_valid(doc):
+                continue
+            checked += 1
+            (tmp_path / "guide.md").write_text(f"---\n{yaml.safe_dump(doc)}---\n", encoding="utf-8")
+            with pytest.raises(PersonaValidationError) as info:
+                load_persona("guide", persona_dir=tmp_path)
+            assert info.value.code in {"PERSONA_INVALID", "PERSONA_UNKNOWN_KEY"}
+            assert info.value.hint
+            assert _dotted(path) in str(info.value), (path, variant, str(info.value))
+    assert checked > 60
+
+
+def test_examples_still_load(tmp_path: Path) -> None:
+    for i, example in enumerate(SCHEMA["examples"]):
+        (tmp_path / f"p{i}.md").write_text(f"---\n{yaml.safe_dump(example)}---\n", encoding="utf-8")
+        load_persona(f"p{i}", persona_dir=tmp_path)
+
+
+def test_non_string_key_is_unknown_key(tmp_path: Path) -> None:
+    (tmp_path / "guide.md").write_text("---\npersona:\n  name: guide\n1: x\n---\n", encoding="utf-8")
+    with pytest.raises(PersonaValidationError) as info:
+        load_persona("guide", persona_dir=tmp_path)
+    assert info.value.code == "PERSONA_UNKNOWN_KEY"
+    assert "1" in str(info.value)
+
+
+_KIND_TO_SCHEMA = {"str": "string", "str_list": "array", "mapping": "object"}
+
+
+def _schema_paths() -> dict[str, str]:
+    out: dict[str, str] = {}
+
+    def visit(prefix: str, node: dict) -> None:
+        if "$ref" in node:
+            node = SCHEMA["$defs"][node["$ref"].rsplit("/", 1)[1]]
+        for key, sub in node.get("properties", {}).items():
+            resolved = SCHEMA["$defs"][sub["$ref"].rsplit("/", 1)[1]] if "$ref" in sub else sub
+            path = f"{prefix}.{key}" if prefix else key
+            out[path] = resolved["type"]
+            visit(path, resolved)
+
+    visit("", SCHEMA)
+    return out
+
+
+def test_type_table_parity() -> None:
+    schema_paths = _schema_paths()
+    assert set(_FM_FIELD_TYPES) == set(schema_paths)
+    for path, (kind, _example) in _FM_FIELD_TYPES.items():
+        assert _KIND_TO_SCHEMA[kind] == schema_paths[path], path

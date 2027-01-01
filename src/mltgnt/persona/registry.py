@@ -55,7 +55,7 @@ def resolve_with_alias(
         return direct
 
     # Alias scan (read frontmatter of all files)
-    from mltgnt.bridges.files_adapter import md_read
+    from mltgnt.persona.loader import _read_persona_file
 
     for p in sorted(persona_dir.iterdir()):
         if not p.is_file() or p.suffix.lower() != ".md":
@@ -63,8 +63,8 @@ def resolve_with_alias(
         if p.stem in _exclude:
             continue
         try:
-            md = md_read(p.name, repo_root=p.parent)
-            persona_ns = md.frontmatter.get("persona") or {}
+            meta, _ = _read_persona_file(p)
+            persona_ns = meta.get("persona") or {}
             if not isinstance(persona_ns, dict):
                 continue
             aliases_raw = persona_ns.get("aliases") or []

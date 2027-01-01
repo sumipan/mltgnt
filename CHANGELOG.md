@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- Persona frontmatter and schedule YAML are now checked against the value types of their JSON Schemas at load time, so definitions that load today can be rejected (`PERSONA_INVALID` / `SCHEDULE_INVALID`, with the key path and a hint). Fix them by correcting the type (for example `ops.skills` must be a list of strings, `spec_version` a string, `chain_every_run` a bool, `interval_minutes` a whole number) or by removing a key set to `null` (for `depends_on`, `jobs`, `action_args` and the other keys, leave the key out to use the default); `every_week_on: ""` is no longer daily. A non-UTF-8 persona file, or one without frontmatter, with frontmatter that is not a mapping, or with broken YAML, raises `PersonaValidationError` naming the file; because the alias lookup reads every file in the persona directory, such a file now stops alias lookups until it is fixed or removed. A non-string key gives `PERSONA_UNKNOWN_KEY` / `SCHEDULE_UNKNOWN_KEY`.
+
 ### Added
 
 - `skill` scheduler action: new `action_args` key `persona_weight`. `light` puts only the persona's `## Light` section into the prompt (fallback to the default text with a warning when the section is missing or empty); any other value, `light` without `persona`, or `light` on a script skill is a `USAGE_ERROR`. `Persona.format_prompt` gains `light_only` and `mltgnt.skill.run` gains `persona_weight`.
