@@ -12,6 +12,7 @@ from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import Attachment
 
 __all__ = [
+    "HUMAN_PERSONA_AUTHOR",
     "HubAddress",
     "HubDisplay",
     "HubMessage",

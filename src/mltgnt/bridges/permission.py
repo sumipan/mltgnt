@@ -11,6 +11,12 @@ from mltgnt.skill.commands import command_argvs
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.requires import missing_requires
 
+__all__ = [
+    "assemble_job_permission_if_roots",
+    "persona_permission",
+    "uses_command_tools",
+]
+
 # Default file-operation tools; host commands are declared via skill ``commands``.
 _DEFAULT_FILE_TOOLS: tuple[str, ...] = (
     "Read",
@@ -125,7 +131,13 @@ def persona_permission(
     skills: Mapping[str, SkillMeta],
     persona_skills: Collection[str] | None,
 ) -> Permission:
-    """Build claude-style tool allow/deny lists from skill command declarations."""
+    """Build claude-style tool allow/deny lists from skill command declarations.
+
+    Use this when the application passes its own ``skills`` and always wants a
+    permission. It does not read host roots. Raises ``MltgntError`` with code
+    ``PERMISSION_ENGINE_UNSUPPORTED`` for an engine without assembled-permission
+    support.
+    """
     if not _engine_supports_assembled_permission(engine):
         raise MltgntError(
             f"engine {engine!r} does not support assembled persona permissions",
@@ -145,7 +157,13 @@ def assemble_job_permission_if_roots(
     skills: Mapping[str, SkillMeta],
     persona_skills: Collection[str] | None,
 ) -> Permission | None:
-    """Return assembled permission when host roots are configured; else ``None``."""
+    """Return assembled permission when host roots are configured; else ``None``.
+
+    Use this for the same behavior as mltgnt's own chat turns and scheduled skill
+    jobs: no permission without host roots. With host roots set, it returns
+    ``persona_permission(engine, skills, persona_skills)``, so the same rules and
+    the same ``PERMISSION_ENGINE_UNSUPPORTED`` error apply.
+    """
     if get_host_roots() is None:
         return None
     return persona_permission(engine, skills, persona_skills)
