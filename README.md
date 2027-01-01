@@ -711,7 +711,7 @@ jobs:
 
 ## Public API
 
-Each table lists exactly the `__all__` of its module. Import every name from the module it is listed under. Signatures come from `inspect.signature`, dataclass fields from `dataclasses.fields`.
+Each `| Module | Names |` table lists the supported names of its module. The `| Module | Internal names |` table lists names that are in `__all__` only because other mltgnt modules import them; they are not supported and may change in any minor release. For every module, the two tables together list exactly its `__all__`. Import every name from the module it is listed under. Signatures come from `inspect.signature`, dataclass fields from `dataclasses.fields`.
 
 ### Top level and `mltgnt.agent`
 
@@ -742,29 +742,34 @@ Normally leave `PersonaTurnConfig.permission` unset. Each chat turn then gets a 
 |--------|-------|
 | `mltgnt.ask` | `Ask`, `AskOption` (`key`, `label`), `AskStatus`, `AskStore(directory)`, `AskStoreError`, `AskInputError`, `AskReceiver`, `post_ask(client, store, *, space, thread, text, options, now, expires_at, audience=(), payload=None, language=None, extra=None) -> Ask \| None`, `answer_from_reaction(reaction, *, client, store, receivers, now, language=None) -> Ask \| None`, `expire_asks(*, client, store, receivers, now, language=None) -> tuple[Ask, ...]` |
 | `mltgnt.bridges` | `ghdag_bridge` (submodule) |
+| `mltgnt.bridges.ghdag_bridge` | `run_job(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome`, `run_job_with_reply(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None, env_passthrough=(), skip_if_paused=False) -> tuple[Outcome, Any \| None]` (same arguments as `run_job` plus `env_passthrough`, `skip_if_paused`; returns `(Outcome, reply)`), `strip_reply_block(text) -> str` |
+| `mltgnt.bridges.permission` | `persona_permission(engine, skills, persona_skills) -> Permission` (always builds the permission from the `skills` passed in, never reads host roots; raises `MltgntError` code `PERMISSION_ENGINE_UNSUPPORTED` for an engine without assembled-permission support), `assemble_job_permission_if_roots(engine, skills, persona_skills) -> Permission \| None` (returns `None` when `get_host_roots()` is `None`, otherwise `persona_permission(...)` with the same arguments, so the same rules and error apply) |
 | `mltgnt.daemon` | `DaemonComponent` (Protocol; run components with `mltgnt run`), `DaemonRunner(*, pid_file, components, logger=None)` (`run()` takes the PID lock, starts the components and stops them on `SIGTERM`/`SIGINT`; `stop()`) |
 
-`mltgnt.bridges.ghdag_bridge` provides `run_job(prompt, engine, model, timeout, idempotency_key, jobs_dir, exec_done_dir, correlation_id=None, parent_correlation_id=None, request_id=None, permission=None, order_builder=None, task_timeout_sec=None) -> Outcome` and `run_job_with_reply` (same arguments plus `env_passthrough`, `skip_if_paused`; returns `(Outcome, reply)`)
+Use `persona_permission` when the application passes its own skills and always wants a permission. Use `assemble_job_permission_if_roots` when the application wants the same behavior as mltgnt's own chat turns and scheduled skill jobs (no permission without host roots). `Permission` is `ghdag.llm.Permission`.
 
 ### `mltgnt.persona`, `mltgnt.routing`, `mltgnt.interfaces`, `mltgnt.config`, `mltgnt.conversation`
 
 | Module | Names |
 |--------|-------|
 | `mltgnt.persona` | `Persona` (`name`, `fm`, `sections`, `body`, `path`, `weight_map`, ...), `PersonaValidationError`, `check_persona_fence(persona_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[str]`, `list_personas(persona_dir, exclude_stems=None) -> list[str]`, `load_persona(name, *, persona_dir=None, config=None) -> Persona`, `run_persona_prompt(persona_name, prompt, persona_dir=None, timeout=120, memory=None) -> str` |
+| `mltgnt.persona.frontmatter` | `split_yaml_frontmatter(text) -> tuple[dict[str, Any] \| None, str]` (`({}, text)` when there is no frontmatter or it is not a mapping, `(None, body)` when the YAML does not parse, `(mapping, body)` otherwise) |
 | `mltgnt.routing` | `SpacePersonaEntry` (`name`, `role`, `nickname`), `load_channel_persona_map(persona_loader) -> dict[str, list[SpacePersonaEntry]]` |
+| `mltgnt.routing.channel_router` | `find_observers_in_space(space_id, responding_persona, persona_map) -> list[str]`, `resolve_persona(text, *, space_id, conversation_id, persona_map, pinned_personas) -> str \| None` (`persona_map` is the result of `load_channel_persona_map`) |
 | `mltgnt.interfaces` | `PersonaProtocol` (structural persona type) |
 | `mltgnt.interfaces.media` | `Status` (`RECEIVED`, `WORKING`, `DONE`, `FAILED`, `CANCELLED`), `MediaClient` (`post(text, space, thread=None, *, extra=None) -> str \| None`, `update`, `set_status`, `upload`, `react`; failures return `None` or `False`), `adapt_client(obj) -> MediaClient` (objects with `post` are returned unchanged) |
 | `mltgnt.interfaces.events` | `EventReceiver`, `RunEvent` (`kind`, `phase`, `run_id`, `conversation_id`, `persona`, `at`, `text=""`, `code=None`, `jobs_dir=None`, `job_id=None`), `emit_event(receivers, event) -> None` |
-| `mltgnt.interfaces.hub` | `HubAddress` (`host`, `persona`), `HubDisplay` (`name`, `icon_url`), `HubMessage`, `HubTransport`, `format_author(address)`, `parse_author(author)`, `split_sender_prefix(text)`, `HubRevision` (`kind` `"update"` \| `"status"`, `text=None`, `status=None`; `to_patch_body()`, `from_patch_body(body)`), `format_sender_prefix(address) -> str` (`"[<author>] "`, the inverse of `split_sender_prefix`), `validate_identifier(value, *, field) -> str` (raises `HubMessageError`) |
+| `mltgnt.interfaces.hub` | `HubAddress` (`host`, `persona`), `HubDisplay` (`name`, `icon_url`), `HubMessage`, `HubTransport`, `format_author(address)`, `parse_author(author)`, `split_sender_prefix(text)`, `HubRevision` (`kind` `"update"` \| `"status"`, `text=None`, `status=None`; `to_patch_body()`, `from_patch_body(body)`), `format_sender_prefix(address) -> str` (`"[<author>] "`, the inverse of `split_sender_prefix`), `validate_identifier(value, *, field) -> str` (raises `HubMessageError`), `HUMAN_PERSONA_AUTHOR` (`"user"`) |
 | `mltgnt.interfaces.id_map` | `resolve(conversation_id) -> (space, thread)`, `resolve_message_id`, `storage_key`, `to_conversation_id(space, thread)`, `to_message_id(space, native_id)`, `conversation_id_from_storage_key(key) -> str` (inverse of `storage_key`) |
-| `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`, `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP`, `file_lock(path, *, exclusive=True, timeout=None)` (context manager holding an advisory `flock`; `timeout=None` waits, `0` tries once; the lock file is never removed) |
+| `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`, `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP`, `RECORDS_FILE_NAME` (`"mltgnt-records.jsonl"`), `default_records_path(repo_root) -> Path`, `file_lock(path, *, exclusive=True, timeout=None)` (context manager holding an advisory `flock`; `timeout=None` waits, `0` tries once; the lock file is never removed) |
 | `mltgnt.config.language` | `LanguagePack`, `get_language_pack`, `set_language_pack` (see [LanguagePack](#languagepack)), `is_cancel_request(text, language=None) -> bool` (cancel word at the start of the text), `has_cancel_word(text, language=None) -> bool` (cancel word anywhere in the text), `is_approval(text, language=None) -> bool` (approval word and no cancel word), `mentions_word(text, word) -> bool` (whole word, case-insensitive) |
-| `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), and the submodules `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` |
+| `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` (submodules) |
 | `.thread_queue` | `AdmitResult`, `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
 | `.session_store` | `SessionRecord` (`engine`, `session_id`, `created_at`, `parent_session_id`, `is_compacted`, `summary_tokens`), `TurnSessionRecord`, `KIND_TURN`, `KIND_COMPACTED`, `append_turn(conversation_id, role, content, persona_id=None)`, `drop_turn_session`, `latest_session(conversation_id)`, `load_turn_session`, `load_turns`, `read_entries`, `save_turn_session`, `session_path`, `sessions_dir()` |
 | `.session_compact` | `CompactionResult` (`before_turns`, `after_turns`, `before_chars`, `after_chars`, `summary_chars`, `personas`), `compact(conversation_id, *, dry_run=False, llm_call=None)`, `needs_compaction(conversation_id, *, threshold_tokens=16000) -> bool`, `configure_llm_factory(factory)` |
 | `.thread_index` | `register_bot_post(conversation_id, posted_ts, uid, *, content=None, result_path=None, order_path="")` |
 | `.thread_persona_store` | `load() -> dict[str, str]`, `set_persona(conversation_id, persona)`, `configure_on_set(callback)` |
+| `.migrate` | `MigrateReport` (`unchanged`, `renames`, `unreadable`, `collisions`, `backups`), `migrate_stores(queue_dir, sessions_dir, thread_index_dir, *, dry_run=False) -> MigrateReport` (also run by `mltgnt conversation migrate`) |
 
 DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) and `mltgnt.interfaces.turn` (`TurnHandler`, `TurnInput`, `TurnResult`, `Attachment`, `HistoryMessage`)
 
@@ -784,6 +789,8 @@ DTOs live in `mltgnt.interfaces.types` (`ChatInput`, `ChatOutput`, `Message`) an
 |--------|-------|
 | `mltgnt.skill` | `SkillMeta`, `check_fence(skills_dir, ledger, code_paths, *, ledger_ref=None, code_refs=None) -> list[tuple[str, Finding]]`, `check_import_fence(skills_dir, tools_ledger, ledger, packages, *, tools_ref=None, ledger_ref=None) -> list[str]`, `check_portable(skills_dir, ledger, packages, root_envs, *, ledger_ref=None) -> tuple[list[SkillStage], list[tuple[str, Finding]]]`, `discover(paths, entry_file="SKILL.md", *, diagnostics_dir=None) -> dict[str, SkillMeta]`, `load(meta) -> SkillFile`, `missing_requires(skills, *, provided) -> dict[str, list[str]]`, `run(skill, persona, arguments, chat_input, extra_context=None, *, persona_weight=None) -> SkillRunResult`, `load_script(path) -> ModuleType` (imports a script below a `scripts/` directory; sibling modules such as `_host` resolve against that directory only, and `sys.path` and the sibling `sys.modules` entries are restored afterwards) |
 | `mltgnt.skill.chat_approval` | `CHAT_APPROVAL_LIFETIME`, `ChatApprovalPost` (`ask`, `message_id`, `pending`), `chat_approval_store(state_dir) -> AskStore`, `post_approval_ask(client, store, *, space, thread, body, lines, context, audience, now, expires_at=None, language=None, extra=None, persona_id=None) -> ChatApprovalPost`, `chat_approval_reaction_hook(state_dir, client, *, skills, jobs_dir, exec_done_dir, timeout=120.0, clock=None, runner=None, language=None, start_turn=None)`, `resume_approved_asks(state_dir, client, *, skills, jobs_dir, exec_done_dir, timeout=120.0, clock=None, runner=None, language=None, start_turn=None) -> tuple[str, ...]` |
+| `mltgnt.skill.signals` | `SignalSplit` (`body`, `status`, `declarations`, `violations`; `declarations` hold `DeclaredLine` entries, see [`mltgnt.skill.declarations`](#mltgntskilldeclarations)), `StatusSplit` (`body`, `status`, `violation`), `format_status_line(word) -> str`, `split_signals(text, meta: SkillMeta) -> SignalSplit`, `split_status_lines(text, status_markers) -> StatusSplit` |
+| `mltgnt.skill.catalog` | `CatalogEntry` (`name`, `description`, `issue`, `updated`, `path`), `IssueRef` (`repo`, `number`), `build_catalog(repo, skills_dir, rev="HEAD", *, issue_repo=None) -> list[CatalogEntry]`, `render_markdown(entries, titles=None) -> str` |
 
 `Outcome` (`ok`, `skipped`, `failed`) is only importable from `mltgnt.skill.outcome`; Scheduled skill runs use `run_skill` in `mltgnt.scheduler.actions.skill`.
 
@@ -837,7 +844,11 @@ PersonaScheduler(slack, *, config=None, state_dir=None, yaml_path=None, salt="",
 
 | Module | Names |
 |--------|-------|
-| `mltgnt.media` | `MediaEvent`, `MediaConfig` (see [Media settings](#media-settings)), `MediaBridge`, `MediaBridgeComponent(start, *, mode, backoff_sec, on_exit=None)`, `HookRegistry`, `id_map` (`mltgnt.interfaces.id_map`), `is_cancel_request(text, language=None)`, `record_thread_replies(inbox_dir)` |
+| `mltgnt.media` | `MediaEvent`, `MediaConfig` (see [Media settings](#media-settings)), `MediaBridge`, `MediaBridgeComponent(start, *, mode, backoff_sec, on_exit=None)`, `HookRegistry`, `id_map` (`mltgnt.interfaces.id_map`), `is_cancel_request(text, language=None)`, `record_thread_replies(inbox_dir)`, `MediaReaction` (`space_id`, `message_id`, `name`, `author`, `from_bot=False`, `raw=None`) |
+| `mltgnt.media.slack.inbound` | `strip_mentions(text) -> str`, `thread_ts_from_event(event) -> str`, `to_media_event(event, *, strip_bot_mentions=None, text_override=None) -> MediaEvent`, `to_media_reaction(event, *, bot_user_id=None) -> MediaReaction \| None` |
+| `mltgnt.media.slack.history` | `extract_text_from_message(message) -> str` |
+| `mltgnt.media.slack.mrkdwn` | `markdown_to_mrkdwn(text, *, wikilink=None) -> str` |
+| `mltgnt.media.slack.media_store` | `SaveImagesResult` (`saved`, `skipped`), `SavedMedia` (`path`, `file_id`, `mimetype`, `original_name`, `downscaled`), `SkippedMedia` (`file_id`, `original_name`, `mimetype`, `size`, `reason`), `safe_filename(file_id, name, ext, dest_dir) -> str`, `save_images(event, *, dest_root, tz, token=None, fetch=None, logger=None, max_bytes=20971520) -> SaveImagesResult` |
 
 ```text
 MediaEvent(space_id, conversation_id, message_id, author, text, attachments=(), raw=None, from_bot=False)
@@ -851,6 +862,15 @@ HookRegistry.on_reaction(fn: OnReaction) -> OnReaction         # also on_inbound
 ```
 
 Adapters, imported from their submodules: `mltgnt.media.slack.client.SlackClient` and `mltgnt.media.slack.app.build_app` (`slack` extra), `mltgnt.media.webchat.client.WebChatClient` and `mltgnt.media.webchat.app.create_app` (`webchat` extra), `mltgnt.media.hub.client.HubClient` and `mltgnt.media.hub.subscriber.HubSubscriber` (`hub` extra).
+
+### Internal names
+
+| Module | Internal names |
+|--------|----------------|
+| `mltgnt.skill.signals` | `RESERVED_STATUS_WORDS`, `outcome_for_status`, `status_line_instruction`, `status_markers_of`, `status_repair_prompt`, `status_violation` |
+| `mltgnt.conversation.migrate` | `CODE_KEY_COLLISION`, `CODE_KEY_UNREADABLE`, `require_conversation_stores` |
+| `mltgnt.bridges.permission` | `uses_command_tools` |
+| `mltgnt.bridges.ghdag_bridge` | `Permission` (re-export of `ghdag.llm.Permission`), `RESUME_UNAVAILABLE`, `ResumeRun`, `fanout_children_count` |
 
 ## Error Reference
 
@@ -961,8 +981,8 @@ media.set_status(media.post("hello", "general"), Status.DONE)
 
 Versions are `0.Y.Z` git tags. A minor release (`0.Y.0`) may change the API; a patch release does not. `CHANGELOG.md` records changes and marks breaking ones `BREAKING`.
 
-- Public modules, each with `__all__` (the package root `mltgnt.__all__` is empty): `mltgnt`, `mltgnt.agent`, `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.config`, `mltgnt.conversation`, `mltgnt.daemon`, `mltgnt.interfaces`, `mltgnt.media`, `mltgnt.memory`, `mltgnt.patrol`, `mltgnt.persona`, `mltgnt.routing`, `mltgnt.scheduler`, `mltgnt.skill`.
-- The supported surface is those `__all__` lists, `mltgnt.interfaces.media` and `mltgnt.interfaces.hub`, the CLI and the configuration schema. Other modules may change in any minor release.
+- Public modules, each with `__all__` (the package root `mltgnt.__all__` is empty): `mltgnt`, `mltgnt.agent`, `mltgnt.ask`, `mltgnt.bridges`, `mltgnt.bridges.ghdag_bridge`, `mltgnt.bridges.permission`, `mltgnt.config`, `mltgnt.config.language`, `mltgnt.conversation`, `mltgnt.conversation.migrate`, `mltgnt.conversation.session_compact`, `mltgnt.conversation.session_store`, `mltgnt.conversation.thread_index`, `mltgnt.conversation.thread_persona_store`, `mltgnt.conversation.thread_queue`, `mltgnt.daemon`, `mltgnt.interfaces`, `mltgnt.interfaces.events`, `mltgnt.interfaces.hub`, `mltgnt.interfaces.id_map`, `mltgnt.interfaces.media`, `mltgnt.media`, `mltgnt.media.slack.history`, `mltgnt.media.slack.inbound`, `mltgnt.media.slack.media_store`, `mltgnt.media.slack.mrkdwn`, `mltgnt.memory`, `mltgnt.memory.core_render`, `mltgnt.memory.scoring`, `mltgnt.memory.semantic`, `mltgnt.memory.tools`, `mltgnt.patrol`, `mltgnt.patrol.asks`, `mltgnt.persona`, `mltgnt.persona.frontmatter`, `mltgnt.routing`, `mltgnt.routing.channel_router`, `mltgnt.scheduler`, `mltgnt.skill`, `mltgnt.skill.catalog`, `mltgnt.skill.chat_approval`, `mltgnt.skill.signals`.
+- The supported surface is the names in the `| Module | Names |` tables of these modules in [Public API](#public-api), the CLI and the configuration schema. Names in the `| Module | Internal names |` table and all other modules may change in any minor release.
 - A renamed or removed API usually keeps a deprecated alias for one minor release; none is exported now.
 - Pin an exact tag from [GitHub releases](https://github.com/sumipan/mltgnt/releases) in production.
 

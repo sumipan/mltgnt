@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 README = ROOT / "README.md"
+LLMS = ROOT / "llms.txt"
 CONVERSATION = "mltgnt.conversation"
 
 
@@ -54,11 +55,11 @@ def _extension_rows(lines: list[str]) -> list[tuple[str, str]]:
     return rows
 
 
-def _names_rows(lines: list[str]) -> list[tuple[str, str]]:
+def _names_rows(lines: list[str], header: str = "| Module | Names |") -> list[tuple[str, str]]:
     rows: list[tuple[str, str]] = []
     active = False
     for line in lines:
-        if line.strip() == "| Module | Names |":
+        if line.strip() == header:
             active = True
             continue
         if not active:
@@ -171,3 +172,108 @@ def test_violations_reports_private_extension_module() -> None:
 def test_violations_reports_missing_tables() -> None:
     text = README.read_text(encoding="utf-8").replace("## Public API\n", "## Renamed\n", 1)
     assert _violations(text)
+
+
+INTERNAL_HEADER = "| Module | Internal names |"
+
+
+def _internal_rows(text: str) -> list[tuple[str, str]]:
+    return _names_rows(_section(text, "Public API"), INTERNAL_HEADER)
+
+
+def _listed(text: str) -> dict[str, list[str]]:
+    """Entries per module from the Names and Internal names tables."""
+    out: dict[str, list[str]] = {}
+    lines = _section(text, "Public API")
+    for header in ("| Module | Names |", INTERNAL_HEADER):
+        for module, cell in _names_rows(lines, header):
+            out.setdefault(module, []).extend(_entries(cell))
+    return out
+
+
+def _all_violations(text: str) -> list[str]:
+    out: list[str] = []
+    for module, entries in _listed(text).items():
+        exported = _module_all(module)
+        if exported is None:
+            out.append(f"{module}: module or __all__ not found")
+        elif sorted(entries) != sorted(exported):
+            missing = sorted(set(exported) - set(entries))
+            extra = sorted(set(entries) - set(exported))
+            dup = sorted({n for n in entries if entries.count(n) > 1})
+            out.append(f"{module}: missing {missing}, extra {extra}, duplicate {dup}")
+    return out
+
+
+def _readme_public_modules(text: str) -> set[str]:
+    for line in _section(text, "Public API Stability"):
+        if line.startswith("- Public modules"):
+            return set(re.findall(r"`([^`]+)`", line.split("):", 1)[1]))
+    return set()
+
+
+def _llms_public_modules(text: str) -> set[str]:
+    out: set[str] = set()
+    for line in _section(text, "Public modules"):
+        m = re.match(r"- `([^`]+)`$", line)
+        if m:
+            out.add(m.group(1))
+    return out
+
+
+def _module_list_violations(readme: str, llms: str) -> list[str]:
+    out: list[str] = []
+    stability = _readme_public_modules(readme)
+    listed = _llms_public_modules(llms)
+    tables = {m for m, _ in _names_rows(_section(readme, "Public API"))}
+    expected = tables | {"mltgnt", "mltgnt.agent"}
+    if not stability:
+        out.append("no Public modules bullet in README")
+    if not listed:
+        out.append("no modules under llms.txt Public modules")
+    if stability != listed:
+        out.append(f"README vs llms.txt: {sorted(stability ^ listed)}")
+    if stability != expected:
+        out.append(f"README list vs Names tables: {sorted(stability ^ expected)}")
+    return out
+
+
+def test_names_and_internal_names_equal_all() -> None:
+    text = README.read_text(encoding="utf-8")
+    assert _internal_rows(text)
+    assert _all_violations(text) == []
+
+
+def test_all_violations_reports_unlisted_name() -> None:
+    text = README.read_text(encoding="utf-8")
+    module, cell = _internal_rows(text)[0]
+    name = _entries(cell)[0]
+    row = next(line for line in text.splitlines() if cell in line)
+    changed = text.replace(row, row.replace(f"`{name}`", "`renamed_xyz`", 1), 1)
+    assert any(v.startswith(module) for v in _all_violations(changed))
+
+
+def test_all_violations_reports_name_listed_twice() -> None:
+    text = README.read_text(encoding="utf-8")
+    _, cell = _internal_rows(text)[0]
+    row = next(line for line in text.splitlines() if cell in line)
+    changed = text.replace(row, row.replace(cell, cell + ", `" + _entries(cell)[0] + "`", 1), 1)
+    assert any("duplicate" in v for v in _all_violations(changed))
+
+
+def test_public_module_lists_agree() -> None:
+    readme = README.read_text(encoding="utf-8")
+    llms = LLMS.read_text(encoding="utf-8")
+    assert _module_list_violations(readme, llms) == []
+
+
+def test_module_list_violations_reports_llms_difference() -> None:
+    readme = README.read_text(encoding="utf-8")
+    llms = LLMS.read_text(encoding="utf-8").replace("- `mltgnt.ask`\n", "", 1)
+    assert any("README vs llms.txt" in v for v in _module_list_violations(readme, llms))
+
+
+def test_module_list_violations_reports_module_missing_from_readme_bullet() -> None:
+    readme = README.read_text(encoding="utf-8").replace("`mltgnt.daemon`, ", "", 1)
+    llms = LLMS.read_text(encoding="utf-8")
+    assert any("README list vs Names tables" in v for v in _module_list_violations(readme, llms))

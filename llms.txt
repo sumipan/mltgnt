@@ -21,19 +21,46 @@ Import only from these modules. Each one defines `__all__` (`mltgnt.__all__` its
 - `mltgnt.agent`
 - `mltgnt.ask`
 - `mltgnt.bridges`
+- `mltgnt.bridges.ghdag_bridge`
+- `mltgnt.bridges.permission`
 - `mltgnt.config`
+- `mltgnt.config.language`
 - `mltgnt.conversation`
+- `mltgnt.conversation.migrate`
+- `mltgnt.conversation.session_compact`
+- `mltgnt.conversation.session_store`
+- `mltgnt.conversation.thread_index`
+- `mltgnt.conversation.thread_persona_store`
+- `mltgnt.conversation.thread_queue`
 - `mltgnt.daemon`
 - `mltgnt.interfaces`
+- `mltgnt.interfaces.events`
+- `mltgnt.interfaces.hub`
+- `mltgnt.interfaces.id_map`
+- `mltgnt.interfaces.media`
 - `mltgnt.media`
+- `mltgnt.media.slack.history`
+- `mltgnt.media.slack.inbound`
+- `mltgnt.media.slack.media_store`
+- `mltgnt.media.slack.mrkdwn`
 - `mltgnt.memory`
+- `mltgnt.memory.core_render`
+- `mltgnt.memory.scoring`
+- `mltgnt.memory.semantic`
+- `mltgnt.memory.tools`
 - `mltgnt.patrol`
+- `mltgnt.patrol.asks`
 - `mltgnt.persona`
+- `mltgnt.persona.frontmatter`
 - `mltgnt.routing`
+- `mltgnt.routing.channel_router`
 - `mltgnt.scheduler`
 - `mltgnt.skill`
+- `mltgnt.skill.catalog`
+- `mltgnt.skill.chat_approval`
+- `mltgnt.skill.signals`
 
-Stability: the `__all__` lists of these modules, `mltgnt.interfaces.media`, `mltgnt.interfaces.hub`, the CLI and the configuration schema are the supported surface; see [Public API Stability](README.md#public-api-stability).
+Stability: the names in the `| Module | Names |` tables of these modules, the CLI and the configuration schema are the supported surface; names in the "Internal names" table and all other modules may change in any minor release. See [Public API Stability](README.md#public-api-stability).
 
 ## CLI
 
@@ -89,7 +116,7 @@ print(persona.name)                              # guide
 
 ## Do not
 
-- Do not import modules missing from `## Public modules` (private names such as `mltgnt.memory._*`, or modules deep inside a package).
+- Do not import modules missing from `## Public modules`, or names listed as internal in [Public API](README.md#public-api).
 - Do not expect mltgnt to know host paths. Pass every directory through a config object or a function argument.
 - Do not use Slack / WebChat / Hub without their extras (`mltgnt[slack]`, `mltgnt[webchat]`, `mltgnt[hub]`); without them you get `ImportError`.
 - Do not install from PyPI. ghdag is not on PyPI: install ghdag from a git tag first, then mltgnt from its git tag ([Installation](README.md#installation)).

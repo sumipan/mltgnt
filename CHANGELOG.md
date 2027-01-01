@@ -8,7 +8,12 @@
 
 ### Added
 
+- Newly public modules and names (each module has `__all__` and a README row): `mltgnt.skill.signals` (`SignalSplit`, `StatusSplit`, `format_status_line`, `split_signals`, `split_status_lines`), `mltgnt.skill.catalog` (README row), `mltgnt.routing.channel_router` (`find_observers_in_space`, `resolve_persona`), `mltgnt.conversation.migrate` (`MigrateReport`, `migrate_stores`), `mltgnt.persona.frontmatter` (`split_yaml_frontmatter`), `mltgnt.bridges.permission` (`persona_permission`, `assemble_job_permission_if_roots`), `mltgnt.bridges.ghdag_bridge` (`run_job`, `run_job_with_reply`, `strip_reply_block`), `mltgnt.media.slack.inbound`, `mltgnt.media.slack.history`, `mltgnt.media.slack.mrkdwn`, `mltgnt.media.slack.media_store`, `mltgnt.interfaces.hub.HUMAN_PERSONA_AUTHOR`, and `mltgnt.media.MediaReaction`. README "Public API" now lists the supported names in `| Module | Names |` tables and the names that are in `__all__` only for other mltgnt modules in a new `| Module | Internal names |` table (not supported, may change in any minor release); the Public API Stability module list and `llms.txt` list the same modules.
 - `skill` scheduler action: new `action_args` key `persona_weight`. `light` puts only the persona's `## Light` section into the prompt (fallback to the default text with a warning when the section is missing or empty); any other value, `light` without `persona`, or `light` on a script skill is a `USAGE_ERROR`. `Persona.format_prompt` gains `light_only` and `mltgnt.skill.run` gains `persona_weight`.
+
+### Changed
+
+- `split_yaml_frontmatter` is annotated `-> tuple[dict[str, Any] | None, str]`; runtime behavior is unchanged.
 
 ### Fixed
 
