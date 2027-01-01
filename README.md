@@ -647,7 +647,7 @@ jobs:
 
 ## CLI Reference
 
-`mltgnt` with no subcommand prints help and exits `0`. An unknown option or a missing required argument prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits `2` (`_ContractParser.error` in `src/mltgnt/cli/main.py`). Every `MltgntError` is printed as `error[<CODE>]: <message>` (plus `hint:` when set) on stderr.
+`mltgnt` with no subcommand prints help and exits `0`. An unknown option or a missing required argument prints `error[USAGE_INVALID]: <message>` and `hint: run '<command> --help'` on stderr (no usage text) and exits `2` (`_ContractParser.error` in `src/mltgnt/cli/main.py`). Every `MltgntError` is printed as `error[<CODE>]: <message>` (plus `hint:` when set) on stderr. With `--json`, the four commands that take it also print one line on stdout for an error: `{"error": {"code": "<CODE>", "message": "<message>", "hint": "<hint or null>"}}`; nothing else goes to stdout, and the stderr lines and exit codes stay the same.
 
 | Command | Purpose |
 |---------|---------|
@@ -875,6 +875,7 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 | `AskInputError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_INPUT_INVALID` |
 | `PatrolStateError` | `mltgnt.patrol.state` | `MltgntError`, `ValueError` | `PATROL_STATE_INVALID` |
 | `HubMessageError` | `mltgnt.exceptions` | `MltgntError`, `ValueError` | `HUB_MESSAGE_INVALID` |
+| `PersonaNotFoundError` | `mltgnt.exceptions` | `MltgntError`, `FileNotFoundError` | `PERSONA_NOT_FOUND` |
 
 An instance may carry another code than its class default.
 
@@ -892,6 +893,7 @@ An instance may carry another code than its class default.
 | `ASK_INPUT_INVALID` | An argument passed to `post_ask` or `AskStore` is invalid (naive datetime, bad options, duplicate `message_id`); the hint says what to pass |
 | `ASK_STORE_INVALID`, `PATROL_STATE_INVALID` | The ask store or the patrol state under `state_dir` is invalid or corrupt |
 | `HUB_MESSAGE_INVALID` | A hub identifier, address, display, message or revision body is invalid; the `hint` says what the field accepts |
+| `PERSONA_NOT_FOUND` | `load_persona`, `resolve_with_alias` or `load` finds no persona by that name, alias or file, or the persona directory is missing; the `hint` lists the available names or says to pass an existing `persona_dir`. It is also a `FileNotFoundError`, so existing `except FileNotFoundError` handlers keep working |
 
 Built-in exceptions raised by the public API:
 

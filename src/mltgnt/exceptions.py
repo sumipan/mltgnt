@@ -11,6 +11,7 @@ __all__ = [
     "NotConfiguredError",
     "DependencyError",
     "HubMessageError",
+    "PersonaNotFoundError",
 ]
 
 
@@ -76,3 +77,9 @@ class HubMessageError(MltgntError, ValueError):
     """A hub envelope field (identifier, address, display, message or revision body) is invalid."""
 
     code = "HUB_MESSAGE_INVALID"
+
+
+class PersonaNotFoundError(MltgntError, FileNotFoundError):
+    """A persona name, alias, file or persona directory could not be found."""
+
+    code = "PERSONA_NOT_FOUND"

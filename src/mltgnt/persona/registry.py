@@ -12,6 +12,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from mltgnt.config.language import get_language_pack
+from mltgnt.exceptions import PersonaNotFoundError
 
 EXCLUDE_STEMS: frozenset[str] = frozenset()
 
@@ -31,6 +32,14 @@ def resolve(name: str, persona_dir: Path) -> Path:
     return persona_dir / f"{name}.md"
 
 
+def _not_found_hint(persona_dir: Path) -> str:
+    """Hint listing the persona names available in ``persona_dir``."""
+    names = list_personas(persona_dir)
+    if not names:
+        return f"{persona_dir} holds no persona files"
+    return f"available personas: {', '.join(names)}"
+
+
 def resolve_with_alias(
     name: str,
     persona_dir: Path,
@@ -46,13 +55,20 @@ def resolve_with_alias(
             exclude_stems (get_language_pack(), EN by default).
 
     Raises:
-        FileNotFoundError: When neither name nor alias matches
+        PersonaNotFoundError: When neither name nor alias matches, or
+            persona_dir does not exist (a FileNotFoundError subclass)
     """
     _exclude = get_language_pack().exclude_stems if exclude_stems is None else exclude_stems
     # Direct name lookup first
     direct = resolve(name, persona_dir)
     if direct.exists():
         return direct
+
+    if not persona_dir.is_dir():
+        raise PersonaNotFoundError(
+            f"Persona directory not found: {persona_dir}",
+            hint=f"persona directory {persona_dir} does not exist; pass an existing directory as persona_dir",
+        )
 
     # Alias scan (read frontmatter of all files)
     from mltgnt.persona.loader import _read_persona_file
@@ -74,8 +90,9 @@ def resolve_with_alias(
         except OSError:
             continue
 
-    raise FileNotFoundError(
-        f"Persona '{name}' not found (name/alias mismatch): {persona_dir}"
+    raise PersonaNotFoundError(
+        f"Persona '{name}' not found (name/alias mismatch): {persona_dir}",
+        hint=_not_found_hint(persona_dir),
     )
 
 

@@ -35,7 +35,7 @@ def run_persona_prompt(
         On error, return "(error: ...)" / "(exec failed: ...)".
 
     Raises:
-        FileNotFoundError: Persona file not found.
+        PersonaNotFoundError: Persona not found (a FileNotFoundError subclass, code PERSONA_NOT_FOUND).
         EngineConfigError (a ValueError): Persona has no ops.engine and the removed MLTGNT_DEFAULT_ENGINE variable is set (code ENV_REMOVED).
     """
     from mltgnt.bridges.llm_adapter import call_llm

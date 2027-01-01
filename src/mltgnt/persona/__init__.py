@@ -52,7 +52,7 @@ def load_persona(
         Persona dataclass
 
     Raises:
-        FileNotFoundError: Persona not found
+        PersonaNotFoundError: Persona not found (a FileNotFoundError subclass, code ``PERSONA_NOT_FOUND``)
         PersonaValidationError: Invalid frontmatter
         PersonaValidationError: Unknown frontmatter keys (code ``PERSONA_UNKNOWN_KEY``)
     """

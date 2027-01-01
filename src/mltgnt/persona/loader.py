@@ -185,7 +185,7 @@ class Persona:
 def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
     """Load a Persona from a file path.
 
-    Raise FileNotFoundError if the file is missing.
+    Raise PersonaNotFoundError (a FileNotFoundError) if the file is missing.
     Raise PersonaValidationError if YAML frontmatter parse fails.
     Raise PersonaValidationError (code ``PERSONA_UNKNOWN_KEY``) when the
     frontmatter contains unknown keys.
@@ -193,7 +193,13 @@ def load(path: Path, *, config: PersonaConfig | None = None) -> Persona:
     from mltgnt.persona import PersonaValidationError
 
     if not path.exists():
-        raise FileNotFoundError(f"Persona file not found: {path}")
+        from mltgnt.exceptions import PersonaNotFoundError
+        from mltgnt.persona.registry import _not_found_hint
+
+        raise PersonaNotFoundError(
+            f"Persona file not found: {path}",
+            hint=_not_found_hint(path.parent),
+        )
 
     meta, content = _read_persona_file(path)
     if "persona" not in meta:

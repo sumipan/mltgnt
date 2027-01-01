@@ -9,6 +9,11 @@
 ### Added
 
 - `skill` scheduler action: new `action_args` key `persona_weight`. `light` puts only the persona's `## Light` section into the prompt (fallback to the default text with a warning when the section is missing or empty); any other value, `light` without `persona`, or `light` on a script skill is a `USAGE_ERROR`. `Persona.format_prompt` gains `light_only` and `mltgnt.skill.run` gains `persona_weight`.
+
+### Fixed
+
+- With `--json`, the four commands that take it now print the error as one JSON line on stdout (`{"error": {"code", "message", "hint"}}`) as well as on stderr, and a titles file that is not UTF-8 is reported as an error instead of a traceback.
+- An unknown persona name or alias, a missing persona file and a missing persona directory now raise `PersonaNotFoundError` (code `PERSONA_NOT_FOUND`, always with a hint listing the available personas or naming `persona_dir`). It subclasses `FileNotFoundError`, so existing handlers keep working.
 ## [0.158.2] - 2027-01-01
 
 ### Fixed

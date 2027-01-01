@@ -158,3 +158,58 @@ def test_wrong_value_type_names_path(tmp_path: Path) -> None:
     assert info.value.code == "PERSONA_INVALID"
     assert "ops.skills[1]" in str(info.value) and "ops.engine" in str(info.value)
     assert info.value.hint
+
+
+def test_unknown_name_raises_not_found_with_available_names(tmp_path: Path) -> None:
+    from mltgnt.exceptions import PersonaNotFoundError
+
+    (tmp_path / "a.md").write_text(FM, encoding="utf-8")
+    (tmp_path / "b.md").write_text(FM, encoding="utf-8")
+    with pytest.raises(PersonaNotFoundError) as ei:
+        load_persona("nobody", persona_dir=tmp_path)
+    assert ei.value.code == "PERSONA_NOT_FOUND"
+    assert ei.value.hint is not None
+    assert "a" in ei.value.hint and "b" in ei.value.hint
+
+
+def test_empty_directory_hint(tmp_path: Path) -> None:
+    from mltgnt.exceptions import PersonaNotFoundError
+
+    with pytest.raises(PersonaNotFoundError) as ei:
+        load_persona("nobody", persona_dir=tmp_path)
+    assert "holds no persona files" in (ei.value.hint or "")
+
+
+def test_missing_directory_hint_names_directory(tmp_path: Path) -> None:
+    from mltgnt.exceptions import PersonaNotFoundError
+
+    missing = tmp_path / "nope"
+    with pytest.raises(PersonaNotFoundError) as ei:
+        load_persona("x", persona_dir=missing)
+    assert str(missing) in (ei.value.hint or "")
+    assert "persona_dir" in (ei.value.hint or "")
+
+
+def test_load_missing_file_raises_not_found(tmp_path: Path) -> None:
+    from mltgnt.exceptions import PersonaNotFoundError
+    from mltgnt.persona.loader import load
+
+    with pytest.raises(PersonaNotFoundError) as ei:
+        load(tmp_path / "gone.md")
+    assert ei.value.hint
+
+
+def test_not_found_caught_as_file_not_found_and_mltgnt_error(tmp_path: Path) -> None:
+    from mltgnt.exceptions import MltgntError
+
+    caught = []
+    try:
+        load_persona("nobody", persona_dir=tmp_path)
+    except FileNotFoundError as exc:
+        caught.append("fnf")
+        assert str(exc).startswith("Persona 'nobody' not found")
+    try:
+        load_persona("nobody", persona_dir=tmp_path)
+    except MltgntError:
+        caught.append("mltgnt")
+    assert caught == ["fnf", "mltgnt"]
