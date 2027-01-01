@@ -1,3 +1,5 @@
+import json
+
 import pytest
 
 from mltgnt.cli.main import main
@@ -105,3 +107,95 @@ def test_unrecognized_hint_nested(tmp_path, capsys, extra, hint):
     code, _, err = _run(capsys, *extra, "--chat-dir", tmp_path, "--bogus")
     assert code == 2 and err.startswith("error[USAGE_INVALID]: unrecognized arguments: --bogus")
     assert f"hint: run '{hint} --help'" in err
+
+
+def _json_error(capsys, *argv):
+    code, out, err = _run(capsys, *argv)
+    return code, json.loads(out), err
+
+
+def test_json_lint_missing_dir(tmp_path, capsys):
+    code, data, err = _json_error(capsys, "skill", "lint", tmp_path / "none", "--json")
+    assert code == 2 and err.startswith("error[CONFIG_INVALID]: ")
+    assert data["error"]["code"] == "CONFIG_INVALID"
+    assert data["error"]["message"] in err
+    assert data["error"]["hint"] == "pass a directory that contains SKILL.md files"
+
+
+@pytest.mark.parametrize("cmd, extra", [("fence", ["--code", "."]), ("portable", ["--package", "x"])])
+def test_json_missing_ledger(tmp_path, capsys, cmd, extra):
+    code, data, err = _json_error(
+        capsys, "skill", cmd, tmp_path, "--ledger", tmp_path / "nope.txt", *extra, "--json"
+    )
+    assert code != 0 and err.startswith("error[")
+    assert data["error"]["code"] in err
+    assert set(data["error"]) == {"code", "message", "hint"}
+    assert data["error"]["message"]
+
+
+def test_json_bad_scheduler(capsys):
+    code, data, err = _json_error(
+        capsys, "schedule", "run-once", "job1", "--scheduler", "badformat", "--json"
+    )
+    assert code == 2 and data["error"]["code"] == "CONFIG_INVALID"
+    assert "--scheduler" in data["error"]["message"]
+    assert data["error"]["hint"] == _FACTORY_USAGE_HINT
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["skill", "lint", "--json"],
+        ["skill", "fence", "d", "--json"],
+        ["skill", "portable", "d", "--json"],
+        ["schedule", "run-once", "job1", "--json"],
+    ],
+)
+def test_json_missing_required_argument(capsys, argv):
+    code, data, err = _json_error(capsys, *argv)
+    assert code == 2 and err.startswith("error[USAGE_INVALID]: ")
+    assert data["error"]["code"] == "USAGE_INVALID"
+    assert data["error"]["hint"].startswith("run 'mltgnt")
+
+
+def test_json_unknown_job_id(capsys, monkeypatch):
+    import mltgnt.cli.schedule as sched
+    from mltgnt.exceptions import MltgntError
+    from mltgnt.scheduler.runner import PersonaScheduler
+
+    def _run_once(self, job_id, **kwargs):
+        raise MltgntError(
+            f"schedule job not found: {job_id!r}",
+            code="SCHEDULE_JOB_NOT_FOUND",
+            hint="Valid job ids: a.",
+        )
+
+    monkeypatch.setattr(PersonaScheduler, "run_once", _run_once)
+    monkeypatch.setattr(
+        sched.run_module, "resolve_factory", lambda *a, **k: lambda: object.__new__(PersonaScheduler)
+    )
+    code, data, err = _json_error(
+        capsys, "schedule", "run-once", "nope", "--scheduler", "m:f", "--json"
+    )
+    assert code == 1 and err.startswith("error[SCHEDULE_JOB_NOT_FOUND]: ")
+    assert data == {
+        "error": {
+            "code": "SCHEDULE_JOB_NOT_FOUND",
+            "message": "schedule job not found: 'nope'",
+            "hint": "Valid job ids: a.",
+        }
+    }
+
+
+def test_no_json_stdout_empty(tmp_path, capsys):
+    code, out, err = _run(capsys, "skill", "lint", tmp_path / "none")
+    assert code == 2 and out == "" and err.startswith("error[CONFIG_INVALID]: ")
+    code, out, _ = _run(capsys, "skill", "lint")
+    assert code == 2 and out == ""
+
+
+def test_catalog_non_utf8_titles(tmp_path, capsys):
+    (tmp_path / "t.json").write_bytes(b"\xff\xfe\x00bad")
+    code, out, err = _run(capsys, "skill", "catalog", "skills", "--titles", tmp_path / "t.json")
+    assert code == 2 and err.startswith("error[CONFIG_INVALID]: ")
+    assert str(tmp_path / "t.json") in err and "\nhint: " in err

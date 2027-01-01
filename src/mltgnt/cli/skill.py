@@ -316,7 +316,7 @@ def _catalog(args: argparse.Namespace) -> int:
         try:
             raw = titles_path.read_text(encoding="utf-8")
             loaded = json.loads(raw)
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
             raise ConfigError(
                 f"cannot read titles file {titles_path}: {exc}", hint=titles_hint
             ) from exc

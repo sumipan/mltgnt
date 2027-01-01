@@ -1,4 +1,5 @@
 import argparse
+import json
 import sys
 from typing import Optional, cast
 
@@ -15,11 +16,35 @@ from mltgnt.exceptions import ConfigError, DependencyError, MltgntError
 USAGE_INVALID = "USAGE_INVALID"
 
 
+_JSON_COMMANDS = frozenset(
+    {
+        ("skill", "lint"),
+        ("skill", "fence"),
+        ("skill", "portable"),
+        ("schedule", "run-once"),
+    }
+)
+
+
+def _json_requested(argv: Optional[list[str]]) -> bool:
+    """Return True when ``argv`` selects a JSON-capable command and passes ``--json``."""
+    tokens = list(sys.argv[1:] if argv is None else argv)
+    if "--json" not in tokens:
+        return False
+    positionals = [t for t in tokens if not t.startswith("-")]
+    return tuple(positionals[:2]) in _JSON_COMMANDS
+
+
+class _UsageError(Exception):
+    def __init__(self, message: str, hint: str) -> None:
+        super().__init__(message)
+        self.message = message
+        self.hint = hint
+
+
 class _ContractParser(argparse.ArgumentParser):
     def error(self, message: str) -> None:  # type: ignore[override]
-        print(f"error[{USAGE_INVALID}]: {message}", file=sys.stderr)
-        print(f"hint: run '{self.prog} --help'", file=sys.stderr)
-        raise SystemExit(2)
+        raise _UsageError(message, f"run '{self.prog} --help'")
 
 
 def _exit_code_for_mltgnt_error(exc: MltgntError) -> int:
@@ -30,10 +55,13 @@ def _exit_code_for_mltgnt_error(exc: MltgntError) -> int:
     return 1
 
 
-def _report_mltgnt_error(exc: MltgntError) -> None:
-    print(f"error[{exc.code}]: {exc}", file=sys.stderr)
-    if exc.hint is not None:
-        print(f"hint: {exc.hint}", file=sys.stderr)
+def _report_error(code: str, message: str, hint: Optional[str], *, as_json: bool) -> None:
+    print(f"error[{code}]: {message}", file=sys.stderr)
+    if hint is not None:
+        print(f"hint: {hint}", file=sys.stderr)
+    if as_json:
+        payload = {"error": {"code": code, "message": message, "hint": hint}}
+        print(json.dumps(payload, ensure_ascii=False))
 
 
 def _selected_parser(parser: argparse.ArgumentParser, args: argparse.Namespace) -> argparse.ArgumentParser:
@@ -81,9 +109,13 @@ def main(argv: Optional[list[str]] = None) -> None:
     schema_module.register(subparsers)
     schedule_module.register(subparsers)
 
-    args, extras = parser.parse_known_args(argv)
-    if extras:
-        _selected_parser(parser, args).error(f"unrecognized arguments: {' '.join(extras)}")
+    try:
+        args, extras = parser.parse_known_args(argv)
+        if extras:
+            _selected_parser(parser, args).error(f"unrecognized arguments: {' '.join(extras)}")
+    except _UsageError as exc:
+        _report_error(USAGE_INVALID, exc.message, exc.hint, as_json=_json_requested(argv))
+        raise SystemExit(2) from exc
 
     if args.subcommand is None:
         parser.print_help()
@@ -108,5 +140,7 @@ def main(argv: Optional[list[str]] = None) -> None:
         if args.subcommand == "schedule":
             raise SystemExit(schedule_module.execute(args))
     except MltgntError as exc:
-        _report_mltgnt_error(exc)
+        _report_error(
+            exc.code, str(exc), exc.hint, as_json=bool(getattr(args, "json", False))
+        )
         raise SystemExit(_exit_code_for_mltgnt_error(exc)) from exc
