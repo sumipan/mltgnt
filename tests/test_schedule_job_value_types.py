@@ -67,20 +67,28 @@ def test_depends_on_null_rejected(tmp_path: Path) -> None:
     assert ei.value.hint
 
 
+INTERVAL_BASE = BASE.replace("mode: scheduled", "mode: interval")
+
+
 @pytest.mark.parametrize(
-    "extra",
+    ("base", "extra", "message"),
     [
-        "    interval_minutes: true\n",
-        "    interval_minutes: 1.5\n",
-        "    chain_every_run: yes\n",
-        "    every_week_on: ''\n",
+        (INTERVAL_BASE, "    interval_minutes: true\n", "interval_minutes must be"),
+        (INTERVAL_BASE, "    interval_minutes: 1.5\n", "interval_minutes must be"),
+        (
+            BASE.replace("mode: scheduled", "mode: chained"),
+            '    depends_on: [a]\n    chain_every_run: "yes"\n',
+            "chain_every_run must be a bool",
+        ),
+        (BASE, "    every_week_on: ''\n", "every_week_on must"),
     ],
 )
-def test_wrong_scalar_types_rejected(tmp_path: Path, extra: str) -> None:
+def test_wrong_scalar_types_rejected(tmp_path: Path, base: str, extra: str, message: str) -> None:
     with pytest.raises(ScheduleConfigError) as ei:
-        _load(tmp_path, BASE.replace("mode: scheduled", "mode: interval") + extra)
+        _load(tmp_path, base + extra)
     assert ei.value.code == "SCHEDULE_INVALID"
     assert ei.value.hint
+    assert message in str(ei.value)
 
 
 def test_quoted_integer_still_loads(tmp_path: Path) -> None:
