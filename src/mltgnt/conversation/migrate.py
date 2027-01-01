@@ -16,6 +16,14 @@ from mltgnt.interfaces.id_map import (
     to_conversation_id,
 )
 
+__all__ = [
+    "CODE_KEY_COLLISION",
+    "CODE_KEY_UNREADABLE",
+    "MigrateReport",
+    "migrate_stores",
+    "require_conversation_stores",
+]
+
 STORE_VERSION = 2
 STORE_MARKER_NAME = ".conversation-format.json"
 CODE_OUTDATED = "CONVERSATION_FORMAT_OUTDATED"

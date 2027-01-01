@@ -9,12 +9,17 @@ from typing import Any
 
 import yaml
 
+__all__ = ["split_yaml_frontmatter"]
 
-def split_yaml_frontmatter(text: str) -> tuple[dict[str, Any], str]:
-    """If text starts with `---` … `---` YAML frontmatter, strip it and return the body.
 
-    Otherwise meta is {} and body is the original text.
-    On YAML parse failure, return (None, body) (caller decides the error).
+def split_yaml_frontmatter(text: str) -> tuple[dict[str, Any] | None, str]:
+    """Split optional YAML frontmatter from the body of ``text``.
+
+    Returns one of three results:
+
+    - ``({}, text)`` when there is no frontmatter, or it is not a mapping.
+    - ``(None, body)`` when the YAML does not parse (the caller decides the error).
+    - ``(mapping, body)`` otherwise.
     """
     stripped = text.lstrip("\ufeff")
     if not stripped.startswith("---"):
@@ -35,7 +40,7 @@ def split_yaml_frontmatter(text: str) -> tuple[dict[str, Any], str]:
         meta = yaml.safe_load(yaml_text)
     except yaml.YAMLError:
         # Return None to signal error (caller converts to PersonaValidationError)
-        return None, body  # type: ignore[return-value]
+        return None, body
     if not isinstance(meta, dict):
         return {}, text
     return meta, body

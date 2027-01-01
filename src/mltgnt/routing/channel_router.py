@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from mltgnt.routing import SpacePersonaEntry
 
+__all__ = ["find_observers_in_space", "resolve_persona"]
+
 
 def detect_nickname(
     text: str,
