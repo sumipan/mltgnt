@@ -169,7 +169,7 @@ def test_unknown_name_raises_not_found_with_available_names(tmp_path: Path) -> N
         load_persona("nobody", persona_dir=tmp_path)
     assert ei.value.code == "PERSONA_NOT_FOUND"
     assert ei.value.hint is not None
-    assert "a" in ei.value.hint and "b" in ei.value.hint
+    assert ei.value.hint == "available personas: a, b"
 
 
 def test_empty_directory_hint(tmp_path: Path) -> None:
