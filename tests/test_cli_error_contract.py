@@ -127,10 +127,10 @@ def test_json_missing_ledger(tmp_path, capsys, cmd, extra):
     code, data, err = _json_error(
         capsys, "skill", cmd, tmp_path, "--ledger", tmp_path / "nope.txt", *extra, "--json"
     )
-    assert code != 0 and err.startswith("error[")
-    assert data["error"]["code"] in err
-    assert set(data["error"]) == {"code", "message", "hint"}
-    assert data["error"]["message"]
+    assert code == 2 and err.startswith("error[CONFIG_INVALID]: ")
+    assert data["error"]["code"] == "CONFIG_INVALID"
+    assert str(tmp_path / "nope.txt") in data["error"]["message"]
+    assert data["error"]["hint"] == "pass an existing ledger file with --ledger"
 
 
 def test_json_bad_scheduler(capsys):
@@ -155,6 +155,8 @@ def test_json_missing_required_argument(capsys, argv):
     code, data, err = _json_error(capsys, *argv)
     assert code == 2 and err.startswith("error[USAGE_INVALID]: ")
     assert data["error"]["code"] == "USAGE_INVALID"
+    assert "the following arguments are required" in data["error"]["message"]
+    assert data["error"]["message"] in err
     assert data["error"]["hint"].startswith("run 'mltgnt")
 
 
