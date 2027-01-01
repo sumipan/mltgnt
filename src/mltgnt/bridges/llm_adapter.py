@@ -5,6 +5,7 @@ Isolates L3 (domain) from direct L0 (ghdag) dependency.
 """
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -17,11 +18,18 @@ def call_llm(
     engine: str = "",
     model: str = "",
     timeout: int = 120,
+    route: Sequence[tuple[str, str | None]] | None = None,
 ) -> "LLMResult":
     """Thin wrapper around ghdag.llm.call. L2 isolates the L0 dependency.
 
-    Forwards a single ``route`` candidate ``(engine, model or None)``; an empty
-    ``model`` becomes ``None`` so ghdag selects the engine default.
+    Two forms:
+
+    - ``engine=``/``model=``: forwards a single ``route`` candidate
+      ``(engine, model or None)``; an empty ``model`` becomes ``None`` so ghdag
+      selects the engine default.
+    - ``route=``: a sequence of ``(engine, model or None)`` pairs tried in
+      order, forwarded to ghdag as is. Mixing it with a non-empty ``engine`` or
+      ``model`` raises ``TypeError``.
 
     Read the reply from ``.body``: the engine output adapter normalizes
     per-engine stdout formats there. Codex stdout is JSONL, so using
@@ -34,4 +42,8 @@ def call_llm(
     """
     from ghdag.llm import call
 
+    if route is not None:
+        if engine or model:
+            raise TypeError("call_llm() takes route= or engine=/model=, not both")
+        return call(prompt, route=list(route), timeout=timeout)
     return call(prompt, route=[(engine, model or None)], timeout=timeout)

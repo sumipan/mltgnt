@@ -87,9 +87,14 @@ handler = PersonaTurnHandler(
         persona_dir=agents, jobs_dir=root / "jobs", exec_done_dir=root / "done",
         memory=memory, persona="guide",
     ),
-    before_llm=lambda turn: TurnResult(kind="reply", text="- UTC"),
 )
-result = handler.handle(TurnInput(conversation_id="demo:thread-1", text="Which timezone?"))
+
+def answer(turn: TurnInput) -> TurnResult:
+    if turn.text == "Which timezone?":
+        return TurnResult(kind="reply", text="- UTC")
+    return handler.handle(turn)
+
+result = answer(TurnInput(conversation_id="demo:thread-1", text="Which timezone?"))
 print(result.text)                               # - UTC
 
 skill = root / "skills" / "hello"
@@ -244,12 +249,11 @@ When a persona fails, its position does not move, so the same episodes are read 
 
 `PersonaTurnHandler.handle` works in this order:
 
-1. `before_llm` may answer the turn; nothing else runs then.
-2. Choose the persona: `persona_by_space` first, then `persona`.
-3. Build the prompt: memory, the history of the conversation, the message, the attachments of `TurnInput` (one line each with the name and `uri`; an attachment without a `uri` gets a line that says it could not be read), the instruction, the `turn_context` text of the skills, and `extend_prompt`. The history is limited to `history_turns` messages and 6,000 characters; the newest are kept.
-4. Run the LLM as a ghdag task. On failure, `on_error` may choose the reply; otherwise the reply is `(error: <code>)`, and the turn is not written to the episodes.
-5. `postprocess` may change the reply or return a `RewriteRequest`. A rewrite adds the `addendum` to the prompt and runs the LLM again. After `max_rewrites` rewrites (default 0), or when a rewrite run fails, the `fallback` of the request is used.
-6. Write the turn to the episodes, unless `memory` is not set, the reply is empty, or `TurnInput.record` is false.
+1. Choose the persona: `persona_by_space` first, then `persona`.
+2. Build the prompt: memory, the history of the conversation, the message, the attachments of `TurnInput` (one line each with the name and `uri`; an attachment without a `uri` gets a line that says it could not be read), the instruction, the `turn_context` text of the skills, and `extend_prompt`. The history is limited to `history_turns` messages and 6,000 characters; the newest are kept.
+3. Run the LLM as a ghdag task. On failure, `on_error` may choose the reply; otherwise the reply is `(error: <code>)`, and the turn is not written to the episodes.
+4. `postprocess` may change the reply or return a `RewriteRequest`. A rewrite adds the `addendum` to the prompt and runs the LLM again. After `max_rewrites` rewrites (default 0), or when a rewrite run fails, the `fallback` of the request is used.
+5. Write the turn to the episodes, unless `memory` is not set, the reply is empty, or `TurnInput.record` is false.
 
 With `session_mode="resume"`, the next turn continues the engine session of the previous one and sends only what is new: the current time, the memory part only when it changed, the history after this persona's last reply, the message, its attachments, and the `turn_context` and `extend_prompt` text. A new session is started when:
 
@@ -728,7 +732,7 @@ PersonaTurnConfig(persona_dir, jobs_dir, exec_done_dir, memory=None, timeout_sec
     recent_heading=None, session_mode="fresh", session_idle_max_sec=3300, session_turns_max=8,
     persona=None, persona_by_space={})   # recent_scope: "thread" | "peer" | "persona"; session_mode: "fresh" | "resume"
 PersonaTurnHandler(config, *, instruction=None, extend_prompt=None, postprocess=None,
-    before_llm=None, on_error=None, resolve_space=None,
+    on_error=None, resolve_space=None,
     now=None, event_receivers=(), turn_context_skills=None)
 ```
 
@@ -766,7 +770,7 @@ Use `persona_permission` when the application passes its own skills and always w
 | `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` (submodules) |
 | `.thread_queue` | `AdmitResult`, `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
 | `.session_store` | `SessionRecord` (`engine`, `session_id`, `created_at`, `parent_session_id`, `is_compacted`, `summary_tokens`), `TurnSessionRecord`, `KIND_TURN`, `KIND_COMPACTED`, `append_turn(conversation_id, role, content, persona_id=None)`, `drop_turn_session`, `latest_session(conversation_id)`, `load_turn_session`, `load_turns`, `read_entries`, `save_turn_session`, `session_path`, `sessions_dir()` |
-| `.session_compact` | `CompactionResult` (`before_turns`, `after_turns`, `before_chars`, `after_chars`, `summary_chars`, `personas`), `compact(conversation_id, *, dry_run=False, llm_call=None)`, `needs_compaction(conversation_id, *, threshold_tokens=16000) -> bool`, `configure_llm_factory(factory)` |
+| `.session_compact` | `CompactionResult` (`before_turns`, `after_turns`, `before_chars`, `after_chars`, `summary_chars`, `personas`), `compact(conversation_id, *, dry_run=False, llm_call=None, route=None)` (`route` is a list of `(engine, model or None)` pairs tried in order; mltgnt calls ghdag and raises `DependencyError` when the call fails; `route=` with `llm_call=` raises `ConfigError`), `needs_compaction(conversation_id, *, threshold_tokens=16000) -> bool`, `configure_llm_factory(factory)` |
 | `.thread_index` | `register_bot_post(conversation_id, posted_ts, uid, *, content=None, result_path=None, order_path="")` |
 | `.thread_persona_store` | `load() -> dict[str, str]`, `set_persona(conversation_id, persona)`, `configure_on_set(callback)` |
 | `.migrate` | `MigrateReport` (`unchanged`, `renames`, `unreadable`, `collisions`, `backups`), `migrate_stores(queue_dir, sessions_dir, thread_index_dir, *, dry_run=False) -> MigrateReport` (also run by `mltgnt conversation migrate`) |

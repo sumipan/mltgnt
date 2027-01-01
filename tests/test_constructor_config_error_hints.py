@@ -111,6 +111,7 @@ def test_persona_turn_none_given(tmp_path):
         ("resolve_persona", ["PersonaTurnConfig(persona=", "persona_by_space="]),
         ("memory_dir", ["PersonaTurnConfig(memory=", "TurnInput(record=False)"]),
         ("episode_id", ["TurnInput(message_id="]),
+        ("before_llm", ["before calling handle()", "TurnResult"]),
     ],
 )
 def test_persona_turn_removed_arguments(tmp_path, name, expected, value):

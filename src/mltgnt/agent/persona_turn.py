@@ -109,7 +109,6 @@ __all__ = [
 
 ExtendPromptFn = Callable[[TurnInput], str]
 NowFn = Callable[[], datetime]
-BeforeLlmFn = Callable[[TurnInput], TurnResult | None]
 OnErrorFn = Callable[[TurnInput, str], TurnResult | None]
 ResolveSpaceFn = Callable[[TurnInput], tuple[str, str]]
 _REMOVED = object()
@@ -124,6 +123,7 @@ _REMOVED_ARG_HINTS: dict[str, str] = {
     ),
     "episode_id": "Pass TurnInput(message_id=...) instead.",
     "enqueue": "Do not pass enqueue; mltgnt runs the turn job itself.",
+    "before_llm": "Check the turn yourself and return a TurnResult before calling handle(); handle() always runs the turn.",
 }
 FallbackFn = Callable[[], TurnResult | str]
 
@@ -184,7 +184,7 @@ class PersonaTurnHandler:
 
     Host hooks (use these instead of overriding ``handle`` or ``_*`` methods):
     ``instruction``, ``extend_prompt``, ``postprocess``,
-    ``before_llm``, ``on_error``, ``resolve_space``, ``now``,
+    ``on_error``, ``resolve_space``, ``now``,
     ``event_receivers``, ``turn_context_skills`` (allow list of skill names for
     ``turn_context`` text); and on each
     :class:`RewriteRequest`, ``fallback`` and optional ``then``.
@@ -202,7 +202,6 @@ class PersonaTurnHandler:
         instruction: str | None = None,
         extend_prompt: ExtendPromptFn | None = None,
         postprocess: PostprocessFn | None = None,
-        before_llm: BeforeLlmFn | None = None,
         on_error: OnErrorFn | None = None,
         resolve_space: ResolveSpaceFn | None = None,
         now: NowFn | None = None,
@@ -213,12 +212,14 @@ class PersonaTurnHandler:
         memory_dir: object = _REMOVED,
         episode_id: object = _REMOVED,
         enqueue: object = _REMOVED,
+        before_llm: object = _REMOVED,
     ) -> None:
         removed_args = {
             "resolve_persona": resolve_persona,
             "memory_dir": memory_dir,
             "episode_id": episode_id,
             "enqueue": enqueue,
+            "before_llm": before_llm,
         }
         for _name, _value in removed_args.items():
             if _value is not _REMOVED:
@@ -250,17 +251,11 @@ class PersonaTurnHandler:
         self._instruction = instruction
         self._extend_prompt = extend_prompt
         self._postprocess = postprocess
-        self._before_llm = before_llm
         self._on_error = on_error
         self._resolve_space = resolve_space
         self._now = now or (lambda: datetime.now(UTC))
 
     def handle(self, turn: TurnInput) -> TurnResult:
-        if self._before_llm is not None:
-            early = self._before_llm(turn)
-            if early is not None:
-                return early
-
         tp = self._resolve_turn_persona(turn)
         announce_display(persona_post_options(tp.persona.fm))
         receivers = self._event_receivers

@@ -68,6 +68,7 @@ def test_make_llm_call_without_factory_raises_not_configured(monkeypatch):
     assert isinstance(err, RuntimeError)
     assert err.code == "CONVERSATION_NOT_CONFIGURED"
     assert "configure_llm_factory" in err.hint
+    assert "route=" in err.hint
 
 
 def test_not_configured_is_caught_by_except_runtime_error(monkeypatch):

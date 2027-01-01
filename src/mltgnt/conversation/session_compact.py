@@ -1,6 +1,6 @@
 """Automatic compaction of conversation logs (#3317).
 
-Keyed by conversation ID. LLM calls are injected callbacks. No external engine SDK dependency.
+Keyed by conversation ID. LLM calls are injected callbacks (``llm_call=``, a factory) or a ``route=`` that mltgnt calls itself. No external engine SDK dependency.
 """
 from __future__ import annotations
 
@@ -9,13 +9,13 @@ import logging
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING, Callable, Sequence
 
 from ghdag.io import append_jsonl, file_lock
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.config import RECORDS_FILE_NAME
-from mltgnt.exceptions import NotConfiguredError
+from mltgnt.exceptions import ConfigError, DependencyError, NotConfiguredError
 from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import (
     KIND_COMPACTED,
@@ -37,6 +37,8 @@ __all__ = [
 
 _JST = timezone(timedelta(hours=9))
 _log = logging.getLogger(__name__)
+
+_COMPACT_TIMEOUT_SEC = 600
 
 _LlmFactory = Callable[[], Callable[[str], str]]
 _llm_factory: _LlmFactory | None = None
@@ -88,9 +90,25 @@ def _make_llm_call() -> Callable[[str], str]:
     if factory is None:
         raise NotConfiguredError(
             "session_compact LLM factory is not configured",
-            hint="call mltgnt.conversation.session_compact.configure_llm_factory(...) or pass llm_call= to compact()",
+            hint="pass route=[(engine, model)] to compact(), pass llm_call=, or call mltgnt.conversation.session_compact.configure_llm_factory(...)",
         )
     return factory()
+
+
+def _route_llm_call(route: Sequence[tuple[str, str | None]]) -> Callable[[str], str]:
+    def call(prompt: str) -> str:
+        from mltgnt.bridges.llm_adapter import call_llm
+
+        result = call_llm(prompt, route=route, timeout=_COMPACT_TIMEOUT_SEC)
+        if not result.ok:
+            detail = (result.stderr or "").strip()[:200]
+            raise DependencyError(
+                f"session_compact LLM call failed for route {list(route)}: {detail}",
+                hint="Check that the engines in route= are installed and reachable, or pass a different route=.",
+            )
+        return result.body
+
+    return call
 
 
 def format_turns_for_prompt(
@@ -184,8 +202,24 @@ def compact(
     *,
     dry_run: bool = False,
     llm_call: Callable[[str], str] | None = None,
+    route: Sequence[tuple[str, str | None]] | None = None,
 ) -> CompactionResult:
-    call = llm_call or _make_llm_call()
+    if route is not None and llm_call is not None:
+        raise ConfigError(
+            "compact() takes route= or llm_call=, not both",
+            hint="Pass route=[(engine, model)] and drop llm_call=.",
+        )
+    if route is not None and len(route) == 0:
+        raise ConfigError(
+            "compact() route= is empty",
+            hint='Pass at least one (engine, model or None) pair, e.g. route=[("claude", None)].',
+        )
+    if llm_call is not None:
+        call = llm_call
+    elif route is not None:
+        call = _route_llm_call(route)
+    else:
+        call = _make_llm_call()
     path = session_path(conversation_id)
 
     entries_snapshot, unreadable = read_entries(path)

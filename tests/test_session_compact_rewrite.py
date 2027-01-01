@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from types import SimpleNamespace
 
 import pytest
 
@@ -285,3 +286,92 @@ def test_blank_summary_dry_run_writes_nothing(_storage):
     assert not _audit_file(_storage).exists()
     assert result.after_turns == result.before_turns
     assert result.summary_chars == 0
+
+
+def _fake_call_llm(monkeypatch, *, ok=True, body=SUMMARY, stderr=""):
+    import mltgnt.bridges.llm_adapter as adapter
+
+    calls: list[tuple[tuple, dict]] = []
+
+    def fake(*args, **kwargs):
+        calls.append((args, kwargs))
+        return SimpleNamespace(ok=ok, body=body, stderr=stderr)
+
+    monkeypatch.setattr(adapter, "call_llm", fake)
+    return calls
+
+
+def test_compact_route_calls_bridge_and_stores_body(monkeypatch):
+    from mltgnt.conversation.session_store import KIND_COMPACTED
+
+    calls = _fake_call_llm(monkeypatch)
+    _write_turns(12)
+    route = [("eng", "m1"), ("eng2", None)]
+    compact(CID, route=route)
+    assert len(calls) == 1
+    assert calls[0][1]["route"] == route
+    assert calls[0][1]["timeout"] == 600
+    first = _entries()[0]
+    assert first["kind"] == KIND_COMPACTED
+    assert first["content"] == SUMMARY
+
+
+def test_compact_route_takes_precedence_over_factory(monkeypatch):
+    _fake_call_llm(monkeypatch)
+    used = []
+    configure_llm_factory(lambda: used.append(1) or _llm())
+    _write_turns(12)
+    compact(CID, route=[("eng", None)])
+    assert used == []
+
+
+def test_compact_route_failure_raises_dependency_error(monkeypatch, _storage):
+    from mltgnt.exceptions import DependencyError
+
+    _fake_call_llm(monkeypatch, ok=False, stderr="boom")
+    _write_turns(12)
+    before = _file_bytes()
+    audit = _audit_file(_storage)
+    audit_before = audit.read_bytes() if audit.exists() else None
+    with pytest.raises(DependencyError) as ei:
+        compact(CID, route=[("eng", None)])
+    assert ei.value.code == "DEPENDENCY_FAILED"
+    assert ei.value.hint
+    assert _file_bytes() == before
+    assert (audit.read_bytes() if audit.exists() else None) == audit_before
+
+
+def test_compact_route_with_llm_call_is_config_error(monkeypatch):
+    from mltgnt.exceptions import ConfigError
+
+    calls = _fake_call_llm(monkeypatch)
+    _write_turns(12)
+    before = _file_bytes()
+    llm = _llm()
+    with pytest.raises(ConfigError):
+        compact(CID, route=[("eng", None)], llm_call=llm)
+    assert _file_bytes() == before
+    assert calls == []
+    assert llm.prompts == []
+
+
+def test_compact_empty_route_is_config_error(monkeypatch):
+    from mltgnt.exceptions import ConfigError
+
+    _fake_call_llm(monkeypatch)
+    _write_turns(12)
+    with pytest.raises(ConfigError):
+        compact(CID, route=[])
+
+
+def test_compact_route_blank_body_is_skipped(monkeypatch, _storage):
+    _fake_call_llm(monkeypatch, body="  ")
+    _write_turns(12)
+    before = _file_bytes()
+    compact(CID, route=[("eng", None)])
+    assert _file_bytes() == before
+    records = [
+        json.loads(line)
+        for line in _audit_file(_storage).read_text(encoding="utf-8").splitlines()
+    ]
+    assert any(r["event_type"] == "session_compaction_skipped" for r in records)
