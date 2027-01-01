@@ -5,12 +5,19 @@
 ### Added
 
 - `skill` scheduler action: new `action_args` key `persona_weight`. `light` puts only the persona's `## Light` section into the prompt (fallback to the default text with a warning when the section is missing or empty); any other value, `light` without `persona`, or `light` on a script skill is a `USAGE_ERROR`. `Persona.format_prompt` gains `light_only` and `mltgnt.skill.run` gains `persona_weight`.
+## [0.158.2] - 2027-01-01
+
+### Fixed
+
+- Recovery after a restart no longer posts a raw `mltgnt-tool` block as the answer: it posts the interrupted notice and marks the messages failed. The recovered reply and the notice now carry the persona display name and icon, and are posted again without them when the client rejects them.
+- media: recover interrupted turns without posting tool blocks and with persona display
 
 ### Changed
 
 - `PersonaTurnHandler` writes the attachments of `TurnInput` into the prompt, in a fresh, resumed, retried and rewritten run: a heading and one line per attachment after the message text (name and `uri`; an attachment without a `uri` gets a could-not-be-read line). `build_resume_prompt` takes a required keyword `attachments`. `LanguagePack` gains `attachments_heading`, `attachment_line` and `attachment_unreadable_line`. An application that already adds its own attachment text to the prompt will send it twice until it removes that text.
 - `mltgnt memory migrate` also removes legacy tool-trace paragraphs (leading paragraphs starting with `[tool: ` or `[result: `) from episode content, in a version 1 store and in a store that is already version 2 (only episode files are read; the version stays 2, a backup is written, and nothing happens when no record needs it). `preferences` entries are left as they are. Stop every process that writes to the store before running it; a record appended while a file is being rewritten is lost.
 - README explains `PersonaTurnConfig.permission` for chat turns
+- readme: explain PersonaTurnConfig.permission for chat turns
 
 ### Fixed
 
