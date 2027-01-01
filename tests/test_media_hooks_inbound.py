@@ -1,8 +1,9 @@
-"""``on_inbound`` hook failures: remaining hooks run, event counts as handled."""
+"""Hooks only notify: every hook runs, the turn goes on, old-style results log an error."""
 
 from __future__ import annotations
 
 import logging
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -41,8 +42,8 @@ class FakeHandler:
         return TurnResult(kind="reply", text="hi")
 
 
-def _recorder(calls: list[str], name: str, result: bool = False, raises: bool = False):
-    def hook(event: MediaEvent) -> bool:
+def _recorder(calls: list[str], name: str, result: Any = None, raises: bool = False) -> Any:
+    def hook(event: MediaEvent) -> Any:
         calls.append(name)
         if raises:
             raise RuntimeError("boom")
@@ -52,59 +53,28 @@ def _recorder(calls: list[str], name: str, result: bool = False, raises: bool = 
     return hook
 
 
-def test_raise_runs_later_hooks_and_handles() -> None:
+def _hook_records(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
+    return [r for r in caplog.records if r.name == "mltgnt.media._core.hooks"]
+
+
+def test_run_on_inbound_runs_all_and_returns_none() -> None:
     reg = HookRegistry()
     calls: list[str] = []
-    reg.on_inbound(_recorder(calls, "a"))
+    reg.on_inbound(_recorder(calls, "a", result=True))
     reg.on_inbound(_recorder(calls, "b", raises=True))
     reg.on_inbound(_recorder(calls, "c"))
-    assert reg.run_on_inbound(_event()) is True
+    assert reg.run_on_inbound(_event()) is None
     assert calls == ["a", "b", "c"]
 
 
-def test_raise_then_true_still_runs_rest() -> None:
+def test_run_before_dispatch_returns_none() -> None:
     reg = HookRegistry()
-    calls: list[str] = []
-    reg.on_inbound(_recorder(calls, "a"))
-    reg.on_inbound(_recorder(calls, "b", raises=True))
-    reg.on_inbound(_recorder(calls, "c", result=True))
-    reg.on_inbound(_recorder(calls, "d"))
-    assert reg.run_on_inbound(_event()) is True
-    assert calls == ["a", "b", "c", "d"]
+    reg.before_dispatch(lambda turn: None)
+    assert reg.run_before_dispatch(_turn()) is None
 
 
-def test_one_error_record_per_raising_hook(caplog: pytest.LogCaptureFixture) -> None:
-    reg = HookRegistry()
-    calls: list[str] = []
-    reg.on_inbound(_recorder(calls, "a"))
-    reg.on_inbound(_recorder(calls, "b", raises=True))
-    reg.on_inbound(_recorder(calls, "c"))
-    with caplog.at_level(logging.ERROR, logger="mltgnt.media._core.hooks"):
-        reg.run_on_inbound(_event())
-    records = [r for r in caplog.records if r.name == "mltgnt.media._core.hooks"]
-    assert len(records) == 1
-    msg = records[0].getMessage()
-    for part in ("hook_b", "RuntimeError", "boom", "c1", "m1"):
-        assert part in msg
-
-
-def test_first_true_stops_without_exception() -> None:
-    reg = HookRegistry()
-    calls: list[str] = []
-    reg.on_inbound(_recorder(calls, "a"))
-    reg.on_inbound(_recorder(calls, "b", result=True))
-    reg.on_inbound(_recorder(calls, "c"))
-    assert reg.run_on_inbound(_event()) is True
-    assert calls == ["a", "b"]
-
-
-def test_all_false_returns_false() -> None:
-    reg = HookRegistry()
-    calls: list[str] = []
-    reg.on_inbound(_recorder(calls, "a"))
-    reg.on_inbound(_recorder(calls, "b"))
-    assert reg.run_on_inbound(_event()) is False
-    assert calls == ["a", "b"]
+def _turn() -> TurnInput:
+    return TurnInput(conversation_id="s1:c1", message_id="s1:m1", text="hi", persona_id=None)
 
 
 def _bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hooks: HookRegistry):
@@ -138,34 +108,96 @@ def _bridge(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, hooks: HookRegistry
     return MediaBridge(FakeClient(), handler, config, hooks), handler
 
 
-def test_bridge_raising_hook_starts_no_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bridge_true_hook_logs_and_turn_runs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    hooks = HookRegistry()
+    calls: list[str] = []
+    hooks.on_inbound(_recorder(calls, "a", result=True))
+    hooks.on_inbound(_recorder(calls, "b"))
+    bridge, handler = _bridge(tmp_path, monkeypatch, hooks)
+    with caplog.at_level(logging.WARNING):
+        bridge.handle_event(_bridge_event())
+    assert calls == ["a", "b"]
+    assert len(handler.calls) == 1
+    records = _hook_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    assert "hook_a" in records[0].getMessage()
+    assert "auto_reply=False" in records[0].getMessage()
+
+
+def test_bridge_raising_hook_runs_rest_and_turn(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     hooks = HookRegistry()
     calls: list[str] = []
     hooks.on_inbound(_recorder(calls, "a", raises=True))
+    hooks.on_inbound(_recorder(calls, "b"))
     bridge, handler = _bridge(tmp_path, monkeypatch, hooks)
-    assert bridge.handle_event(_bridge_event()) is None
-    assert handler.calls == []
+    with caplog.at_level(logging.WARNING):
+        bridge.handle_event(_bridge_event())
+    assert calls == ["a", "b"]
+    assert len(handler.calls) == 1
+    records = _hook_records(caplog)
+    assert len(records) == 1
+    msg = records[0].getMessage()
+    for part in ("hook_a", "RuntimeError", "boom", "s1:c1", "s1:m1"):
+        assert part in msg
+    assert "turn not started" not in msg
 
 
-def test_bridge_raise_then_true_starts_no_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    hooks = HookRegistry()
-    calls: list[str] = []
-    hooks.on_inbound(_recorder(calls, "a", raises=True))
-    hooks.on_inbound(_recorder(calls, "b", result=True))
-    hooks.on_inbound(_recorder(calls, "c"))
-    bridge, handler = _bridge(tmp_path, monkeypatch, hooks)
-    assert bridge.handle_event(_bridge_event()) is None
-    assert calls == ["a", "b", "c"]
-    assert handler.calls == []
-
-
-def test_bridge_no_raise_starts_turn(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_bridge_quiet_hooks_log_nothing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
     hooks = HookRegistry()
     calls: list[str] = []
     hooks.on_inbound(_recorder(calls, "a"))
+    hooks.on_inbound(_recorder(calls, "b", result=False))
+    hooks.before_dispatch(lambda turn: None)
+    hooks.before_dispatch(lambda turn: turn)
     bridge, handler = _bridge(tmp_path, monkeypatch, hooks)
-    bridge.handle_event(_bridge_event())
+    with caplog.at_level(logging.WARNING):
+        bridge.handle_event(_bridge_event())
     assert len(handler.calls) == 1
+    assert [r for r in caplog.records if r.levelno >= logging.WARNING] == []
+
+
+def test_bridge_before_dispatch_replacement_ignored(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    hooks = HookRegistry()
+
+    def changer(turn: TurnInput) -> Any:
+        return replace(turn, text="changed")
+
+    hooks.before_dispatch(changer)
+    bridge, handler = _bridge(tmp_path, monkeypatch, hooks)
+    with caplog.at_level(logging.WARNING):
+        bridge.handle_event(_bridge_event())
+    assert [t.text for t in handler.calls] == ["hi"]
+    records = _hook_records(caplog)
+    assert len(records) == 1
+    assert "changer" in records[0].getMessage()
+    assert "TurnHandler.handle" in records[0].getMessage()
+
+
+def test_bridge_before_dispatch_raise_keeps_input(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    hooks = HookRegistry()
+
+    def bad(turn: TurnInput) -> None:
+        raise RuntimeError("boom")
+
+    hooks.before_dispatch(bad)
+    bridge, handler = _bridge(tmp_path, monkeypatch, hooks)
+    with caplog.at_level(logging.WARNING):
+        bridge.handle_event(_bridge_event())
+    assert [t.text for t in handler.calls] == ["hi"]
+    records = _hook_records(caplog)
+    assert len(records) == 1
+    assert "bad" in records[0].getMessage()
 
 
 def test_bridge_auto_reply_false_runs_all_hooks(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

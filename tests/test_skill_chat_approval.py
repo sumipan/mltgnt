@@ -205,9 +205,8 @@ def test_typed_reply_does_not_answer(tmp_path, calls):
     post = _post(client, tmp_path)
     reg = HookRegistry()
     reg.on_reaction(_hook(tmp_path, client))
-    handled = reg.run_on_inbound(MediaEvent(
+    reg.run_on_inbound(MediaEvent(
         space_id="sp", conversation_id="sp:t1", message_id="x", author="u1", text="OK"))
-    assert not handled
     assert calls == []
     assert _status(post, tmp_path) == "open"
 

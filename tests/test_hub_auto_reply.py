@@ -97,9 +97,8 @@ def _setup(tmp_path: Path, monkeypatch: pytest.MonkeyPatch, rooms: tuple[Any, ..
     seen: list[Any] = []
 
     @hooks.on_inbound
-    def _hook(event: Any) -> bool:
+    def _hook(event: Any) -> None:
         seen.append(event)
-        return False
 
     bridge = MediaBridge(client, handler, config, hooks)
     message = _message("general")

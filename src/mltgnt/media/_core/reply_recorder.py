@@ -44,18 +44,17 @@ def _is_thread_reply(event: MediaEvent) -> bool:
 def record_thread_replies(inbox_dir: Path) -> OnInbound:
     """Return an inbound hook that appends human thread replies under ``inbox_dir``."""
 
-    def hook(event: MediaEvent) -> bool:
+    def hook(event: MediaEvent) -> None:
         if event.from_bot or not _is_thread_reply(event):
-            return False
+            return
         at = _at_from_raw(event.raw) or datetime.now(UTC)
         try:
             space, thread = id_map.resolve(event.conversation_id)
         except ValueError:
-            return False
+            return
         append_reply(
             inbox_dir,
             PatrolReply(space=space, thread=thread, text=event.text, at=at),
         )
-        return False
 
     return hook

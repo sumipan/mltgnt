@@ -57,12 +57,11 @@ class MediaBridge:
         self._recovery_thread.start()
 
     def handle_event(self, event: MediaEvent, *, auto_reply: bool = True) -> TurnResult | None:
-        """Result of this event's turn; None when stopped by a hook (also when an ``on_inbound`` hook raised), queued, rejected or failed.
+        """Result of this event's turn; None when queued, rejected, failed, or with ``auto_reply=False``.
 
-        With ``auto_reply=False`` only the ``on_inbound`` hooks run; no turn is started.
+        The ``on_inbound`` hooks always run and only notify. With ``auto_reply=False`` no turn is started.
         """
-        if self._hooks.run_on_inbound(event):
-            return None
+        self._hooks.run_on_inbound(event)
         if not auto_reply:
             return None
         admission = thread_reactions.admit(
@@ -236,7 +235,7 @@ class MediaBridge:
         from mltgnt.bridges import ghdag_bridge
 
         session_store.append_turn(turn.conversation_id, "user", turn.text)
-        turn = self._hooks.run_before_dispatch(turn)
+        self._hooks.run_before_dispatch(turn)
         thread = id_map.resolve(turn.conversation_id)[1]
         turn_uid = f"turn-{uuid4().hex}"
         in_flight: dict[str, Any] = {

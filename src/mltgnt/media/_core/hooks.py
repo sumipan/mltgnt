@@ -1,12 +1,11 @@
 """Host hook points around one media turn.
 
-``on_reaction`` runs for a message reaction (:class:`MediaReaction`) and does
-not start a turn. Hooks of one kind run in registration order.
-
-An exception from an ``on_inbound`` hook is logged, and the later ``on_inbound``
-hooks still run, but the event then counts as handled, so no turn is started.
-For ``before_dispatch``, ``after_post``, ``on_result`` and ``on_reaction`` an
-exception is logged and ignored: later hooks and the turn itself keep going.
+All hooks only notify; none can stop a turn or replace its input. Hooks of one
+kind run in registration order, and an exception from any hook is logged and
+ignored: later hooks and the turn itself keep going. An ``on_inbound`` hook that
+returns ``True`` or a ``before_dispatch`` hook that returns a changed
+:class:`TurnInput` logs an error and has no effect. ``on_reaction`` runs for a
+message reaction (:class:`MediaReaction`) and does not start a turn.
 """
 
 from __future__ import annotations
@@ -21,18 +20,22 @@ __all__ = ["AfterPost", "BeforeDispatch", "HookRegistry", "OnInbound", "OnReacti
 
 _log = logging.getLogger(__name__)
 
-# True stops the turn (the host handled the input itself)
-OnInbound = Callable[[MediaEvent], bool]
-BeforeDispatch = Callable[[TurnInput], TurnInput]
+OnInbound = Callable[[MediaEvent], None]
+BeforeDispatch = Callable[[TurnInput], None]
 AfterPost = Callable[[TurnResult, "str | None"], None]
 OnResult = Callable[[str, str], None]
 OnReaction = Callable[[MediaReaction], None]
+
+
+def _hook_name(fn: object) -> str:
+    return f"{getattr(fn, '__module__', '?')}.{getattr(fn, '__qualname__', repr(fn))}"
 
 
 class HookRegistry:
     """``on_inbound`` / ``before_dispatch`` / ``after_post`` / ``on_result`` / ``on_reaction`` hooks.
 
     Registration methods return the function, so they also work as decorators.
+    Hooks only notify: they cannot stop a turn or replace its input.
     """
 
     def __init__(self) -> None:
@@ -62,51 +65,49 @@ class HookRegistry:
         self._on_reaction.append(fn)
         return fn
 
-    def run_on_inbound(self, event: MediaEvent) -> bool:
-        """True when the event counts as handled (no turn is started).
-
-        Hooks run in registration order. The first hook that returns True stops
-        the loop, unless an earlier hook raised. A raising hook is logged (one
-        error record) and the loop goes on, also past a later hook that returns
-        True. After the loop the result is True if any hook raised, else False.
-        """
-        failed = False
+    def run_on_inbound(self, event: MediaEvent) -> None:
+        """Run every ``on_inbound`` hook in registration order; errors are logged and ignored."""
         for fn in list(self._on_inbound):
             try:
-                handled = fn(event) is True
+                result: object = fn(event)
             except Exception as exc:
-                failed = True
                 _log.exception(
-                    "[hooks] on_inbound %s.%s raised %s: %s (conversation=%s message=%s); turn not started",
-                    getattr(fn, "__module__", "?"),
-                    getattr(fn, "__qualname__", repr(fn)),
+                    "[hooks] on_inbound %s raised %s: %s (conversation=%s message=%s)",
+                    _hook_name(fn),
                     type(exc).__name__,
                     exc,
                     event.conversation_id,
                     event.message_id,
                 )
                 continue
-            if handled and not failed:
-                return True
-        return failed
+            if result is True:
+                _log.error(
+                    "[hooks] on_inbound %s returned True; the return value no longer stops the turn. "
+                    "Decide before calling MediaBridge.handle_event, or use auto_reply=False",
+                    _hook_name(fn),
+                )
 
-    def run_before_dispatch(self, turn: TurnInput) -> TurnInput:
-        """Pass ``turn`` through each hook; a failing or non-TurnInput hook leaves it unchanged."""
+    def run_before_dispatch(self, turn: TurnInput) -> None:
+        """Run every ``before_dispatch`` hook in registration order; errors are logged and ignored."""
         for fn in list(self._before_dispatch):
             try:
-                replaced = fn(turn)
-            except Exception:
-                _log.exception("[hooks] before_dispatch %r failed", fn)
-                continue
-            if isinstance(replaced, TurnInput):
-                turn = replaced
-            else:
-                _log.warning(
-                    "[hooks] before_dispatch %r returned %s; ignored — return TurnInput",
-                    fn,
-                    type(replaced).__name__,
+                result: object = fn(turn)
+            except Exception as exc:
+                _log.exception(
+                    "[hooks] before_dispatch %s raised %s: %s (conversation=%s message=%s)",
+                    _hook_name(fn),
+                    type(exc).__name__,
+                    exc,
+                    turn.conversation_id,
+                    turn.message_id,
                 )
-        return turn
+                continue
+            if isinstance(result, TurnInput) and result != turn:
+                _log.error(
+                    "[hooks] before_dispatch %s returned a changed TurnInput; it no longer replaces "
+                    "the turn input. Change the input inside TurnHandler.handle",
+                    _hook_name(fn),
+                )
 
     def run_after_post(self, result: TurnResult, message_id: str | None) -> None:
         for fn in list(self._after_post):

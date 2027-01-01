@@ -43,7 +43,7 @@ def _rows(inbox: Path) -> list[PatrolReply]:
 
 def test_human_thread_reply_is_recorded(tmp_path: Path) -> None:
     inbox = tmp_path / "inbox"
-    assert record_thread_replies(inbox)(_event(raw={"ts": "1700000000.5"})) is False
+    assert record_thread_replies(inbox)(_event(raw={"ts": "1700000000.5"})) is None
     rows = _rows(inbox)
     assert [(r.space, r.thread, r.text) for r in rows] == [("sp", "T1", "hello")]
     assert rows[0].at == datetime.fromtimestamp(1700000000.5, tz=UTC)
@@ -65,7 +65,7 @@ def test_human_thread_reply_is_recorded(tmp_path: Path) -> None:
 )
 def test_non_reply_events_add_no_row(tmp_path: Path, event: MediaEvent) -> None:
     inbox = tmp_path / "inbox"
-    assert record_thread_replies(inbox)(event) is False
+    assert record_thread_replies(inbox)(event) is None
     assert _rows(inbox) == []
 
 
