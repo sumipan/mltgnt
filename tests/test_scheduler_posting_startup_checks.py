@@ -368,7 +368,8 @@ def test_chained_job_waits_then_runs_after_dependency_done(tmp_path):
 
 def test_chained_job_pending_dependency_does_not_run(tmp_path):
     sched, _client, ran, _seen = chain_sched(tmp_path, Outcome.ok("x"))
-    assert sched._check_depends(sched._jobs[1], DAY) == "pending"
+    due = datetime(2030, 1, 15, 9, 1, tzinfo=UTC)
+    assert sched._resolve_depends(sched._jobs[1], DAY, due).status == "pending"
     run_tick(sched, datetime(2030, 1, 15, 9, 1, tzinfo=UTC))
     assert ran == []
 

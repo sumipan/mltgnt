@@ -6,14 +6,22 @@ import logging
 import os
 import urllib.parse
 import uuid
-from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
+from typing import Literal
 
 from mltgnt._atomic_write import atomic_write_text as _atomic_write_text
 
 
 _log = logging.getLogger(__name__)
+
+# One token per process: a restarted scheduler may get the same pid as the
+# process that left a marker behind, but never the same token.
+_PROCESS_TOKEN = uuid.uuid4().hex
+
+_MARKER_VERSION = 2
+_KNOWN_VERSION = 1
 
 
 @dataclass(frozen=True)
@@ -23,6 +31,27 @@ class RunningMarker:
     job_id: str
     pid: int
     started_at: datetime
+    token: str = ""
+    run_date: date | None = None
+    daily: bool | None = None
+
+
+@dataclass(frozen=True)
+class KnownJob:
+    """Contents of ``<state_dir>/known/<job_id>.json``."""
+
+    every_day_at: str | None
+    timezone: str
+    since: datetime
+    job_id: str = field(default="", compare=False)
+
+
+@dataclass(frozen=True)
+class DailyMark:
+    """A ``done`` / ``failed`` / ``skipped`` mark and the instant it was written."""
+
+    status: Literal["done", "failed", "skipped"]
+    settled_at: datetime
 
 
 def pid_alive(pid: int) -> bool:
@@ -36,6 +65,18 @@ def pid_alive(pid: int) -> bool:
     except PermissionError:
         return True
     return True
+
+
+def marker_is_live(marker: RunningMarker) -> bool:
+    """Return True when the process that wrote ``marker`` is still running.
+
+    A marker with this process's pid is live only when it carries this
+    process's token; otherwise it was left by an earlier process that had the
+    same pid.
+    """
+    if marker.pid == os.getpid():
+        return marker.token == _PROCESS_TOKEN
+    return pid_alive(marker.pid)
 
 
 def atomic_write_text(path: Path, text: str) -> None:
@@ -70,6 +111,7 @@ class SchedulePaths:
         self.interval_dir = state_dir / "interval"
         self.running_dir = state_dir / "running"
         self.unsent_dir = state_dir / "unsent"
+        self.known_dir = state_dir / "known"
 
     def running_path(self, job_id: str) -> Path:
         return self.running_dir / f"{job_id}.json"
@@ -84,10 +126,23 @@ class SchedulePaths:
             pid = data["pid"]
             if isinstance(pid, bool) or not isinstance(pid, int):
                 return None
+            token = data.get("token", "")
+            daily = data.get("daily")
+            run_date_raw = data.get("run_date")
+            if not isinstance(token, str):
+                return None
+            if daily is not None and not isinstance(daily, bool):
+                return None
+            run_date = (
+                date.fromisoformat(run_date_raw) if run_date_raw is not None else None
+            )
             return RunningMarker(
                 job_id=str(data["job_id"]),
                 pid=pid,
                 started_at=datetime.fromisoformat(str(data["started_at"])),
+                token=token,
+                run_date=run_date,
+                daily=daily,
             )
         except (OSError, ValueError, KeyError, TypeError):
             return None
@@ -102,9 +157,15 @@ class SchedulePaths:
         self.running_dir.mkdir(parents=True, exist_ok=True)
         payload = json.dumps(
             {
+                "version": _MARKER_VERSION,
                 "job_id": marker.job_id,
                 "started_at": marker.started_at.isoformat(timespec="seconds"),
                 "pid": marker.pid,
+                "token": marker.token,
+                "run_date": (
+                    marker.run_date.isoformat() if marker.run_date is not None else None
+                ),
+                "daily": marker.daily,
             }
         )
         tmp = self.running_dir / f".{marker.job_id}.{uuid.uuid4().hex}.tmp"
@@ -117,14 +178,14 @@ class SchedulePaths:
                 except FileExistsError:
                     pass
                 holder = self.read_running(marker.job_id)
-                if holder is not None and pid_alive(holder.pid):
+                if holder is not None and marker_is_live(holder):
                     return holder
                 if attempt == 1:
                     break
                 reason = (
                     "unreadable marker"
                     if holder is None
-                    else f"process {holder.pid} is not running"
+                    else f"process {holder.pid} is not running (or was replaced)"
                 )
                 _log.warning(
                     "removing stale running file %s: %s", path, reason
@@ -137,12 +198,92 @@ class SchedulePaths:
         finally:
             tmp.unlink(missing_ok=True)
 
-    def release_running(self, job_id: str, pid: int) -> None:
-        """Remove the marker only when it names ``pid``."""
+    def release_running(
+        self, job_id: str, pid: int, token: str = _PROCESS_TOKEN
+    ) -> None:
+        """Remove the marker only when it names ``pid`` and ``token``."""
         holder = self.read_running(job_id)
-        if holder is None or holder.pid != pid:
+        if holder is None or holder.pid != pid or holder.token != token:
             return
         self.running_path(job_id).unlink(missing_ok=True)
+
+    def known_path(self, job_id: str) -> Path:
+        return self.known_dir / f"{job_id}.json"
+
+    def read_known(self, job_id: str) -> KnownJob | None:
+        """Return the known-job record; ``None`` when missing or unreadable."""
+        path = self.known_path(job_id)
+        try:
+            text = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
+            return None
+        except OSError as exc:
+            _log.warning(
+                "cannot read known-job record %s: %s; it is replaced, "
+                "check state directory permissions",
+                path,
+                exc,
+            )
+            return None
+        try:
+            data = json.loads(text)
+            if not isinstance(data, dict) or data.get("version") != _KNOWN_VERSION:
+                raise ValueError("not a version 1 record")
+            every = data["every_day_at"]
+            tz = data["timezone"]
+            if (every is not None and not isinstance(every, str)) or not isinstance(
+                tz, str
+            ):
+                raise ValueError("bad field type")
+            since = datetime.fromisoformat(str(data["since"]))
+            if since.tzinfo is None:
+                raise ValueError("since has no time zone")
+        except (ValueError, KeyError, TypeError) as exc:
+            _log.warning(
+                "known-job record %s is unreadable (%s); it is replaced and "
+                "missed runs before now are not reported",
+                path,
+                exc,
+            )
+            return None
+        return KnownJob(every_day_at=every, timezone=tz, since=since, job_id=job_id)
+
+    def write_known(self, known: KnownJob, job_id: str | None = None) -> None:
+        """Write the record; the job id is ``job_id`` or ``known.job_id``."""
+        target = job_id if job_id is not None else known.job_id
+        if not target:
+            raise ValueError("write_known needs a job id (KnownJob.job_id or job_id=)")
+        payload = json.dumps(
+            {
+                "version": _KNOWN_VERSION,
+                "every_day_at": known.every_day_at,
+                "timezone": known.timezone,
+                "since": known.since.isoformat(),
+            }
+        )
+        atomic_write_text(self.known_path(target), payload)
+
+    def read_mark(self, job_id: str, d: date) -> DailyMark | None:
+        """Return the daily mark of ``job_id`` under ``d``.
+
+        When several marks exist, ``failed`` wins over ``skipped`` over ``done``.
+        """
+        for status, path in (
+            ("failed", self.failed_path(job_id, d)),
+            ("skipped", self.skipped_path(job_id, d)),
+            ("done", self.done_path(job_id, d)),
+        ):
+            try:
+                mtime = path.stat().st_mtime
+            except OSError:
+                continue
+            if not path.is_file():
+                continue
+            return DailyMark(
+                status=status,  # type: ignore[arg-type]
+                settled_at=datetime.fromtimestamp(mtime, tz=UTC),
+            )
+        return None
 
     def done_path(self, job_id: str, d: date) -> Path:
         return self.done_dir / f"{job_id}_{d.isoformat()}.done"

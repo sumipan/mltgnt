@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Sequence
 from pathlib import Path
 
 import yaml
@@ -12,6 +13,38 @@ from mltgnt.scheduler.models import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+class _DependencyTargetError(ScheduleConfigError):
+    """A ``depends_on`` entry names an unknown or disabled job."""
+
+
+def _check_dependency_targets(jobs: Sequence[ScheduleJob]) -> None:
+    """Raise when an enabled job depends on an unknown or disabled job."""
+    by_id = {j.id: j for j in jobs}
+    problems: list[str] = []
+    for job in jobs:
+        if not job.enabled:
+            continue
+        for dep in job.depends_on:
+            target = by_id.get(dep)
+            if target is None:
+                problems.append(
+                    f"schedule: job {job.id!r} depends on {dep!r}, which is not defined"
+                )
+            elif not target.enabled:
+                problems.append(
+                    f"schedule: job {job.id!r} depends on {dep!r}, "
+                    "which is disabled (enabled: false)"
+                )
+    if problems:
+        raise _DependencyTargetError(
+            "\n".join(problems),
+            hint=(
+                "correct the id in depends_on, enable the upstream job "
+                "(enabled: true), or remove the entry from depends_on"
+            ),
+        )
 
 
 def _load_schedule_file(
@@ -109,4 +142,6 @@ def load_schedule_jobs(
                 hint=f"rename or remove one of the two jobs with id {job.id!r}; job ids must be unique because state files are named after them",
             )
         seen[job.id] = this_file
-    return [job for _, job in tagged]
+    result = [job for _, job in tagged]
+    _check_dependency_targets(result)
+    return result

@@ -6,8 +6,8 @@ import os
 import random
 import threading
 from collections.abc import Mapping, Sequence
-from dataclasses import replace
-from datetime import date, datetime
+from dataclasses import dataclass, field, replace
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
@@ -23,7 +23,11 @@ from mltgnt.scheduler.actions.skill import _exit_code_for, run_skill
 from mltgnt.skill.declarations import DeclaredLine, DeclarationError
 from mltgnt.skill.outcome import Outcome
 from mltgnt.scheduler.base_runner import BaseRunner
-from mltgnt.scheduler.loader import load_schedule_jobs
+from mltgnt.scheduler.loader import (
+    _check_dependency_targets,
+    _DependencyTargetError,
+    load_schedule_jobs,
+)
 from mltgnt.scheduler.models import (
     DAY_NAMES,
     ActionFn,
@@ -35,11 +39,14 @@ from mltgnt.scheduler.models import (
 from mltgnt.memory import format_timestamp
 from mltgnt.memory.turn_records import SCHEDULED_SOURCE_TAG, scheduled_dedupe_base
 from mltgnt.scheduler.state import (
+    _PROCESS_TOKEN,
+    DailyMark,
+    KnownJob,
     RunningMarker,
     SchedulePaths,
     _hash_offset,
     atomic_write_text,
-    pid_alive,
+    marker_is_live,
 )
 
 from mltgnt._turn_display import persona_post_options
@@ -89,6 +96,18 @@ class _ChainWait:
 
 def _writes_daily_marks(job: ScheduleJob) -> bool:
     return job.mode != "interval" and not job.chain_every_run
+
+
+@dataclass(frozen=True)
+class DependsResult:
+    """Outcome of ``_resolve_depends``.
+
+    ``dates`` maps each upstream id that has a mark to the date that mark is
+    filed under (it can differ from the dependent's own date).
+    """
+
+    status: str
+    dates: dict[str, date] = field(default_factory=dict)
 
 
 if TYPE_CHECKING:
@@ -240,6 +259,7 @@ class PersonaScheduler(BaseRunner):
         self._fuzzy_last_dispatch_slot: dict[str, tuple[date, int, int]] = {}
         self._interval_last_fired: dict[str, datetime] = self.paths.load_all_interval_last_fired()
         self._running: set[str] = set()
+        self._known_cache: dict[str, KnownJob] = {}
         self._run_lock = threading.Lock()
         self._busy_logged: dict[str, int] = {}
         self._stop = threading.Event()
@@ -398,7 +418,9 @@ class PersonaScheduler(BaseRunner):
 
     def _load_all_jobs(self) -> list[ScheduleJob]:
         if self._jobs_override is not None:
-            return list(self._jobs_override)
+            jobs = list(self._jobs_override)
+            _check_dependency_targets(jobs)
+            return jobs
         try:
             return load_schedule_jobs(self._yaml_path, default_timezone=self._default_tz)
         except MltgntError:
@@ -529,7 +551,14 @@ class PersonaScheduler(BaseRunner):
             if never:
                 _log.error("chained jobs never fire: %s", "; ".join(never))
                 return
-            registry = self._discover_skills()
+            try:
+                registry = self._discover_skills()
+            except Exception as exc:
+                _log.error(
+                    "skill discovery failed: %s; continuing with previous jobs and skills",
+                    exc,
+                )
+                return
             missing = self._missing_declaration_receivers(jobs, registry)
             if missing:
                 _log.error("declaration receivers missing: %s", "; ".join(missing))
@@ -830,26 +859,68 @@ class PersonaScheduler(BaseRunner):
         except OSError:
             return ""
 
-    def _check_depends(self, job: ScheduleJob, d: date) -> str:
-        """Returns: 'ok' | 'pending' | 'failed' | 'skipped'"""
+    def _resolve_depends(
+        self,
+        job: ScheduleJob,
+        d: date,
+        due_at: datetime,
+        now: datetime | None = None,
+    ) -> DependsResult:
+        """Find the upstream marks ``job`` waits for on ``d``.
+
+        Status is ``ok``, ``pending``, ``failed`` or ``skipped``. An upstream
+        writes its mark under its own local start date, so when no mark exists
+        under ``d`` the mark of the day before counts if it was settled within
+        24 hours before ``due_at`` and either the zones differ or it settled
+        after local midnight of ``d`` (a run that crossed midnight).
+        """
+        with self._jobs_lock:
+            by_id = {j.id: j for j in self._jobs}
+        job_tz = ZoneInfo(job.timezone)
+        midnight = datetime(d.year, d.month, d.day, tzinfo=job_tz)
+        dates: dict[str, date] = {}
+        marks: dict[str, DailyMark | None] = {}
         for dep_id in job.depends_on:
-            dep_done_path = self.paths.done_path(dep_id, d)
-            dep_failed_path = self.paths.failed_path(dep_id, d)
-            dep_skipped_path = self.paths.skipped_path(dep_id, d)
-            if dep_failed_path.is_file():
-                return "failed"
-            if dep_skipped_path.is_file():
-                return "skipped"
-            if not dep_done_path.is_file():
+            mark = self.paths.read_mark(dep_id, d)
+            if mark is not None:
+                dates[dep_id] = d
+                marks[dep_id] = mark
+                continue
+            prev = d - timedelta(days=1)
+            mark = self.paths.read_mark(dep_id, prev)
+            if mark is not None:
+                upstream = by_id.get(dep_id)
+                other_zone = upstream is not None and upstream.timezone != job.timezone
+                s_at = mark.settled_at
+                if (
+                    s_at > due_at - timedelta(hours=24)
+                    and (now is None or s_at <= now)
+                    and (other_zone or s_at >= midnight)
+                ):
+                    dates[dep_id] = prev
+                    marks[dep_id] = mark
+                    continue
+            marks[dep_id] = None
+        return DependsResult(self._status_of(job, marks), dates)
+
+    @staticmethod
+    def _status_of(job: ScheduleJob, marks: Mapping[str, DailyMark | None]) -> str:
+        for dep_id in job.depends_on:
+            mark = marks.get(dep_id)
+            if mark is None:
                 return "pending"
+            if mark.status == "failed":
+                return "failed"
+            if mark.status == "skipped":
+                return "skipped"
         return "ok"
 
-    def _chain_failure_text(self, job: ScheduleJob, d: date) -> str:
+    def _chain_failure_text(self, job: ScheduleJob, result: DependsResult) -> str:
         """Text for chain-failure notify. Include dependency failure reason when present."""
         reasons: list[str] = []
-        for dep_id in job.depends_on:
-            if self.paths.failed_path(dep_id, d).is_file():
-                r = self._read_failed_reason(dep_id, d)
+        for dep_id, dep_date in result.dates.items():
+            if self.paths.failed_path(dep_id, dep_date).is_file():
+                r = self._read_failed_reason(dep_id, dep_date)
                 if r:
                     reasons.append(f"{dep_id}: {r[:200]}")
         text = f"[schedule] Skipped due to dependency failure: `{job.id}` (chain failure)"
@@ -903,15 +974,88 @@ class PersonaScheduler(BaseRunner):
         if missed_p.is_file():
             return
         atomic_write_text(missed_p, "missed\n")
+        self._apply_missed_policy(
+            job,
+            d,
+            f"[schedule] Did not finish within window (missed): `{job.id}` {d.isoformat()}",
+        )
+
+    def _apply_missed_policy(self, job: ScheduleJob, d: date, text: str) -> None:
+        """Apply ``on_window_missed`` after the ``missed/`` mark has been written."""
         if job.on_window_missed == "notify":
-            self._post(
-                job,
-                f"[schedule] Did not finish within window (missed): `{job.id}` {d.isoformat()}",
-            )
+            self._post(job, text)
         elif job.on_window_missed == "silent":
             _log.info("missed (silent): %s %s", job.id, d.isoformat())
         if job.on_window_missed == "mark_done":
             self._mark_done(job, d)
+
+    def _ensure_known(self, job: ScheduleJob, now: datetime) -> datetime:
+        """Return when this scheduler first saw ``job`` with its current time settings."""
+        cached = self._known_cache.get(job.id)
+        if cached is None:
+            cached = self.paths.read_known(job.id)
+        if (
+            cached is not None
+            and cached.every_day_at == job.every_day_at
+            and cached.timezone == job.timezone
+        ):
+            self._known_cache[job.id] = cached
+            return cached.since
+        known = KnownJob(
+            every_day_at=job.every_day_at,
+            timezone=job.timezone,
+            since=now,
+            job_id=job.id,
+        )
+        try:
+            self.paths.write_known(known)
+        except OSError as exc:
+            _log.warning(
+                "cannot write known-job record for %s: %s; "
+                "check state directory permissions",
+                job.id,
+                exc,
+            )
+        self._known_cache[job.id] = known
+        return now
+
+    def _report_missed_scheduled(
+        self, job: ScheduleJob, now: datetime, since: datetime
+    ) -> None:
+        """Record and handle the due minutes of ``job`` that passed without a start."""
+        z = ZoneInfo(job.timezone)
+        th, tm = job.target_hhmm_scheduled()
+        today = now.astimezone(z).date()
+        for d in (today - timedelta(days=1), today):
+            if job.every_week_on and DAY_NAMES[d.weekday()] not in job.every_week_on:
+                continue
+            due = datetime(d.year, d.month, d.day, th, tm, tzinfo=z)
+            if now < due + timedelta(minutes=1):
+                continue
+            if now - due > timedelta(hours=24):
+                continue
+            if due < since:
+                continue
+            if self.paths.read_mark(job.id, d) is not None:
+                continue
+            if self.paths.missed_path(job.id, d).is_file():
+                continue
+            if self._busy_reason(job.id) is not None:
+                continue
+            atomic_write_text(self.paths.missed_path(job.id, d), "missed\n")
+            _log.warning(
+                "missed run: %s did not start on %s at %s (%s); not run late",
+                job.id,
+                d.isoformat(),
+                job.every_day_at,
+                job.timezone,
+            )
+            self._apply_missed_policy(
+                job,
+                d,
+                f"[schedule] Did not run at its scheduled time (missed): "
+                f"`{job.id}` {d.isoformat()} {job.every_day_at}",
+            )
 
     def build_command(self, job: ScheduleJob) -> list[str]:
         if job.action in ("noop", "skill"):
@@ -954,12 +1098,21 @@ class PersonaScheduler(BaseRunner):
             _log.info("chain_every_run: %s -> %s", upstream.id, dep.id)
             self._spawn_job(dep, d, upstream_output=output, chain_wait=chain_wait)
 
-    def _write_running(self, job_id: str) -> Optional[RunningMarker]:
+    def _write_running(
+        self, job_id: str, run_date: date | None, daily: bool | None
+    ) -> Optional[RunningMarker]:
         """Claim the running marker; return the holder when another process owns it."""
         try:
             started_at = datetime.now(ZoneInfo(self._default_tz))
             return self.paths.claim_running(
-                RunningMarker(job_id=job_id, pid=os.getpid(), started_at=started_at)
+                RunningMarker(
+                    job_id=job_id,
+                    pid=os.getpid(),
+                    started_at=started_at,
+                    token=_PROCESS_TOKEN,
+                    run_date=run_date,
+                    daily=daily,
+                )
             )
         except OSError as exc:
             _log.warning(
@@ -972,7 +1125,7 @@ class PersonaScheduler(BaseRunner):
 
     def _remove_running(self, job_id: str) -> None:
         try:
-            self.paths.release_running(job_id, os.getpid())
+            self.paths.release_running(job_id, os.getpid(), _PROCESS_TOKEN)
         except OSError as exc:
             _log.warning(
                 "failed to remove running file for %s: %s; "
@@ -986,7 +1139,11 @@ class PersonaScheduler(BaseRunner):
             if job_id in self._running:
                 return "running in this scheduler"
         marker = self.paths.read_running(job_id)
-        if marker is not None and marker.pid != os.getpid() and pid_alive(marker.pid):
+        if (
+            marker is not None
+            and marker_is_live(marker)
+            and not (marker.pid == os.getpid() and marker.token == _PROCESS_TOKEN)
+        ):
             return f"running in process {marker.pid} since {marker.started_at.isoformat()}"
         return None
 
@@ -1005,23 +1162,108 @@ class PersonaScheduler(BaseRunner):
         running_dir = self.paths.running_dir
         if not running_dir.is_dir():
             return
-        for path in running_dir.glob("*.json"):
+        jobs_by_id: dict[str, ScheduleJob] | None = None
+        jobs_loaded = False
+        for path in sorted(running_dir.glob("*.json")):
             marker = self.paths.read_running(path.stem)
-            if marker is not None and pid_alive(marker.pid):
+            if marker is not None and marker_is_live(marker):
                 continue
             if marker is None:
                 _log.warning(
-                    "removing unreadable running file %s", path
-                )
-            try:
-                path.unlink(missing_ok=True)
-            except OSError as exc:
-                _log.warning(
-                    "failed to remove stale running file %s: %s; "
-                    "check state directory permissions",
+                    "removing unreadable running file %s; the run it belonged to "
+                    "(if any) left no result, check its job",
                     path,
-                    exc,
                 )
+                self._unlink_running(path)
+                continue
+            if not jobs_loaded:
+                jobs_loaded = True
+                try:
+                    jobs_by_id = {j.id: j for j in self._load_all_jobs()}
+                except Exception as exc:
+                    jobs_by_id = None
+                    stale_ids = sorted(
+                        p.stem
+                        for p in running_dir.glob("*.json")
+                        if (m := self.paths.read_running(p.stem)) is not None
+                        and not marker_is_live(m)
+                    )
+                    _log.warning(
+                        "cannot load the schedule to settle ended runs of %s: %s; "
+                        "removing their running files, fix the schedule file",
+                        ", ".join(stale_ids),
+                        exc,
+                    )
+            if jobs_by_id is None:
+                self._unlink_running(path)
+                continue
+            try:
+                self._settle_dead_run(path, marker, jobs_by_id.get(path.stem))
+            except Exception:
+                _log.exception(
+                    "cannot settle the ended run of %s; removing %s", path.stem, path
+                )
+                self._unlink_running(path)
+
+    def _unlink_running(self, path: Path) -> None:
+        try:
+            path.unlink(missing_ok=True)
+        except OSError as exc:
+            _log.warning(
+                "failed to remove stale running file %s: %s; "
+                "check state directory permissions",
+                path,
+                exc,
+            )
+
+    def _settle_dead_run(
+        self, path: Path, marker: RunningMarker, job: ScheduleJob | None
+    ) -> None:
+        if job is None:
+            _log.error(
+                "run of %s ended: process %d is gone and the job is not in the "
+                "schedule; removing %s",
+                marker.job_id,
+                marker.pid,
+                path,
+            )
+            self._unlink_running(path)
+            return
+        daily = marker.daily if marker.daily is not None else _writes_daily_marks(job)
+        run_date = marker.run_date
+        if daily and run_date is None:
+            run_date = marker.started_at.astimezone(ZoneInfo(job.timezone)).date()
+        if daily and run_date is not None:
+            if self.paths.read_mark(job.id, run_date) is not None:
+                _log.info(
+                    "run of %s ended after it wrote its mark; removing %s",
+                    job.id,
+                    path,
+                )
+                self._unlink_running(path)
+                return
+        detail = (
+            f"process {marker.pid} ended during the run started at "
+            f"{marker.started_at.isoformat(timespec='seconds')}"
+        )
+        if daily and run_date is not None:
+            self._mark_failed(job, run_date, reason=f"PROCESS_ENDED {detail}"[:400])
+        self._unlink_running(path)
+        _log.error(
+            "run of %s ended: %s; %s",
+            job.id,
+            detail,
+            "marked failed" if daily else "no result was recorded",
+        )
+        text = f"[schedule] Job failed `{job.id}`\n```\nPROCESS_ENDED\n{detail}\n```"
+        try:
+            self._post(job, text)
+        except Exception as exc:
+            _log.error(
+                "failure notice of %s was not posted: %s; check the media client and channel",
+                job.id,
+                exc,
+            )
 
     def _settle(
         self,
@@ -1203,6 +1445,9 @@ class PersonaScheduler(BaseRunner):
                     job_id=job_id,
                     pid=os.getpid(),
                     started_at=datetime.now(ZoneInfo(self._default_tz)),
+                    token=_PROCESS_TOKEN,
+                    run_date=None,
+                    daily=False,
                 )
             )
         except OSError as exc:
@@ -1303,7 +1548,7 @@ class PersonaScheduler(BaseRunner):
                 refuse("still running")
                 return
             self._running.add(job.id)
-        holder = self._write_running(job.id)
+        holder = self._write_running(job.id, d, marks_state)
         if holder is not None:
             with self._run_lock:
                 self._running.discard(job.id)
@@ -1353,10 +1598,19 @@ class PersonaScheduler(BaseRunner):
             d = local.date()
             now_min = _to_minutes_since_midnight(local.hour, local.minute)
 
+            since: datetime = now
+            if job.mode in ("scheduled", "chained"):
+                try:
+                    since = self._ensure_known(job, now)
+                    if job.mode == "scheduled":
+                        self._report_missed_scheduled(job, now, since)
+                except Exception:
+                    _log.exception("missed-run check failed for %s", job.id)
+
             if job.every_week_on and DAY_NAMES[d.weekday()] not in job.every_week_on:
                 continue
 
-            if job.mode != "interval":
+            if job.mode not in ("interval", "chained"):
                 if self._is_done(job, d):
                     continue
                 if self._is_failed(job, d):
@@ -1371,12 +1625,14 @@ class PersonaScheduler(BaseRunner):
                 slot = (d, th, tm)
                 if self._scheduled_fired_slot.get(job.id) == slot:
                     continue
-                dep_status = self._check_depends(job, d)
+                th_due = datetime(d.year, d.month, d.day, th, tm, tzinfo=z)
+                depends = self._resolve_depends(job, d, th_due, now)
+                dep_status = depends.status
                 if dep_status == "failed":
                     if not self._is_failed(job, d):
                         self._mark_failed(job, d)
                         if job.on_chain_failure == "abort_notify":
-                            self._post(job, self._chain_failure_text(job, d))
+                            self._post(job, self._chain_failure_text(job, depends))
                     continue
                 if dep_status == "skipped":
                     self._mark_skipped(job, d)
@@ -1384,7 +1640,7 @@ class PersonaScheduler(BaseRunner):
                 if dep_status == "pending":
                     continue
                 if self._is_busy(job):
-                        continue
+                    continue
                 self._scheduled_fired_slot[job.id] = slot
                 self._spawn_job(job, d)
                 continue
@@ -1413,12 +1669,16 @@ class PersonaScheduler(BaseRunner):
                 run_minute = self._ensure_planned_fuzzy(job, d, z)
                 if now_min < run_minute:
                     continue
-                dep_status = self._check_depends(job, d)
+                run_due = datetime(
+                    d.year, d.month, d.day, run_minute // 60, run_minute % 60, tzinfo=z
+                )
+                depends = self._resolve_depends(job, d, run_due, now)
+                dep_status = depends.status
                 if dep_status == "failed":
                     if not self._is_failed(job, d):
                         self._mark_failed(job, d)
                         if job.on_chain_failure == "abort_notify":
-                            self._post(job, self._chain_failure_text(job, d))
+                            self._post(job, self._chain_failure_text(job, depends))
                     continue
                 if dep_status == "skipped":
                     self._mark_skipped(job, d)
@@ -1426,7 +1686,7 @@ class PersonaScheduler(BaseRunner):
                 if dep_status == "pending":
                     continue
                 if self._is_busy(job):
-                        continue
+                    continue
                 slot = (d, local.hour, local.minute)
                 if self._fuzzy_last_dispatch_slot.get(job.id) == slot:
                     continue
@@ -1435,36 +1695,88 @@ class PersonaScheduler(BaseRunner):
                 continue
 
             if job.mode == "chained":
-                dep_status = self._check_depends(job, d)
-                if dep_status == "failed":
-                    if not self._is_failed(job, d):
-                        self._mark_failed(job, d)
-                        if job.on_chain_failure == "abort_notify":
-                            self._post(job, self._chain_failure_text(job, d))
-                    continue
-                if dep_status == "skipped":
-                    self._mark_skipped(job, d)
-                    continue
-                if dep_status == "ok":
-                    if self._is_busy(job):
-                            continue
-                    slot = (d, local.hour, local.minute)
-                    if self._fuzzy_last_dispatch_slot.get(job.id) == slot:
-                        continue
-                    self._fuzzy_last_dispatch_slot[job.id] = slot
-                    self._spawn_job(job, d)
-                    continue
-                # pending: fallback to every_day_at if defined
-                if job.every_day_at:
-                    th, tm = _parse_hhmm(job.every_day_at)
-                    if local.hour == th and local.minute == tm:
-                        slot = (d, th, tm)
-                        if self._scheduled_fired_slot.get(job.id) != slot:
-                            if self._is_busy(job):
-                                    continue
-                            self._scheduled_fired_slot[job.id] = slot
-                            self._spawn_job(job, d)
+                self._tick_chained(job, now, since)
                 continue
+
+    def _tick_chained(self, job: ScheduleJob, now: datetime, since: datetime) -> None:
+        """Settle or start a ``chained`` job once per upstream run.
+
+        An upstream writes its mark under its own local date, so each candidate
+        key date is checked: the local dates of today and yesterday of the job
+        and of every upstream. The job's own marks are filed under the key date
+        it ran for, so a key date that was settled is never run again.
+        """
+        z = ZoneInfo(job.timezone)
+        local = now.astimezone(z)
+        d = local.date()
+        with self._jobs_lock:
+            by_id = {j.id: j for j in self._jobs}
+        zones = {job.timezone}
+        for dep_id in job.depends_on:
+            upstream = by_id.get(dep_id)
+            if upstream is not None:
+                zones.add(upstream.timezone)
+        keys: set[date] = set()
+        for tz_name in zones:
+            today = now.astimezone(ZoneInfo(tz_name)).date()
+            keys.add(today)
+            keys.add(today - timedelta(days=1))
+        for key in sorted(keys):
+            if job.every_week_on and DAY_NAMES[key.weekday()] not in job.every_week_on:
+                continue
+            if (
+                self._is_done(job, key)
+                or self._is_failed(job, key)
+                or self._is_skipped(job, key)
+            ):
+                continue
+            marks: dict[str, DailyMark | None] = {}
+            for dep_id in job.depends_on:
+                mark = self.paths.read_mark(dep_id, key)
+                # Marks under the job's own current date count as they always did;
+                # older key dates must come from a run after the job was known.
+                if mark is not None and key != d and mark.settled_at < since:
+                    mark = None
+                marks[dep_id] = mark
+            dep_status = self._status_of(job, marks)
+            if dep_status == "pending":
+                continue
+            if dep_status == "failed":
+                self._mark_failed(job, key)
+                if job.on_chain_failure == "abort_notify":
+                    dates = {dep: key for dep, m in marks.items() if m is not None}
+                    self._post(
+                        job,
+                        self._chain_failure_text(job, DependsResult("failed", dates)),
+                    )
+                return
+            if dep_status == "skipped":
+                self._mark_skipped(job, key)
+                return
+            if self._is_busy(job):
+                return
+            slot = (d, local.hour, local.minute)
+            if self._fuzzy_last_dispatch_slot.get(job.id) == slot:
+                return
+            self._fuzzy_last_dispatch_slot[job.id] = slot
+            self._spawn_job(job, key)
+            return
+        # every upstream is pending: fall back to every_day_at if defined
+        if job.every_day_at:
+            th, tm = _parse_hhmm(job.every_day_at)
+            if local.hour == th and local.minute == tm:
+                if (
+                    self._is_done(job, d)
+                    or self._is_failed(job, d)
+                    or self._is_skipped(job, d)
+                ):
+                    return
+                slot = (d, th, tm)
+                if self._scheduled_fired_slot.get(job.id) != slot:
+                    if self._is_busy(job):
+                        return
+                    self._scheduled_fired_slot[job.id] = slot
+                    self._spawn_job(job, d)
 
     def loop(self) -> None:
         self.reload_jobs()
@@ -1484,8 +1796,20 @@ class PersonaScheduler(BaseRunner):
         if self._thread and self._thread.is_alive():
             return
         try:
+            self._load_all_jobs()
+        except _DependencyTargetError:
+            raise
+        except ConfigError:
+            pass
+        try:
             missing = self.missing_declaration_receivers()
         except ConfigError:
+            missing = []
+        except Exception as exc:
+            _log.error(
+                "skill discovery failed: %s; start checks of skills are skipped",
+                exc,
+            )
             missing = []
         if missing:
             raise DeclarationError(missing)
@@ -1494,6 +1818,11 @@ class PersonaScheduler(BaseRunner):
             registry = self._discover_skills()
         except ConfigError:
             pass
+        except Exception as exc:
+            _log.error(
+                "skill discovery failed: %s; start checks of skills are skipped",
+                exc,
+            )
         else:
             unchecked = self._unchecked_requires(jobs, registry)
             if unchecked:

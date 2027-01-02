@@ -68,8 +68,10 @@ def test_schema_is_valid_and_examples_validate() -> None:
 def test_examples_load(tmp_path: Path) -> None:
     for i, example in enumerate(SCHEMA["examples"]):
         path = _write(example, tmp_path, f"s{i}.yaml")
-        assert len(load_schedule_jobs(path, default_timezone="UTC")) == 1
-        ScheduleJob.from_dict(example["jobs"][0], default_timezone="UTC")
+        loaded = load_schedule_jobs(path, default_timezone="UTC")
+        assert len(loaded) == len(example["jobs"])
+        for entry in example["jobs"]:
+            ScheduleJob.from_dict(entry, default_timezone="UTC")
 
 
 def test_unknown_key_rejected(tmp_path: Path) -> None:

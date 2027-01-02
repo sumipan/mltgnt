@@ -7,7 +7,7 @@ import subprocess
 import sys
 import threading
 import types
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from pathlib import Path
 
 import pytest
@@ -15,7 +15,12 @@ import pytest
 from mltgnt.cli.main import main
 from mltgnt.exceptions import MltgntError
 from mltgnt.scheduler import PersonaScheduler
-from mltgnt.scheduler.state import RunningMarker, SchedulePaths, pid_alive
+from mltgnt.scheduler.state import (
+    _PROCESS_TOKEN,
+    RunningMarker,
+    SchedulePaths,
+    pid_alive,
+)
 from mltgnt.skill.outcome import Outcome
 
 
@@ -274,9 +279,19 @@ def test_claim_read_release_round_trip(tmp_path):
     marker = RunningMarker("up", 4242, datetime(2030, 1, 15, 12, 0, 0, tzinfo=UTC))
     assert pid_alive(0) is False
     # claim by a live pid (this process) so a second claim sees a live holder
-    mine = RunningMarker("up", __import__("os").getpid(), marker.started_at)
+    mine = RunningMarker(
+        "up",
+        __import__("os").getpid(),
+        marker.started_at,
+        token=_PROCESS_TOKEN,
+        run_date=date(2030, 1, 15),
+        daily=True,
+    )
     assert paths.claim_running(mine) is None
     assert paths.read_running("up") == mine
+    assert paths.read_running("up").token == _PROCESS_TOKEN
+    assert paths.read_running("up").run_date == date(2030, 1, 15)
+    assert paths.read_running("up").daily is True
     assert paths.claim_running(marker) == mine
     paths.release_running("up", 4242)
     assert paths.running_path("up").is_file()

@@ -15,7 +15,7 @@ import pytest
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.scheduler import PersonaScheduler
-from mltgnt.scheduler.state import SchedulePaths
+from mltgnt.scheduler.state import _PROCESS_TOKEN, SchedulePaths
 from mltgnt.skill.outcome import Outcome
 
 DAY = date(2030, 1, 15)
@@ -212,12 +212,13 @@ def test_skipped_dependency_marks_dependent_skipped(tmp_path):
 # 3. Stale running markers
 
 
-def test_start_background_clears_only_foreign_running_markers(tmp_path):
+def test_start_background_clears_only_live_running_markers(tmp_path):
     sched, _ = build(tmp_path)
     paths = paths_of(tmp_path)
     paths.running_dir.mkdir(parents=True)
     stale = paths.running_path("stale")
     mine = paths.running_path("mine")
+    untokened = paths.running_path("untokened")
     child = subprocess.Popen([sys.executable, "-c", "pass"])
     child.wait()
     started = "2030-01-15T12:00:00+00:00"
@@ -225,11 +226,26 @@ def test_start_background_clears_only_foreign_running_markers(tmp_path):
         json.dumps({"job_id": "stale", "pid": child.pid, "started_at": started})
     )
     mine.write_text(
-        json.dumps({"job_id": "mine", "pid": os.getpid(), "started_at": started})
+        json.dumps(
+            {
+                "version": 2,
+                "job_id": "mine",
+                "pid": os.getpid(),
+                "started_at": started,
+                "token": _PROCESS_TOKEN,
+                "run_date": None,
+                "daily": False,
+            }
+        )
+    )
+    # Same pid but no token: left by an earlier process that had this pid.
+    untokened.write_text(
+        json.dumps({"job_id": "untokened", "pid": os.getpid(), "started_at": started})
     )
     sched.start_background()
     try:
         assert not stale.exists()
+        assert not untokened.exists()
         assert mine.is_file()
     finally:
         sched.stop()
