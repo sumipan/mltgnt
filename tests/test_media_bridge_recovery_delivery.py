@@ -546,3 +546,19 @@ def test_delegated_task_stays_running_even_when_marking_working_fails(config, mo
     assert PendingStore(config.pending_dir).load("uid-1") is not None
     assert bridge.deliver_result("uid-1", "done") is not None
     assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_append_turn_error_after_post_still_marks_message_done(config, monkeypatch) -> None:
+    client = RecordingClient()
+    real_append = session_store.append_turn
+
+    def append_turn(cid: str, role: str, *a: Any, **k: Any) -> Any:
+        if role == "assistant":
+            raise OSError("disk full")
+        return real_append(cid, role, *a, **k)
+
+    monkeypatch.setattr(session_store, "append_turn", append_turn)
+    bridge = _bridge(client, ScriptedHandler(TurnResult(kind="reply", text="body")), config)
+    bridge.handle_event(_event())
+    assert len(client.posts) == 1
+    assert ("m1", Status.DONE) in client.statuses

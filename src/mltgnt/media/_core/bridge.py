@@ -366,21 +366,34 @@ class MediaBridge:
                     self._mark_failed(message_ids)
                     return result
             # From here on a reply may already be posted: errors are logged, never retried.
-            try:
-                if posted:
+            if posted:
+                try:
                     session_store.append_turn(
                         turn.conversation_id, "assistant", reply_text, turn.persona_id
                     )
+                except Exception:
+                    _log.exception(
+                        "[bridge] appending the assistant turn failed conversation_id=%s",
+                        turn.conversation_id,
+                    )
+                try:
                     self._set_status(message_ids, Status.DONE)
-                else:
+                except Exception:
+                    _log.exception(
+                        "[bridge] marking the turn done failed conversation_id=%s",
+                        turn.conversation_id,
+                    )
+            else:
+                try:
                     _log.error(
                         "[bridge] reply post failed conversation_id=%s", turn.conversation_id
                     )
                     self._mark_failed(message_ids)
-            except Exception:
-                _log.exception(
-                    "[bridge] finishing the turn failed conversation_id=%s", turn.conversation_id
-                )
+                except Exception:
+                    _log.exception(
+                        "[bridge] finishing the turn failed conversation_id=%s",
+                        turn.conversation_id,
+                    )
             try:
                 self._hooks.run_after_post(result, posted)
             except Exception:
