@@ -15,6 +15,11 @@
 - `HubClient.post` ties the retry message id to the message (bounded, 64 entries), so a lost response no longer makes every later post with different text fail with 409.
 - Hub server: two hosts in `token_env` that resolve to the same token now raise `ConfigError` at `load_server_config` and `create_app` instead of the last host silently winning.
 - Inbox offsets advance only past replies that were applied, so a reply that raises is no longer lost; it is warned about and retried.
+- An interrupted turn is recovered after a restart even when the new process has the same process id, and one failing in-flight recovery no longer stops the recovery of the others.
+- An unreadable pending record is reported with a warning that names the file.
+- `SlackClient.post` returns `None` when a later chunk of a long reply fails, so the message is marked failed (a retry can repeat the first part).
+- An unexpected error during a turn or a result delivery no longer leaves the conversation running, and the pending result is kept for a retry.
+- The Web Push worker keeps running after an error in one channel, keeps notifying the other channels, and logs a repeating error once.
 
 ## [0.158.2] - 2027-01-01
 

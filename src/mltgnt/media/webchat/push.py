@@ -251,6 +251,7 @@ class PushWorker:
         self._thread: threading.Thread | None = None
         self._started = False
         self._positions: dict[str, tuple[date, int]] = {}
+        self._errors: dict[str, str] = {}
 
     def start(self) -> None:
         if self._started:
@@ -300,19 +301,34 @@ class PushWorker:
                 break
             day, offset = next_day, 0
 
-    def _run(self) -> None:
+    def _poll_once(self, slug: str, store: WebChatStore) -> None:
+        if slug not in self._positions:
+            self._positions[slug] = self._tail_start(store)
+        self._poll_channel(slug, store)
+
+    def _guarded_poll(self, slug: str, store: WebChatStore) -> None:
         try:
-            for slug, store in self._channels:
-                self._positions[slug] = self._tail_start(store)
-            while not self._stop.is_set():
+            self._poll_once(slug, store)
+        except Exception as exc:
+            text = f"{type(exc).__name__}: {exc}"
+            if self._errors.get(slug) != text:
+                self._errors[slug] = text
+                _log.error("[webchat push] channel %s failed: %s", slug, text, exc_info=True)
+            return
+        if self._errors.pop(slug, None) is not None:
+            _log.info("[webchat push] channel %s works again", slug)
+
+    def _run(self) -> None:
+        while not self._stop.is_set():
+            try:
                 for slug, store in self._channels:
                     if self._stop.is_set():
                         break
-                    self._poll_channel(slug, store)
-                if self._stop.wait(self._poll_interval_sec):
-                    break
-        except Exception:
-            _log.exception("[webchat push] worker stopped after error")
+                    self._guarded_poll(slug, store)
+            except Exception:
+                _log.exception("[webchat push] poll loop failed; continuing")
+            if self._stop.wait(self._poll_interval_sec):
+                break
 
     def _maybe_notify(self, row: Mapping[str, Any], channel_slug: str) -> None:
         if row.get("kind") != "message":
