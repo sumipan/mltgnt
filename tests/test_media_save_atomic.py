@@ -43,3 +43,42 @@ def test_hub_save_state_logs_warning_on_oserror(
     with caplog.at_level(logging.WARNING):
         _hub(tmp_path)._save_state("room", "c1", [])
     assert "failed to save cursor" in caplog.text
+
+
+_BROKEN = {"bad-json": b"{oops", "not-object": b"[1]", "bad-utf8": b"\xff\xfe"}
+
+
+def test_pending_items_warns_per_broken_file(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    store = PendingStore(tmp_path, prefix="p-")
+    store.save("good", {"a": 1})
+    for uid, raw in _BROKEN.items():
+        (tmp_path / f"p-{uid}.json").write_bytes(raw)
+    with caplog.at_level(logging.WARNING, logger="mltgnt.media._core.pending"):
+        result = store.items()
+    assert result == [("good", {"a": 1})]
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == len(_BROKEN)
+    for uid in _BROKEN:
+        assert sum(str(tmp_path / f"p-{uid}.json") in r.getMessage() for r in warnings) == 1
+
+
+@pytest.mark.parametrize("uid", list(_BROKEN))
+def test_pending_consume_broken_record(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, uid: str
+) -> None:
+    store = PendingStore(tmp_path, prefix="p-")
+    path = tmp_path / f"p-{uid}.json"
+    path.write_bytes(_BROKEN[uid])
+    with caplog.at_level(logging.WARNING, logger="mltgnt.media._core.pending"):
+        assert store.consume(uid) is None
+    assert str(path) in caplog.text
+    assert not path.exists()
+    assert not path.with_suffix(".consumed").exists()
+
+
+def test_pending_missing_record_is_silent(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    store = PendingStore(tmp_path, prefix="p-")
+    with caplog.at_level(logging.DEBUG, logger="mltgnt.media._core.pending"):
+        assert store.load("nope") is None
+        assert store.consume("nope") is None
+    assert caplog.records == []
