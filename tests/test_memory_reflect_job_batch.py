@@ -131,6 +131,39 @@ def test_load_state_returns_empty_for_missing_invalid_or_non_object(tmp_path):
         assert load_reflect_state(tmp_path / name) == {}
 
 
+def _reflect_records(caplog):
+    return [r for r in caplog.records if r.name == "mltgnt.memory.reflect_job"]
+
+
+def test_load_state_warns_on_invalid_json(tmp_path, caplog):
+    path = tmp_path / "bad.json"
+    path.write_text("{oops", encoding="utf-8")
+    with caplog.at_level("WARNING", logger="mltgnt.memory.reflect_job"):
+        assert load_reflect_state(path) == {}
+    records = _reflect_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelname == "WARNING"
+    assert str(path) in records[0].getMessage()
+
+
+def test_load_state_warns_on_non_object(tmp_path, caplog):
+    path = tmp_path / "list.json"
+    path.write_text("[1]", encoding="utf-8")
+    with caplog.at_level("WARNING", logger="mltgnt.memory.reflect_job"):
+        assert load_reflect_state(path) == {}
+    records = _reflect_records(caplog)
+    assert len(records) == 1
+    assert records[0].levelname == "WARNING"
+    assert str(path) in records[0].getMessage()
+    assert "list" in records[0].getMessage()
+
+
+def test_load_state_silent_on_missing_file(tmp_path, caplog):
+    with caplog.at_level("DEBUG", logger="mltgnt.memory.reflect_job"):
+        assert load_reflect_state(tmp_path / "missing.json") == {}
+    assert _reflect_records(caplog) == []
+
+
 def test_load_state_returns_stored_object(tmp_path):
     path = tmp_path / "s.json"
     path.write_text('{"p": {"failures": 1}}', encoding="utf-8")
