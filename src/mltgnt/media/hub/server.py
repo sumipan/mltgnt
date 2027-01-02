@@ -261,6 +261,7 @@ def load_server_config(
                 ),
             )
         token_env[host_id] = var_name
+    _token_host_map(token_env, env)
     guard = _guard_from_mapping(raw.get("guard"))
     return HubServerConfig(
         store_dir=Path(store_dir),
@@ -293,10 +294,23 @@ def purge_expired_daily_files(room_dir: Path, *, ttl_days: int, today: date) -> 
 
 def _resolve_tokens(config: HubServerConfig, environ: Mapping[str, str]) -> dict[str, str]:
     """Map bearer token -> host_id."""
+    return _token_host_map(config.token_env, environ)
+
+
+def _token_host_map(token_env: Mapping[str, str], environ: Mapping[str, str]) -> dict[str, str]:
+    """Build token -> host_id; raise ConfigError when two hosts share a token."""
     out: dict[str, str] = {}
-    for host_id, var_name in config.token_env.items():
+    first_var: dict[str, str] = {}
+    for host_id, var_name in token_env.items():
         token = environ[var_name]
+        if token in out:
+            raise ConfigError(
+                f"hosts {out[token]!r} and {host_id!r} share the same bearer token "
+                f"(environment variables {first_var[token]} and {var_name})",
+                hint="give each host in token_env its own environment variable with a distinct token value",
+            )
         out[token] = host_id
+        first_var[token] = var_name
     return out
 
 

@@ -596,3 +596,51 @@ def test_post_guard_context_exception_sets_transport_error(config, space):
     assert c.post("hi", space) is None
     assert c.last_error == "transport"
     assert t.sent == []
+
+
+def test_lost_response_then_different_text_uses_new_id(config, space):
+    class LostFirst(RecordingTransport):
+        def send(self, message):
+            super().send(message)
+            return None if len(self.sent) == 1 else NATIVE_ID
+
+    t = LostFirst()
+    c = HubClient(config, persona="alice", transport=t)
+    assert c.post("first", space) is None
+    assert c.post("second", space) is not None
+    assert t.sent[0].id != t.sent[1].id
+
+
+def test_same_text_after_success_is_new_id(config, space, rec):
+    c = HubClient(config, persona="alice", transport=rec)
+    assert c.post("hi", space) is not None
+    assert c.post("hi", space) is not None
+    assert rec.sent[0].id != rec.sent[1].id
+
+
+def test_failed_message_reuses_id_after_other_post_succeeded(config, space):
+    class LostFirst(RecordingTransport):
+        def send(self, message):
+            super().send(message)
+            return None if len(self.sent) == 1 else NATIVE_ID
+
+    t = LostFirst()
+    c = HubClient(config, persona="alice", transport=t)
+    assert c.post("a", space) is None
+    assert c.post("b", space) is not None
+    assert c.post("a", space) is not None
+    assert t.sent[2].id == t.sent[0].id
+
+
+def test_pending_ids_are_capped(config, space):
+    from mltgnt.media.hub.client import _PENDING_ID_CAP
+
+    class AlwaysLost(RecordingTransport):
+        def send(self, message):
+            super().send(message)
+            return None
+
+    c = HubClient(config, persona="alice", transport=AlwaysLost())
+    for i in range(_PENDING_ID_CAP + 5):
+        assert c.post(f"m{i}", space) is None
+    assert len(c._pending_ids) == _PENDING_ID_CAP

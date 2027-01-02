@@ -444,7 +444,7 @@ mltgnt hardcodes no host paths; every directory comes from a config object or a 
 | name in `SlackMediaConfig.bot_token_env` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. If unset or empty, `RuntimeError` is raised |
 | name in `SlackMediaConfig.app_token_env` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. If unset or empty, `RuntimeError` is raised |
 | name in `HubMediaConfig.token_env` | `mltgnt.media.hub.client` | - | Bearer token the hub client sends |
-| names in the `token_env` mapping (host id to variable name) of the hub server YAML | `mltgnt.media.hub.server.load_server_config`, `create_app` | - | Bearer token for each host id. Each variable must be set and non-empty |
+| names in the `token_env` mapping (host id to variable name) of the hub server YAML | `mltgnt.media.hub.server.load_server_config`, `create_app` | - | Bearer token for each host id. Each variable must be set and non-empty, and each host needs a distinct token (two hosts sharing a token value is a `ConfigError`) |
 | `THREAD_PERSONA_TTL_DAYS` | `mltgnt.conversation.thread_persona_store.ttl_days` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `ConversationConfig.thread_persona_ttl_days` |
 | `REPO_ROOT` | `mltgnt.skill.runner` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `HostRoots.host` |
 

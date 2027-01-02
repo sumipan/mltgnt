@@ -137,7 +137,11 @@ class HubSubscriber:
     def _process_room(self, room: str) -> bool:
         """Poll one room. Return False when transport poll failed."""
         cursor, recent_ids = self._load_state(room)
-        result = self._transport.poll(room, cursor, limit=100)
+        try:
+            result = self._transport.poll(room, cursor, limit=100)
+        except Exception:
+            _log.exception("hub subscriber: poll failed room=%s", room)
+            return False
         if result is None:
             return False
         messages, batch_cursor = result

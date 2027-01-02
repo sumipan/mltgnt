@@ -180,3 +180,27 @@ def test_token_values_never_appear_in_errors(tmp_path: Path) -> None:
     assert secret not in str(exc_info.value)
     assert secret not in (exc_info.value.hint or "")
     assert "OTHER_TOKEN" in (exc_info.value.hint or "")
+
+
+def _dup_config(tmp_path: Path, var_b: str) -> Path:
+    path = tmp_path / "hub.yaml"
+    path.write_text(
+        f"store_dir: /tmp/hub\nrooms:\n  - general\ntoken_env:\n  hosta: TOK_A\n  hostb: {var_b}\n",
+        encoding="utf-8",
+    )
+    return path
+
+
+@pytest.mark.parametrize("var_b", ["TOK_B", "TOK_A"])
+def test_duplicate_token_is_rejected(tmp_path: Path, var_b: str) -> None:
+    secret = "tok-dup-s3cret"
+    with pytest.raises(ConfigError) as exc_info:
+        load_server_config(_dup_config(tmp_path, var_b), environ={"TOK_A": secret, "TOK_B": secret})
+    assert "hosta" in str(exc_info.value) and "hostb" in str(exc_info.value)
+    assert secret not in str(exc_info.value)
+    assert secret not in (exc_info.value.hint or "")
+
+
+def test_distinct_tokens_load(tmp_path: Path) -> None:
+    config = load_server_config(_dup_config(tmp_path, "TOK_B"), environ={"TOK_A": "a", "TOK_B": "b"})
+    assert set(config.token_env) == {"hosta", "hostb"}

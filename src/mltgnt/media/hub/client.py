@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import logging
 import math
@@ -9,6 +10,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 import uuid
+from collections import OrderedDict
 from collections.abc import Mapping
 from datetime import UTC, datetime
 from typing import Any, Literal
@@ -40,6 +42,22 @@ def _address_from_extra(data: Any) -> HubAddress | None:
     return HubAddress(host, persona)
 
 
+_PENDING_ID_CAP = 64
+
+
+def _resend_key(
+    room: str,
+    thread: Any,
+    to_addr: Any,
+    filtered: str,
+    hop: Any,
+    origin_id: Any,
+    display: Any,
+) -> tuple[Any, ...]:
+    """Fields the server compares when recognising a resend of the same message."""
+    return (room, thread, to_addr, filtered, hop, origin_id, display)
+
+
 class UrllibTransport:
     """HTTP transport for the hub REST API (stdlib only)."""
 
@@ -61,7 +79,7 @@ class UrllibTransport:
         reason = "unknown"
         try:
             raw = exc.read()
-        except OSError:
+        except (OSError, http.client.HTTPException):
             return reason
         if not raw:
             return reason
@@ -129,7 +147,7 @@ class UrllibTransport:
                     reason,
                 )
             return None
-        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+        except (urllib.error.URLError, TimeoutError, OSError, http.client.HTTPException) as exc:
             _log.error("hub transport: %s %s failed: %s", method, path, exc)
             self.last_error = "transport"
             return None
@@ -274,7 +292,7 @@ class HubClient:
         self._persona = persona
         self._display = display
         self._transport = transport if transport is not None else UrllibTransport(config)
-        self._pending_id: str | None = None
+        self._pending_ids: OrderedDict[tuple[Any, ...], str] = OrderedDict()
         self.last_error: str | None = None
 
     def _transport_failure_reason(self, *, fallback: str = "transport") -> str:
@@ -359,9 +377,15 @@ class HubClient:
         if filtered is None:
             self.last_error = "filter"
             return None
-        if self._pending_id is None:
-            self._pending_id = str(uuid.uuid4())
-        message_id = self._pending_id
+        resend_key = _resend_key(room, thread, to_addr, filtered, hop, origin_id, self._display)
+        message_id = self._pending_ids.get(resend_key)
+        if message_id is None:
+            message_id = str(uuid.uuid4())
+            self._pending_ids[resend_key] = message_id
+            if len(self._pending_ids) > _PENDING_ID_CAP:
+                self._pending_ids.popitem(last=False)
+        else:
+            self._pending_ids.move_to_end(resend_key)
         sender = HubAddress(self._config.host_id, self._persona)
         message = HubMessage(
             id=message_id,
@@ -409,7 +433,7 @@ class HubClient:
         if sent_id is None:
             self.last_error = self._transport_failure_reason()
             return None
-        self._pending_id = None
+        self._pending_ids.pop(resend_key, None)
         return id_map.to_message_id(space, sent_id)
 
     def update(self, message_id: str, text: str) -> bool:

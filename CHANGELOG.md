@@ -8,6 +8,9 @@
 - Patrol runs an approved action at most once: the approval becomes `running` before the action, a run that stopped in the middle is set to `failed` with an "interrupted" message instead of running again, and a failing result post is logged without changing the status. The approval status `running` is new.
 - A stamp on a patrol question whose approval was already settled by a text reply is ignored instead of showing "Chosen: ...".
 - A failing speak skill now fails the patrol job with its code and records reason `speak_error` instead of ending `ok` with `reply_invalid`.
+- Hub client and subscriber: a response cut off midway (`http.client.HTTPException`, e.g. `IncompleteRead`) is treated as a transport failure, and an exception from a poll no longer ends the `hub-subscriber` thread; it is logged and retried with backoff.
+- `HubClient.post` ties the retry message id to the message (bounded, 64 entries), so a lost response no longer makes every later post with different text fail with 409.
+- Hub server: two hosts in `token_env` that resolve to the same token now raise `ConfigError` at `load_server_config` and `create_app` instead of the last host silently winning.
 - Inbox offsets advance only past replies that were applied, so a reply that raises is no longer lost; it is warned about and retried.
 
 ## [0.158.2] - 2027-01-01
