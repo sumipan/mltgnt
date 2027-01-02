@@ -155,10 +155,28 @@ def test_skill_discovery_error_on_reload_keeps_scheduler_alive(tmp_path, caplog)
     assert any("skills directory unreadable" in r.getMessage() for r in caplog.records)
 
     # The scheduler thread survives a failing first reload.
+    reloaded = threading.Event()
+    failures: list[BaseException] = []
+    real_reload = sched.reload_jobs
+
+    def reload_and_signal() -> None:
+        try:
+            real_reload()
+        except BaseException as exc:
+            failures.append(exc)
+            raise
+        finally:
+            reloaded.set()
+
+    sched.reload_jobs = reload_and_signal  # type: ignore[method-assign]
     sched.start_background()
     thread = sched._thread
     try:
         assert thread is not None
+        assert reloaded.wait(timeout=5)
+        assert failures == []
         assert thread.is_alive()
+        assert sched._jobs == jobs_before
+        assert sched._skill_registry is registry
     finally:
         sched.stop()
