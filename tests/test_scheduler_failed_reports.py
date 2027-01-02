@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import logging
 import threading
-import time
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
@@ -105,13 +104,11 @@ def paths(tmp_path: Path) -> SchedulePaths:
 
 def run_tick(sched: PersonaScheduler, when=NOW) -> None:
     sched.tick(when)
-    end = time.monotonic() + 5
-    while time.monotonic() < end:
-        with sched._run_lock:
-            if not sched._running:
-                return
-        time.sleep(0.02)
-    raise AssertionError("jobs did not finish")
+    for t in threading.enumerate():
+        if t.name.startswith("sec-sched-"):
+            t.join(timeout=5)
+            if t.is_alive():
+                raise AssertionError("jobs did not finish")
 
 
 def turn_job(job_id="t", **kw) -> ScheduleJob:
