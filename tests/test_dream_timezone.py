@@ -50,7 +50,7 @@ def test_scheduler_dream_uses_scheduler_timezone(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(
         "mltgnt.bridges.llm_adapter.call_llm",
-        lambda *a, **k: SimpleNamespace(body="## Likes\ntea\n"),
+        lambda *a, **k: SimpleNamespace(body="## Likes\ntea\n", ok=True),
     )
     sched = PersonaScheduler(
         None, state_dir=tmp_path / "state", yaml_path=tmp_path / "schedule.yaml",

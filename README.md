@@ -245,6 +245,8 @@ A `memory_reflect` job lets an LLM read new episodes and update the semantic sto
 
 When a persona fails, its position does not move, so the same episodes are read again next time, and its failure count goes up by one. The job fails with `REFLECT_FAILED` when a persona has failed `failure_threshold` times in a row (default 3).
 
+Names in `personas` or `exclude` that match no persona are a `USAGE_ERROR` that names them and lists the known personas; nothing runs. Only a bad reply gets the one repeat call: a failed write to the semantic store is not retried. A persona file that exists but cannot be loaded, or any other error for one persona (for example an unreadable episode file), fails that persona and is logged and audited with its reason; the other personas still run, and the job ends with `REFLECT_FAILED` naming each failed persona. A persona with no persona file uses the default engine.
+
 ### One turn
 
 `PersonaTurnHandler.handle` works in this order:
@@ -624,7 +626,7 @@ Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memo
 | `failed` | failed (first 400 chars of `detail`) | `code` and last 400 chars of `detail` | recorded | marked failed; `chain_every_run` not fired |
 
 `interval` and `chain_every_run` jobs write no daily state, post only when `notify` is not `silent`, and record memory only with `memory: true` and a `persona`.
-Failure codes: `USAGE_ERROR`, `CONTRACT_VIOLATION`, `DECLARATION_FAILED`, `UNHANDLED_EXCEPTION`, `COMMAND_TOOL_ROUNDS_EXCEEDED`, `POST_FAILED`, `DREAM_FAILED`, `REFLECT_FAILED`, and from `skill`: `TIMEOUT`, `FAILED_EXIT`, `EMPTY_RESULT`, `ENGINE_ERROR`, `REJECTED`, `OTHER`, `INVALID_STATE`. Skip codes: `SKIPPED`, `REQUIRES_UNMET`.
+Failure codes: `USAGE_ERROR`, `CONTRACT_VIOLATION`, `DECLARATION_FAILED`, `UNHANDLED_EXCEPTION`, `COMMAND_TOOL_ROUNDS_EXCEEDED`, `POST_FAILED`, `DREAM_FAILED`, `DREAM_INVALID`, `REFLECT_FAILED`, and from `skill`: `TIMEOUT`, `FAILED_EXIT`, `EMPTY_RESULT`, `ENGINE_ERROR`, `REJECTED`, `OTHER`, `INVALID_STATE`. Skip codes: `SKIPPED`, `REQUIRES_UNMET`.
 
 Patrol observation (`mltgnt.patrol.rules.Observation`):
 
@@ -684,8 +686,8 @@ jobs:
 |---------|-----------|
 | `run` | `--components MODULE:FUNCTION` (factory returning `DaemonComponent` objects, for example `myhost.daemon:components`); `--pid-file PATH` (default `/tmp/mltgnt_daemon.pid`) |
 | `schedule run-once` | `job_id`; `--scheduler MODULE:FUNCTION` (factory returning an unstarted `PersonaScheduler`); `--notify` (optional, post notifications); `--chain` (optional, also run chain_every_run dependents and wait for them); `--json` (optional, one JSON object on stdout) |
-| `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice |
-| `memory dream forget` | `persona`; `--category NAME`; `--chat-dir PATH`. Codes `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND` |
+| `memory dream show` | `persona`; `--chat-dir PATH` (parent of the persona directories). Without a summary it prints a notice. Code `DREAM_INVALID` |
+| `memory dream forget` | `persona`; `--category NAME`; `--chat-dir PATH`. Codes `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `DREAM_INVALID` |
 | `memory migrate` | `--chat-dir PATH`; `--timezone NAME` (IANA zone for timestamps stored without one); `--dry-run` (optional); `--skip-unreadable` (optional, move unreadable lines to `<file>.unreadable.jsonl`). Stop every process that writes to the store before running `mltgnt memory migrate`; a record appended while a file is being rewritten is lost. |
 | `conversation migrate` | `--queue-dir PATH`; `--sessions-dir PATH`; `--thread-index-dir PATH`; `--dry-run` (optional) |
 | `hub serve` | `config` (hub server YAML; `mltgnt schema show hub-server-config` lists the keys) |
@@ -708,7 +710,7 @@ jobs:
 | `0` | Success, normal shutdown, or nothing to report | all |
 | `1` | Findings reported (`skill lint` errors, `skill fence`, `skill import-fence`, `skill portable`, `persona fence`) | those commands |
 | `1` | Migration stopped (`memory migrate` without `--dry-run`), or unreadable entries or key collisions (`conversation migrate`) | `memory migrate`, `conversation migrate` |
-| `1` | Any `MltgntError` other than `ConfigError` and `DependencyError` (for example `DREAM_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `SCHEDULE_JOB_NOT_FOUND`) | all |
+| `1` | Any `MltgntError` other than `ConfigError` and `DependencyError` (for example `DREAM_NOT_FOUND`, `DREAM_INVALID`, `MEMORY_STORE_NOT_FOUND`, `SCHEDULE_JOB_NOT_FOUND`) | all |
 | `1` | Job outcome `ok` with status `ALREADY_APPLIED` | `schedule run-once` |
 | `2` | `ConfigError` (`CONFIG_INVALID`): malformed or unimportable `--components` / `--scheduler`, non-IANA `--timezone`, unreadable `--titles`, bad YAML, no `SKILL.md` found (`skill lint`), unreadable or unwritable store directory (`CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED`) | all |
 | `2` | `USAGE_INVALID` (see above) | all |
@@ -900,6 +902,7 @@ Every `MltgntError` has a stable `code` and an optional `hint`; the CLI prints `
 | `DeclarationError` | `mltgnt.skill.declarations` | `MltgntError`, `ValueError` | `SKILL_DECLARATION_INVALID` |
 | `ReflectionParseError` | `mltgnt.memory.reflection` | `MltgntError`, `ValueError` | `REFLECTION_PARSE_FAILED` |
 | `MemoryFormatError` | `mltgnt.memory._format` | `MltgntError`, `ValueError` | `MEMORY_FORMAT_OUTDATED` |
+| `DreamInvalidError` | `mltgnt.memory.dream.api` | `MltgntError`, `ValueError` | `DREAM_INVALID` |
 | `AskStoreError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_STORE_INVALID` |
 | `AskInputError` | `mltgnt.ask.store` | `MltgntError`, `ValueError` | `ASK_INPUT_INVALID` |
 | `PatrolStateError` | `mltgnt.patrol.state` | `MltgntError`, `ValueError` | `PATROL_STATE_INVALID` |
@@ -917,7 +920,7 @@ An instance may carry another code than its class default.
 | `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter has a value of the wrong type, or the persona file is not UTF-8, has no frontmatter, has frontmatter that is not a mapping, or has broken YAML; persona frontmatter has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails, or a declaration entry is invalid at load time |
 | `SKILL_SCRIPT_NOT_FOUND`, `SKILL_SCRIPT_OUTSIDE_SCRIPTS` | `load_script` gets a path that is not an existing file or cannot be loaded; the file has no parent directory named `scripts` (expected layout `<skill>/scripts/<name>.py`) |
 | `SKILL_CAPABILITY_TOOLS_INVALID`, `SKILL_NAMED_COMMANDS_INVALID`, `SKILL_REQUIRES_UNCHECKED`, `COMMAND_NAME_CONFLICT`, `PERMISSION_CAPABILITY_UNMAPPED`, `PERMISSION_ENGINE_UNSUPPORTED` | `SkillConfig` fields are malformed; skills declare `requires` but `provided_capabilities` is unset; a skill command and a named command share a name; `capability_tools` misses a required capability; the engine cannot take assembled permissions |
-| `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
+| `DREAM_NOT_FOUND`, `DREAM_CATEGORY_NOT_FOUND`, `DREAM_INVALID`, `MEMORY_STORE_NOT_FOUND`, `MEMORY_FORMAT_OUTDATED`, `MEMORY_RECORD_INVALID`, `REFLECTION_PARSE_FAILED` | No dream summary or category; a `dream.json` exists but cannot be read or parsed; `--chat-dir` is missing; the memory store or a record is not format version 2 (run `mltgnt memory migrate`); a reflection reply is not valid JSON |
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
 | `ASK_INPUT_INVALID` | An argument passed to `post_ask` or `AskStore` is invalid (naive datetime, bad options, duplicate `message_id`); the hint says what to pass |
 | `ASK_STORE_INVALID`, `PATROL_STATE_INVALID` | The ask store or the patrol state under `state_dir` is invalid or corrupt |

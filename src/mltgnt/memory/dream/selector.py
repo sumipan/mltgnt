@@ -18,6 +18,11 @@ class DreamSelector:
         *,
         memory_dir_name: str = "memory",
     ) -> list[Path]:
+        """Return persona dirs whose JSONL files are newer than their dream summary.
+
+        Raises:
+            DreamInvalidError: a persona's ``dream.json`` exists but cannot be read.
+        """
         targets: list[Path] = []
         for persona_dir in persona_dirs:
             memory_dir = persona_dir / memory_dir_name

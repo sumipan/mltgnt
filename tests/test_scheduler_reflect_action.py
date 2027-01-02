@@ -410,3 +410,100 @@ def test_engine_falls_back_to_system_default(env, monkeypatch):
     env.run(_job(), rec)
     assert rec.calls[0]["engine"] == SYSTEM_DEFAULT_ENGINE
     assert rec.calls[0]["model"] is None
+
+
+# 9. failures that are not reply problems
+
+
+def test_store_write_error_is_not_retried(env, monkeypatch):
+    env.persona("alice")
+    rec = Recorder(_ok(_reply()), _ok(_reply()))
+
+    def boom(self, *a, **k):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(SemanticStore, "append", boom)
+    out = env.run(_job(), rec)
+    assert len(rec.calls) == 1
+    assert out.outcome == "failed" and out.code == "REFLECT_FAILED"
+    assert "alice" in out.detail and "semantic.jsonl" in out.detail
+    assert env.state()["alice"]["failures"] == 1
+    assert [a["outcome"] for a in env.audit()] == ["failed"]
+
+
+def test_later_append_failure_leaves_first_fact_once(env, monkeypatch):
+    env.persona("alice")
+    reply = json.dumps({
+        "reflection": "s",
+        "add": [
+            {"kind": "fact", "content": "one", "subject": "user"},
+            {"kind": "fact", "content": "two", "subject": "user"},
+        ],
+        "supersede": [],
+        "procedure_notes": [],
+    })
+    rec = Recorder(_ok(reply), _ok(reply))
+    real = SemanticStore.append
+    n = {"c": 0}
+
+    def flaky(self, *a, **k):
+        n["c"] += 1
+        if n["c"] == 2:
+            raise OSError("disk full")
+        return real(self, *a, **k)
+
+    monkeypatch.setattr(SemanticStore, "append", flaky)
+    out = env.run(_job(), rec)
+    assert out.code == "REFLECT_FAILED"
+    assert len(rec.calls) == 1
+    assert env.facts("alice") == ["one"]
+
+
+@pytest.mark.parametrize("key", ["personas", "exclude"])
+def test_unknown_persona_names_are_usage_error(env, key):
+    env.persona("alice")
+    env.persona("bob")
+    rec = Recorder()
+    out = env.run(_job(**{key: ["no-such-name"]}), rec)
+    assert out.code == "USAGE_ERROR"
+    assert "no-such-name" in out.detail and "alice, bob" in out.detail
+    assert rec.calls == []
+    assert not env.state_file.exists()
+
+
+def test_unloadable_persona_file_fails_only_that_persona(env):
+    env.persona("alice")
+    env.persona("bob")
+    env.persona_dir.mkdir(parents=True)
+    (env.persona_dir / "alice.md").write_text("---\n: [broken\n---\nbody\n", encoding="utf-8")
+    rec = Recorder(_ok(_reply()))
+    out = env.run(_job(), rec)
+    assert out.code == "REFLECT_FAILED"
+    assert out.detail.startswith("alice:")
+    assert len(rec.calls) == 1
+    assert env.facts("bob") == ["likes tea"]
+    by = {a["persona"]: a for a in env.audit()}
+    assert by["alice"]["outcome"] == "failed" and by["alice"]["reason"]
+    assert by["bob"]["outcome"] == "applied"
+
+
+def test_exception_for_one_persona_does_not_stop_others(env, monkeypatch):
+    from mltgnt.memory._format import MemoryFormatError as Fmt
+    import mltgnt.scheduler.actions.reflect as mod
+
+    for stem in ("alice", "bob", "carol"):
+        env.persona(stem)
+    real = mod.archive_episodes
+
+    def arch(path, **kw):
+        if path.name == "alice":
+            raise Fmt("bad record in alice")
+        return real(path, **kw)
+
+    monkeypatch.setattr(mod, "archive_episodes", arch)
+    rec = Recorder(_ok(_reply()), _ok(_reply()))
+    out = env.run(_job(), rec)
+    assert out.outcome == "failed" and out.code == "REFLECT_FAILED"
+    assert "alice" in out.detail
+    assert env.facts("bob") == ["likes tea"] and env.facts("carol") == ["likes tea"]
+    assert env.state()["alice"]["failures"] == 1

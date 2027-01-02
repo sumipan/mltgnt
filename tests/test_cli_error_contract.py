@@ -33,6 +33,15 @@ def test_forget(tmp_path, capsys, monkeypatch, write, category, want):
     assert ("hint: available categories: likes" in err) == (category == "nope")
     assert (out == "Removed category 'likes' from dream summary for p\n") == (code == 0)
 
+@pytest.mark.parametrize("argv", [["show", "p"], ["forget", "p", "--category", "likes"]])
+def test_dream_broken_file(tmp_path, capsys, monkeypatch, argv):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "p" / "memory").mkdir(parents=True)
+    (tmp_path / "p" / "memory" / "dream.json").write_text("{broken")
+    code, _, err = _run(capsys, "memory", "dream", *argv, "--chat-dir", tmp_path)
+    assert code == 1 and err.startswith("error[DREAM_INVALID]: ") and "\nhint: " in err
+
+
 @pytest.mark.parametrize("content", ["[", "[]"])
 def test_catalog_bad_titles(tmp_path, capsys, content):
     (tmp_path / "t.json").write_text(content)

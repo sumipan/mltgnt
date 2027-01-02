@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 from ghdag.io import append_jsonl
 
 from mltgnt.config import default_records_path
+from mltgnt.exceptions import MltgntError, PersonaNotFoundError
 from mltgnt.memory import DEFAULT_COMMIT_DEBOUNCE_SEC, format_timestamp, serialize_entry, to_storage_datetime
 from mltgnt.memory.archive import archive_episodes
 from mltgnt.memory.reflect_job import (
@@ -95,6 +96,30 @@ def _resolve_targets(job: ScheduleJob, memory_dir: Path) -> list[str]:
     return stems
 
 
+def _unknown_persona_message(job: ScheduleJob, stems: Sequence[str]) -> str | None:
+    known = set(stems)
+    for key in ("personas", "exclude"):
+        names = job.action_args.get(key)
+        if not names:
+            continue
+        unknown = sorted(set(names) - known)
+        if unknown:
+            return (
+                f"action_args.{key} names unknown personas: {', '.join(unknown)}; "
+                f"known personas: {', '.join(sorted(known))}"
+            )
+    return None
+
+
+class _StoreWriteError(Exception):
+    """The semantic store could not be written while applying a reply."""
+
+
+def _first_line(exc: BaseException) -> str:
+    text = str(exc).strip()
+    return text.splitlines()[0] if text else type(exc).__name__
+
+
 def _engine_model(
     job: ScheduleJob,
     *,
@@ -108,7 +133,8 @@ def _engine_model(
         persona = load_persona(stem, persona_dir=persona_dir)
         engine = persona.fm.engine or system_default_engine()
         model = persona.fm.model or aa.get("model") or None
-    except Exception:
+    except PersonaNotFoundError:
+        _log.debug("persona %s has no persona file; using the default engine", stem)
         engine = system_default_engine()
         model = aa.get("model") or None
     return engine, model
@@ -275,6 +301,9 @@ def run_reflect_action(
     audit_path = records_path if records_path is not None else default_records_path(repo_root)
     state_file = memory_dir / ".reflect-state.json"
     fired_iso = format_timestamp(resolved_now)
+    unknown_msg = _unknown_persona_message(job, persona_stems(memory_dir))
+    if unknown_msg is not None:
+        return Outcome.failed("USAGE_ERROR", unknown_msg)
     targets = _resolve_targets(job, memory_dir)
 
     state = load_reflect_state(state_file)
@@ -287,189 +316,233 @@ def run_reflect_action(
     procedure_notes_lines: list[str] = []
     procedure_note_detail_lines: list[str] = []
     job_ok = True
+    persona_error = False
 
     for stem in targets:
-        persona_memory_dir = memory_dir / stem
-        archive_episodes(persona_memory_dir, now=resolved_now)
         persona_state = state.get(stem) or {"last_ts": None, "last_keys": [], "failures": 0}
-        last_ts = persona_state.get("last_ts")
-        last_keys = persona_state.get("last_keys") or []
-        episodes = collect_new_episodes(
-            persona_memory_dir, last_ts, seen_keys=last_keys,
-        )
-        if not episodes:
-            skipped += 1
+        prior_state = persona_state
+        try:
+            persona_memory_dir = memory_dir / stem
+            archive_episodes(persona_memory_dir, now=resolved_now)
+            last_ts = persona_state.get("last_ts")
+            last_keys = persona_state.get("last_keys") or []
+            episodes = collect_new_episodes(
+                persona_memory_dir, last_ts, seen_keys=last_keys,
+            )
+            if not episodes:
+                skipped += 1
+                append_reflect_audit(
+                    audit_path,
+                    job_id=job.id,
+                    persona=stem,
+                    outcome="no_episodes",
+                    episodes=0,
+                    chars=0,
+                    remaining=0,
+                    truncated=0,
+                    reason="",
+                    timestamp=resolved_now,
+                    mandatory_bytes=0,
+                    over_budget=False,
+                    procedure_notes=[],
+                )
+                continue
+
+            taken, remaining_count = select_batch(episodes, max_chars)
+            if not taken:
+                skipped += 1
+                continue
+
+            episode_rows = [json.loads(serialize_entry(e)) for e in taken]
+            chars = sum(len(e.content) for e in taken)
+            store = SemanticStore(
+                persona_memory_dir / "semantic.jsonl",
+                persona_stem=stem,
+                commit_debounce_sec=commit_debounce_sec,
+            )
+            all_active = store.active()
+            if active_days is None:
+                prompt_active = all_active
+            else:
+                cutoff = resolved_now - timedelta(days=active_days)
+                prompt_active = [
+                    a for a in all_active
+                    if a.kind not in ("fact", "preference") or a.ts >= cutoff
+                ]
+            active = [a.to_dict() for a in prompt_active]
+            mb_before = mandatory_bytes(all_active)
+            prompt = _build_reflect_prompt(
+                stem=stem,
+                episodes=episode_rows,
+                active=active,
+                mandatory_bytes=mb_before,
+            )
+            engine, model = _engine_model(job, persona_dir=persona_dir, stem=stem)
+            idem_base = f"reflect:{job.id}:{fired_iso}:{stem}"
+
+            def _call_llm(body: str, *, retry: bool) -> Outcome:
+                key = f"{idem_base}:retry" if retry else idem_base
+                agent_dir = persona_dir / stem
+                return enqueue_fn(
+                    body,
+                    engine,
+                    model,
+                    timeout,
+                    key,
+                    jobs_dir,
+                    exec_done_dir,
+                    persona_name=stem,
+                    persona_dir=agent_dir if agent_dir.is_dir() else persona_dir,
+                    permission=permission,
+                )
+
+            def _try_apply(
+                body: str,
+                *,
+                enforce_limit: bool,
+            ) -> tuple[ApplyReport | None, ReflectionResult | None, list[str]]:
+                try:
+                    reflection = parse_reflection(body)
+                except ReflectionParseError as exc:
+                    return None, None, [str(exc).splitlines()[0]]
+                violations = check_reflection(
+                    reflection, active=store.active(), enforce_limit=enforce_limit,
+                )
+                if violations:
+                    return None, reflection, violations
+                ts = to_storage_datetime(resolved_now)
+                run_id = f"{ts.strftime('%Y%m%dT%H%M')}-{stem}"
+                try:
+                    report = apply_reflection(store, reflection, run_id=run_id, ts=ts)
+                except MltgntError as exc:  # store errors such as MemoryFormatError, not reply problems
+                    raise _StoreWriteError(
+                        f"semantic store {store.path}: {_first_line(exc)}"
+                    ) from exc
+                except ValueError as exc:
+                    return None, reflection, [_first_line(exc)]
+                except Exception as exc:
+                    raise _StoreWriteError(
+                        f"semantic store {store.path}: {_first_line(exc)}"
+                    ) from exc
+                return report, reflection, []
+
+            llm_outcome = _call_llm(prompt, retry=False)
+            reason = ""
+            outcome = "failed"
+            audit_truncated = 0
+            applied_procedure_notes: list[str] = []
+
+            if llm_outcome.outcome != "ok":
+                reason = llm_outcome.code or "enqueue failed"
+                persona_state = record_failure(persona_state)
+                failed_lines.append(f"{stem}: {reason}")
+            else:
+                raw = llm_outcome.body
+                report, reflection, problems = _try_apply(raw, enforce_limit=True)
+                if report is not None:
+                    persona_state = advance_state(persona_state, taken)
+                    applied += 1
+                    outcome = "applied"
+                    audit_truncated = report.truncated
+                    applied_procedure_notes = list(reflection.procedure_notes) if reflection else []
+                    if report.truncated > 0:
+                        truncated_lines.append(f"{stem}: {report.truncated}")
+                else:
+                    llm_outcome2 = _call_llm(
+                        _build_retry_prompt(prompt, problems), retry=True,
+                    )
+                    if llm_outcome2.outcome != "ok":
+                        reason = llm_outcome2.code or "retry enqueue failed"
+                        persona_state = record_failure(persona_state)
+                        failed_lines.append(f"{stem}: {reason}")
+                    else:
+                        raw2 = llm_outcome2.body
+                        report2, reflection2, problems2 = _try_apply(raw2, enforce_limit=False)
+                        if report2 is not None:
+                            persona_state = advance_state(persona_state, taken)
+                            applied += 1
+                            outcome = "applied"
+                            audit_truncated = report2.truncated
+                            applied_procedure_notes = (
+                                list(reflection2.procedure_notes) if reflection2 else []
+                            )
+                            if report2.truncated > 0:
+                                truncated_lines.append(f"{stem}: {report2.truncated}")
+                        else:
+                            reason = problems2[0]
+                            persona_state = record_failure(persona_state)
+                            failed_lines.append(f"{stem}: {reason}")
+
+            if int(persona_state.get("failures", 0)) >= failure_threshold:
+                job_ok = False
+
+            state[stem] = persona_state
+            save_reflect_state(state_file, state, commit_debounce_sec=commit_debounce_sec)
+
+            if remaining_count > 0:
+                remaining_lines.append(f"{stem}: {remaining_count}")
+
+            mb_after = mandatory_bytes(store.active())
+            audit_over_budget = mb_after > reflection_rules.MANDATORY_BUDGET_BYTES
+            if outcome == "applied" and audit_over_budget:
+                over_budget_lines.append(f"{stem}: {mb_after} bytes")
+            if outcome == "applied" and applied_procedure_notes:
+                procedure_notes_lines.append(f"{stem}: {len(applied_procedure_notes)}")
+                for note in applied_procedure_notes:
+                    normalized = (
+                        note.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+                    )
+                    procedure_note_detail_lines.append(f"- {stem}: {normalized}")
+
             append_reflect_audit(
                 audit_path,
                 job_id=job.id,
                 persona=stem,
-                outcome="no_episodes",
-                episodes=0,
-                chars=0,
-                remaining=0,
-                truncated=0,
-                reason="",
+                outcome=outcome,
+                episodes=len(taken),
+                chars=chars,
+                remaining=remaining_count,
+                truncated=audit_truncated,
+                reason=reason,
                 timestamp=resolved_now,
-                mandatory_bytes=0,
-                over_budget=False,
-                procedure_notes=[],
-            )
-            continue
-
-        taken, remaining_count = select_batch(episodes, max_chars)
-        if not taken:
-            skipped += 1
-            continue
-
-        episode_rows = [json.loads(serialize_entry(e)) for e in taken]
-        chars = sum(len(e.content) for e in taken)
-        store = SemanticStore(
-            persona_memory_dir / "semantic.jsonl",
-            persona_stem=stem,
-            commit_debounce_sec=commit_debounce_sec,
-        )
-        all_active = store.active()
-        if active_days is None:
-            prompt_active = all_active
-        else:
-            cutoff = resolved_now - timedelta(days=active_days)
-            prompt_active = [
-                a for a in all_active
-                if a.kind not in ("fact", "preference") or a.ts >= cutoff
-            ]
-        active = [a.to_dict() for a in prompt_active]
-        mb_before = mandatory_bytes(all_active)
-        prompt = _build_reflect_prompt(
-            stem=stem,
-            episodes=episode_rows,
-            active=active,
-            mandatory_bytes=mb_before,
-        )
-        engine, model = _engine_model(job, persona_dir=persona_dir, stem=stem)
-        idem_base = f"reflect:{job.id}:{fired_iso}:{stem}"
-
-        def _call_llm(body: str, *, retry: bool) -> Outcome:
-            key = f"{idem_base}:retry" if retry else idem_base
-            agent_dir = persona_dir / stem
-            return enqueue_fn(
-                body,
-                engine,
-                model,
-                timeout,
-                key,
-                jobs_dir,
-                exec_done_dir,
-                persona_name=stem,
-                persona_dir=agent_dir if agent_dir.is_dir() else persona_dir,
-                permission=permission,
+                mandatory_bytes=mb_after,
+                over_budget=audit_over_budget,
+                procedure_notes=applied_procedure_notes,
             )
 
-        def _try_apply(
-            body: str,
-            *,
-            enforce_limit: bool,
-        ) -> tuple[ApplyReport | None, ReflectionResult | None, list[str]]:
+        except Exception as exc:
+            line = _first_line(exc)
+            _log.exception(
+                "memory_reflect job %s: persona %s failed: %s", job.id, stem, line,
+            )
             try:
-                reflection = parse_reflection(body)
-            except ReflectionParseError as exc:
-                return None, None, [str(exc).splitlines()[0]]
-            violations = check_reflection(
-                reflection, active=store.active(), enforce_limit=enforce_limit,
-            )
-            if violations:
-                return None, reflection, violations
-            ts = to_storage_datetime(resolved_now)
-            run_id = f"{ts.strftime('%Y%m%dT%H%M')}-{stem}"
+                state[stem] = record_failure(prior_state)
+                save_reflect_state(
+                    state_file, state, commit_debounce_sec=commit_debounce_sec,
+                )
+            except Exception:
+                _log.exception(
+                    "memory_reflect job %s: persona %s: cannot save state", job.id, stem,
+                )
             try:
-                report = apply_reflection(store, reflection, run_id=run_id, ts=ts)
-            except Exception as exc:
-                line = str(exc).splitlines()[0] if str(exc) else "apply failed"
-                return None, reflection, [line]
-            return report, reflection, []
-
-        llm_outcome = _call_llm(prompt, retry=False)
-        reason = ""
-        outcome = "failed"
-        audit_truncated = 0
-        applied_procedure_notes: list[str] = []
-
-        if llm_outcome.outcome != "ok":
-            reason = llm_outcome.code or "enqueue failed"
-            persona_state = record_failure(persona_state)
-            failed_lines.append(f"{stem}: {reason}")
-        else:
-            raw = llm_outcome.body
-            report, reflection, problems = _try_apply(raw, enforce_limit=True)
-            if report is not None:
-                persona_state = advance_state(persona_state, taken)
-                applied += 1
-                outcome = "applied"
-                audit_truncated = report.truncated
-                applied_procedure_notes = list(reflection.procedure_notes) if reflection else []
-                if report.truncated > 0:
-                    truncated_lines.append(f"{stem}: {report.truncated}")
-            else:
-                llm_outcome2 = _call_llm(
-                    _build_retry_prompt(prompt, problems), retry=True,
+                append_reflect_audit(
+                    audit_path,
+                    job_id=job.id,
+                    persona=stem,
+                    outcome="failed",
+                    episodes=0,
+                    chars=0,
+                    remaining=0,
+                    truncated=0,
+                    reason=line,
+                    timestamp=resolved_now,
                 )
-                if llm_outcome2.outcome != "ok":
-                    reason = llm_outcome2.code or "retry enqueue failed"
-                    persona_state = record_failure(persona_state)
-                    failed_lines.append(f"{stem}: {reason}")
-                else:
-                    raw2 = llm_outcome2.body
-                    report2, reflection2, problems2 = _try_apply(raw2, enforce_limit=False)
-                    if report2 is not None:
-                        persona_state = advance_state(persona_state, taken)
-                        applied += 1
-                        outcome = "applied"
-                        audit_truncated = report2.truncated
-                        applied_procedure_notes = (
-                            list(reflection2.procedure_notes) if reflection2 else []
-                        )
-                        if report2.truncated > 0:
-                            truncated_lines.append(f"{stem}: {report2.truncated}")
-                    else:
-                        reason = problems2[0]
-                        persona_state = record_failure(persona_state)
-                        failed_lines.append(f"{stem}: {reason}")
-
-        if int(persona_state.get("failures", 0)) >= failure_threshold:
-            job_ok = False
-
-        state[stem] = persona_state
-        save_reflect_state(state_file, state, commit_debounce_sec=commit_debounce_sec)
-
-        if remaining_count > 0:
-            remaining_lines.append(f"{stem}: {remaining_count}")
-
-        mb_after = mandatory_bytes(store.active())
-        audit_over_budget = mb_after > reflection_rules.MANDATORY_BUDGET_BYTES
-        if outcome == "applied" and audit_over_budget:
-            over_budget_lines.append(f"{stem}: {mb_after} bytes")
-        if outcome == "applied" and applied_procedure_notes:
-            procedure_notes_lines.append(f"{stem}: {len(applied_procedure_notes)}")
-            for note in applied_procedure_notes:
-                normalized = (
-                    note.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+            except Exception:
+                _log.exception(
+                    "memory_reflect job %s: persona %s: cannot write audit", job.id, stem,
                 )
-                procedure_note_detail_lines.append(f"- {stem}: {normalized}")
-
-        append_reflect_audit(
-            audit_path,
-            job_id=job.id,
-            persona=stem,
-            outcome=outcome,
-            episodes=len(taken),
-            chars=chars,
-            remaining=remaining_count,
-            truncated=audit_truncated,
-            reason=reason,
-            timestamp=resolved_now,
-            mandatory_bytes=mb_after,
-            over_budget=audit_over_budget,
-            procedure_notes=applied_procedure_notes,
-        )
+            failed_lines.append(f"{stem}: {line}")
+            persona_error = True
 
     parts: list[str] = [
         f"applied {applied}",
@@ -486,6 +559,8 @@ def run_reflect_action(
     if procedure_notes_lines:
         parts.append("procedure notes: " + "; ".join(procedure_notes_lines))
     summary = ", ".join(parts)
+    if persona_error:
+        job_ok = False
     if not job_ok:
         detail = "; ".join(failed_lines) if failed_lines else summary
         return Outcome.failed("REFLECT_FAILED", detail)
