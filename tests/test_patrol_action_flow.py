@@ -83,6 +83,8 @@ class Harness:
     approved_result: DeclarationResult = DeclarationResult(status="done", text="ran")
     action_args: dict[str, Any] = field(default_factory=dict)
     persona: str = ""
+    raise_on_post: bool = False
+    on_approved: Any = None
 
     @property
     def state_dir(self) -> Path:
@@ -129,11 +131,15 @@ class Harness:
 
         def post(j: ScheduleJob, text: str, thread: str | None) -> str | None:
             self.order.append("post")
+            if self.raise_on_post:
+                raise RuntimeError("post down")
             self.posts.append((text, thread))
             return f"space:{len(self.posts)}" if self.post_ok else None
 
         def run_approved(j: ScheduleJob, line: DeclaredLine, idem: str) -> DeclarationResult:
             self.approved.append(line.declaration.name)
+            if self.on_approved:
+                self.on_approved()
             return self.approved_result
 
         return run_patrol_action(
@@ -229,7 +235,7 @@ def test_cover_all_retry_lists_missing_targets(h: Harness) -> None:
 
 def test_two_invalid_replies_post_nothing(h: Harness) -> None:
     h.queues["observe"] = [Outcome.ok(_obs("t1"))]
-    h.queues["speak"] = [Outcome.ok("bad"), Outcome.failed("FAILED", "boom")]
+    h.queues["speak"] = [Outcome.ok("bad"), Outcome.ok("worse")]
     h.run()
     assert h.posts == [] and len(h.speak_jobs()) == 2
     entry = h.audit()[-1]
@@ -379,3 +385,63 @@ def test_memory_error_does_not_fail_job(h: Harness) -> None:
     assert out.outcome == "ok" and calls and calls[0][0] == "sage"
     assert h.audit()[-1]["reason"] == "ok"
     assert h.speak_jobs()[0].action_args["persona"] == "sage"
+
+
+# speak failure / approval run safety
+
+def test_speak_failure_first_call_fails_job(h: Harness) -> None:
+    h.queues["observe"] = [Outcome.ok(_obs("t1"))]
+    h.queues["speak"] = [Outcome.failed("ENGINE_ERROR", "login expired")]
+    out = h.run()
+    assert out.outcome == "failed" and out.code == "ENGINE_ERROR"
+    assert h.posts == [] and len(h.speak_jobs()) == 1
+    entry = h.audit()[-1]
+    assert entry["reason"] == "speak_error"
+    assert entry["detail"] == "ENGINE_ERROR: login expired"
+
+
+def test_speak_failure_on_retry_fails_job(h: Harness) -> None:
+    h.queues["observe"] = [Outcome.ok(_obs("t1"))]
+    h.queues["speak"] = [Outcome.ok("bad"), Outcome.failed("ENGINE_ERROR", "login expired")]
+    out = h.run()
+    assert out.outcome == "failed" and out.code == "ENGINE_ERROR"
+    entry = h.audit()[-1]
+    assert entry["reason"] == "speak_error" and len(entry["violation"]) == 1
+
+
+@pytest.mark.parametrize("mode", ["raises", "none"])
+def test_post_failure_after_action_does_not_run_again(h: Harness, mode: str) -> None:
+    h.approve(status="approved")
+    h.queues["observe"] = [Outcome.ok(_obs())] * 2
+    if mode == "raises":
+        h.raise_on_post = True
+    else:
+        h.post_ok = False
+    h.run()
+    assert h.approved == ["RUN_IT"]
+    assert load_approvals(h.state_dir, JOB_ID, NOW)[0].status == "done"
+    h.raise_on_post = False
+    h.post_ok = True
+    h.run()
+    assert h.approved == ["RUN_IT"]
+
+
+def test_running_approval_is_not_run_and_reported(h: Harness) -> None:
+    h.approve(status="running")
+    h.queues["observe"] = [Outcome.ok(_obs())]
+    h.run()
+    assert h.approved == []
+    assert load_approvals(h.state_dir, JOB_ID, NOW)[0].status == "failed"
+    assert any("may or may not have run" in t and th == "thr-1" for t, th in h.posts)
+
+
+def test_approved_action_is_marked_running_while_it_runs(h: Harness) -> None:
+    h.approve(status="approved")
+    h.queues["observe"] = [Outcome.ok(_obs())]
+    seen: list[str] = []
+    h.on_approved = lambda: seen.append(
+        load_approvals(h.state_dir, JOB_ID, NOW)[0].status
+    )
+    h.run()
+    assert seen == ["running"]
+    assert load_approvals(h.state_dir, JOB_ID, NOW)[0].status == "done"

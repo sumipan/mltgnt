@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Fixed
+
+- Patrol approval: `is_approval` is true only when the text consists of approval words alone, so "not ok", "I do not approve this" and "is this ok?" no longer approve; `new_approval_id` avoids ids that match an approval or cancel word.
+- Patrol runs an approved action at most once: the approval becomes `running` before the action, a run that stopped in the middle is set to `failed` with an "interrupted" message instead of running again, and a failing result post is logged without changing the status. The approval status `running` is new.
+- A stamp on a patrol question whose approval was already settled by a text reply is ignored instead of showing "Chosen: ...".
+- A failing speak skill now fails the patrol job with its code and records reason `speak_error` instead of ending `ok` with `reply_invalid`.
+- Inbox offsets advance only past replies that were applied, so a reply that raises is no longer lost; it is warned about and retried.
+
 ## [0.158.2] - 2027-01-01
 
 ### Fixed

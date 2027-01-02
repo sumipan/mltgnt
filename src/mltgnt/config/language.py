@@ -288,14 +288,34 @@ def is_cancel_request(text: str, language: LanguagePack | None = None) -> bool:
     return False
 
 
+_QUESTION_MARKS = ("?", "\uff1f", "\u00bf", "\u061f")
+
+
 def is_approval(text: str, language: LanguagePack | None = None) -> bool:
-    """True when ``text`` contains an approval word and no cancel word."""
+    """True when ``text`` consists of approval words only.
+
+    False when the raw text contains a question mark (ASCII, fullwidth,
+    inverted or Arabic) or a cancel word. Otherwise the text is normalized, every match of
+    every approval word is removed, and the result is true only when at least
+    one approval word matched and nothing but whitespace is left. So "OK" and
+    "yes 👍" approve; "not ok", "is this ok?" and "ok?" do not.
+    """
     if language is None:
         language = get_language_pack()
-    normalized = _normalize(text)
-    return _contains_word(
-        normalized, language.approval_words
-    ) and not has_cancel_word(text, language)
+    if any(q in (text or "") for q in _QUESTION_MARKS):
+        return False
+    if has_cancel_word(text, language):
+        return False
+    rest = _normalize(text)
+    matched = False
+    for word in sorted(language.approval_words, key=len, reverse=True):
+        pat = _word_pattern(word)
+        if pat is None:
+            continue
+        rest, n = pat.subn(" ", rest)
+        if n:
+            matched = True
+    return matched and not rest.strip()
 
 
 def get_language_pack() -> LanguagePack:

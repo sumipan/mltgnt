@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import re
 import secrets
 from contextlib import contextmanager
 from dataclasses import dataclass, replace
@@ -13,6 +15,7 @@ from ghdag.io import file_lock
 
 from mltgnt.exceptions import MltgntError
 from mltgnt.config.language import (
+    get_language_pack,
     has_cancel_word,
     is_approval,
     is_cancel_request,
@@ -28,8 +31,11 @@ from mltgnt.patrol.rules import (
     QuietConfig,
     compute_ack_until,
 )
-from mltgnt.patrol.replies import read_replies
+import mltgnt.patrol.replies as _replies
 from mltgnt.scheduler.state import atomic_write_text
+
+
+_log = logging.getLogger(__name__)
 
 
 class PatrolStateError(MltgntError, ValueError):
@@ -278,11 +284,16 @@ def load_approvals(state_dir: Path, job_id: str, now: datetime) -> tuple[PatrolA
 def new_approval_id(state_dir: Path, job_id: str, now: datetime) -> str:
     """Pick an unused short approval ID that reads as neither OK nor cancel."""
     used = {a.approval_id for a in load_approvals(state_dir, job_id, now)}
+    words = get_language_pack().approval_words
     while True:
         candidate = "".join(
             secrets.choice(_APPROVAL_ID_ALPHABET) for _ in range(_APPROVAL_ID_LENGTH)
         )
-        if candidate in used or is_approval(candidate) or has_cancel_word(candidate):
+        if (
+            candidate in used
+            or has_cancel_word(candidate)
+            or any(mentions_word(candidate, w) for w in words)
+        ):
             continue
         return candidate
 
@@ -383,7 +394,10 @@ def set_approval_status(
     post_id: str,
     status: str,
     now: datetime,
+    *,
+    expect: str | None = None,
 ) -> PatrolApproval | None:
+    """Set an approval's status; with ``expect``, only when it currently equals it."""
     job_dir = _job_state_dir(state_dir, job_id)
     path = job_dir / "approvals.json"
     with _exclusive_lock(job_dir):
@@ -391,7 +405,7 @@ def set_approval_status(
         updated_list: list[PatrolApproval] = []
         found: PatrolApproval | None = None
         for appr in current:
-            if appr.post_id == post_id:
+            if appr.post_id == post_id and (expect is None or appr.status == expect):
                 found = replace(appr, status=status)
                 updated_list.append(found)
             else:
@@ -496,8 +510,13 @@ def _pick_replied_approval(
     thread_root: str | None,
     text: str,
     now: datetime,
+    replied_at: datetime | None = None,
 ) -> PatrolApproval | None:
-    in_space = [a for a in approvals if a.space == space]
+    in_space = [
+        a
+        for a in approvals
+        if a.space == space and (replied_at is None or a.created_at <= replied_at)
+    ]
 
     def is_open(appr: PatrolApproval) -> bool:
         return appr.status == "pending" and now < appr.expires_at
@@ -547,35 +566,54 @@ def ack_inbox_replies(
     inbox_dir: Path,
     now: datetime,
 ) -> tuple[AckReplyResult, ...]:
-    """Drain new inbox replies and apply same-day acks and approval updates."""
+    """Drain new inbox replies and apply same-day acks and approval updates.
+
+    Offsets advance only past replies that were applied; a reply that raises
+    stops the drain and is read again by the next run.
+    """
     if not inbox_dir.is_dir():
         return ()
     day = _local_day(now)
     job_dir = _job_state_dir(state_dir, job_id)
     since = day - timedelta(days=1)
+    offsets_path = job_dir / "inbox-offsets.json"
     with _exclusive_lock(job_dir):
-        offsets_path = job_dir / "inbox-offsets.json"
-        replies, new_offsets = read_replies(
-            inbox_dir,
-            _load_inbox_offsets(offsets_path),
-            since=since,
-        )
-        _write_inbox_offsets(job_dir, new_offsets)
+        offsets = _load_inbox_offsets(offsets_path)
+        entries, final_offsets = _replies._read_reply_entries(inbox_dir, offsets, since)
+    progress = dict(offsets)
     results: list[AckReplyResult] = []
-    for reply in replies:
-        reply_day = reply.at.astimezone(now.tzinfo).date()
-        if reply_day != day:
-            continue
-        results.append(
-            ack_reply_result(
-                state_dir,
-                job_id,
-                reply.space,
-                reply.thread,
-                now,
-                text=reply.text,
-            )
-        )
+    complete = True
+    try:
+        for reply, file_name, end in entries:
+            reply_day = reply.at.astimezone(now.tzinfo).date()
+            if reply_day == day:
+                try:
+                    results.append(
+                        _ack_reply(
+                            state_dir,
+                            job_id,
+                            reply.space,
+                            reply.thread,
+                            now,
+                            text=reply.text,
+                            replied_at=reply.at,
+                        )
+                    )
+                except Exception as exc:  # noqa: BLE001 - keep progress, report, stop
+                    complete = False
+                    _log.warning(
+                        "[patrol replies] could not apply reply in %s at byte offset %d: %s; "
+                        "fix or delete that inbox line; this reply and later ones "
+                        "are retried on the next run",
+                        inbox_dir / file_name,
+                        end,
+                        exc,
+                    )
+                    break
+            progress[file_name] = end
+    finally:
+        with _exclusive_lock(job_dir):
+            _write_inbox_offsets(job_dir, final_offsets if complete else progress)
     return tuple(results)
 
 
@@ -589,6 +627,21 @@ def ack_reply_result(
     text: str | None = None,
 ) -> AckReplyResult:
     """Record same-day ack for targets linked to a patrol post; report approval use."""
+    return _ack_reply(
+        state_dir, job_id, space, thread, now, text=text, replied_at=None
+    )
+
+
+def _ack_reply(
+    state_dir: Path,
+    job_id: str,
+    space: str,
+    thread: str | None,
+    now: datetime,
+    *,
+    text: str | None,
+    replied_at: datetime | None,
+) -> AckReplyResult:
     job_dir = _job_state_dir(state_dir, job_id)
     approval_id: str | None = None
     with _exclusive_lock(job_dir):
@@ -628,11 +681,24 @@ def ack_reply_result(
                 else ()
             )
             chosen = _pick_replied_approval(
-                approvals, space=space, thread_root=thread_root, text=text, now=now
+                approvals,
+                space=space,
+                thread_root=thread_root,
+                text=text,
+                now=now,
+                replied_at=replied_at,
             )
+            rest = text
+            if chosen is not None:
+                rest = re.sub(
+                    rf"(?<![A-Za-z0-9]){re.escape(chosen.approval_id)}(?![A-Za-z0-9])",
+                    " ",
+                    text,
+                    flags=re.IGNORECASE,
+                )
             if is_cancel_request(text):
                 new_status = "rejected"
-            elif is_approval(text):
+            elif is_approval(rest):
                 new_status = "approved"
             else:
                 new_status = None

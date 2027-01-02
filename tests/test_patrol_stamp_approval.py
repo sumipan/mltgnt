@@ -425,3 +425,52 @@ def test_without_ask_client_posts_no_ask(
     )
     assert [a for a in ask_store.load(patrol_now) if a.status == "open"] == []
     assert load_approvals(state_dir, "patrol-job", patrol_now)[0].status == "pending"
+
+def test_stamp_after_text_answer_does_not_claim_choice(
+    tmp_path: Path, patrol_now: datetime, registry: dict[str, SkillMeta]
+) -> None:
+    client = FakeMediaClient()
+    state_dir = tmp_path / "state"
+    calls: list[tuple[str, str]] = []
+    _run_patrol(
+        tmp_path, client=client, now=patrol_now, registry=registry,
+        run_approved_calls=calls,
+    )
+    ask = [a for a in patrol_ask_store(state_dir).load(patrol_now) if a.status == "open"][0]
+    approval_id, _post_id, thread_id = _latest_approval(tmp_path, patrol_now)
+    ack_reply_result(
+        state_dir, "patrol-job", "general", thread_id, patrol_now,
+        text=f"cancel {approval_id}",
+    )
+    hook = patrol_reaction_hook(state_dir, client, clock=lambda: patrol_now)
+    hook(
+        MediaReaction(
+            space_id="general", message_id=ask.message_id,
+            name="white_check_mark", author="user-1",
+        )
+    )
+    assert client.updates == []
+    still = [a for a in patrol_ask_store(state_dir).load(patrol_now) if a.message_id == ask.message_id]
+    assert still[0].status == "open"
+    assert load_approvals(state_dir, "patrol-job", patrol_now)[0].status == "rejected"
+
+
+@pytest.mark.parametrize("text", ["not ok", "I do not approve this", "is this ok?"])
+def test_refusal_text_does_not_run_on_next_patrol(
+    tmp_path: Path, patrol_now: datetime, registry: dict[str, SkillMeta], text: str
+) -> None:
+    client = FakeMediaClient()
+    state_dir = tmp_path / "state"
+    calls: list[tuple[str, str]] = []
+    _run_patrol(
+        tmp_path, client=client, now=patrol_now, registry=registry,
+        run_approved_calls=calls,
+    )
+    _aid, _pid, thread_id = _latest_approval(tmp_path, patrol_now)
+    ack_reply_result(state_dir, "patrol-job", "general", thread_id, patrol_now, text=text)
+    _run_patrol(
+        tmp_path, client=client, now=patrol_now + timedelta(minutes=5),
+        registry=registry, run_approved_calls=calls,
+    )
+    assert calls == []
+    assert load_approvals(state_dir, "patrol-job", patrol_now)[0].status == "pending"
