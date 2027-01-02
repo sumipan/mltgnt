@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone, UTC
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from ghdag.io import append_jsonl
+from ghdag.io import append_jsonl, file_lock
 
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt._jsonl_lines import numbered_jsonl_lines
@@ -98,6 +98,10 @@ def session_path(conversation_id: str) -> Path:
     return sessions_dir() / f"{id_map.storage_key(conversation_id)}.jsonl"
 
 
+def _log_lock_path(conversation_id: str) -> Path:
+    return sessions_dir() / f".{id_map.storage_key(conversation_id)}.lock"
+
+
 def _ledger_path(key: str) -> Path:
     return _ledger_dir() / f"{key}.json"
 
@@ -159,7 +163,8 @@ def append_turn(
     }
     if entry["persona"] is None:
         del entry["persona"]
-    append_jsonl(path, entry)
+    with file_lock(_log_lock_path(conversation_id)):
+        append_jsonl(path, entry)
 
 
 def read_entries(path: Path) -> tuple[list[dict], list[int]]:

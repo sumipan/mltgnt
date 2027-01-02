@@ -187,6 +187,26 @@ def _parse_payload(
     return None, "unreadable"
 
 
+def _fence_marker(line: str) -> tuple[str, int] | None:
+    """Return (char, length) when *line* opens a code fence, else None."""
+    stripped = line.lstrip()
+    if not stripped or stripped[0] not in "`~":
+        return None
+    ch = stripped[0]
+    count = len(stripped) - len(stripped.lstrip(ch))
+    if count < 3:
+        return None
+    if ch == "`" and "`" in stripped[count:]:
+        return None
+    return ch, count
+
+
+def _closes_fence(line: str, opener: tuple[str, int]) -> bool:
+    ch, count = opener
+    stripped = line.strip()
+    return len(stripped) >= count and stripped == ch * len(stripped)
+
+
 def split_declarations(
     text: str,
     skills: dict[str, SkillMeta],
@@ -203,8 +223,19 @@ def split_declarations(
 
     # keepends: removing a line must not alter the remaining line endings
     # (e.g. a trailing newline or CRLF); only the declaration lines go away.
+    fence: tuple[str, int] | None = None
     for chunk in (text or "").splitlines(keepends=True):
         line = chunk.splitlines()[0] if chunk.splitlines() else ""
+        if fence is not None:
+            body_lines.append(chunk)
+            if _closes_fence(line, fence):
+                fence = None
+            continue
+        opener = _fence_marker(line)
+        if opener is not None:
+            fence = opener
+            body_lines.append(chunk)
+            continue
         matched = _match_declaration_line(line_re, line)
         if matched is None:
             body_lines.append(chunk)

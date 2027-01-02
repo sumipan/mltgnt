@@ -702,6 +702,20 @@ def _append_pipeline_status_order_hint(prompt: str, meta: SkillMeta) -> str:
     )
 
 
+def _unreadable_line(name: str) -> str:
+    return f"{name}: unreadable payload"
+
+
+def _with_unreadable_lines(body: str, lines: list) -> str:
+    """Append a reason line for each unreadable run-less line, in line order."""
+    reasons = [_unreadable_line(line.declaration.name) for line in lines]
+    if not reasons:
+        return body
+    joined = "\n\n".join(reasons)
+    base = body.rstrip()
+    return f"{base}\n\n{joined}" if base else joined
+
+
 def _runless_declarations_from_text(
     text: str,
     meta: SkillMeta,
@@ -714,7 +728,10 @@ def _runless_declarations_from_text(
     runless: list[DeclaredLine] = [
         line for line in found if not line.declaration.run and line.mark == "ok"
     ]
-    return body, tuple(runless)
+    unreadable = [
+        line for line in found if not line.declaration.run and line.mark == "unreadable"
+    ]
+    return _with_unreadable_lines(body, unreadable), tuple(runless)
 
 
 def _process_run_declarations_outcome(
@@ -769,7 +786,7 @@ def _process_run_declarations_outcome(
                     declaration=line.declaration.name,
                 )
         elif result.status == "unreadable":
-            extras.append(f"{line.declaration.name}: unreadable payload")
+            extras.append(_unreadable_line(line.declaration.name))
         elif result.status == "done" and result.text:
             handler_body, nested = _runless_declarations_from_text(result.text, meta)
             extra_decls.extend(nested)
@@ -815,6 +832,12 @@ def _outcome_from_output(
         if not line.declaration.run and line.mark == "ok"
     )
 
+    unreadable_runless = [
+        line
+        for line in declarations
+        if not line.declaration.run and line.mark == "unreadable"
+    ]
+
     if meta.declarations and decl_context is not None and run_lines:
         decl_outcome = _process_run_declarations_outcome(
             job,
@@ -833,6 +856,7 @@ def _outcome_from_output(
         body = decl_outcome.body
         runless_decls = runless_decls + decl_outcome.declarations
 
+    body = _with_unreadable_lines(body, unreadable_runless)
     return Outcome.ok(body, status=status, declarations=runless_decls)
 
 

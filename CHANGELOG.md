@@ -31,6 +31,7 @@
 - An error while skills are discovered during a reload (for example an unreadable skills directory) is logged and the previous jobs and skills are kept, instead of ending the scheduler thread.
 - With `--json`, the four commands that take it now print the error as one JSON line on stdout (`{"error": {"code", "message", "hint"}}`) as well as on stderr, and a titles file that is not UTF-8 is reported as an error instead of a traceback.
 - An unknown persona name or alias, a missing persona file and a missing persona directory now raise `PersonaNotFoundError` (code `PERSONA_NOT_FOUND`, always with a hint listing the available personas or naming `persona_dir`). It subclasses `FileNotFoundError`, so existing handlers keep working.
+- Turns appended while `compact()` rewrites a conversation log, or while another compaction of the same conversation runs, are no longer lost: `append_turn()` now takes the same sidecar lock as `compact()`, and an overlapped compaction skips with a `session_compaction_skipped` audit record (`reason: log_changed`).
 - `load_persona_phrases` keeps list values of `ops.phrases` (the non-blank string items) instead of dropping them.
 - `commit_paths` checks `git add`: a failure such as a present `index.lock` is logged at error level with the git message instead of ending silently as "nothing to commit", and paths already staged as deleted no longer break the add.
 - `snapshot` reports the new path of a staged rename (and the old path as removed), so a renamed note is committed.

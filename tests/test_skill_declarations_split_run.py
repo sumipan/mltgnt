@@ -466,3 +466,45 @@ def test_parse_continue_turn_invalid(item):
         parse_declaration_item(item)
     assert ei.value.code == "SKILL_DECLARATION_INVALID"
     assert ei.value.hint
+
+
+# Fenced code blocks
+
+
+def _note_skill(tmp_path: Path) -> dict[str, SkillMeta]:
+    return _skills(_skill(tmp_path, "s", Declaration(name="NOTE", run=(), payload="text")))
+
+
+def test_fence_keeps_declaration_in_body(tmp_path):
+    text = "a\n```\nNOTE: quoted\n```\nNOTE: real\n"
+    body, found = split_declarations(text, _note_skill(tmp_path))
+    assert body == "a\n```\nNOTE: quoted\n```\n"
+    assert [f.payload for f in found] == ["real"]
+
+
+def test_tilde_fence_with_info_string(tmp_path):
+    text = "~~~text\nNOTE: quoted\n~~~\n"
+    body, found = split_declarations(text, _note_skill(tmp_path))
+    assert body == text
+    assert found == []
+
+
+def test_longer_fence_not_closed_by_shorter(tmp_path):
+    text = "````\n```\nNOTE: quoted\n```\n````\nNOTE: real\n"
+    body, found = split_declarations(text, _note_skill(tmp_path))
+    assert body == "````\n```\nNOTE: quoted\n```\n````\n"
+    assert [f.payload for f in found] == ["real"]
+
+
+def test_unclosed_fence_runs_to_end(tmp_path):
+    text = "```\nNOTE: one\nNOTE: two\n"
+    body, found = split_declarations(text, _note_skill(tmp_path))
+    assert body == text
+    assert found == []
+
+
+def test_inline_backticks_outside_fence_still_match_and_crlf_kept(tmp_path):
+    text = "a\r\n`NOTE: hi`\r\nb\r\n"
+    body, found = split_declarations(text, _note_skill(tmp_path))
+    assert body == "a\r\nb\r\n"
+    assert [f.payload for f in found] == ["hi"]
