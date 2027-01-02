@@ -9,10 +9,13 @@ List personas in a directory and resolve names (including aliases).
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 from mltgnt.config.language import get_language_pack
 from mltgnt.exceptions import PersonaNotFoundError
+
+logger = logging.getLogger(__name__)
 
 EXCLUDE_STEMS: frozenset[str] = frozenset()
 
@@ -48,7 +51,10 @@ def resolve_with_alias(
     """Resolve a persona file path by name or alias.
 
     1. Return `<persona_dir>/<name>.md` if it exists
-    2. Otherwise scan all persona aliases for a match
+    2. Otherwise scan all persona aliases for a match. Files that cannot be
+       read (OSError) or parsed (PersonaValidationError) are skipped with a
+       warning on logger ``mltgnt.persona.registry``; step 1 does not read
+       the file, so loading a broken persona by its own name still raises
 
     Args:
         exclude_stems: Stems to skip. When None falls back to the current pack's
@@ -71,6 +77,7 @@ def resolve_with_alias(
         )
 
     # Alias scan (read frontmatter of all files)
+    from mltgnt.persona import PersonaValidationError
     from mltgnt.persona.loader import _read_persona_file
 
     for p in sorted(persona_dir.iterdir()):
@@ -87,7 +94,15 @@ def resolve_with_alias(
             aliases = list(aliases_raw) if isinstance(aliases_raw, list) else []
             if name in aliases:
                 return p
-        except OSError:
+        except (PersonaValidationError, OSError) as e:
+            hint = getattr(e, "hint", None) or type(e).__name__
+            logger.warning(
+                "persona alias lookup skipped %s: %s (%s); "
+                "its aliases are ignored until the file is fixed or removed",
+                p,
+                e,
+                hint,
+            )
             continue
 
     raise PersonaNotFoundError(

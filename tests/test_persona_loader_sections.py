@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 
 import pytest
@@ -134,18 +135,88 @@ def test_unreadable_persona_file_errors(tmp_path: Path, data: bytes, message: st
     assert info.value.hint
 
 
-@pytest.mark.parametrize(
-    "data",
-    [b"---\npersona: [unclosed\n---\n", b"\xff\xfe\x00bad"],
-)
-def test_alias_scan_names_unreadable_file(tmp_path: Path, data: bytes) -> None:
-    bad = _write_bytes(tmp_path, "aaa.md", data)
+BROKEN_CASES = [
+    (b"---\npersona: [unclosed\n---\n", "invalid YAML"),
+    (b"\xff\xfe\x00bad", "not UTF-8 text"),
+    (b"## Tone\nx\n", "no YAML frontmatter"),
+    (b"---\n- a\n- b\n---\n", "not a mapping"),
+]
+
+ALIAS_LOGGER = "mltgnt.persona.registry"
+
+
+def _write_zed(tmp_path: Path) -> None:
     (tmp_path / "zed.md").write_text(
         "---\npersona:\n  name: zed\n  aliases: [zz]\n---\n", encoding="utf-8"
     )
+
+
+@pytest.mark.parametrize(("data", "reason"), BROKEN_CASES)
+def test_alias_scan_skips_broken_file_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, data: bytes, reason: str
+) -> None:
+    bad = _write_bytes(tmp_path, "aaa.md", data)
+    _write_zed(tmp_path)
+    with caplog.at_level(logging.WARNING, logger=ALIAS_LOGGER):
+        persona = load_persona("zz", persona_dir=tmp_path)
+    assert persona.name == "zed"
+    msgs = [
+        r.getMessage()
+        for r in caplog.records
+        if r.name == ALIAS_LOGGER and r.levelno == logging.WARNING
+    ]
+    assert any(str(bad) in m and reason in m for m in msgs)
+
+
+@pytest.mark.parametrize(("data", "reason"), BROKEN_CASES)
+def test_alias_scan_unknown_name_is_not_found_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, data: bytes, reason: str
+) -> None:
+    from mltgnt.exceptions import PersonaNotFoundError
+
+    bad = _write_bytes(tmp_path, "aaa.md", data)
+    _write_zed(tmp_path)
+    with caplog.at_level(logging.WARNING, logger=ALIAS_LOGGER):
+        with pytest.raises(PersonaNotFoundError) as info:
+            load_persona("nobody", persona_dir=tmp_path)
+    assert info.value.code == "PERSONA_NOT_FOUND"
+    assert any(
+        r.name == ALIAS_LOGGER and r.levelno == logging.WARNING and str(bad) in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_alias_scan_skips_oserror_with_warning(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    bad = _write_bytes(tmp_path, "aaa.md", b"---\npersona:\n  name: aaa\n---\n")
+    _write_zed(tmp_path)
+    original = Path.read_text
+
+    def fake_read_text(self: Path, *args: object, **kwargs: object) -> str:
+        if self == bad:
+            raise PermissionError("denied")
+        return original(self, *args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "read_text", fake_read_text)
+    with caplog.at_level(logging.WARNING, logger=ALIAS_LOGGER):
+        persona = load_persona("zz", persona_dir=tmp_path)
+    assert persona.name == "zed"
+    assert any(
+        r.name == ALIAS_LOGGER
+        and r.levelno == logging.WARNING
+        and str(bad) in r.getMessage()
+        and "denied" in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_direct_lookup_of_broken_file_still_raises(tmp_path: Path) -> None:
+    _write_bytes(tmp_path, "aaa.md", b"---\npersona: [unclosed\n---\n")
+    _write_zed(tmp_path)
     with pytest.raises(PersonaValidationError) as info:
-        load_persona("zz", persona_dir=tmp_path)
-    assert str(bad) in str(info.value)
+        load_persona("aaa", persona_dir=tmp_path)
+    assert info.value.code == "PERSONA_INVALID"
     assert info.value.hint
 
 
