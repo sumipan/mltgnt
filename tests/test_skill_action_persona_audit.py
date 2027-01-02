@@ -131,7 +131,7 @@ def _persona(
 ) -> Path:
     pdir = tmp_path / "personas"
     pdir.mkdir(exist_ok=True)
-    skills_line = f"  skills: [{', '.join(skills)}]\n" if skills else ""
+    skills_line = f"  skills: [{', '.join(skills)}]\n" if skills is not None else ""
     (pdir / f"{name}.md").write_text(
         f"---\npersona:\n  name: {name}\nops:\n  engine: {PERSONA_ENGINE}\n"
         f"  model: {PERSONA_MODEL}\n{skills_line}---\n{PERSONA_BODY}",
@@ -486,5 +486,31 @@ def test_job_does_not_change_the_persona_skills_list(
     listed = ["other"]
     assert _job_tool_selection(listed, "demo") == frozenset({"other", "demo"})
     assert listed == ["other"]
-    assert _job_tool_selection([], "demo") is None
+    assert _job_tool_selection([], "demo") == frozenset({"demo"})
     assert _job_tool_selection(None, "demo") is None
+
+
+def test_job_allowed_tools_with_empty_persona_list_hold_only_running_skill(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.append("done")
+    _reg, run = _run_selection(tmp_path, repo_root, _assembled_engine(), [])
+    assert run().outcome == "ok"
+    allowed = " ".join(fake.steps[0].permission.allowed_tools)
+    assert "Bash(demo-say" in allowed
+    assert "other-say" not in allowed
+    assert "stranger-say" not in allowed
+
+
+def test_job_command_tool_with_empty_persona_list_runs_only_running_skill(
+    tmp_path, repo_root, fake, monkeypatch
+):
+    _roots_setup(tmp_path, monkeypatch)
+    fake.replies.extend([_call("demo-say"), _call("other-say"), "final"])
+    reg, run = _run_selection(tmp_path, repo_root, _command_engine(), [])
+    reg["demo"].commands[0] = SkillCommand(name="demo-say", run=("printf", "demo-out"))
+    reg["other"].commands[0] = SkillCommand(name="other-say", run=("printf", "other-out"))
+    run()
+    assert "demo-out" in fake.steps[1].prompt
+    assert all("other-out" not in st.prompt for st in fake.steps)

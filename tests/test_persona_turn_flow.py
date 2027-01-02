@@ -751,6 +751,58 @@ def test_turn_context_skills_intersect_persona_list(tmp_path):
     assert "CTX-a" not in prompt and "CTX-c" not in prompt
 
 
+def _empty_skills_persona(tmp_path, engine="claude"):
+    directory = tmp_path / "personas"
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "alpha.md").write_text(
+        f"---\npersona:\n  name: alpha\nops:\n  engine: {engine}\n  skills: []\n---\n"
+        f"{_PERSONA_BODY}",
+        encoding="utf-8",
+    )
+    return directory
+
+
+@pytest.mark.parametrize("ctx", [None, {"a"}])
+def test_turn_context_empty_persona_list_runs_nothing(tmp_path, ctx):
+    _ctx_skills(tmp_path, "a", "b")
+    directory = _empty_skills_persona(tmp_path)
+    prompt = _prompt(tmp_path, directory, turn_context_skills=ctx)
+    assert "CTX-a" not in prompt and "CTX-b" not in prompt
+
+
+def test_chat_permission_empty_persona_list_has_no_skill_command(tmp_path):
+    engine = next(
+        e for e in ENGINE_SPECS if not uses_command_tools(e) and e != "shell"
+    )
+    roots = _roots(tmp_path)
+    _write_command_skill(roots.host, "demo-cmd")
+    directory = _empty_skills_persona(tmp_path, engine)
+    fake = FakeEnqueue()
+    handler = _handler(_config(tmp_path, directory), fake)
+    from mltgnt.persona import load_persona
+
+    persona = load_persona("alpha", persona_dir=directory)
+    permission = handler._job_permission(persona, engine)
+    assert permission is not None
+    assert not any("demo-cmd" in t for t in permission.allowed_tools)
+
+
+def test_command_tools_empty_persona_list_offers_nothing(tmp_path):
+    engine = _command_tool_engine()
+    roots = _roots(tmp_path)
+    _write_command_skill(roots.host, "demo-cmd")
+    directory = _empty_skills_persona(tmp_path, engine)
+    fake = FakeEnqueue()
+    handler = _handler(_config(tmp_path, directory), fake)
+    from mltgnt.persona import load_persona
+
+    persona = load_persona("alpha", persona_dir=directory)
+    assert not handler._command_tools(persona, engine)
+    handler.handle(_turn())
+    assert "mltgnt-tool" not in fake.calls[0].prompt
+    assert "demo-cmd" not in fake.calls[0].prompt
+
+
 def test_turn_context_skills_plain_str_rejected(tmp_path, persona_dir):
     with pytest.raises(ConfigError) as exc:
         PersonaTurnHandler(_config(tmp_path, persona_dir), turn_context_skills="a")

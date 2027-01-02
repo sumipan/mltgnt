@@ -17,7 +17,7 @@ FM structure:
         icon_url: str
       engine: str
       model: str
-      skills: list[str]
+      skills: list[str]  # optional. Absent = all skills; [] = no skills
       phrases: dict
 """
 
@@ -71,7 +71,7 @@ class PersonaFM:
     # ops namespace
     engine: str = ""
     model: str = ""
-    skills: list[str] = field(default_factory=list)
+    skills: list[str] | None = None
     slack_username: str | None = None
     slack_icon_emoji: str | None = None
     slack_icon_url: str | None = None
@@ -215,7 +215,8 @@ def parse_fm(meta: dict[str, Any], file_stem: str = "") -> PersonaFM:
     ops_ns = ops_ns if isinstance(ops_ns, dict) else {}
     engine = _str_or_none(ops_ns.get("engine")) or ""
     model = _str_or_none(ops_ns.get("model")) or ""
-    skills = list(ops_ns.get("skills") or [])
+    raw_skills = ops_ns.get("skills")
+    skills = None if "skills" not in ops_ns else list(raw_skills)
     slack_ops = ops_ns.get("slack")
     slack_ops = slack_ops if isinstance(slack_ops, dict) else {}
     slack_username = _str_or_none(slack_ops.get("username"))

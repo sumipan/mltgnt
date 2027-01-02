@@ -423,9 +423,10 @@ def _job_tool_selection(
 ) -> frozenset[str] | None:
     """Skills whose commands a scheduled job may use: the persona's list plus the running skill.
 
-    ``None`` (no list or an empty list) keeps meaning "all skills".
+    ``None`` (key absent) means all skills. A list, also an empty one, means that
+    list plus the running skill.
     """
-    if not persona_skills:
+    if persona_skills is None:
         return None
     return frozenset(persona_skills) | {skill_name}
 

@@ -967,11 +967,11 @@ class PersonaTurnHandler:
         if roots is None:
             return None
         skills = discover(paths=[roots.host / "skills"])
-        persona_skills = persona.fm.skills or None
+        persona_skills = persona.fm.skills
         return assemble_job_permission_if_roots(engine, skills, persona_skills)
 
     def _turn_context(self, persona, turn: TurnInput) -> str:
-        persona_skills = persona.fm.skills or None
+        persona_skills = persona.fm.skills
         if self._turn_context_skills is None:
             allowed: Collection[str] | None = persona_skills
         elif persona_skills is None:
@@ -1004,7 +1004,7 @@ class PersonaTurnHandler:
         if not uses_command_tools(engine):
             return None
         skills = discover(paths=[roots.host / "skills"])
-        persona_skills = persona.fm.skills or None
+        persona_skills = persona.fm.skills
         return skill_command_tools(skills, persona_skills)
 
     def _run_llm(

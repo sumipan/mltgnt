@@ -17,7 +17,9 @@ __all__ = [
     "uses_command_tools",
 ]
 
-# Default file-operation tools; host commands are declared via skill ``commands``.
+# Tools that are always allowed, whatever the persona's skills. The skill list is
+# not a sandbox: ``find`` (``-exec``), ``git`` (aliases, hooks) and ``rm`` can run
+# programs or delete files that no skill declared.
 _DEFAULT_FILE_TOOLS: tuple[str, ...] = (
     "Read",
     "Edit",
@@ -137,6 +139,9 @@ def persona_permission(
     permission. It does not read host roots. Raises ``MltgntError`` with code
     ``PERMISSION_ENGINE_UNSUPPORTED`` for an engine without assembled-permission
     support.
+
+    ``persona_skills=None`` means all skills; an empty collection means no skill
+    commands and no capability tools.
     """
     if not _engine_supports_assembled_permission(engine):
         raise MltgntError(
@@ -162,7 +167,9 @@ def assemble_job_permission_if_roots(
     Use this for the same behavior as mltgnt's own chat turns and scheduled skill
     jobs: no permission without host roots. With host roots set, it returns
     ``persona_permission(engine, skills, persona_skills)``, so the same rules and
-    the same ``PERMISSION_ENGINE_UNSUPPORTED`` error apply.
+    the same ``PERMISSION_ENGINE_UNSUPPORTED`` error apply. ``persona_skills=None``
+    means all skills; an empty collection means no skill commands and no
+    capability tools.
     """
     if get_host_roots() is None:
         return None

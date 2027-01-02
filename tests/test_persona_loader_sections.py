@@ -284,3 +284,14 @@ def test_not_found_caught_as_file_not_found_and_mltgnt_error(tmp_path: Path) -> 
     except MltgntError:
         caught.append("mltgnt")
     assert caught == ["fnf", "mltgnt"]
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [("", None), ("  skills: []\n", []), ("  skills: [a, b]\n", ["a", "b"])],
+)
+def test_ops_skills_absent_empty_and_listed(tmp_path: Path, line: str, expected) -> None:
+    (tmp_path / "zed.md").write_text(
+        f"---\npersona:\n  name: zed\nops:\n  engine: claude\n{line}---\n", encoding="utf-8"
+    )
+    assert load_persona("zed", persona_dir=tmp_path).fm.skills == expected
