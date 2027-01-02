@@ -138,10 +138,10 @@ def test_text_reply_listed_author(tmp_path, registry, text, expected) -> None:
 def _word(kind: str) -> str:
     from mltgnt.config.language import is_approval, is_cancel_request
 
-    for cand in ("ok", "OK", "approve", "承認", "はい", "yes", "lgtm"):
+    for cand in ("ok", "OK", "approve", "\u627f\u8a8d", "\u306f\u3044", "yes", "lgtm"):
         if kind == "ok" and is_approval(cand):
             return cand
-    for cand in ("cancel", "キャンセル", "中止", "no", "reject"):
+    for cand in ("cancel", "\u30ad\u30e3\u30f3\u30bb\u30eb", "\u4e2d\u6b62", "no", "reject"):
         if kind == "cancel" and is_cancel_request(cand):
             return cand
     raise AssertionError("no word")
