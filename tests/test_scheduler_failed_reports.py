@@ -276,7 +276,7 @@ def test_failed_report_post_is_a_failed_job(tmp_path, caplog):
         run_tick(sched)
     p = paths(tmp_path)
     assert p.failed_path("r", DAY).is_file()
-    assert "POST_FAILED" in p.failed_path("r", DAY).read_text(encoding="utf-8") or "not posted" in p.failed_path("r", DAY).read_text(encoding="utf-8")
+    assert "POST_FAILED" in p.failed_path("r", DAY).read_text(encoding="utf-8")
     assert not p.done_path("r", DAY).exists()
     files = kept_files(tmp_path)
     assert len(files) == 1

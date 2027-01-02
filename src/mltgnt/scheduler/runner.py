@@ -587,7 +587,7 @@ class PersonaScheduler(BaseRunner):
             )
         _log.error("report post failed: %s; report text kept in %s", job.id, kept)
         if marks_state:
-            self._mark_failed(job, d, reason=detail[:400])
+            self._mark_failed(job, d, reason=f"POST_FAILED {detail}"[:400])
         fail_text = (
             f"[schedule] Job failed `{job.id}`\n"
             f"```\nPOST_FAILED\n{detail[-400:]}\n```"
