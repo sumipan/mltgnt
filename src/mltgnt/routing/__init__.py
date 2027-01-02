@@ -29,6 +29,13 @@ class SpacePersonaEntry:
     role: Literal["primary", "secondary"]
     nickname: str  # call name (use persona.name when slack_nickname is None)
 
+    def __post_init__(self) -> None:
+        if self.role not in ("primary", "secondary"):
+            raise ConfigError(
+                f"unknown SpacePersonaEntry role: {self.role!r}",
+                hint="role must be one of primary, secondary",
+            )
+
 
 def load_channel_persona_map(
     persona_loader: Callable[[], list],

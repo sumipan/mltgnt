@@ -216,6 +216,16 @@ def test_poll_skips_invalid_rows_and_keeps_valid_ones(hub, transport):
     assert transport.poll("lobby", None) == ([_msg("ok", "fine")], "c")
 
 
+def test_poll_skips_unknown_kind_row_with_warning(hub, transport, caplog):
+    bad = {**_msg("bad", "x").to_row(), "kind": "bogus"}
+    hub.reply(200, {"messages": [bad, _msg("ok", "fine").to_row()], "cursor": "c"})
+    with caplog.at_level("WARNING"):
+        result = transport.poll("lobby", None)
+    assert result == ([_msg("ok", "fine")], "c")
+    warnings = [r for r in caplog.records if "invalid poll row" in r.getMessage()]
+    assert len(warnings) == 1
+
+
 @pytest.mark.parametrize(
     "payload",
     [

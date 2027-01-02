@@ -119,6 +119,16 @@ class PersonaConfig:
     exclude_stems: frozenset[str] = frozenset()
 
 
+def _check_not_negative(owner: str, field: str, value: float | None) -> None:
+    if value is None:
+        return
+    if value < 0:
+        raise ConfigError(
+            f"{owner}.{field} must be 0 or greater, got {value!r}",
+            hint=f"{field}: set 0 or a positive number",
+        )
+
+
 @dataclass(frozen=True)
 class ConversationConfig:
     """Conversation-layer storage paths and thresholds (queue, session, ledger).
@@ -137,6 +147,10 @@ class ConversationConfig:
     max_queued: int = 20
     cleanup_ttl_days: int = 14
     thread_persona_ttl_days: int = 30
+
+    def __post_init__(self) -> None:
+        for name in ("stale_after_sec", "max_queued", "cleanup_ttl_days", "thread_persona_ttl_days"):
+            _check_not_negative("ConversationConfig", name, getattr(self, name))
 
 
 @dataclass(frozen=True)
@@ -164,6 +178,19 @@ class MemoryConfig:
     global_dream_exclude_personas: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
+        for name in (
+            "inject_max_bytes",
+            "inject_max_entries",
+            "preferences_max_bytes",
+            "lock_timeout_sec",
+            "lock_stale_threshold_sec",
+            "raw_days",
+            "mid_weeks",
+            "compact_threshold_bytes",
+            "compact_target_bytes",
+            "commit_debounce_sec",
+        ):
+            _check_not_negative("MemoryConfig", name, getattr(self, name))
         global _LOCK_STALE_WARNED
         if self.lock_stale_threshold_sec is not None and not _LOCK_STALE_WARNED:
             _LOCK_STALE_WARNED = True

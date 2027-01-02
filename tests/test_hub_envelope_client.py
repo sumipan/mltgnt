@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 
+from mltgnt.exceptions import HubMessageError
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.hub import (
     HubAddress,
@@ -322,6 +323,15 @@ def test_revision_to_patch_body_rejects_incomplete():
         HubRevision(kind="status").to_patch_body()
     with pytest.raises(ValueError):
         HubRevision(kind="status", status="nope").to_patch_body()  # type: ignore[arg-type]
+
+
+def test_revision_rejects_unknown_kind_and_status_at_construction():
+    with pytest.raises(HubMessageError) as k:
+        HubRevision(kind="bogus")  # type: ignore[arg-type]
+    assert "status, update" in k.value.hint
+    with pytest.raises(HubMessageError) as s:
+        HubRevision(kind="status", status="bogus")  # type: ignore[arg-type]
+    assert "done" in s.value.hint
 
 
 @pytest.mark.parametrize(

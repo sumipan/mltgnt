@@ -38,7 +38,7 @@ CASES = [
     ("address", lambda: HubAddress("h", "a/b"), "invalid persona: 'a/b'"),
     ("display", lambda: HubDisplay(name="  "), "invalid display name: '  '"),
     ("display_map", lambda: HubDisplay.from_mapping({"x": 1}), "invalid display mapping: {'x': 1}"),
-    ("to_row", lambda: _msg(kind="bogus").to_row(), "unknown kind: 'bogus'"),
+    ("construct", lambda: _msg(kind="bogus"), "unknown kind: 'bogus'"),
     (
         "post_body",
         lambda: HubMessage.from_post_body(

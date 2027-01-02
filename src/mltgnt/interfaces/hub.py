@@ -29,6 +29,8 @@ HUMAN_PERSONA_AUTHOR = "user"
 
 _IDENTIFIER_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
 _HUB_KINDS = frozenset({"message", "status", "update"})
+_REVISION_KINDS = frozenset({"update", "status"})
+_STATUS_VALUES = frozenset(m.value for m in Status)
 _DISPLAY_NAME_MAX = 80
 _ICON_URL_MAX = 2048
 _DISPLAY_KEYS = frozenset({"name", "icon_url"})
@@ -270,12 +272,27 @@ class HubMessage:
     status: str | None
     display: HubDisplay | None = None
 
+    def __post_init__(self) -> None:
+        if self.kind not in _HUB_KINDS:
+            raise HubMessageError(f"unknown kind: {self.kind!r}", hint=_KIND_HINT)
+        if self.status is not None and self.status not in _STATUS_VALUES:
+            raise HubMessageError(f"invalid status: {self.status!r}", hint=_STATUS_HINT)
+
+    @classmethod
+    def _received(cls, status: str | None, **fields: Any) -> HubMessage:
+        """Build a message from a received row or post body.
+
+        Every field is checked as in direct construction except ``status``: an
+        unknown status string from a newer peer is kept as is, so the row is not dropped.
+        """
+        msg = cls(status=None, **fields)
+        object.__setattr__(msg, "status", status)
+        return msg
+
     def to_row(self) -> dict[str, Any]:
         validate_identifier(self.room, field="room")
         if self.hop < 0:
             raise HubMessageError(f"invalid hop: {self.hop}", hint="hop must be a non-negative integer")
-        if self.kind not in _HUB_KINDS:
-            raise HubMessageError(f"unknown kind: {self.kind!r}", hint=_KIND_HINT)
         row: dict[str, Any] = {
             "message_id": self.id,
             "author": format_author(self.sender),
@@ -369,7 +386,8 @@ class HubMessage:
         origin_id = body.get("origin_id")
         if origin_id is not None and not isinstance(origin_id, str):
             raise HubMessageError("invalid origin_id", hint="origin_id must be a string")
-        return cls(
+        return cls._received(
+            status,
             id=message_id,
             ts=None,
             room=room,
@@ -381,7 +399,6 @@ class HubMessage:
             hop=hop,
             origin_id=origin_id,
             kind=kind,
-            status=status,
             display=HubDisplay.from_mapping(body.get("display")),
         )
 
@@ -446,7 +463,8 @@ class HubMessage:
                     )
                 )
             attachments = tuple(parsed)
-        return cls(
+        return cls._received(
+            status,
             id=message_id,
             ts=ts,
             room=room,
@@ -458,7 +476,6 @@ class HubMessage:
             hop=hop,
             origin_id=origin_id,
             kind=kind,
-            status=status,
             display=HubDisplay.from_mapping(row.get("display")),
         )
 
@@ -468,6 +485,17 @@ class HubRevision:
     kind: Literal["update", "status"]
     text: str | None = None
     status: Status | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind not in _REVISION_KINDS:
+            raise HubMessageError(
+                f"unknown kind: {self.kind!r}",
+                hint="kind must be one of " + ", ".join(sorted(_REVISION_KINDS)),
+            )
+        if self.status is not None and not (
+            isinstance(self.status, Status) or (isinstance(self.status, str) and self.status in _STATUS_VALUES)
+        ):
+            raise HubMessageError(f"invalid status: {self.status!r}", hint=_STATUS_HINT)
 
     def to_patch_body(self) -> dict[str, Any]:
         body: dict[str, Any] = {"kind": self.kind}
