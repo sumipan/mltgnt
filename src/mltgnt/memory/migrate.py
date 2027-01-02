@@ -26,6 +26,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt.memory._format import (
     CODE_RECORD_INVALID,
     STORE_VERSION,
@@ -219,7 +220,7 @@ class _Plan:
 def _plan_jsonl(path: Path, kind: str, tz: ZoneInfo) -> _Plan:
     plan = _Plan(FileReport(path=path, kind=kind))
     convert = _migrate_episode_line if kind == EPISODES else _migrate_semantic_line
-    for lineno, line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
+    for lineno, line in numbered_jsonl_lines(path.read_text(encoding="utf-8")):
         if not line.strip():
             continue
         try:
