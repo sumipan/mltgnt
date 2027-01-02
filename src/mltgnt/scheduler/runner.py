@@ -560,6 +560,47 @@ class PersonaScheduler(BaseRunner):
     def _should_notify_slack(self, job: ScheduleJob) -> bool:
         return job.notify == "post"
 
+    def _post_expected(self, job: ScheduleJob) -> bool:
+        return self._should_notify_slack(job) and self._media is not None
+
+    def _settle_post_failure(
+        self,
+        job: ScheduleJob,
+        d: date,
+        msg: str,
+        fired_at: datetime,
+        *,
+        marks_state: bool,
+        notify: bool,
+    ) -> Outcome:
+        try:
+            kept: Path | None = self.paths.save_unsent(job.id, d, msg)
+            detail = f"job {job.id}: report not posted; text kept in {kept}"
+        except OSError as exc:
+            kept = None
+            detail = f"job {job.id}: report not posted; text not kept: {exc}"
+            _log.error(
+                "report text (%d chars) of %s could not be kept: %s",
+                len(msg),
+                job.id,
+                exc,
+            )
+        _log.error("report post failed: %s; report text kept in %s", job.id, kept)
+        if marks_state:
+            self._mark_failed(job, d, reason=detail[:400])
+        fail_text = (
+            f"[schedule] Job failed `{job.id}`\n"
+            f"```\nPOST_FAILED\n{detail[-400:]}\n```"
+        )
+        if self._post_with_id(job, fail_text) is None:
+            _log.error(
+                "failure notice of %s was not posted either; "
+                "check the media client and channel",
+                job.id,
+            )
+        self._record_to_memory(job, fail_text, False, fired_at)
+        return Outcome.failed("POST_FAILED", detail)
+
     def _record_to_memory(
         self,
         job: ScheduleJob,
@@ -1061,12 +1102,21 @@ class PersonaScheduler(BaseRunner):
                                 job, fail_text, False, fired_at
                             )
                         return Outcome.failed("DECLARATION_FAILED", fail_detail)
+                if notify and msg:
+                    posted = self._post_with_id(job, msg)
+                    if posted is None and self._post_expected(job):
+                        return self._settle_post_failure(
+                            job,
+                            d,
+                            msg,
+                            fired_at,
+                            marks_state=marks_state,
+                            notify=notify,
+                        )
                 if marks_state:
                     self._mark_done(job, d)
                 _log.info("success: %s", job.id)
                 if notify:
-                    if msg:
-                        self._post(job, msg)
                     self._record_to_memory(
                         job, msg, True, fired_at, memory_text=memory_note
                     )

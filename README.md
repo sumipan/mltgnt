@@ -247,7 +247,7 @@ When a persona fails, its position does not move, so the same episodes are read 
 1. `before_llm` may answer the turn; nothing else runs then.
 2. Choose the persona: `persona_by_space` first, then `persona`.
 3. Build the prompt: memory, the history of the conversation, the message, the instruction, the `turn_context` text of the skills, and `extend_prompt`. The history is limited to `history_turns` messages and 6,000 characters; the newest are kept.
-4. Run the LLM as a ghdag task. On failure, `on_error` may choose the reply; otherwise the reply is `(error: <code>)`, and the turn is not written to the episodes.
+4. Run the LLM as a ghdag task. On failure, `on_error` may choose the reply; otherwise the reply is `(error: <code>)`, and the turn is not written to the episodes. Either way the returned `TurnResult` has `error` set to the code (the reply text is unchanged).
 5. `postprocess` may change the reply or return a `RewriteRequest`. A rewrite adds the `addendum` to the prompt and runs the LLM again. After `max_rewrites` rewrites (default 0), or when a rewrite run fails, the `fallback` of the request is used.
 6. Write the turn to the episodes, unless `memory` is not set, the reply is empty, or `TurnInput.record` is false.
 
@@ -584,7 +584,7 @@ The schedule YAML is a mapping whose only key is `jobs` (a list of jobs); `mltgn
 | `depends_on`, `on_chain_failure` | `[]`, `abort_notify` | `depends_on` must be a list of upstream job ids (`null` means none). `on_chain_failure` must be `abort_notify` (posts a chain failure notice) or `silent` (does not); other values raise `SCHEDULE_INVALID` |
 | `chain_every_run` | `false` | Needs `mode: chained` and `depends_on`; fires after every successful upstream run and passes its body as `upstream_output` |
 
-The scheduler keeps dated state in `done/`, `planned/`, `missed/`, `failed/`, `skipped/` and `daily_thread/` (`<group>_<YYYY-MM-DD>.json`, group percent-encoded) under `state_dir`, and deletes those files after `state_keep_days` (default `30`).
+The scheduler keeps dated state in `done/`, `planned/`, `missed/`, `failed/`, `skipped/` and `daily_thread/` (`<group>_<YYYY-MM-DD>.json`, group percent-encoded) under `state_dir`, and deletes those files after `state_keep_days` (default `30`). A report that could not be posted is kept as plain text in `unsent/` (`<job_id>_<random>_<YYYY-MM-DD>.txt`) and is pruned the same way; the scheduler never reads it back. The `turn` action returns a failed outcome (code from `TurnResult.error`, or `FAILED` if `Outcome` rejects it) when the turn failed, so the job gets a `failed/` mark and its dependents do not run. When the client returns `None` for the report of a `notify: post` job, the job is settled as failed with `POST_FAILED` (no `done/` mark, dependents and `chain_every_run` do not run), the text is kept in `unsent/`, and one failure notice is tried.
 
 Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memory_config.use_dream_summary` is true; `memory_reflect` when `memory_config.chat_memory_dir` is set; `turn` when `turn_handler` is given. Any other `action` name fails at load with `ScheduleConfigError`; for application work, write a script-only skill and run it with `action: skill`.
 
@@ -905,7 +905,7 @@ Built-in exceptions raised by the public API:
 | Extension point | Module | Contract | Consumed by |
 |-----------------|--------|----------|-------------|
 | `MediaClient` | `mltgnt.interfaces.media` | `post` / `update` / `set_status` / `upload` / `react` | `PersonaScheduler`, `MediaBridge`. Implemented by `SlackClient`, `WebChatClient`, `HubClient` |
-| `TurnHandler` | `mltgnt.interfaces.turn` | `handle(turn: TurnInput) -> TurnResult`. `TurnInput` may carry `author_id` (optional). `TurnResult.kind` is `"reply"` or `"task"`; it also carries `text`, `task_ref`, `reaction`, `post_options`, and `posted_message_id` (only for `kind="reply"`: id of a message the handler already posted; the bridge then does not post `text` again) | `MediaBridge` |
+| `TurnHandler` | `mltgnt.interfaces.turn` | `handle(turn: TurnInput) -> TurnResult`. `TurnInput` may carry `author_id` (optional). `TurnResult.kind` is `"reply"` or `"task"`; it also carries `text`, `task_ref`, `reaction`, `post_options`, `posted_message_id` (only for `kind="reply"`: id of a message the handler already posted; the bridge then does not post `text` again), and `error` (code of the failure when the turn failed, for example `TIMEOUT`; `None` for a normal reply; the text is still what the user sees) | `MediaBridge` |
 | `HookRegistry` hooks | `mltgnt.media` | `OnInbound(event) -> bool` (`True` stops the turn; if a hook raises, the error is logged, the remaining `on_inbound` hooks still run, and no turn is started), `BeforeDispatch(turn) -> TurnInput`, `AfterPost(result, message_id)`, `OnResult(uid, body)`, `OnReaction(reaction)` | `MediaBridge` |
 | `EventHandler` | `mltgnt.media.webchat.app` | `handle_event(event: MediaEvent)` | `create_app`. `MediaBridge` satisfies it |
 | `DaemonComponent` | `mltgnt.daemon` | `name` property, non-blocking `start()`, `stop()` | `mltgnt run` |
