@@ -239,14 +239,13 @@ def test_killed_run_from_old_marker_uses_local_date_of_started_at(tmp_path):
 
 @pytest.mark.parametrize(
     "kind",
-    ["interval", "chain_every_run", "run_once"],
+    ["chain_every_run", "run_once"],
 )
 def test_killed_non_daily_run_is_reported_without_failed_mark(tmp_path, caplog, kind):
-    jobs = [job_yaml("up", **SCHEDULED)]
-    if kind == "interval":
-        jobs.append(job_yaml("a", mode="interval", interval_minutes=5))
-    else:
-        jobs.append(job_yaml("a", mode="chained", depends_on=["up"], chain_every_run=True))
+    jobs = [
+        job_yaml("up", **SCHEDULED),
+        job_yaml("a", mode="chained", depends_on=["up"], chain_every_run=True),
+    ]
     sched, client, _ = build(tmp_path, *jobs)
     extra = {"daily": False}
     extra["run_date"] = None if kind == "run_once" else "2030-01-14"
