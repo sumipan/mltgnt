@@ -1233,15 +1233,18 @@ class PersonaScheduler(BaseRunner):
         run_date = marker.run_date
         if daily and run_date is None:
             run_date = marker.started_at.astimezone(ZoneInfo(job.timezone)).date()
-        if daily and run_date is not None:
-            if self.paths.read_mark(job.id, run_date) is not None:
-                _log.info(
-                    "run of %s ended after it wrote its mark; removing %s",
-                    job.id,
-                    path,
-                )
-                self._unlink_running(path)
-                return
+        if (
+            daily
+            and run_date is not None
+            and self.paths.read_mark(job.id, run_date) is not None
+        ):
+            _log.info(
+                "run of %s ended after it wrote its mark; removing %s",
+                job.id,
+                path,
+            )
+            self._unlink_running(path)
+            return
         detail = (
             f"process {marker.pid} ended during the run started at "
             f"{marker.started_at.isoformat(timespec='seconds')}"
