@@ -4,6 +4,7 @@
 
 ### Fixed
 
+- Turns appended while `compact()` rewrites a conversation log, or while another compaction of the same conversation runs, are no longer lost: `append_turn()` now takes the same sidecar lock as `compact()`, and an overlapped compaction skips with a `session_compaction_skipped` audit record (`reason: log_changed`).
 - `load_persona_phrases` keeps list values of `ops.phrases` (the non-blank string items) instead of dropping them.
 - `commit_paths` checks `git add`: a failure such as a present `index.lock` is logged at error level with the git message instead of ending silently as "nothing to commit", and paths already staged as deleted no longer break the add.
 - `snapshot` reports the new path of a staged rename (and the old path as removed), so a renamed note is committed.

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+import logging
+import threading
 
 import pytest
 
@@ -21,6 +23,7 @@ from mltgnt.conversation.session_compact import (
     configure_llm_factory,
     needs_compaction,
 )
+from mltgnt.interfaces import id_map
 from mltgnt.conversation.session_store import append_turn, load_turns, session_path
 
 CID = "space:thread-1"
@@ -285,3 +288,84 @@ def test_blank_summary_dry_run_writes_nothing(_storage):
     assert not _audit_file(_storage).exists()
     assert result.after_turns == result.before_turns
     assert result.summary_chars == 0
+
+
+def test_turn_appended_during_locked_rewrite_is_kept(monkeypatch):
+    _write_turns(12)
+    reached = threading.Event()
+    threads: list[threading.Thread] = []
+    real_lock = session_store.file_lock
+    real_append = session_store.append_jsonl
+    real_write = session_compact.atomic_write_text
+
+    def lock(path, *args, **kwargs):
+        reached.set()
+        return real_lock(path, *args, **kwargs)
+
+    def append(path, entry, *args, **kwargs):
+        result = real_append(path, entry, *args, **kwargs)
+        reached.set()
+        return result
+
+    def write(*args, **kwargs):
+        thread = threading.Thread(target=append_turn, args=(CID, "user", "racing turn"))
+        threads.append(thread)
+        monkeypatch.setattr(session_store, "file_lock", lock, raising=False)
+        monkeypatch.setattr(session_store, "append_jsonl", append)
+        thread.start()
+        assert reached.wait(timeout=10)
+        return real_write(*args, **kwargs)
+
+    monkeypatch.setattr(session_compact, "atomic_write_text", write)
+    compact(CID, llm_call=_llm())
+    for thread in threads:
+        thread.join(timeout=10)
+        assert not thread.is_alive()
+    assert _entries()[-1]["content"] == "racing turn"
+
+
+def test_overlapping_compaction_gives_up_and_keeps_turns(_storage, caplog):
+    _write_turns(12)
+    recorded: list[bytes] = []
+
+    def inner_call(prompt: str) -> str:
+        return "inner summary"
+
+    def outer_call(prompt: str) -> str:
+        compact(CID, llm_call=inner_call)
+        append_turn(CID, "user", "after inner")
+        recorded.append(_file_bytes())
+        return SUMMARY
+
+    with caplog.at_level(logging.INFO, logger="mltgnt.conversation.session_compact"):
+        result = compact(CID, llm_call=outer_call)
+
+    assert _file_bytes() == recorded[0]
+    entries = _entries()
+    assert entries[0]["content"] == "inner summary"
+    assert entries[-1]["content"] == "after inner"
+    assert len([e for e in entries if e["kind"] == "turn"]) == 6
+    assert result.after_turns == result.before_turns
+    assert result.summary_chars == 0
+    records = [
+        json.loads(line)
+        for line in _audit_file(_storage).read_text(encoding="utf-8").splitlines()
+    ]
+    assert [r["event_type"] for r in records] == [
+        "session_compaction",
+        "session_compaction_skipped",
+    ]
+    assert records[1]["reason"] == "log_changed"
+    infos = [
+        r
+        for r in caplog.records
+        if r.name == "mltgnt.conversation.session_compact" and r.levelno == logging.INFO
+    ]
+    assert len(infos) == 1
+    assert CID in infos[0].getMessage()
+
+
+def test_append_turn_uses_sidecar_lock_file(_storage):
+    append_turn(CID, "user", "hello")
+    lock = _storage / "sessions" / f".{id_map.storage_key(CID)}.lock"
+    assert lock.exists()

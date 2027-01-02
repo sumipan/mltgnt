@@ -16,7 +16,7 @@ from ghdag.io import append_jsonl, file_lock
 from mltgnt._atomic_write import atomic_write_text
 from mltgnt.config import RECORDS_FILE_NAME
 from mltgnt.exceptions import NotConfiguredError
-from mltgnt.interfaces import id_map
+from mltgnt.conversation import session_store
 from mltgnt.conversation.session_store import (
     KIND_COMPACTED,
     KIND_TURN,
@@ -268,12 +268,10 @@ def compact(
     }
     summary_chars = len(summary)
 
-    key = id_map.storage_key(conversation_id)
-    lock_path = path.parent / f".{key}.lock"
-
     wrote_file = False
+    log_changed = False
     if not dry_run:
-        with file_lock(lock_path):
+        with file_lock(session_store._log_lock_path(conversation_id)):
             turns_current, unreadable_now = read_entries(path)
             if unreadable_now:
                 _log.warning(
@@ -285,16 +283,36 @@ def compact(
                 )
                 return _no_op_compaction(turn_entries)
 
-            new_turns = turns_current[snapshot_len:]
-            final_entries = [compacted_entry] + middle + new_turns
+            if turns_current[:snapshot_len] != entries_snapshot:
+                log_changed = True
+            else:
+                new_turns = turns_current[snapshot_len:]
+                final_entries = [compacted_entry] + middle + new_turns
 
-            atomic_write_text(
+                atomic_write_text(
+                    path,
+                    "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries)
+                    + "\n",
+                    encoding="utf-8",
+                )
+                wrote_file = True
+        if log_changed:
+            _log.info(
+                "session_compact: skipping compaction for %s in %s: "
+                "the log was rewritten by another compaction during the LLM call; "
+                "the next compaction will pick the turns up",
+                conversation_id,
                 path,
-                "\n".join(json.dumps(e, ensure_ascii=False) for e in final_entries)
-                + "\n",
-                encoding="utf-8",
             )
-            wrote_file = True
+            _append_audit({
+                "source": "session_compact",
+                "event_type": "session_compaction_skipped",
+                "conversation_id": conversation_id,
+                "reason": "log_changed",
+                "original_turns": before_turns,
+                "ts": datetime.now(_JST).isoformat(),
+            })
+            return _no_op_compaction(turn_entries)
     else:
         final_entries = [compacted_entry] + middle
 
