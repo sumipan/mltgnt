@@ -582,7 +582,7 @@ def ack_inbox_replies(
         entries, final_offsets = _replies._read_reply_entries(inbox_dir, offsets, since)
     progress = dict(offsets)
     results: list[AckReplyResult] = []
-    complete = True
+    complete = False
     try:
         for reply, file_name, end in entries:
             reply_day = reply.at.astimezone(now.tzinfo).date()
@@ -600,7 +600,6 @@ def ack_inbox_replies(
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 - keep progress, report, stop
-                    complete = False
                     _log.warning(
                         "[patrol replies] could not apply reply in %s at byte offset %d: %s; "
                         "fix or delete that inbox line; this reply and later ones "
@@ -611,6 +610,8 @@ def ack_inbox_replies(
                     )
                     break
             progress[file_name] = end
+        else:
+            complete = True
     finally:
         with _exclusive_lock(job_dir):
             _write_inbox_offsets(job_dir, final_offsets if complete else progress)
