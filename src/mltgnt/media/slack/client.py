@@ -90,7 +90,12 @@ class SlackClient:
         *,
         extra: Mapping[str, Any] | None = None,
     ) -> str | None:
-        """Post ``text`` split by ``chunk_max_chars``; return ``<space>:<first ts>``.
+        """Post ``text`` split by ``chunk_max_chars``.
+
+        Returns ``<space>:<first ts>`` only when every chunk was posted, and ``None``
+        when any chunk fails. A caller that retries after ``None`` posts the text from
+        the start again, so the first part can appear twice; a repeated part is
+        accepted because it is better than a silently lost one.
 
         Later chunks go to ``thread``, or under the first chunk when ``thread`` is None.
         """
@@ -99,7 +104,8 @@ class SlackClient:
         first_chunk_only_keys = {"blocks", "reply_broadcast"}
         first_ts: str | None = None
         converted = markdown_to_mrkdwn(text)
-        for chunk in split_text(converted, self._config.chunk_max_chars):
+        chunks = split_text(converted, self._config.chunk_max_chars)
+        for index, chunk in enumerate(chunks, start=1):
             kwargs: dict[str, Any] = {"channel": space, "text": chunk}
             reply_to = thread or first_ts
             if reply_to:
@@ -115,8 +121,17 @@ class SlackClient:
             try:
                 resp = self._web.chat_postMessage(**kwargs)
             except Exception as exc:
-                _log.warning("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
-                return id_map.to_message_id(space, first_ts) if first_ts else None
+                if index == 1:
+                    _log.warning("slack client: chat_postMessage failed channel=%s: %s", space, _api_error(exc))
+                else:
+                    _log.error(
+                        "slack client: reply truncated channel=%s: posted %d of %d chunks: %s",
+                        space,
+                        index - 1,
+                        len(chunks),
+                        _api_error(exc),
+                    )
+                return None
             if first_ts is None:
                 ts = resp.get("ts") if resp is not None else None
                 if not isinstance(ts, str) or not ts.strip():

@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
+import logging
+import threading
 from pathlib import Path
 
 import pytest
 
+import mltgnt.conversation as conv
+from mltgnt.config import ConversationConfig
+from mltgnt.conversation import session_compact, session_store, thread_index, thread_persona_store, thread_queue
+from mltgnt.interfaces import id_map
+from mltgnt.media._core.types import MediaEvent
+from mltgnt.interfaces.turn import TurnInput, TurnResult
+from mltgnt.media._core.bridge import MediaBridge
 from mltgnt.interfaces.media import Status
 from mltgnt.media.slack.client import SlackClient
 from mltgnt.media.slack.config import SlackMediaConfig
@@ -150,10 +159,49 @@ def test_post_first_chunk_error_returns_none(tmp_path):
     assert len(web.calls) == 1
 
 
-def test_post_later_chunk_error_returns_first_id(tmp_path):
+def test_post_later_chunk_error_returns_none_and_logs(tmp_path, caplog):
     scripts = {"chat_postMessage": [{"ts": "5.5"}, ApiError("boom")]}
     client, _ = make(tmp_path, scripts, chunk_max_chars=4)
-    assert client.post("abcdefgh", "C1") == "C1:5.5"
+    with caplog.at_level(logging.ERROR, logger="mltgnt.media.slack.client"):
+        assert client.post("abcdefgh", "C1") is None
+    records = [r for r in caplog.records if r.name == "mltgnt.media.slack.client"]
+    assert len(records) == 1
+    assert records[0].levelno == logging.ERROR
+    assert "posted 1 of 2" in records[0].getMessage()
+
+
+class _Handler:
+    def handle(self, turn: TurnInput) -> TurnResult:
+        return TurnResult(kind="reply", text="abcdefgh")
+
+
+def test_bridge_marks_failed_when_later_chunk_fails(tmp_path, monkeypatch):
+    for mod in (conv, thread_queue, session_store, thread_index, thread_persona_store, session_compact):
+        monkeypatch.setattr(mod, "_active_config", None)
+    monkeypatch.setattr(thread_persona_store, "_store_path_override", None)
+    conv.configure(
+        ConversationConfig(
+            queue_dir=tmp_path / "queue",
+            sessions_dir=tmp_path / "sessions",
+            ledger_dir=tmp_path / "ledger",
+            thread_index_dir=tmp_path / "thread_index",
+            thread_persona_path=tmp_path / "thread_persona.jsonl",
+        )
+    )
+    scripts = {"chat_postMessage": [{"ts": "5.5"}, ApiError("boom")]}
+    client, web = make(tmp_path, scripts, chunk_max_chars=4)
+    bridge = MediaBridge(client, _Handler(), client._config)
+    for t in threading.enumerate():
+        if t.name == "media-bridge-recovery":
+            t.join(timeout=10)
+    conversation_id = id_map.to_conversation_id("C1", "9.9")
+    bridge.handle_event(
+        MediaEvent(space_id="C1", conversation_id=conversation_id, message_id="C1:9.9", author="u", text="hi")
+    )
+    failed = client._config.status_reactions[Status.FAILED]
+    assert {"channel": "C1", "timestamp": "9.9", "name": failed} in web.of("reactions_add")
+    turns = [t for t in session_store.load_turns(conversation_id) if t.get("kind") == "turn"]
+    assert [t["role"] for t in turns] == ["user"]
 
 
 @pytest.mark.parametrize("resp", [{}, {"ts": ""}, {"ts": "  "}, {"ts": None}])
