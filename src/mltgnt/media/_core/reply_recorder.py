@@ -54,7 +54,13 @@ def record_thread_replies(inbox_dir: Path) -> OnInbound:
             return
         append_reply(
             inbox_dir,
-            PatrolReply(space=space, thread=thread, text=event.text, at=at),
+            PatrolReply(
+                space=space,
+                thread=thread,
+                text=event.text,
+                at=at,
+                author=event.author or None,
+            ),
         )
 
     return hook

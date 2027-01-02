@@ -22,6 +22,7 @@ class PatrolReply:
     thread: str
     text: str
     at: datetime
+    author: str | None = None
 
 
 def _path_for_day(inbox_dir: Path, day: date) -> Path:
@@ -31,12 +32,15 @@ def _path_for_day(inbox_dir: Path, day: date) -> Path:
 def _reply_to_row(reply: PatrolReply) -> dict[str, str]:
     if reply.at.tzinfo is None:
         raise ValueError("PatrolReply.at must be timezone-aware")
-    return {
+    row = {
         "space": reply.space,
         "thread": reply.thread,
         "text": reply.text,
         "at": reply.at.isoformat(),
     }
+    if reply.author is not None:
+        row["author"] = reply.author
+    return row
 
 
 def _row_to_reply(row: Mapping[str, object]) -> PatrolReply | None:
@@ -45,6 +49,9 @@ def _row_to_reply(row: Mapping[str, object]) -> PatrolReply | None:
         thread = str(row["thread"])
         text = str(row["text"])
         at = datetime.fromisoformat(str(row["at"]))
+        author = row.get("author")
+        if author is not None and not isinstance(author, str):
+            raise TypeError("author must be a string")
     except (KeyError, TypeError, ValueError):
         keys = ", ".join(sorted(str(k) for k in row)) if isinstance(row, dict) else "?"
         _log.warning(
@@ -60,7 +67,7 @@ def _row_to_reply(row: Mapping[str, object]) -> PatrolReply | None:
             ", ".join(sorted(str(k) for k in row)),
         )
         return None
-    return PatrolReply(space=space, thread=thread, text=text, at=at)
+    return PatrolReply(space=space, thread=thread, text=text, at=at, author=author)
 
 
 def append_reply(inbox_dir: Path, reply: PatrolReply) -> None:

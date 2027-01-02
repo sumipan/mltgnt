@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import difflib
 import zoneinfo
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any, Callable, Optional
 
@@ -152,6 +153,33 @@ def _check_job_types(jid: str, raw: dict[str, Any]) -> None:
             f"job {jid}: {path} must be {expected}, got {shown!r}",
             hint=f"use {key}: {example}",
         )
+
+
+def check_patrol_approvers(
+    job_id: str, action_args: Mapping[str, Any]
+) -> tuple[str, ...] | None:
+    """Validate ``action_args.approvers`` of a patrol job; ``None`` when absent."""
+    if "approvers" not in action_args:
+        return None
+    value = action_args["approvers"]
+    hint = (
+        "use action_args.approvers: [<author id>, ...] "
+        "(for Slack, user ids such as U012ABCDEF), or remove the key"
+    )
+    if not isinstance(value, list) or not value:
+        raise ScheduleConfigError(
+            f"job {job_id}: action_args.approvers must be a non-empty list "
+            f"of author ids, got {value!r}",
+            hint=hint,
+        )
+    for i, item in enumerate(value):
+        if not isinstance(item, str) or item.strip() == "":
+            raise ScheduleConfigError(
+                f"job {job_id}: action_args.approvers[{i}] must be a non-empty "
+                f"list item of author ids (non-blank string), got {item!r}",
+                hint=hint,
+            )
+    return tuple(value)
 
 
 def _unknown_keys_message(prefix: str, unknown: list[Any], allowed: frozenset[str]) -> str:
@@ -397,6 +425,8 @@ class ScheduleJob:
                 f"job {jid}: action_args must be a dict",
                 hint="use action_args: {key: value} or omit the key",
             )
+        if action == "patrol":
+            check_patrol_approvers(jid, args)
         if "enable_pipeline" in args:
             raise ScheduleConfigError(
                 f"job {jid}: action_args.enable_pipeline was removed. "

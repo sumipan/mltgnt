@@ -184,7 +184,7 @@ The command exits 1 when it prints an error line; warnings and notes do not chan
 A patrol job looks at something regularly and speaks only when it is worth it. The observe skill returns candidates, code decides which of them may be mentioned now, and the speak skill writes the post about those.
 
 - **The decision is made per candidate.** A candidate is left out when the user replied in the thread of a patrol post about it today (until the end of `active_hours`), it reached its daily limit, it waits for an approval, or the quiet rules apply (busy, the user wrote recently, a recent post, the daily post limit). The quiet rules do not apply to an `urgent` candidate. A candidate that was already mentioned comes back outside the speak windows only when its `signature` changes.
-- **An approval covers one action.** A post can propose one declaration with `approval: true`. It expires at the end of `active_hours`.
+- **An approval covers one action.** A post can propose one declaration with `approval: true`. It expires at the end of `active_hours`. Set `action_args.approvers` to limit who can approve or cancel (stamp and text reply); stamps from other authors leave the question open.
 - **The answer is applied at the next run.** Approved actions run at the start of the next patrol run, before the active hours check, and the result (or `<NAME>: failed`) is posted in the same thread. An approval is marked `running` before the action starts, so it runs at most once; when a run stopped in the middle, the next run does not run it again, sets it to `failed` and posts `[<id>] <NAME>: interrupted; it may or may not have run`. A result post that fails is logged and not retried. A text answer (approve, cancel) closes the question: a stamp on it afterwards is ignored, the message is not changed to "Chosen: ..." and nothing runs; the question ends as expired.
 - **A rejected proposal stays quiet** while the candidate has the same `signature`. A pending proposal holds its candidate whatever the `signature`.
 
@@ -614,6 +614,7 @@ Built-in actions: `noop`, `skill` and `patrol` always; `memory_dream` when `memo
 |-----|---------|--------|
 | `observe_skill`, `speak_skill` | required | `run`-type skill that prints the observation JSON; non-`run` skill that writes the post |
 | `quiet` | see right | Keys: `active_hours` `[7, 23]`, `active_weekdays` 1-7 (all), `after_user_min` `30`, `between_posts_min` `120`, `daily_cap` `3`, `per_target_daily_cap` `2`, `speak_windows` `["13:00", "17:00", "21:00"]`, `speak_window_minutes` `30`, `text_max_chars` `400`; unknown keys give `USAGE_ERROR` |
+| `approvers` | unset (anyone in the space can approve or cancel) | List of author ids allowed to approve or cancel an `approval: true` action, by stamp or by text reply; same form as `MediaEvent.author` (for Slack, user ids such as `U012ABCDEF`). Must be a non-empty list of non-blank strings, else `SCHEDULE_INVALID` at load. Without it the scheduler logs one warning per job at the first reload |
 | `cover_all`, `engine`, `model`, `permission` | `false`, unset, unset, `text_only` | `cover_all`: the speak reply must target every eligible candidate; `engine`, `model`, `permission`: speak skill only; other keys (such as `persona`) go to both skills |
 
 | Outcome | Daily state | Post | Memory | Downstream |
@@ -639,8 +640,8 @@ speak_skill replies:  PATROL_TARGETS: ["inbox-3"] / newline / post text   (PATRO
 ```
 
 A run outside `active_hours` / `active_weekdays` only writes an audit line; otherwise it observes, applies `mltgnt.patrol.rules.decide`, and speaks. An invalid reply is retried once with `PATROL_VIOLATION: <code>` appended (two invalid replies end `ok` with reason `reply_invalid`); when the speak skill itself fails (for example `ENGINE_ERROR`), the job fails with that code and the record has reason `speak_error` with the code and detail; every decision appends a line to `<repo_root>/jobs/audit.jsonl`.
-When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None)`; it acknowledges that post's targets until the end of `active_hours` and returns their ids.
-A speak reply with an `approval: true` declaration is stored as pending; pass the user's reply as `text` to approve or cancel it (only a reply made of approval words, with or without the approval id, approves; a question or a longer sentence leaves it pending), or register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` for stamp answers.
+When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None, author=None)`; it acknowledges that post's targets until the end of `active_hours` and returns their ids.
+A speak reply with an `approval: true` declaration is stored as pending; pass the user's reply as `text` to approve or cancel it (only a reply made of approval words, with or without the approval id, approves; a question or a longer sentence leaves it pending; when the job sets `action_args.approvers`, only a reply whose `author` is listed counts, and a reply with another or no `author` leaves it pending), or register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` for stamp answers.
 
 ```yaml
 jobs:
@@ -832,7 +833,7 @@ The command runs with the host root as working directory, no standard input, and
 | Module | Names |
 |--------|-------|
 | `mltgnt.scheduler` | `PersonaScheduler`, `ScheduleJob` (`ScheduleJob.from_dict(raw, default_timezone=...)`), `atomic_write_text(path, text)`, `load_schedule_jobs(yaml_path, *, default_timezone) -> list[ScheduleJob]` |
-| `mltgnt.patrol` | `ack_reply(state_dir, job_id, space, thread, now, *, text=None) -> set[str]`, `ack_reply_result(state_dir, job_id, space, thread, now, *, text=None) -> AckReplyResult` (`target_ids`, `approval_id`) |
+| `mltgnt.patrol` | `ack_reply(state_dir, job_id, space, thread, now, *, text=None, author=None) -> set[str]`, `ack_reply_result(state_dir, job_id, space, thread, now, *, text=None, author=None) -> AckReplyResult` (`target_ids`, `approval_id`) |
 | `mltgnt.patrol.asks` | `apply_patrol_ask_answer(state_dir, ask, now)`, `patrol_ask_store(state_dir) -> AskStore`, `patrol_reaction_hook(state_dir, client, *, clock=None)` |
 
 ```text

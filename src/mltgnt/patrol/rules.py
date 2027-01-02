@@ -377,6 +377,7 @@ class PatrolApproval:
     created_at: datetime
     expires_at: datetime
     status: str
+    approvers: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)

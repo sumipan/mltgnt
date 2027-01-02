@@ -29,6 +29,7 @@ from mltgnt.scheduler.loader import (
     load_schedule_jobs,
 )
 from mltgnt.scheduler.models import (
+    check_patrol_approvers,
     DAY_NAMES,
     ActionFn,
     SCHEDULE_ACTIONS,
@@ -249,7 +250,11 @@ class PersonaScheduler(BaseRunner):
         )
         self.paths = SchedulePaths(self._state_dir)
         self._state_keep_days = state_keep_days
+        for _job in jobs or ():
+            if _job.action == "patrol":
+                check_patrol_approvers(_job.id, _job.action_args)
         self._jobs_override = jobs
+        self._open_approval_warned: set[str] = set()
         self._reload_counter = 0
         self._jobs: list[ScheduleJob] = []
         self._jobs_lock = threading.Lock()
@@ -570,8 +575,32 @@ class PersonaScheduler(BaseRunner):
                     "; ".join(unchecked),
                 )
                 return
+            self._warn_open_patrol_approvals(jobs, registry)
             self._skill_registry = registry
             self._jobs = jobs
+
+    def _warn_open_patrol_approvals(
+        self,
+        jobs: list[ScheduleJob],
+        registry: dict[str, "SkillMeta"],
+    ) -> None:
+        for job in jobs:
+            if job.action != "patrol" or "approvers" in job.action_args:
+                continue
+            if job.id in self._open_approval_warned:
+                continue
+            speak = job.action_args.get("speak_skill")
+            meta = registry.get(speak) if isinstance(speak, str) else None
+            if meta is None or not any(d.approval for d in meta.declarations):
+                continue
+            self._open_approval_warned.add(job.id)
+            _log.warning(
+                "patrol job %r: anyone in the space can approve or cancel "
+                "actions of speak skill %r; set action_args.approvers to the "
+                "author ids allowed to answer",
+                job.id,
+                speak,
+            )
 
     def notify_channel(self, job: ScheduleJob) -> str:
         if job.space:

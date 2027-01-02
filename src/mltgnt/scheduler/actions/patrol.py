@@ -39,7 +39,8 @@ from mltgnt.patrol.state import (
     record_post,
     set_approval_status,
 )
-from mltgnt.scheduler.models import ScheduleJob
+from mltgnt.exceptions import ScheduleConfigError
+from mltgnt.scheduler.models import ScheduleJob, check_patrol_approvers
 from mltgnt.skill.declarations import DeclaredLine, DeclarationResult
 from mltgnt.skill.models import SkillMeta
 from mltgnt.skill.outcome import Outcome
@@ -459,6 +460,11 @@ def run_patrol_action(
         )
     cover_all = bool(job.action_args.get("cover_all", False))
 
+    try:
+        approvers = check_patrol_approvers(job.id, job.action_args)
+    except ScheduleConfigError as exc:
+        return Outcome.failed("USAGE_ERROR", f"job {job.id}: {exc}")
+
     speak_permission: str = job.action_args.get(
         "permission", _DEFAULT_SPEAK_PERMISSION
     )
@@ -756,6 +762,7 @@ def run_patrol_action(
                 created_at=resolved_now,
                 expires_at=ack_until,
                 status="pending",
+                approvers=approvers,
             ),
             resolved_now,
         )
@@ -788,6 +795,7 @@ def run_patrol_action(
                         ),
                         now=resolved_now,
                         expires_at=ack_until,
+                        audience=approvers or (),
                         payload={
                             "kind": "patrol_approval",
                             "job_id": job.id,

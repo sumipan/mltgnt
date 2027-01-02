@@ -234,6 +234,16 @@ def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> Patrol
             raise _invalid(path, "approval target must be an object")
         targets_list.append(_parse_approval_target(t, path))
     targets = tuple(targets_list)
+    approvers_raw = raw.get("approvers")
+    approvers: tuple[str, ...] | None
+    if "approvers" not in raw:
+        approvers = None
+    elif isinstance(approvers_raw, list) and all(
+        isinstance(x, str) for x in approvers_raw
+    ):
+        approvers = tuple(approvers_raw)
+    else:
+        raise _invalid(path, "approval approvers must be a list of strings")
     if status in _FINISHED_APPROVAL_STATUSES:
         age_days = (now - created_at).total_seconds() / 86400.0
         if age_days >= _APPROVAL_RETENTION_DAYS:
@@ -250,6 +260,7 @@ def _parse_approval(raw: dict[str, Any], *, now: datetime, path: Path) -> Patrol
         created_at=created_at,
         expires_at=expires_at,
         status=status,
+        approvers=approvers,
     )
 
 
@@ -299,9 +310,8 @@ def new_approval_id(state_dir: Path, job_id: str, now: datetime) -> str:
 
 
 def _dump_approvals(approvals: tuple[PatrolApproval, ...]) -> dict[str, Any]:
-    return {
-        "approvals": [
-            {
+    def _row(a: PatrolApproval) -> dict[str, Any]:
+        row: dict[str, Any] = {
                 "approval_id": a.approval_id,
                 "post_id": a.post_id,
                 "thread_id": a.thread_id,
@@ -313,10 +323,12 @@ def _dump_approvals(approvals: tuple[PatrolApproval, ...]) -> dict[str, Any]:
                 "created_at": a.created_at.isoformat(),
                 "expires_at": a.expires_at.isoformat(),
                 "status": a.status,
-            }
-            for a in approvals
-        ]
-    }
+        }
+        if a.approvers is not None:
+            row["approvers"] = list(a.approvers)
+        return row
+
+    return {"approvals": [_row(a) for a in approvals]}
 
 
 def _write_approvals(job_dir: Path, approvals: tuple[PatrolApproval, ...]) -> None:
@@ -597,6 +609,7 @@ def ack_inbox_replies(
                             now,
                             text=reply.text,
                             replied_at=reply.at,
+                            author=reply.author,
                         )
                     )
                 except Exception as exc:  # noqa: BLE001 - keep progress, report, stop
@@ -626,10 +639,16 @@ def ack_reply_result(
     now: datetime,
     *,
     text: str | None = None,
+    author: str | None = None,
 ) -> AckReplyResult:
-    """Record same-day ack for targets linked to a patrol post; report approval use."""
+    """Record same-day ack for targets linked to a patrol post; report approval use.
+
+    When the approval carries ``approvers``, only a reply whose ``author`` is
+    listed changes its status.
+    """
     return _ack_reply(
-        state_dir, job_id, space, thread, now, text=text, replied_at=None
+        state_dir, job_id, space, thread, now, text=text, replied_at=None,
+        author=author,
     )
 
 
@@ -642,6 +661,7 @@ def _ack_reply(
     *,
     text: str | None,
     replied_at: datetime | None,
+    author: str | None = None,
 ) -> AckReplyResult:
     job_dir = _job_state_dir(state_dir, job_id)
     approval_id: str | None = None
@@ -703,7 +723,14 @@ def _ack_reply(
                 new_status = "approved"
             else:
                 new_status = None
-            if chosen is not None and new_status is not None:
+            if (
+                chosen is not None
+                and new_status is not None
+                and (
+                    chosen.approvers is None
+                    or (author is not None and author in chosen.approvers)
+                )
+            ):
                 approval_id = chosen.approval_id
                 _write_approvals(
                     job_dir,
@@ -726,9 +753,10 @@ def ack_reply(
     now: datetime,
     *,
     text: str | None = None,
+    author: str | None = None,
 ) -> set[str]:
     """Record same-day ack for targets linked to a patrol post."""
     result = ack_reply_result(
-        state_dir, job_id, space, thread, now, text=text
+        state_dir, job_id, space, thread, now, text=text, author=author
     )
     return set(result.target_ids)
