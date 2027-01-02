@@ -41,6 +41,8 @@
 - `SlackClient.post` returns `None` when a later chunk of a long reply fails, so the message is marked failed (a retry can repeat the first part).
 - An unexpected error during a turn or a result delivery no longer leaves the conversation running, and the pending result is kept for a retry.
 - The Web Push worker keeps running after an error in one channel, keeps notifying the other channels, and logs a repeating error once.
+- A scheduled `turn` job whose turn failed (for example `TIMEOUT`) is now a failed job: `TurnResult` has a new `error` field, set by `PersonaTurnHandler` on every failure path, and the `turn` action returns a failed outcome instead of posting `(error: ...)` as the report.
+- A report that could not be posted no longer leaves a `done/` mark: the job is settled as failed with `POST_FAILED`, the text is kept under `<state_dir>/unsent/`, an error is logged, and dependents do not start.
 
 ## [0.158.2] - 2027-01-01
 

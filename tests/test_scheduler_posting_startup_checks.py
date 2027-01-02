@@ -181,6 +181,7 @@ def test_post_failure_marks_failed_and_scheduler_continues(tmp_path):
     run_tick(sched)
     p = paths(tmp_path)
     assert p.failed_path("bad", DAY).is_file()
+    assert not p.done_path("bad", DAY).exists()
     assert not p.running_path("bad").exists()
     run_tick(sched, datetime(2030, 1, 15, 9, 1, tzinfo=UTC))
     assert "fine" in client.texts

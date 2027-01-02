@@ -69,6 +69,7 @@ class SchedulePaths:
         self.daily_thread_dir = state_dir / "daily_thread"
         self.interval_dir = state_dir / "interval"
         self.running_dir = state_dir / "running"
+        self.unsent_dir = state_dir / "unsent"
 
     def running_path(self, job_id: str) -> Path:
         return self.running_dir / f"{job_id}.json"
@@ -202,10 +203,16 @@ class SchedulePaths:
                 continue
         return result
 
+    def save_unsent(self, job_id: str, d: date, text: str) -> Path:
+        """Keep a report text that could not be posted; return the file path."""
+        path = self.unsent_dir / f"{job_id}_{uuid.uuid4().hex[:12]}_{d.isoformat()}.txt"
+        atomic_write_text(path, text)
+        return path
+
     def prune(self, today: date, keep_days: int = 30) -> int:
         """Delete dated state files older than ``today - keep_days``.
 
-        Covers the done / planned / missed / failed / skipped / daily_thread directories
+        Covers the done / planned / missed / failed / skipped / daily_thread / unsent directories
         (``<job_id>_<YYYY-MM-DD>.<ext>``). Files whose date cannot be parsed
         are kept; ``interval_dir`` is never touched. Returns the number of
         files deleted.
@@ -221,6 +228,7 @@ class SchedulePaths:
             self.failed_dir,
             self.skipped_dir,
             self.daily_thread_dir,
+            self.unsent_dir,
         ):
             if not d.is_dir():
                 continue

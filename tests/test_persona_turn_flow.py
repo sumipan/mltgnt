@@ -408,7 +408,9 @@ def test_fresh_failure_calls_on_error_and_returns_its_result(tmp_path, persona_d
     fake = FakeEnqueue(replies=[(False, "TIMEOUT")])
     handler = _handler(_config(tmp_path, persona_dir, memory), fake, on_error=on_error)
 
-    assert handler.handle(_turn("boom")) is custom
+    result = handler.handle(_turn("boom"))
+    assert result.text == "custom failure"
+    assert result.error == "TIMEOUT"
     assert seen == [("boom", "TIMEOUT")]
     assert "boom" not in _episode_text(memory)
 
@@ -419,6 +421,13 @@ def test_fresh_failure_default_text(tmp_path, persona_dir, with_hook):
     hooks = {"on_error": (lambda turn, code: None)} if with_hook else {}
     result = _handler(_config(tmp_path, persona_dir), fake, **hooks).handle(_turn())
     assert result.text == "(error: TIMEOUT)"
+    assert result.error == "TIMEOUT"
+
+
+def test_fresh_success_has_no_error(tmp_path, persona_dir):
+    fake = FakeEnqueue(replies=[(True, "fine")])
+    result = _handler(_config(tmp_path, persona_dir), fake).handle(_turn())
+    assert result.error is None
 
 
 def test_resume_failure_calls_on_error(tmp_path, persona_dir):
@@ -431,7 +440,9 @@ def test_resume_failure_calls_on_error(tmp_path, persona_dir):
 
     fake = FakeEnqueue(replies=[(False, "TIMEOUT")], task_uuid="uuid-1")
     handler = _resume_handler(tmp_path, persona_dir, fake, on_error=on_error)
-    assert handler.handle(_turn()) is custom
+    result = handler.handle(_turn())
+    assert result.text == "custom failure"
+    assert result.error == "TIMEOUT"
     assert seen == ["TIMEOUT"]
 
 
@@ -441,6 +452,7 @@ def test_resume_failure_default_text(tmp_path, persona_dir, with_hook):
     hooks = {"on_error": (lambda turn, code: None)} if with_hook else {}
     result = _resume_handler(tmp_path, persona_dir, fake, **hooks).handle(_turn())
     assert result.text == "(error: TIMEOUT)"
+    assert result.error == "TIMEOUT"
 
 
 def test_failed_resume_turn_does_not_keep_a_session(tmp_path, persona_dir):

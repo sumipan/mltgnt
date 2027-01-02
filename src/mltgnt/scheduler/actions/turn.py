@@ -37,4 +37,10 @@ def run_turn_action(
         persona_id=persona,
     )
     result = turn_handler.handle(turn)
+    if result.error is not None:
+        detail = f"job {job.id}: turn failed: {result.error}"
+        try:
+            return Outcome.failed(result.error, detail)
+        except ValueError:
+            return Outcome.failed("FAILED", detail)
     return Outcome.ok(result.text)

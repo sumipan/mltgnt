@@ -423,6 +423,7 @@ def test_enqueue_error_becomes_reply_with_code(tmp_path, persona_dir, mode):
 
     assert result.kind == "reply"
     assert "JOB_X" in result.text
+    assert result.error == "JOB_X"
 
 
 @MODES
@@ -438,7 +439,9 @@ def test_enqueue_error_goes_to_on_error_hook(tmp_path, persona_dir, mode):
         _config(tmp_path, persona_dir, session_mode=mode), fake, on_error=on_error
     )
 
-    assert handler.handle(_turn()).text == "handled"
+    result = handler.handle(_turn())
+    assert result.text == "handled"
+    assert result.error == "JOB_X"
     assert seen == ["JOB_X"]
 
 
@@ -450,6 +453,7 @@ def test_resume_enqueue_error_on_resumed_run_reports_code(tmp_path, persona_dir)
     result = handler.handle(_turn("two"))
 
     assert "JOB_X" in result.text
+    assert result.error == "JOB_X"
 
 
 @pytest.mark.parametrize("with_hook", [False, True])
@@ -467,6 +471,7 @@ def test_resume_enqueue_error_on_fresh_retry_reports_code(tmp_path, persona_dir,
     result = handler.handle(_turn("two"))
 
     assert result.text == ("h:JOB_Y" if with_hook else "(error: JOB_Y)")
+    assert result.error == "JOB_Y"
     assert fake.calls[2].from_task is None
 
 
@@ -478,6 +483,7 @@ def test_resume_job_failure_with_empty_content_reports_generic_error(tmp_path, p
 
     assert result.kind == "reply"
     assert result.text
+    assert result.error == "FAILED"
 
 
 def test_resumed_prompt_carries_extend_prompt_text(tmp_path, persona_dir):
