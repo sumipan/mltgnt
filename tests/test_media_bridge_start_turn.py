@@ -14,6 +14,7 @@ from mltgnt.interfaces import id_map
 from mltgnt.interfaces.turn import TurnInput, TurnResult
 from mltgnt.media._core.bridge import MediaBridge
 from mltgnt.media._core.config import MediaConfig
+from mltgnt.media._core.pending import PendingStore
 
 SPACE = "space-a"
 THREAD = "thread-1"
@@ -106,3 +107,20 @@ def test_handler_failure_returns_failed(config: MediaConfig) -> None:
     client, handler = Client(), Handler(fail=True)
     bridge = _bridge(client, handler, config)
     assert bridge.start_turn(SPACE, THREAD, "go", key="k3") == "failed"
+
+
+def test_unexpected_error_returns_failed_and_leaves_conversation_idle(config: MediaConfig, monkeypatch: pytest.MonkeyPatch) -> None:
+    client, handler = Client(), Handler()
+    bridge = _bridge(client, handler, config)
+    real_save = PendingStore.save
+
+    def save(self: PendingStore, uid: str, record: dict[str, Any]) -> None:
+        if record.get("state") == "in_flight":
+            raise OSError("disk full")
+        real_save(self, uid, record)
+
+    monkeypatch.setattr(PendingStore, "save", save)
+    assert bridge.start_turn(SPACE, THREAD, "go", key="k4") == "failed"
+    assert thread_queue.read_state(CONV)["status"] != "running"
+    monkeypatch.setattr(PendingStore, "save", real_save)
+    assert bridge.start_turn(SPACE, THREAD, "go", key="k5") == "ran"

@@ -1,6 +1,8 @@
 """MediaBridge: in-flight recovery, delegated result delivery, release and handler failure."""
 from __future__ import annotations
 
+import logging
+import os
 import subprocess
 import sys
 import threading
@@ -17,7 +19,7 @@ from mltgnt.conversation import session_compact, session_store, thread_index, th
 from mltgnt.interfaces import id_map
 from mltgnt.interfaces.media import Status
 from mltgnt.interfaces.turn import TurnInput, TurnResult
-from mltgnt.media._core.bridge import MediaBridge
+from mltgnt.media._core.bridge import _PROCESS_TOKEN, MediaBridge
 from mltgnt.media._core.config import MediaConfig
 from mltgnt.media._core.hooks import HookRegistry
 from mltgnt.media._core.pending import PendingStore
@@ -380,3 +382,167 @@ def test_recovery_without_post_options_posts_without_extra(config, tmp_path, dea
     client = RecordingClient()
     _bridge(client, ScriptedHandler(), config)
     assert client.extras == [None]
+
+
+# --- process token, per-record errors, unexpected errors ---------------------------
+
+
+def _fail_in_flight_save(monkeypatch: pytest.MonkeyPatch) -> None:
+    real_save = PendingStore.save
+
+    def save(self: PendingStore, uid: str, record: dict[str, Any]) -> None:
+        if record.get("state") == "in_flight":
+            raise OSError("disk full")
+        real_save(self, uid, record)
+
+    monkeypatch.setattr(PendingStore, "save", save)
+
+
+@pytest.mark.parametrize("token", [None, "foreign-token"])
+def test_recovery_recovers_same_pid_record_of_earlier_process(config, token) -> None:
+    rec = _record(os.getpid())
+    if token is not None:
+        rec["process_token"] = token
+    PendingStore(config.pending_dir).save("turn-x", rec)
+    _make_running()
+    client = RecordingClient()
+    handler = ScriptedHandler()
+    bridge = _bridge(client, handler, config)
+    assert client.posts == [(config.language.turn_interrupted_text, SPACE, THREAD)]
+    assert [s for _, s in client.statuses] == [Status.FAILED, Status.FAILED]
+    assert PendingStore(config.pending_dir).load("turn-x") is None
+    assert bridge.handle_event(_event("again", "m3")) is not None
+    assert len(handler.calls) == 1
+
+
+def test_recovery_leaves_record_of_current_process_token(config) -> None:
+    store = PendingStore(config.pending_dir)
+    rec = _record(os.getpid())
+    rec["process_token"] = _PROCESS_TOKEN
+    store.save("turn-x", rec)
+    client = RecordingClient()
+    _bridge(client, ScriptedHandler(), config)
+    _bridge(client, ScriptedHandler(), config)  # another bridge on the same pending_dir
+    assert client.posts == []
+    assert store.load("turn-x") is not None
+
+
+def test_recovery_error_of_one_record_does_not_stop_the_others(config, tmp_path, dead_pid, monkeypatch, caplog) -> None:
+    store = PendingStore(config.pending_dir)
+    first = _record(dead_pid, {**_task(tmp_path), "uuid": "job-a"})
+    second = _record(dead_pid, None)
+    second["conversation_id"] = "other-conv"
+    second["thread"] = "thread-2"
+    store.save("turn-a", first)
+    store.save("turn-b", second)
+    _make_running()
+
+    def wait_result(exec_done, jobs, uuid, **kwargs):
+        raise RuntimeError("wait exploded")
+
+    monkeypatch.setattr("ghdag.pipeline.wait_result", wait_result)
+    client = RecordingClient()
+    with caplog.at_level(logging.ERROR):
+        _bridge(client, ScriptedHandler(), config)
+    assert any(r.levelno == logging.ERROR and "turn-a" in r.getMessage() and r.exc_info for r in caplog.records)
+    assert (config.language.turn_interrupted_text, SPACE, "thread-2") in client.posts
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+    assert store.load("turn-b") is None
+
+
+def test_handle_event_survives_in_flight_save_error(config, monkeypatch, caplog) -> None:
+    client = RecordingClient()
+    handler = ScriptedHandler()
+    bridge = _bridge(client, handler, config)
+    with monkeypatch.context() as m:
+        _fail_in_flight_save(m)
+        with caplog.at_level(logging.ERROR):
+            assert bridge.handle_event(_event()) is None
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+    assert handler.calls == []
+    assert ("m1", Status.FAILED) in client.statuses
+    assert thread_queue.read_state(CONV)["status"] != "running"
+    assert bridge.handle_event(_event("again", "m2")) is not None
+    assert len(handler.calls) == 1
+
+
+def test_release_drained_turn_error_does_not_leave_conversation_running(config, monkeypatch, caplog) -> None:
+    client = RecordingClient()
+    bridge = _bridge(client, ScriptedHandler(), config)
+    _make_running()
+    thread_queue.admit(CONV, "queued question", message_ts="m2")
+    _fail_in_flight_save(monkeypatch)
+    with caplog.at_level(logging.ERROR):
+        bridge.release(SPACE, CONV)
+    assert ("m2", Status.FAILED) in client.statuses
+    assert thread_queue.read_state(CONV)["status"] != "running"
+
+
+def test_release_building_drained_turn_error_is_handled(config, monkeypatch, caplog) -> None:
+    client = RecordingClient()
+    handler = ScriptedHandler()
+    bridge = _bridge(client, handler, config)
+    _make_running()
+    thread_queue.admit(CONV, "queued question", message_ts="m2")
+    monkeypatch.setattr(bridge, "_history", lambda cid: (_ for _ in ()).throw(OSError("unreadable")))
+    with caplog.at_level(logging.ERROR):
+        bridge.release(SPACE, CONV)
+    assert handler.calls == []
+    assert ("m2", Status.FAILED) in client.statuses
+    assert thread_queue.read_state(CONV)["status"] != "running"
+
+
+def test_deliver_result_keeps_pending_record_when_post_raises(config, monkeypatch, caplog) -> None:
+    client = RecordingClient()
+    bridge = _delegate(client, None, config)
+    real_post = client.post
+
+    def boom(*a: Any, **k: Any) -> str | None:
+        raise RuntimeError("network down")
+
+    monkeypatch.setattr(client, "post", boom)
+    with caplog.at_level(logging.ERROR):
+        assert bridge.deliver_result("uid-1", "the answer") is None
+    assert any("uid-1" in r.getMessage() and r.exc_info for r in caplog.records)
+    assert PendingStore(config.pending_dir).load("uid-1") is not None
+    assert thread_queue.read_state(CONV)["status"] == "running"
+    monkeypatch.setattr(client, "post", real_post)
+    assert bridge.deliver_result("uid-1", "the answer") is not None
+    assert client.posts == [("the answer", SPACE, THREAD)]
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+
+
+def test_deliver_result_after_post_error_in_append_turn_still_releases(config, monkeypatch, caplog) -> None:
+    client = RecordingClient()
+    bridge = _delegate(client, None, config)
+    real_append = session_store.append_turn
+
+    def append_turn(cid: str, role: str, *a: Any, **k: Any) -> Any:
+        if role == "assistant":
+            raise OSError("disk full")
+        return real_append(cid, role, *a, **k)
+
+    monkeypatch.setattr(session_store, "append_turn", append_turn)
+    with caplog.at_level(logging.ERROR):
+        posted = bridge.deliver_result("uid-1", "the answer")
+    assert posted == f"{SPACE}:posted-1"
+    assert len(client.posts) == 1
+    assert thread_queue.read_state(CONV)["status"] == "idle"
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+
+
+def test_delegated_task_stays_running_even_when_marking_working_fails(config, monkeypatch) -> None:
+    client = RecordingClient()
+
+    def set_status(message_id: str, status: Status) -> bool:
+        # Admission marks the message working too; fail only once the task record exists.
+        if status is Status.WORKING and PendingStore(config.pending_dir).load("uid-1") is not None:
+            raise OSError("status down")
+        return True
+
+    monkeypatch.setattr(client, "set_status", set_status)
+    bridge = _delegate(client, None, config)
+    assert thread_queue.read_state(CONV)["status"] == "running"
+    assert PendingStore(config.pending_dir).load("uid-1") is not None
+    assert bridge.deliver_result("uid-1", "done") is not None
+    assert thread_queue.read_state(CONV)["status"] == "idle"

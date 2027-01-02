@@ -33,6 +33,10 @@ __all__ = ["MediaBridge"]
 
 _log = logging.getLogger(__name__)
 
+# Created once per process; tells this process's in-flight records from those of an
+# earlier process that had the same pid (for example after a container restart).
+_PROCESS_TOKEN = uuid4().hex
+
 
 class MediaBridge:
     """Run turns for ``handler`` on ``client``; ``deliver_result`` is the completion deliver target."""
@@ -75,14 +79,19 @@ class MediaBridge:
         )
         if not admission.proceed:
             return None
-        turn = TurnInput(
-            conversation_id=event.conversation_id,
-            text=event.text,
-            attachments=event.attachments,
-            history=self._history(event.conversation_id),
-            author_id=event.author or None,
-        )
-        result = self._run_turn(event.space_id, turn, (event.message_id,))
+        try:
+            turn: TurnInput | None = TurnInput(
+                conversation_id=event.conversation_id,
+                text=event.text,
+                attachments=event.attachments,
+                history=self._history(event.conversation_id),
+                author_id=event.author or None,
+            )
+        except Exception:
+            _log.exception("[bridge] building the turn failed conversation_id=%s", event.conversation_id)
+            self._mark_failed((event.message_id,))
+            turn = None
+        result = None if turn is None else self._run_turn(event.space_id, turn, (event.message_id,))
         if result is None or result.kind != "task" or not result.task_ref:
             self.release(event.space_id, event.conversation_id)
         return result
@@ -114,14 +123,18 @@ class MediaBridge:
                 admission.status,
             )
             return "failed"
-        turn = TurnInput(
-            conversation_id=conversation_id,
-            text=text,
-            history=self._history(conversation_id),
-            persona_id=persona_id,
-            author_id=None,
-        )
-        result = self._run_turn(space, turn, ())
+        try:
+            turn: TurnInput | None = TurnInput(
+                conversation_id=conversation_id,
+                text=text,
+                history=self._history(conversation_id),
+                persona_id=persona_id,
+                author_id=None,
+            )
+        except Exception:
+            _log.exception("[bridge] building the turn failed conversation_id=%s", conversation_id)
+            turn = None
+        result = None if turn is None else self._run_turn(space, turn, ())
         if result is None or result.kind != "task" or not result.task_ref:
             self.release(space, conversation_id)
         return "failed" if result is None else "ran"
@@ -164,17 +177,45 @@ class MediaBridge:
                 posted = self._post(posted_body, space, thread, extra)
         except ValueError:
             _log.error("[bridge] result post rejected uid=%s", uid)
-            self._pending.save(uid, pending)
+            self._save_back(uid, pending)
+            return None
+        except Exception:
+            _log.exception("[bridge] result post raised uid=%s", uid)
+            self._save_back(uid, pending)
             return None
         if not posted:
             _log.error("[bridge] result post failed uid=%s", uid)
-            self._pending.save(uid, pending)
+            self._save_back(uid, pending)
             return None
-        self._set_status(message_ids, Status.DONE)
-        session_store.append_turn(conversation_id, "assistant", posted_body, pending.get("persona_id"))
-        self._hooks.run_on_result(uid, posted_body)
+        try:
+            self._set_status(message_ids, Status.DONE)
+        except Exception:
+            _log.exception("[bridge] marking messages done failed uid=%s", uid)
+        try:
+            session_store.append_turn(conversation_id, "assistant", posted_body, pending.get("persona_id"))
+        except Exception:
+            _log.exception("[bridge] storing the assistant turn failed uid=%s", uid)
+        try:
+            self._hooks.run_on_result(uid, posted_body)
+        except Exception:
+            _log.exception("[bridge] on_result hooks failed uid=%s", uid)
         self.release(space, conversation_id)
         return posted
+
+    def _save_back(self, uid: str, pending: dict[str, Any]) -> None:
+        """Put a consumed pending record back so the result can be delivered again."""
+        try:
+            self._pending.save(uid, pending)
+        except Exception:
+            _log.exception("[bridge] saving the pending record back failed uid=%s", uid)
+
+    def _mark_failed(self, message_ids: Sequence[str]) -> None:
+        """Mark each message failed; an error on one message never stops the others."""
+        for message_id in message_ids:
+            try:
+                self._client.set_status(message_id, Status.FAILED)
+            except Exception:
+                _log.exception("[bridge] marking message failed failed message_id=%s", message_id)
 
     def _history(self, conversation_id: str) -> tuple[HistoryMessage, ...]:
         return tuple(
@@ -232,46 +273,47 @@ class MediaBridge:
             _log.debug("[bridge] reaction failed message_id=%s name=%s", target, reaction)
 
     def _run_turn(self, space: str, turn: TurnInput, message_ids: Sequence[str]) -> TurnResult | None:
-        """One handler call. Only a successfully delegated task leaves the conversation running."""
+        """One handler call; never raises. Only a successfully delegated task leaves the conversation running."""
         from mltgnt.bridges import ghdag_bridge
 
-        session_store.append_turn(turn.conversation_id, "user", turn.text)
-        turn = self._hooks.run_before_dispatch(turn)
-        thread = id_map.resolve(turn.conversation_id)[1]
         turn_uid = f"turn-{uuid4().hex}"
-        in_flight: dict[str, Any] = {
-            "state": "in_flight",
-            "space": space,
-            "thread": thread,
-            "conversation_id": turn.conversation_id,
-            "message_ids": list(message_ids),
-            "persona_id": turn.persona_id,
-            "pid": os.getpid(),
-        }
-        self._pending.save(turn_uid, in_flight)
-
-        def on_enqueued(task: ghdag_bridge.EnqueuedTask) -> None:
-            record = self._pending.load(turn_uid)
-            if record is None:
-                return
-            updated = dict(record)
-            updated["task"] = {
-                "uuid": task.uuid,
-                "jobs_dir": str(task.jobs_dir),
-                "exec_done_dir": str(task.exec_done_dir),
-                "deadline": task.deadline,
-            }
-            self._pending.save(turn_uid, updated)
-
-        def on_display(options: dict[str, str]) -> None:
-            record = self._pending.load(turn_uid)
-            if record is None:
-                return
-            updated = dict(record)
-            updated["post_options"] = dict(options)
-            self._pending.save(turn_uid, updated)
-
         try:
+            session_store.append_turn(turn.conversation_id, "user", turn.text)
+            turn = self._hooks.run_before_dispatch(turn)
+            thread = id_map.resolve(turn.conversation_id)[1]
+            in_flight: dict[str, Any] = {
+                "state": "in_flight",
+                "space": space,
+                "thread": thread,
+                "conversation_id": turn.conversation_id,
+                "message_ids": list(message_ids),
+                "persona_id": turn.persona_id,
+                "pid": os.getpid(),
+                "process_token": _PROCESS_TOKEN,
+            }
+            self._pending.save(turn_uid, in_flight)
+
+            def on_enqueued(task: ghdag_bridge.EnqueuedTask) -> None:
+                record = self._pending.load(turn_uid)
+                if record is None:
+                    return
+                updated = dict(record)
+                updated["task"] = {
+                    "uuid": task.uuid,
+                    "jobs_dir": str(task.jobs_dir),
+                    "exec_done_dir": str(task.exec_done_dir),
+                    "deadline": task.deadline,
+                }
+                self._pending.save(turn_uid, updated)
+
+            def on_display(options: dict[str, str]) -> None:
+                record = self._pending.load(turn_uid)
+                if record is None:
+                    return
+                updated = dict(record)
+                updated["post_options"] = dict(options)
+                self._pending.save(turn_uid, updated)
+
             with ghdag_bridge.task_listener(on_enqueued), display_listener(on_display):
                 try:
                     result = self._handler.handle(turn)
@@ -279,7 +321,7 @@ class MediaBridge:
                     _log.exception(
                         "[bridge] handler failed conversation_id=%s", turn.conversation_id
                     )
-                    self._set_status(message_ids, Status.FAILED)
+                    self._mark_failed(message_ids)
                     return None
             self._apply_reaction(message_ids, result.reaction)
             if result.kind == "task":
@@ -288,7 +330,7 @@ class MediaBridge:
                         "[bridge] task result without task_ref conversation_id=%s",
                         turn.conversation_id,
                     )
-                    self._set_status(message_ids, Status.FAILED)
+                    self._mark_failed(message_ids)
                     return result
                 pending_record: dict[str, Any] = {
                     "state": "running",
@@ -301,7 +343,14 @@ class MediaBridge:
                 if result.post_options is not None:
                     pending_record["post_options"] = result.post_options
                 self._pending.save(result.task_ref, pending_record)
-                self._set_status(message_ids, Status.WORKING)
+                # The task record is saved: the conversation stays running until the result is delivered.
+                try:
+                    self._set_status(message_ids, Status.WORKING)
+                except Exception:
+                    _log.exception(
+                        "[bridge] marking messages working failed conversation_id=%s",
+                        turn.conversation_id,
+                    )
                 return result
             reply_text = strip_leading_source_marker(result.text)
             if result.posted_message_id is not None:
@@ -314,22 +363,40 @@ class MediaBridge:
                         "[bridge] reply post rejected conversation_id=%s",
                         turn.conversation_id,
                     )
-                    self._set_status(message_ids, Status.FAILED)
+                    self._mark_failed(message_ids)
                     return result
-            if posted:
-                session_store.append_turn(
-                    turn.conversation_id, "assistant", reply_text, turn.persona_id
+            # From here on a reply may already be posted: errors are logged, never retried.
+            try:
+                if posted:
+                    session_store.append_turn(
+                        turn.conversation_id, "assistant", reply_text, turn.persona_id
+                    )
+                    self._set_status(message_ids, Status.DONE)
+                else:
+                    _log.error(
+                        "[bridge] reply post failed conversation_id=%s", turn.conversation_id
+                    )
+                    self._mark_failed(message_ids)
+            except Exception:
+                _log.exception(
+                    "[bridge] finishing the turn failed conversation_id=%s", turn.conversation_id
                 )
-                self._set_status(message_ids, Status.DONE)
-            else:
-                _log.error(
-                    "[bridge] reply post failed conversation_id=%s", turn.conversation_id
+            try:
+                self._hooks.run_after_post(result, posted)
+            except Exception:
+                _log.exception(
+                    "[bridge] after_post hooks failed conversation_id=%s", turn.conversation_id
                 )
-                self._set_status(message_ids, Status.FAILED)
-            self._hooks.run_after_post(result, posted)
             return result
+        except Exception:
+            _log.exception("[bridge] turn failed conversation_id=%s", turn.conversation_id)
+            self._mark_failed(message_ids)
+            return None
         finally:
-            self._pending.delete(turn_uid)
+            try:
+                self._pending.delete(turn_uid)
+            except OSError:
+                _log.exception("[bridge] deleting the in-flight record failed uid=%s", turn_uid)
 
     def _recover_in_flight(self) -> None:
         """Resume or close turns that were in flight when a previous daemon died."""
@@ -342,66 +409,79 @@ class MediaBridge:
                 continue
             pid = record.get("pid")
             if pid == my_pid:
+                if record.get("process_token") == _PROCESS_TOKEN:
+                    continue
+                # Same pid, other token: a record of an earlier process; recover it.
+            elif isinstance(pid, int) and self._process_alive(pid):
                 continue
-            if isinstance(pid, int) and self._process_alive(pid):
-                continue
-            claimed = self._pending.consume(uid)
-            if claimed is None:
-                continue
-            space = str(claimed.get("space") or "")
-            thread = claimed.get("thread") or None
-            conversation_id = str(claimed.get("conversation_id") or "")
-            message_ids = [str(m) for m in claimed.get("message_ids") or [] if m]
-            options = claimed.get("post_options")
-            if options is not None and not isinstance(options, dict):
-                _log.warning(
-                    "[bridge] in-flight post_options is not a dict uid=%s; ignoring them", uid
-                )
-                options = None
-            task_info = claimed.get("task")
-            recovered = False
-            if isinstance(task_info, dict):
-                task_uuid = task_info.get("uuid")
-                jobs_dir_raw = task_info.get("jobs_dir")
-                exec_done_raw = task_info.get("exec_done_dir")
-                deadline = task_info.get("deadline")
-                if (
-                    isinstance(task_uuid, str)
-                    and isinstance(jobs_dir_raw, str)
-                    and isinstance(exec_done_raw, str)
-                    and isinstance(deadline, (int, float))
-                ):
-                    remaining = float(deadline) - time.time()
-                    outcome = ghdag_bridge.wait_job(
-                        task_uuid,
-                        Path(jobs_dir_raw),
-                        Path(exec_done_raw),
-                        timeout=remaining,
+            claimed: dict[str, Any] | None = None
+            space = ""
+            conversation_id = ""
+            try:
+                claimed = self._pending.consume(uid)
+                if claimed is None:
+                    continue
+                space = str(claimed.get("space") or "")
+                thread = claimed.get("thread") or None
+                conversation_id = str(claimed.get("conversation_id") or "")
+                message_ids = [str(m) for m in claimed.get("message_ids") or [] if m]
+                options = claimed.get("post_options")
+                if options is not None and not isinstance(options, dict):
+                    _log.warning(
+                        "[bridge] in-flight post_options is not a dict uid=%s; ignoring them", uid
                     )
-                    if outcome.outcome == "ok" and self._holds_tool_call(outcome.body):
-                        _log.error(
-                            "[bridge] recovered output holds a tool call task=%s conversation_id=%s",
+                    options = None
+                task_info = claimed.get("task")
+                recovered = False
+                if isinstance(task_info, dict):
+                    task_uuid = task_info.get("uuid")
+                    jobs_dir_raw = task_info.get("jobs_dir")
+                    exec_done_raw = task_info.get("exec_done_dir")
+                    deadline = task_info.get("deadline")
+                    if (
+                        isinstance(task_uuid, str)
+                        and isinstance(jobs_dir_raw, str)
+                        and isinstance(exec_done_raw, str)
+                        and isinstance(deadline, (int, float))
+                    ):
+                        remaining = float(deadline) - time.time()
+                        outcome = ghdag_bridge.wait_job(
                             task_uuid,
-                            conversation_id,
+                            Path(jobs_dir_raw),
+                            Path(exec_done_raw),
+                            timeout=remaining,
                         )
-                    elif outcome.outcome == "ok":
-                        running_record: dict[str, Any] = {
-                            "state": "running",
-                            "space": space,
-                            "thread": thread,
-                            "conversation_id": conversation_id,
-                            "message_ids": message_ids,
-                            "persona_id": claimed.get("persona_id"),
-                        }
-                        if options is not None:
-                            running_record["post_options"] = options
-                        self._pending.save(task_uuid, running_record)
-                        self._deliver(task_uuid, outcome.body, plain_retry=True)
-                        recovered = True
-            if not recovered:
-                self._post_recovery(language.turn_interrupted_text, space, thread, options)
-                self._set_status(message_ids, Status.FAILED)
-                self.release(space, conversation_id)
+                        if outcome.outcome == "ok" and self._holds_tool_call(outcome.body):
+                            _log.error(
+                                "[bridge] recovered output holds a tool call task=%s conversation_id=%s",
+                                task_uuid,
+                                conversation_id,
+                            )
+                        elif outcome.outcome == "ok":
+                            running_record: dict[str, Any] = {
+                                "state": "running",
+                                "space": space,
+                                "thread": thread,
+                                "conversation_id": conversation_id,
+                                "message_ids": message_ids,
+                                "persona_id": claimed.get("persona_id"),
+                            }
+                            if options is not None:
+                                running_record["post_options"] = options
+                            self._pending.save(task_uuid, running_record)
+                            self._deliver(task_uuid, outcome.body, plain_retry=True)
+                            recovered = True
+                if not recovered:
+                    self._post_recovery(language.turn_interrupted_text, space, thread, options)
+                    self._set_status(message_ids, Status.FAILED)
+                    self.release(space, conversation_id)
+            except Exception:
+                _log.exception("[bridge] in-flight recovery failed uid=%s", uid)
+                if claimed is not None:
+                    try:
+                        self.release(space, conversation_id)
+                    except Exception:
+                        _log.exception("[bridge] release after failed recovery failed uid=%s", uid)
 
     @staticmethod
     def _process_alive(pid: int) -> bool:
@@ -426,14 +506,19 @@ class MediaBridge:
             if entries is None:
                 return
             message_ids = [str(e.get("ts")) for e in entries if e.get("ts")]
-            thread_reactions.acknowledge_drained(self._client, message_ids)
-            turn = TurnInput(
-                conversation_id=conversation_id,
-                text=thread_queue.build_composite_instruction(entries),
-                attachments=thread_queue.drained_attachments(entries),
-                history=self._history(conversation_id),
-                author_id=thread_queue.drained_author(entries),
-            )
+            try:
+                thread_reactions.acknowledge_drained(self._client, message_ids)
+                turn = TurnInput(
+                    conversation_id=conversation_id,
+                    text=thread_queue.build_composite_instruction(entries),
+                    attachments=thread_queue.drained_attachments(entries),
+                    history=self._history(conversation_id),
+                    author_id=thread_queue.drained_author(entries),
+                )
+            except Exception:
+                _log.exception("[bridge] building the drained turn failed conversation_id=%s", conversation_id)
+                self._mark_failed(message_ids)
+                continue
             result = self._run_turn(space, turn, message_ids)
             if result is not None and result.kind == "task" and result.task_ref:
                 return

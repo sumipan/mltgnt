@@ -263,13 +263,15 @@ When the engine cannot continue the session, the same turn is run once more in a
 
 ### After a restart
 
-`MediaBridge` keeps a record of each running turn, with the process id, in `MediaConfig.pending_dir`, and deletes it when the turn ends. When a new `MediaBridge` starts, it looks in the background for records whose process is gone:
+`MediaBridge` keeps a record of each running turn, with the process id and a token created once per process, in `MediaConfig.pending_dir`, and deletes it when the turn ends. When a new `MediaBridge` starts, it looks in the background for records whose process is gone:
 
 - If the LLM task was already queued, it waits for the task until the original deadline and posts the task output to the same thread with the persona display name and icon from the persona's `ops.slack` frontmatter (Slack uses them, webchat ignores them, and a client that rejects them gets the post without them). `postprocess` does not run, and the turn is not written to the episodes.
 - If the task output holds an `mltgnt-tool` block (closed or not), it does not post the output and does not run the tool. It posts `turn_interrupted_text` with the same options, marks the messages failed and stores no assistant reply.
 - Otherwise, or when the task did not succeed, it posts `LanguagePack.turn_interrupted_text` (with the same display options), which asks the user to send the message again (see [LanguagePack](#languagepack)).
 
 In both cases, messages that arrived in the meantime are handled as the next turn.
+
+A record with the current process id but another token (for example after a container restart that reuses the pid) is recovered as well; a record with the current id and token belongs to a live turn and is left alone. When the recovery of one record fails, the error is logged and the other records are still handled.
 
 
 ### Modules
