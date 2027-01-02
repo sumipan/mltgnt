@@ -408,3 +408,28 @@ def test_upstream_blank_not_written(tmp_path, repo_root, h):
     )
     assert not (repo_root / "jobs" / "upstream").exists()
     assert "MLTGNT_UPSTREAM_FILE" not in h.enqueued[0]
+
+
+# 7. run-less unreadable lines
+
+
+def test_runless_unreadable_reply_line_reported(tmp_path, repo_root, h):
+    meta = _meta(tmp_path, declarations=[_decl("LOAD", payload="json", run=())])
+    h.reply("report\nLOAD: not json" + DONE)
+    out = _run(tmp_path, repo_root, meta)
+    assert out.outcome == "ok"
+    assert out.body == "report\n\nLOAD: unreadable payload"
+    assert out.declarations == ()
+
+
+def test_runless_unreadable_handler_line_reported(tmp_path, repo_root, h):
+    meta = _meta(
+        tmp_path,
+        declarations=[_decl("FIRST"), _decl("LOAD", payload="json", run=())],
+    )
+    h.reply("report\nFIRST" + DONE, h.handler("handler says\nLOAD: not json"))
+    out = _run(tmp_path, repo_root, meta)
+    assert out.outcome == "ok"
+    assert "LOAD: unreadable payload" in out.body
+    assert "LOAD: not json" not in out.body
+    assert out.declarations == ()
