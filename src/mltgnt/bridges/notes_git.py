@@ -81,8 +81,13 @@ def commit_paths(
         return None
     path_args = list(paths)
     for attempt in range(3):
+        adding = False
         try:
-            _git_run(root, ["add", "-A", "--", *path_args])
+            add_args = _addable_paths(root, path_args)
+            if add_args:
+                adding = True
+                _git_run(root, ["add", "-A", "--", *add_args], check=True)
+                adding = False
             if _git_run(root, ["diff", "--cached", "--quiet", "--", *path_args]).returncode == 0:
                 return None
             commit_argv = ["commit", "--only", "-m", subject]
@@ -94,14 +99,34 @@ def commit_paths(
         except subprocess.CalledProcessError as exc:
             stderr = (exc.stderr or b"").decode(errors="replace")
             if "index.lock" in stderr and attempt < 2:
+                _log.debug("[notes_git] index.lock present, retrying: %s", stderr.strip())
                 time.sleep(1)
                 continue
+            if adding:
+                _log.error("[notes_git] git add failed; notes not committed: %s", stderr or exc)
+                return None
             _log.warning("[notes_git] commit_paths failed: %s", stderr or exc)
             return None
         except OSError as exc:
             _log.warning("[notes_git] commit_paths failed: %s", exc)
             return None
     return None
+
+
+def _addable_paths(root: Path, paths: Sequence[str]) -> list[str]:
+    """Paths git can match as a pathspec: present on disk or in the index."""
+    on_disk = [p for p in paths if (root / p).exists() or (root / p).is_symlink()]
+    rest = [p for p in paths if p not in on_disk]
+    if not rest:
+        return on_disk
+    try:
+        listed = _git_run(root, ["ls-files", "-z", "--", *rest]).stdout
+    except OSError:
+        return on_disk
+    indexed = {
+        part.decode("utf-8", errors="surrogateescape") for part in listed.split(b"\0") if part
+    }
+    return [p for p in paths if p in on_disk or p in indexed]
 
 
 def run_pre_commit(
@@ -191,12 +216,16 @@ def _parse_porcelain_z(raw: bytes, prefix: str) -> dict[str, str]:
             continue
         xy = chunk[0:2].decode("ascii", errors="replace")
         path = chunk[3:].decode("utf-8", errors="surrogateescape")
-        if xy[0] in ("R", "C") and idx < len(parts) and parts[idx]:
-            path = parts[idx].decode("utf-8", errors="surrogateescape")
-            idx += 1
         rel = _strip_repo_prefix(path, prefix)
         if rel:
             entries[rel] = xy
+        if xy[0] in ("R", "C") and idx < len(parts) and parts[idx]:
+            old = parts[idx].decode("utf-8", errors="surrogateescape")
+            idx += 1
+            if xy[0] == "R":
+                old_rel = _strip_repo_prefix(old, prefix)
+                if old_rel:
+                    entries[old_rel] = xy
     return entries
 
 

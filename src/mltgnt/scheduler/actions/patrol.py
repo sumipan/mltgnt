@@ -243,46 +243,67 @@ def _run_approved_proposals(
         except AskStoreError as exc:
             _log.warning("patrol ask expire failed: %s", exc)
 
+    def audit(appr: PatrolApproval, action: str) -> None:
+        append_patrol_approval_audit(
+            audit_path,
+            job_id=job.id,
+            action=action,
+            declaration=appr.declaration,
+            target_ids=tuple(t.id for t in appr.targets),
+            post_id=appr.post_id,
+            approval_id=appr.approval_id,
+            timestamp=now,
+        )
+
+    def post_result(appr: PatrolApproval, text: str) -> None:
+        _post_result(job, post, text, appr)
+
     approvals = load_approvals(state_dir, job.id, now)
     for appr in approvals:
+        label = f"[{appr.approval_id}] "
+        if appr.status == "running":
+            # A process stopped while the action ran; never run it again.
+            if (
+                set_approval_status(
+                    state_dir, job.id, appr.post_id, "failed", now, expect="running"
+                )
+                is None
+            ):
+                continue
+            audit(appr, "failed")
+            post_result(
+                appr,
+                f"{label}{appr.declaration}: interrupted; it may or may not have run",
+            )
+            continue
         if appr.status != "approved":
             continue
-        label = f"[{appr.approval_id}] "
         meta = skill_registry.get(appr.skill)
-        if meta is None:
-            set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            post(job, f"{label}{appr.declaration}: failed", appr.thread_id)
-            append_patrol_approval_audit(
-                audit_path,
-                job_id=job.id,
-                action="failed",
-                declaration=appr.declaration,
-                target_ids=tuple(t.id for t in appr.targets),
-                post_id=appr.post_id,
-                approval_id=appr.approval_id,
-                timestamp=now,
-            )
-            continue
         decl = None
-        for candidate_decl in meta.declarations:
-            if candidate_decl.name == appr.declaration:
-                decl = candidate_decl
-                break
-        if decl is None:
-            set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            post(job, f"{label}{appr.declaration}: failed", appr.thread_id)
-            append_patrol_approval_audit(
-                audit_path,
-                job_id=job.id,
-                action="failed",
-                declaration=appr.declaration,
-                target_ids=tuple(t.id for t in appr.targets),
-                post_id=appr.post_id,
-                approval_id=appr.approval_id,
-                timestamp=now,
-            )
+        if meta is not None:
+            for candidate_decl in meta.declarations:
+                if candidate_decl.name == appr.declaration:
+                    decl = candidate_decl
+                    break
+        if meta is None or decl is None:
+            if (
+                set_approval_status(
+                    state_dir, job.id, appr.post_id, "failed", now, expect="approved"
+                )
+                is None
+            ):
+                continue
+            audit(appr, "failed")
+            post_result(appr, f"{label}{appr.declaration}: failed")
             continue
 
+        if (
+            set_approval_status(
+                state_dir, job.id, appr.post_id, "running", now, expect="approved"
+            )
+            is None
+        ):
+            continue
         line = DeclaredLine(
             skill=appr.skill,
             skill_dir=meta.path.parent,
@@ -293,32 +314,37 @@ def _run_approved_proposals(
         idem = f"patrol:{job.id}:approval:{appr.post_id}"
         result = run_approved(job, line, idem)
         if result.status == "done":
-            body = label + (result.text or f"{appr.declaration}: done")
-            post(job, body, appr.thread_id)
             set_approval_status(state_dir, job.id, appr.post_id, "done", now)
-            append_patrol_approval_audit(
-                audit_path,
-                job_id=job.id,
-                action="done",
-                declaration=appr.declaration,
-                target_ids=tuple(t.id for t in appr.targets),
-                post_id=appr.post_id,
-                approval_id=appr.approval_id,
-                timestamp=now,
-            )
+            audit(appr, "done")
+            post_result(appr, label + (result.text or f"{appr.declaration}: done"))
         else:
-            post(job, f"{label}{appr.declaration}: failed", appr.thread_id)
             set_approval_status(state_dir, job.id, appr.post_id, "failed", now)
-            append_patrol_approval_audit(
-                audit_path,
-                job_id=job.id,
-                action="failed",
-                declaration=appr.declaration,
-                target_ids=tuple(t.id for t in appr.targets),
-                post_id=appr.post_id,
-                approval_id=appr.approval_id,
-                timestamp=now,
-            )
+            audit(appr, "failed")
+            post_result(appr, f"{label}{appr.declaration}: failed")
+
+
+def _post_result(
+    job: ScheduleJob, post: PostFn, text: str, appr: PatrolApproval
+) -> None:
+    """Post an approval result once; a failed post is logged, never retried."""
+    try:
+        posted = post(job, text, appr.thread_id)
+    except Exception as exc:  # noqa: BLE001 - the post is a unit of work; log and go on
+        _log.error(
+            "patrol: result post raised for job=%s approval=%s (%s); "
+            "the result is not posted again",
+            job.id,
+            appr.approval_id,
+            exc,
+        )
+        return
+    if posted is None:
+        _log.error(
+            "patrol: result post returned no id for job=%s approval=%s; "
+            "the result is not posted again",
+            job.id,
+            appr.approval_id,
+        )
 
 
 def _eligible_speak_payload(
@@ -573,11 +599,13 @@ def run_patrol_action(
         upstream_output=speak_payload,
     )
 
-    def _run_speak(upstream: str) -> tuple[Reply | Violation, DeclaredLine | None]:
+    def _run_speak(
+        upstream: str,
+    ) -> tuple[Reply | Violation | Outcome, DeclaredLine | None]:
         sj = replace(speak_job, upstream_output=upstream)
         speak_outcome = skill_runner(sj)
         if speak_outcome.outcome != "ok":
-            return Violation("empty"), None
+            return speak_outcome, None
         proposals = tuple(
             line
             for line in speak_outcome.declarations
@@ -593,7 +621,33 @@ def run_patrol_action(
         proposal_line = proposals[0] if len(proposals) == 1 else None
         return parsed, proposal_line
 
+    def _speak_failed(
+        failed: Outcome, violations: tuple[str, ...] = ()
+    ) -> Outcome:
+        code = failed.code or "FAILED"
+        detail = (
+            _truncate_detail(f"{code}: {failed.detail}") if failed.detail else code
+        )
+        append_patrol_audit(
+            audit_path,
+            job_id=job.id,
+            allowed=False,
+            reason="speak_error",
+            eligible_ids=decision.eligible_ids,
+            selected_ids=(),
+            chargeable_posts_today=chargeable,
+            permission=speak_permission,
+            timestamp=resolved_now,
+            violations=violations,
+            detail=detail,
+        )
+        return Outcome.failed(
+            code, f"job {job.id}: speak skill failed: {failed.detail}"
+        )
+
     first_reply, first_proposal = _run_speak(speak_payload)
+    if isinstance(first_reply, Outcome):
+        return _speak_failed(first_reply)
     reply: Reply | None = None
     proposal_line: DeclaredLine | None = None
     retry_violations: tuple[str, ...] = ()
@@ -608,6 +662,8 @@ def run_patrol_action(
             cover_all=cover_all,
         )
         second_reply, second_proposal = _run_speak(retry_input)
+        if isinstance(second_reply, Outcome):
+            return _speak_failed(second_reply, (first_reply.code,))
         if isinstance(second_reply, Reply):
             reply = second_reply
             proposal_line = second_proposal

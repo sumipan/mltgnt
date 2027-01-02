@@ -12,8 +12,13 @@ def load_persona_phrases(
     persona_name: str,
     *,
     persona_dir: Path | None = None,
-) -> dict[str, str]:
-    """Return the ops.phrases dict for agents/<name>.md. {} if not found."""
+) -> dict[str, str | list[str]]:
+    """Return ops.phrases for agents/<name>.md.
+
+    A string value stays a string; a list value becomes the list of its
+    non-blank string items, and the key is left out when none remain.
+    {} if not found.
+    """
     if not persona_name or not str(persona_name).strip():
         return {}
     if persona_dir is None:
@@ -51,8 +56,15 @@ def load_persona_phrases(
     if not isinstance(phrases, dict):
         return {}
 
-    out: dict[str, str] = {}
+    out: dict[str, str | list[str]] = {}
     for key, value in phrases.items():
-        if isinstance(key, str) and isinstance(value, str) and value.strip():
-            out[key] = value
+        if not isinstance(key, str):
+            continue
+        if isinstance(value, str):
+            if value.strip():
+                out[key] = value
+        elif isinstance(value, list):
+            items = [v for v in value if isinstance(v, str) and v.strip()]
+            if items:
+                out[key] = items
     return out

@@ -217,3 +217,72 @@ def test_filter_drops_own_other_host_and_non_message(make_sub: Callable[..., Hub
     assert handler.reached.wait(WAIT)
     sub.stop()
     assert handler.ids == ["valid"]
+
+
+def test_poll_exception_keeps_thread_alive_and_polling(make_sub: Callable[..., HubSubscriber]) -> None:
+    class RaisingOnce:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def poll(self, room: str, after: str | None, *, limit: int = 100) -> Any:
+            self.calls += 1
+            if self.calls == 1:
+                raise RuntimeError("boom")
+            return ([_msg("m1")], "c1")
+
+    handler = RecordingHandler()
+    sub = make_sub(RaisingOnce(), handler)
+    sub._interruptible_sleep = lambda seconds: False  # type: ignore[method-assign]
+    sub.start()
+    assert handler.reached.wait(WAIT)
+    assert sub._thread is not None and sub._thread.is_alive()
+    assert handler.ids == ["m1"]
+
+
+def test_truncated_first_poll_backs_off_then_delivers(tmp_path: Path, make_config: Callable[..., HubMediaConfig]) -> None:
+    import json as _json
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+    from mltgnt.media.hub.client import UrllibTransport
+
+    good = _json.dumps({"messages": [_msg("m1").to_row()], "cursor": "c1"}).encode()
+    count = {"n": 0}
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self) -> None:
+            count["n"] += 1
+            body = b'{"messages": [' if count["n"] == 1 else good
+            self.send_response(200)
+            self.send_header("Content-Length", str(len(good) + 50 if count["n"] == 1 else len(good)))
+            self.end_headers()
+            self.wfile.write(body)
+            self.close_connection = True
+
+        def log_message(self, *a: Any) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), H)
+    server.daemon_threads = True
+    threading.Thread(target=server.serve_forever, kwargs={"poll_interval": 0.01}, daemon=True).start()
+    cfg = make_config()
+    from dataclasses import replace
+
+    cfg = replace(cfg, hub_url=f"http://127.0.0.1:{server.server_address[1]}")
+    handler = RecordingHandler()
+    sub = HubSubscriber(cfg, handler, transport=UrllibTransport(cfg, timeout_sec=5.0, environ={"UNUSED_TOKEN": "t"}))
+    delays: list[float] = []
+
+    def fake_sleep(seconds: float) -> bool:
+        delays.append(seconds)
+        return False
+
+    sub._interruptible_sleep = fake_sleep  # type: ignore[method-assign]
+    try:
+        sub.start()
+        assert handler.reached.wait(WAIT)
+    finally:
+        sub.stop()
+        server.shutdown()
+        server.server_close()
+    assert delays[0] == subscriber._BACKOFF_SCHEDULE[0]
+    assert handler.ids == ["m1"]

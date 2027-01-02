@@ -8,6 +8,7 @@ ALLOWED_MODULES = frozenset(
     {
         "mltgnt._atomic_write",
         "mltgnt._fence_common",
+        "mltgnt._jsonl_lines",
         "mltgnt._punctuation",
         "mltgnt._source_markers",
         "mltgnt._turn_display",

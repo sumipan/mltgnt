@@ -36,11 +36,13 @@ class _Handler(BaseHTTPRequestHandler):
         if reply == HANG:
             srv.release.wait()
             return
-        status, body = reply
+        status, body, *declared = reply
         self.send_response(status)
-        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Content-Length", str(declared[0] if declared else len(body)))
         self.end_headers()
         self.wfile.write(body)
+        if declared:
+            self.close_connection = True
 
     do_GET = do_POST = do_PATCH = _handle
 
@@ -363,3 +365,24 @@ def test_missing_token_returns_failure_without_request(tmp_path, hub, op):
 def test_invalid_timeout_raises_value_error(tmp_path, timeout):
     with pytest.raises(ValueError):
         UrllibTransport(_config(tmp_path, "http://127.0.0.1:1"), timeout_sec=timeout, environ=ENV)
+
+
+# -- responses cut off midway -------------------------------------------------
+
+
+def _truncated(hub: Hub, status: int = 200) -> None:
+    hub.server.replies.append((status, b'{"id": "x", "messages": [], "cu', 100))
+
+
+@_call_params
+def test_truncated_success_body_returns_failure_with_transport_reason(hub, transport, op):
+    _truncated(hub)
+    result, failure = _run(op, transport)
+    assert result == failure
+    assert transport.last_error == "transport"
+
+
+def test_truncated_error_body_keeps_http_reason_unknown(hub, transport):
+    _truncated(hub, 409)
+    assert transport.send(_msg()) is None
+    assert transport.last_error == "http:409:unknown"

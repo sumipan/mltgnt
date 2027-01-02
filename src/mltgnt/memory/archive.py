@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt.memory._format import (
     MemoryFormatError,
     entry_from_json,
@@ -37,7 +38,7 @@ def archive_episodes(persona_dir: Path, *, now: datetime, keep_days: int = 90) -
     cutoff = to_storage_datetime(now) - timedelta(days=keep_days)
     keep: list[str] = []
     by_month: dict[str, list[str]] = {}
-    for lineno, line in enumerate(text.splitlines(), start=1):
+    for lineno, line in numbered_jsonl_lines(text):
         if not line.strip():
             continue
         try:

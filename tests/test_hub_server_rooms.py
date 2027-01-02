@@ -375,3 +375,64 @@ def test_guard_context_and_thread(hub: Hub) -> None:
     assert "reply text" in [r["text"] for r in thread]
     free = hub.client.get("/rooms/free/guard-context", headers=ALPHA).json()
     assert free == {"thread_rows": [], "room_today_count": 0}
+
+
+def test_create_app_rejects_duplicate_tokens(tmp_path: Path) -> None:
+    from mltgnt.exceptions import ConfigError
+    from mltgnt.media.hub.server import HubServerConfig
+
+    config = HubServerConfig(
+        store_dir=tmp_path / "s", rooms=("general",), token_env={"hosta": "V1", "hostb": "V2"}
+    )
+    with pytest.raises(ConfigError) as exc_info:
+        create_app(config, environ={"V1": "same-secret", "V2": "same-secret"})
+    assert "hosta" in str(exc_info.value) and "hostb" in str(exc_info.value)
+    assert "same-secret" not in str(exc_info.value)
+
+
+def test_hub_client_resend_after_lost_response_stores_once(hub: Hub, tmp_path: Path) -> None:
+    from mltgnt.interfaces.hub import HubMessage
+    from mltgnt.media.hub.client import HubClient
+    from mltgnt.media.hub.config import HubMediaConfig
+
+    class AppTransport:
+        def __init__(self) -> None:
+            self.drop_next = True
+
+        def send(self, message: HubMessage) -> str | None:
+            resp = hub.client.post(
+                f"/rooms/{message.room}/messages", json=message.to_post_body(), headers=ALPHA
+            )
+            if resp.status_code not in (200, 201):
+                return None
+            if self.drop_next:
+                self.drop_next = False
+                return None
+            return resp.json()["id"]
+
+        def revise(self, *a: Any, **k: Any) -> bool:
+            return False
+
+        def poll(self, room: str, after: Any, *, limit: int = 100) -> Any:
+            return [], None
+
+        def guard_context(self, room: str, thread: Any) -> Any:
+            return [], 0
+
+    cfg = HubMediaConfig(
+        state_dir=tmp_path / "st",
+        pending_dir=tmp_path / "pe",
+        events_dir=tmp_path / "ev",
+        hub_url="http://hub.invalid",
+        host_id="alpha",
+        token_env="X",
+        rooms=("general",),
+    )
+    client = HubClient(cfg, persona=None, transport=AppTransport())
+    space = f"{cfg.space_prefix}general"
+    assert client.post("lost", space) is None
+    assert client.post("other", space) is not None
+    assert client.post("lost", space) is not None
+    texts = [m["text"] for m in hub.list("general").json()["messages"]]
+    assert texts.count("lost") == 1
+    assert texts.count("other") == 1

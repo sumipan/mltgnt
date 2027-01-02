@@ -107,3 +107,16 @@ def test_parse_fm_non_string_top_key_is_unknown() -> None:
 
     assert unknown_frontmatter_keys({"persona": {"name": "a"}, 1: "x"}) == ["1"]
     assert parse_fm({"persona": {"name": "a"}, 1: "x"}, file_stem="a").unknown_keys == ["1"]
+
+
+def test_phrases_accepts_list_values(tmp_path: Path) -> None:
+    _write(tmp_path, "---\nops:\n  phrases:\n    greeting: [Hello]\n---\nbody\n")
+    assert load_persona_phrases("zed", persona_dir=tmp_path) == {"greeting": ["Hello"]}
+
+
+def test_phrases_list_drops_non_string_and_blank_items(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "---\nops:\n  phrases:\n    mixed: [a, 3, '  ', b]\n    empty: [3, '']\n---\nbody\n",
+    )
+    assert load_persona_phrases("zed", persona_dir=tmp_path) == {"mixed": ["a", "b"]}

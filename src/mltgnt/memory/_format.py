@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Any
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt._source_markers import strip_leading_source_marker
 from mltgnt.exceptions import MltgntError
 from mltgnt.memory.turn_records import RESULT_LINE_PREFIX, TOOL_LINE_PREFIX
@@ -206,7 +207,7 @@ def parse_jsonl(path: Path) -> list[MemoryEntry]:
     except FileNotFoundError:
         return []
     entries: list[MemoryEntry] = []
-    for lineno, line in enumerate(text.splitlines(), start=1):
+    for lineno, line in numbered_jsonl_lines(text):
         if not line.strip():
             continue
         try:

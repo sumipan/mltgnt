@@ -10,7 +10,7 @@ from mltgnt.ask import Ask, answer_from_reaction
 from mltgnt.ask.store import AskStore
 from mltgnt.interfaces.media import MediaClient
 from mltgnt.patrol.rules import PatrolApproval
-from mltgnt.patrol.state import answer_pending_approval
+from mltgnt.patrol.state import answer_pending_approval, load_approvals
 
 PATROL_ASK_KIND = "patrol_approval"
 
@@ -59,6 +59,26 @@ def apply_patrol_ask_answer(
     )
 
 
+def _approval_settled(state_dir: Path, ask: Ask, now: datetime) -> bool:
+    """True when the approval named by an open patrol ask is no longer pending."""
+    payload = ask.payload
+    if not isinstance(payload, dict) or payload.get("kind") != PATROL_ASK_KIND:
+        return False
+    job_id = payload.get("job_id")
+    approval_id = payload.get("approval_id")
+    post_id = payload.get("post_id")
+    if not (
+        isinstance(job_id, str)
+        and isinstance(approval_id, str)
+        and isinstance(post_id, str)
+    ):
+        return False
+    for appr in load_approvals(state_dir, job_id, now):
+        if appr.post_id == post_id and appr.approval_id == approval_id:
+            return appr.status != "pending" or now >= appr.expires_at
+    return False
+
+
 def patrol_reaction_hook(
     state_dir: Path,
     client: MediaClient,
@@ -73,6 +93,11 @@ def patrol_reaction_hook(
 
     def hook(reaction: Any) -> None:
         now = now_factory()
+        for ask in store.load(now):
+            if ask.message_id == reaction.message_id:
+                if ask.status == "open" and _approval_settled(state_dir, ask, now):
+                    return
+                break
         answer_from_reaction(
             reaction,
             client=client,

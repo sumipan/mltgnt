@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-### Breaking changes
+### Breaking
 
 - `ops.skills: []` now means "no skills" in chat turns and scheduled `skill` jobs (before: all skills; a scheduled job now gets only the commands of the skill it runs). `PersonaFM.skills` is now `list[str] | None`: `None` when the key is absent (before: `[]`). Migration: remove the `skills` key to keep all skills; code that reads `PersonaFM.skills` must handle `None`.
 - Values that were accepted are now rejected when the object is built. `RunEvent` and `SpacePersonaEntry` with an unknown word (`RunEvent` `kind` / `phase`) raise `ConfigError` (`CONFIG_INVALID`); pass one of the words listed in the hint. `HubMessage` and `HubRevision` with an unknown `kind` or `status` raise `HubMessageError` (`HUB_MESSAGE_INVALID`); pass a listed `kind` and a `Status` value or `None` (received rows and post bodies still keep an unknown `status` string). `ConversationConfig` and `MemoryConfig` with a negative number field raise `ConfigError` (`CONFIG_INVALID`); pass 0 or a positive number, or `None` where the field allows it. `MediaConfig` and its subclasses (`HubMediaConfig`, `SlackMediaConfig`, `WebChatMediaConfig`) with a negative `progress_min_interval_sec`, and `WebChatMediaConfig` with a negative `max_upload_bytes`, raise `MediaConfigError` (`MEDIA_CONFIG_INVALID`); pass 0 or a positive number.
@@ -25,6 +25,23 @@
 
 - With `--json`, the four commands that take it now print the error as one JSON line on stdout (`{"error": {"code", "message", "hint"}}`) as well as on stderr, and a titles file that is not UTF-8 is reported as an error instead of a traceback.
 - An unknown persona name or alias, a missing persona file and a missing persona directory now raise `PersonaNotFoundError` (code `PERSONA_NOT_FOUND`, always with a hint listing the available personas or naming `persona_dir`). It subclasses `FileNotFoundError`, so existing handlers keep working.
+- `load_persona_phrases` keeps list values of `ops.phrases` (the non-blank string items) instead of dropping them.
+- `commit_paths` checks `git add`: a failure such as a present `index.lock` is logged at error level with the git message instead of ending silently as "nothing to commit", and paths already staged as deleted no longer break the add.
+- `snapshot` reports the new path of a staged rename (and the old path as removed), so a renamed note is committed.
+- Patrol approval: `is_approval` is true only when the text consists of approval words alone, so "not ok", "I do not approve this" and "is this ok?" no longer approve; `new_approval_id` avoids ids that match an approval or cancel word.
+- Patrol runs an approved action at most once: the approval becomes `running` before the action, a run that stopped in the middle is set to `failed` with an "interrupted" message instead of running again, and a failing result post is logged without changing the status. The approval status `running` is new.
+- A stamp on a patrol question whose approval was already settled by a text reply is ignored instead of showing "Chosen: ...".
+- A failing speak skill now fails the patrol job with its code and records reason `speak_error` instead of ending `ok` with `reply_invalid`.
+- Hub client and subscriber: a response cut off midway (`http.client.HTTPException`, e.g. `IncompleteRead`) is treated as a transport failure, and an exception from a poll no longer ends the `hub-subscriber` thread; it is logged and retried with backoff.
+- `HubClient.post` ties the retry message id to the message (bounded, 64 entries), so a lost response no longer makes every later post with different text fail with 409.
+- Hub server: two hosts in `token_env` that resolve to the same token now raise `ConfigError` at `load_server_config` and `create_app` instead of the last host silently winning.
+- Inbox offsets advance only past replies that were applied, so a reply that raises is no longer lost; it is warned about and retried.
+- An interrupted turn is recovered after a restart even when the new process has the same process id, and one failing in-flight recovery no longer stops the recovery of the others.
+- An unreadable pending record is reported with a warning that names the file.
+- `SlackClient.post` returns `None` when a later chunk of a long reply fails, so the message is marked failed (a retry can repeat the first part).
+- An unexpected error during a turn or a result delivery no longer leaves the conversation running, and the pending result is kept for a retry.
+- The Web Push worker keeps running after an error in one channel, keeps notifying the other channels, and logs a repeating error once.
+
 ## [0.158.2] - 2027-01-01
 
 ### Fixed
@@ -34,14 +51,8 @@
 
 ### Changed
 
-- `PersonaTurnHandler` writes the attachments of `TurnInput` into the prompt, in a fresh, resumed, retried and rewritten run: a heading and one line per attachment after the message text (name and `uri`; an attachment without a `uri` gets a could-not-be-read line). `build_resume_prompt` takes a required keyword `attachments`. `LanguagePack` gains `attachments_heading`, `attachment_line` and `attachment_unreadable_line`. An application that already adds its own attachment text to the prompt will send it twice until it removes that text.
-- `mltgnt memory migrate` also removes legacy tool-trace paragraphs (leading paragraphs starting with `[tool: ` or `[result: `) from episode content, in a version 1 store and in a store that is already version 2 (only episode files are read; the version stays 2, a backup is written, and nothing happens when no record needs it). `preferences` entries are left as they are. Stop every process that writes to the store before running it; a record appended while a file is being rewritten is lost.
 - README explains `PersonaTurnConfig.permission` for chat turns
 - readme: explain PersonaTurnConfig.permission for chat turns
-
-### Fixed
-
-- Recovery after a restart no longer posts a raw `mltgnt-tool` block as the answer: it posts the interrupted notice and marks the messages failed. The recovered reply and the notice now carry the persona display name and icon, and are posted again without them when the client rejects them.
 
 ## [0.158.1] - 2026-12-30
 

@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 from collections.abc import Collection, Mapping, Sequence
 from pathlib import Path
 from typing import Any
@@ -31,12 +32,29 @@ __all__ = [
 _REFLECT_STATE_COMMIT_PERSONA = "reflect-state"
 
 
+_log = logging.getLogger(__name__)
+
+
 def load_reflect_state(path: Path) -> dict[str, dict[str, Any]]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-    except (FileNotFoundError, json.JSONDecodeError):
+    except FileNotFoundError:
+        return {}
+    except json.JSONDecodeError as exc:
+        _log.warning(
+            "reflect state %s is not valid JSON (%s); ignoring it. "
+            "The next save overwrites the file; repair or remove it.",
+            path,
+            exc,
+        )
         return {}
     if not isinstance(data, dict):
+        _log.warning(
+            "reflect state %s is a JSON %s, not an object; ignoring it. "
+            "The next save overwrites the file; repair or remove it.",
+            path,
+            type(data).__name__,
+        )
         return {}
     return data
 

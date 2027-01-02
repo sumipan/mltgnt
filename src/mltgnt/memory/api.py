@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Iterator
 if TYPE_CHECKING:
     from mltgnt.config import MemoryConfig
 
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt.config import file_lock
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
@@ -111,7 +112,7 @@ def _scan_tail_for_dedupe_key(path: Path, dedupe_key: str) -> bool:
         text = path.read_text(encoding="utf-8")
     except OSError:
         return False
-    lines = text.splitlines()
+    lines = [line for _, line in numbered_jsonl_lines(text)]
     tail_lines = lines[-MEMORY_DEDUPE_SCAN_LINES:] if len(lines) > MEMORY_DEDUPE_SCAN_LINES else lines
     for line in tail_lines:
         line = line.strip()

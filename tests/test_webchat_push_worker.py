@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import logging
 import threading
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -34,9 +35,16 @@ class _WatchedStore(WebChatStore):
     def __init__(self, *args, **kwargs) -> None:
         super().__init__(*args, **kwargs)
         self.reading = threading.Event()
+        self.failures = 0
+        self.failed = threading.Event()
 
     def read_from(self, day, offset=0):
         self.reading.set()
+        if self.failures > 0:
+            self.failures -= 1
+            if self.failures == 0:
+                self.failed.set()
+            raise OSError("disk gone")
         return super().read_from(day, offset)
 
 
@@ -344,3 +352,75 @@ def test_invalid_delete_body_is_rejected(body):
 def test_valid_bodies_are_accepted():
     assert validate_subscription(_sub("ok"))["endpoint"] == _sub("ok")["endpoint"]
     assert validate_delete_body({"endpoint": _sub("ok")["endpoint"]}) == _sub("ok")["endpoint"]
+
+
+# 9
+def _two_channel_worker(tmp_path, first, second):
+    log = PushSubscriptionStore(tmp_path / "subs")
+    log.upsert(_sub("one"))
+    rec = _Recorder()
+    worker = PushWorker(
+        [("first", first), ("second", second)], log, WebPushConfig(), display_names={}, send=rec, poll_interval_sec=0.01
+    )
+    return worker, rec
+
+
+def test_read_error_in_one_channel_does_not_stop_worker(tmp_path):
+    first, second = _store(tmp_path, "a"), _store(tmp_path, "b")
+    first.failures = 1
+    worker, rec = _two_channel_worker(tmp_path, first, second)
+    worker.start()
+    try:
+        assert first.failed.wait(WAIT)
+        _add(first, "m-first")
+        _add(second, "m-second")
+        rec.wait_for_tag("m-first")
+        rec.wait_for_tag("m-second")
+        assert worker._thread.is_alive()
+    finally:
+        worker.stop()
+
+
+def test_repeated_identical_error_is_logged_once(tmp_path, caplog):
+    first, second = _store(tmp_path, "a"), _store(tmp_path, "b")
+    first.failures = 3
+    worker, rec = _two_channel_worker(tmp_path, first, second)
+    with caplog.at_level(logging.INFO, logger="mltgnt.media.webchat.push"):
+        worker.start()
+        try:
+            assert first.failed.wait(WAIT)
+            _add(first, "m-first")
+            rec.wait_for_tag("m-first")
+        finally:
+            worker.stop()
+    errors = [r for r in caplog.records if r.levelno == logging.ERROR and r.name == "mltgnt.media.webchat.push"]
+    assert len(errors) == 1 and "first" in errors[0].getMessage()
+    assert any("works again" in r.getMessage() for r in caplog.records)
+
+
+def test_failing_first_tail_start_is_retried(tmp_path, monkeypatch):
+    first, second = _store(tmp_path, "a"), _store(tmp_path, "b")
+    real_today = first.today
+    calls = {"n": 0}
+    raised = threading.Event()
+
+    def flaky_today():
+        calls["n"] += 1
+        if calls["n"] == 1:
+            raised.set()
+            raise OSError("clock")
+        return real_today()
+
+    monkeypatch.setattr(first, "today", flaky_today)
+    worker, rec = _two_channel_worker(tmp_path, first, second)
+    worker.start()
+    try:
+        assert raised.wait(WAIT)
+        assert second.reading.wait(WAIT)
+        _add(second, "m-second")
+        rec.wait_for_tag("m-second")
+        assert first.reading.wait(WAIT)
+        _add(first, "m-first")
+        rec.wait_for_tag("m-first")
+    finally:
+        worker.stop()

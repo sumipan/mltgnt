@@ -185,7 +185,7 @@ A patrol job looks at something regularly and speaks only when it is worth it. T
 
 - **The decision is made per candidate.** A candidate is left out when the user replied in the thread of a patrol post about it today (until the end of `active_hours`), it reached its daily limit, it waits for an approval, or the quiet rules apply (busy, the user wrote recently, a recent post, the daily post limit). The quiet rules do not apply to an `urgent` candidate. A candidate that was already mentioned comes back outside the speak windows only when its `signature` changes.
 - **An approval covers one action.** A post can propose one declaration with `approval: true`. It expires at the end of `active_hours`.
-- **The answer is applied at the next run.** Approved actions run at the start of the next patrol run, before the active hours check, and the result (or `<NAME>: failed`) is posted in the same thread.
+- **The answer is applied at the next run.** Approved actions run at the start of the next patrol run, before the active hours check, and the result (or `<NAME>: failed`) is posted in the same thread. An approval is marked `running` before the action starts, so it runs at most once; when a run stopped in the middle, the next run does not run it again, sets it to `failed` and posts `[<id>] <NAME>: interrupted; it may or may not have run`. A result post that fails is logged and not retried. A text answer (approve, cancel) closes the question: a stamp on it afterwards is ignored, the message is not changed to "Chosen: ..." and nothing runs; the question ends as expired.
 - **A rejected proposal stays quiet** while the candidate has the same `signature`. A pending proposal holds its candidate whatever the `signature`.
 
 ### Before the scheduler starts
@@ -267,13 +267,15 @@ When the engine cannot continue the session, the same turn is run once more in a
 
 ### After a restart
 
-`MediaBridge` keeps a record of each running turn, with the process id, in `MediaConfig.pending_dir`, and deletes it when the turn ends. When a new `MediaBridge` starts, it looks in the background for records whose process is gone:
+`MediaBridge` keeps a record of each running turn, with the process id and a token created once per process, in `MediaConfig.pending_dir`, and deletes it when the turn ends. When a new `MediaBridge` starts, it looks in the background for records whose process is gone:
 
 - If the LLM task was already queued, it waits for the task until the original deadline and posts the task output to the same thread with the persona display name and icon from the persona's `ops.slack` frontmatter (Slack uses them, webchat ignores them, and a client that rejects them gets the post without them). `postprocess` does not run, and the turn is not written to the episodes.
 - If the task output holds an `mltgnt-tool` block (closed or not), it does not post the output and does not run the tool. It posts `turn_interrupted_text` with the same options, marks the messages failed and stores no assistant reply.
 - Otherwise, or when the task did not succeed, it posts `LanguagePack.turn_interrupted_text` (with the same display options), which asks the user to send the message again (see [LanguagePack](#languagepack)).
 
 In both cases, messages that arrived in the meantime are handled as the next turn.
+
+A record with the current process id but another token (for example after a container restart that reuses the pid) is recovered as well; a record with the current id and token belongs to a live turn and is left alone. When the recovery of one record fails, the error is logged and the other records are still handled.
 
 
 ### Modules
@@ -448,7 +450,7 @@ mltgnt hardcodes no host paths; every directory comes from a config object or a 
 | name in `SlackMediaConfig.bot_token_env` | `mltgnt.media.slack.app.build_app` | - | Slack bot token. If unset or empty, `RuntimeError` is raised |
 | name in `SlackMediaConfig.app_token_env` | `mltgnt.media.slack.app.start_socket_mode` | - | Slack app-level token. If unset or empty, `RuntimeError` is raised |
 | name in `HubMediaConfig.token_env` | `mltgnt.media.hub.client` | - | Bearer token the hub client sends |
-| names in the `token_env` mapping (host id to variable name) of the hub server YAML | `mltgnt.media.hub.server.load_server_config`, `create_app` | - | Bearer token for each host id. Each variable must be set and non-empty |
+| names in the `token_env` mapping (host id to variable name) of the hub server YAML | `mltgnt.media.hub.server.load_server_config`, `create_app` | - | Bearer token for each host id. Each variable must be set and non-empty, and each host needs a distinct token (two hosts sharing a token value is a `ConfigError`) |
 | `THREAD_PERSONA_TTL_DAYS` | `mltgnt.conversation.thread_persona_store.ttl_days` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `ConversationConfig.thread_persona_ttl_days` |
 | `REPO_ROOT` | `mltgnt.skill.runner` | unset | Must stay unset; if set, `ConfigError` (code `ENV_REMOVED`). Use `HostRoots.host` |
 
@@ -490,7 +492,7 @@ The number fields of `MemoryConfig` and `ConversationConfig` must be 0 or greate
 | `.chroma/<persona>/` | `<memory dir>` | search index; only when `chromadb` is importable | No: rebuildable index |
 | `.lock-memory-<persona>` | `chat_dir` and `<memory dir>` | `persona_memory_lock` (`append_memory_entry` writes in `chat_dir`, `SemanticStore` in the memory store directory); stays after release | No: holds no data |
 | `.<file name>.<random>.tmp` | beside the file being replaced | `ghdag.io.atomic_write_text`; left only if the process dies during the write | No: temporary |
-| `<file name>.unreadable.jsonl` | beside the migrated file | `mltgnt memory migrate --skip-unreadable` | Your choice: lines that could not be read |
+| `<file name>.unreadable.jsonl` | beside the migrated file, or beside `ConversationConfig.thread_persona_path` | `mltgnt memory migrate --skip-unreadable`; `thread_persona_store.load`, for lines it drops | Your choice: lines that could not be read |
 | `dream.json` | `<persona dir>/<dream_dir_name>/` | `write_dream`; `<persona dir>` is the directory the caller passes, and `mltgnt memory dream` uses `<--chat-dir>/<persona>` | Yes: dream summary |
 | `<store>.bak-v1-<YYYYmmddHHMMSS>` | next to the `--chat-dir` directory | `mltgnt memory migrate`, a copy of the whole store before any file is rewritten | Your choice: backup |
 
@@ -564,7 +566,7 @@ To use another locale, define your own `LanguagePack` and call `set_language_pac
 | Persona text | `compress_prompt_template`, `v21_required_sections`, `v21_example_section`, `meta_header_needles`, `dedupe_opener_re`, `persona_cut_re`, `persona_end_re`, `exclude_stems` | `mltgnt.persona`, persona listing |
 | Persona headings | `persona_section_aliases` (default `{}`) | Maps localized headings to canonical English names. Used by the persona loader, section validation, light/heavy extraction, `extract_triage_section`, `DEFAULT_WEIGHT_MAP`, and the `PersonaConfig.section_aliases` default |
 | Conversation | `cancel_words`, `composite_header`, `composite_cancel_suffix`, `attachments_heading`, `attachment_line`, `attachment_unreadable_line` | `mltgnt.conversation.thread_queue`, `mltgnt.agent.persona_turn`, `mltgnt.config.language.is_cancel_request` (re-exported as `mltgnt.media.is_cancel_request`) |
-| Media | `approval_words` | Patrol approval replies via `mltgnt.config.language.is_approval` |
+| Media | `approval_words` | Patrol approval replies via `mltgnt.config.language.is_approval`; a reply approves only when it consists of approval words (and the approval id), so "not ok" and "ok?" do not |
 | Memory tools | `memory_core_heading`, `memory_thread_tail_heading`, `memory_recent_heading` | `mltgnt.memory.context` |
 | Prompts | `patrol_approval_hint`, `patrol_ask_text`, `patrol_ask_approve_label`; `ask_option_line`, `ask_cancel_label`, `ask_answered_line`, `ask_expired_line`, `ask_unsupported_text`; `chat_approval_heading`, `chat_approval_action_line`, `chat_approval_action_payload_line`, `chat_approval_approve_label`, `chat_approval_unsupported_line`, `chat_approval_done_line`, `chat_approval_follow_up_text`, `chat_approval_follow_up_line`, `chat_approval_failed_line`, `chat_approval_missing_line`, `chat_approval_changed_line`, `chat_approval_unreadable_text`, `chat_approval_interrupted_line`, `chat_approval_resume_expired_line`; `turn_interrupted_text` | `mltgnt.scheduler.actions.patrol`; `mltgnt.ask.service`; `mltgnt.skill.chat_approval`; `mltgnt.media._core.bridge` |
 | Not read by mltgnt | `work_request_markers`, `create_request_markers`, `deferred_patterns`, `remember_trigger_words`, `forget_trigger_words`, `phase1_meta_prefixes`, `phase1_meta_markers`, `status_labels`, `enqueue_failed_text`, `progress_line_pattern` | Not read by mltgnt |
@@ -636,9 +638,9 @@ observe_skill prints: {"busy": false, "last_user_at": null, "context": {}, "cand
 speak_skill replies:  PATROL_TARGETS: ["inbox-3"] / newline / post text   (PATROL_TARGETS: [] with no text stays silent)
 ```
 
-A run outside `active_hours` / `active_weekdays` only writes an audit line; otherwise it observes, applies `mltgnt.patrol.rules.decide`, and speaks. An invalid reply is retried once with `PATROL_VIOLATION: <code>` appended; every decision appends a line to `<repo_root>/jobs/audit.jsonl`.
+A run outside `active_hours` / `active_weekdays` only writes an audit line; otherwise it observes, applies `mltgnt.patrol.rules.decide`, and speaks. An invalid reply is retried once with `PATROL_VIOLATION: <code>` appended (two invalid replies end `ok` with reason `reply_invalid`); when the speak skill itself fails (for example `ENGINE_ERROR`), the job fails with that code and the record has reason `speak_error` with the code and detail; every decision appends a line to `<repo_root>/jobs/audit.jsonl`.
 When a user replies to a patrol post, the host calls `mltgnt.patrol.ack_reply(state_dir, job_id, space, thread, now, *, text=None)`; it acknowledges that post's targets until the end of `active_hours` and returns their ids.
-A speak reply with an `approval: true` declaration is stored as pending; pass the user's reply as `text` to approve or cancel it, or register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` for stamp answers.
+A speak reply with an `approval: true` declaration is stored as pending; pass the user's reply as `text` to approve or cancel it (only a reply made of approval words, with or without the approval id, approves; a question or a longer sentence leaves it pending), or register `mltgnt.patrol.asks.patrol_reaction_hook(state_dir, client)` on `HookRegistry.on_reaction` for stamp answers.
 
 ```yaml
 jobs:
@@ -768,7 +770,7 @@ Use `persona_permission` when the application passes its own skills and always w
 | `mltgnt.interfaces.hub` | `HubAddress` (`host`, `persona`), `HubDisplay` (`name`, `icon_url`), `HubMessage`, `HubTransport`, `format_author(address)`, `parse_author(author)`, `split_sender_prefix(text)`, `HubRevision` (`kind` `"update"` \| `"status"`, `text=None`, `status=None`; `to_patch_body()`, `from_patch_body(body)`), `format_sender_prefix(address) -> str` (`"[<author>] "`, the inverse of `split_sender_prefix`), `validate_identifier(value, *, field) -> str` (raises `HubMessageError`), `HUMAN_PERSONA_AUTHOR` (`"user"`) |
 | `mltgnt.interfaces.id_map` | `resolve(conversation_id) -> (space, thread)`, `resolve_message_id`, `storage_key`, `to_conversation_id(space, thread)`, `to_message_id(space, native_id)`, `conversation_id_from_storage_key(key) -> str` (inverse of `storage_key`) |
 | `mltgnt.config` | `ConversationConfig`, `HostRoots`, `MemoryConfig`, `NotesCommitConfig`, `PersonaConfig`, `SchedulerConfig`, `SkillConfig`, `set_host_roots`, `set_notes_commit_config`, `set_skill_config`, `get_host_roots`, `get_notes_commit_config`, `get_skill_config`, `DEFAULT_WEIGHT_MAP`, `RECORDS_FILE_NAME` (`"mltgnt-records.jsonl"`), `default_records_path(repo_root) -> Path`, `file_lock(path, *, exclusive=True, timeout=None)` (context manager holding an advisory `flock`; `timeout=None` waits, `0` tries once; the lock file is never removed) |
-| `mltgnt.config.language` | `LanguagePack`, `get_language_pack`, `set_language_pack` (see [LanguagePack](#languagepack)), `is_cancel_request(text, language=None) -> bool` (cancel word at the start of the text), `has_cancel_word(text, language=None) -> bool` (cancel word anywhere in the text), `is_approval(text, language=None) -> bool` (approval word and no cancel word), `mentions_word(text, word) -> bool` (whole word, case-insensitive) |
+| `mltgnt.config.language` | `LanguagePack`, `get_language_pack`, `set_language_pack` (see [LanguagePack](#languagepack)), `is_cancel_request(text, language=None) -> bool` (cancel word at the start of the text), `has_cancel_word(text, language=None) -> bool` (cancel word anywhere in the text), `is_approval(text, language=None) -> bool` (true only when the text is made of approval words alone: no question mark, no cancel word, nothing else left after the approval words are removed), `mentions_word(text, word) -> bool` (whole word, case-insensitive) |
 | `mltgnt.conversation` | `configure(config: ConversationConfig)` (the one way to set storage paths and thresholds), `thread_queue`, `session_store`, `session_compact`, `thread_index`, `thread_persona_store` (submodules) |
 | `.thread_queue` | `AdmitResult`, `admit(conversation_id, instruction, *, message_ts, author="", attachments=()) -> AdmitResult`, `read_state(conversation_id) -> dict`, `running_conversations() -> list[str]` |
 | `.session_store` | `SessionRecord` (`engine`, `session_id`, `created_at`, `parent_session_id`, `is_compacted`, `summary_tokens`), `TurnSessionRecord`, `KIND_TURN`, `KIND_COMPACTED`, `append_turn(conversation_id, role, content, persona_id=None)`, `drop_turn_session`, `latest_session(conversation_id)`, `load_turn_session`, `load_turns`, `read_entries`, `save_turn_session`, `session_path`, `sessions_dir()` |

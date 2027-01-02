@@ -84,13 +84,16 @@ def _sorted_day_files(inbox_dir: Path, *, since: date) -> list[Path]:
     return [path for _, path in sorted(out)]
 
 
-def read_replies(
+def _read_reply_entries(
     inbox_dir: Path,
     offsets: Mapping[str, int],
     since: date,
-) -> tuple[list[PatrolReply], dict[str, int]]:
-    """Read complete JSONL lines from ``since`` onward; update byte offsets per file."""
-    replies: list[PatrolReply] = []
+) -> tuple[list[tuple[PatrolReply, str, int]], dict[str, int]]:
+    """Read replies with their file name and the byte offset just after their line.
+
+    Also returns the final offsets, which cover broken lines after the last reply.
+    """
+    entries: list[tuple[PatrolReply, str, int]] = []
     new_offsets = dict(offsets)
     for path in _sorted_day_files(inbox_dir, since=since):
         offset = new_offsets.get(path.name, 0)
@@ -115,7 +118,16 @@ def read_replies(
                 if isinstance(row, dict):
                     parsed = _row_to_reply(row)
                     if parsed is not None:
-                        replies.append(parsed)
+                        entries.append((parsed, path.name, offset))
         new_offsets[path.name] = offset
-    return replies, new_offsets
+    return entries, new_offsets
 
+
+def read_replies(
+    inbox_dir: Path,
+    offsets: Mapping[str, int],
+    since: date,
+) -> tuple[list[PatrolReply], dict[str, int]]:
+    """Read complete JSONL lines from ``since`` onward; update byte offsets per file."""
+    entries, new_offsets = _read_reply_entries(inbox_dir, offsets, since)
+    return [reply for reply, _, _ in entries], new_offsets

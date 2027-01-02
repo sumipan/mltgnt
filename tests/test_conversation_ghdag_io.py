@@ -36,3 +36,5 @@ def test_persona_store_load_skips_bad_lines(tmp_path, monkeypatch):
     good = json.dumps({"key": "k1", "persona": "alice", "ts": ts})
     path.write_text(f"{good}\n{{broken\n[1, 2]\n", encoding="utf-8")
     assert thread_persona_store.load() == {"k1": "alice"}
+    copy = tmp_path / "personas.jsonl.unreadable.jsonl"
+    assert copy.read_text(encoding="utf-8") == "{broken\n[1, 2]\n"

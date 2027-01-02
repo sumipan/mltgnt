@@ -398,3 +398,128 @@ def test_malformed_approvals_raise_with_path(dirs, content):
     with pytest.raises(PatrolStateError) as exc:
         load_approvals(state, JOB, NOW)
     assert str(path) in str(exc.value)
+
+
+# --- approval rule ---------------------------------------------------------
+
+
+@pytest.mark.parametrize("text", ["OK", "ok!", "yes 👍", "OK, approve"])
+def test_is_approval_accepts_approval_words_only(text):
+    assert is_approval(text)
+
+
+@pytest.mark.parametrize(
+    "text",
+    ["not ok", "I do not approve this", "is this ok?", "ok?", "ok \uff1f", "hello", "ok cancel"],
+)
+def test_is_approval_rejects_refusals_and_questions(text):
+    assert not is_approval(text)
+
+
+def test_custom_pack_words_approve_only_alone():
+    import dataclasses
+
+    base = get_language_pack()
+    word = "\u627f\u8a8d"
+    pack = dataclasses.replace(
+        base, approval_words=frozenset({word, "go"}), cancel_words=frozenset({"stop"})
+    )
+    assert is_approval(word, pack)
+    assert is_approval(f"go {word}", pack)
+    assert not is_approval(f"{word}?", pack)
+    assert not is_approval(f"{word}\u3057\u306a\u3044", pack)
+    assert not is_approval("ok", pack)
+
+
+@pytest.mark.parametrize("text", ["not ok", "I do not approve this", "is this ok?"])
+def test_refusal_or_question_leaves_approval_pending(dirs, text):
+    state, inbox = dirs
+    _post(state)
+    record_approval(state, JOB, _approval(ID_A), NOW)
+    result = ack_reply_result(state, JOB, SPACE, THREAD, NOW, text=text)
+    assert result.approval_id is None
+    assert _statuses(state) == {ID_A: "pending"}
+
+
+@pytest.mark.parametrize("fmt", ["OK", "OK {id}", "{id} OK", "ok {id}!"])
+def test_ok_forms_approve(dirs, fmt):
+    state, _ = dirs
+    _post(state)
+    record_approval(state, JOB, _approval(ID_A), NOW)
+    ack_reply_result(state, JOB, SPACE, THREAD, NOW, text=fmt.format(id=ID_A))
+    assert _statuses(state) == {ID_A: "approved"}
+
+
+def test_cancel_reply_still_rejects(dirs):
+    state, _ = dirs
+    _post(state)
+    record_approval(state, JOB, _approval(ID_A), NOW)
+    ack_reply_result(state, JOB, SPACE, THREAD, NOW, text=f"cancel {ID_A}")
+    assert _statuses(state) == {ID_A: "rejected"}
+
+
+def test_new_approval_id_avoids_approval_and_cancel_words(dirs, monkeypatch):
+    import dataclasses
+
+    from mltgnt.config import language
+    from mltgnt.patrol import state as state_mod
+
+    state, _ = dirs
+    monkeypatch.setattr(state_mod, "_APPROVAL_ID_ALPHABET", "AB")
+    monkeypatch.setattr(state_mod, "_APPROVAL_ID_LENGTH", 2)
+    pack = dataclasses.replace(
+        get_language_pack(),
+        approval_words=frozenset({"AA", "BB"}),
+        cancel_words=frozenset({"AB"}),
+    )
+    monkeypatch.setattr(language, "_current", pack)
+    assert {state_mod.new_approval_id(state, JOB, NOW) for _ in range(20)} == {"BA"}
+
+
+# --- offsets after a raising reply -----------------------------------------
+
+
+def test_raising_reply_is_retried_and_earlier_ones_not_reapplied(dirs, monkeypatch, caplog):
+    from mltgnt.patrol import state as state_mod
+
+    state, inbox = dirs
+    _post(state)
+    _reply(inbox, "first")
+    _reply(inbox, "boom")
+    _reply(inbox, "third")
+    real = state_mod._ack_reply
+    calls: list[str] = []
+
+    def flaky(*args, text, **kw):
+        calls.append(text)
+        if text == "boom":
+            raise RuntimeError("disk")
+        return real(*args, text=text, **kw)
+
+    monkeypatch.setattr(state_mod, "_ack_reply", flaky)
+    with caplog.at_level("WARNING"):
+        first = ack_inbox_replies(state, JOB, inbox, NOW)
+    assert len(first) == 1 and calls == ["first", "boom"]
+    assert any("2026-03-10.jsonl" in r.getMessage() for r in caplog.records)
+
+    monkeypatch.setattr(state_mod, "_ack_reply", real)
+    calls.clear()
+    second = ack_inbox_replies(state, JOB, inbox, NOW)
+    assert len(second) == 2  # boom and third, not first again
+    assert ack_inbox_replies(state, JOB, inbox, NOW) == ()
+
+
+def test_replayed_reply_cannot_approve_later_proposal(dirs):
+    state, _ = dirs
+    _post(state)
+    record_approval(state, JOB, _approval(ID_A), NOW)
+    ack_reply_result(state, JOB, SPACE, THREAD, NOW, text="OK")
+    later = _approval(ID_B)
+    later = PatrolApproval(**{**later.__dict__, "post_id": "p2", "created_at": NOW})
+    record_approval(state, JOB, later, NOW)
+    from mltgnt.patrol.state import _ack_reply
+
+    _ack_reply(
+        state, JOB, SPACE, THREAD, NOW, text="OK", replied_at=NOW - timedelta(minutes=1)
+    )
+    assert _statuses(state)[ID_B] == "pending"

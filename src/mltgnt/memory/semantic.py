@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt.config import MemoryConfig
 from mltgnt.memory._commit import schedule_commit
 from mltgnt.memory._format import (
@@ -231,7 +232,7 @@ class SemanticStore:
         except FileNotFoundError:
             return []
         result: list[tuple[str, SemanticEntry]] = []
-        for lineno, line in enumerate(text.splitlines(), start=1):
+        for lineno, line in numbered_jsonl_lines(text):
             if not line.strip():
                 continue
             try:

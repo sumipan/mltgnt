@@ -16,6 +16,7 @@ from typing import TYPE_CHECKING
 from ghdag.io import append_jsonl
 
 from mltgnt._atomic_write import atomic_write_text
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt.exceptions import NotConfiguredError
 from mltgnt.interfaces import id_map
 
@@ -164,10 +165,9 @@ def append_turn(
 def read_entries(path: Path) -> tuple[list[dict], list[int]]:
     if not path.is_file():
         return [], []
-    lines = path.read_text(encoding="utf-8").splitlines()
     entries: list[dict] = []
     unreadable: list[int] = []
-    for line_no, line in enumerate(lines, start=1):
+    for line_no, line in numbered_jsonl_lines(path.read_text(encoding="utf-8")):
         if not line.strip():
             continue
         try:
