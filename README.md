@@ -469,6 +469,8 @@ All of them are frozen dataclasses.
 | `ConversationConfig` | `queue_dir`, `sessions_dir`, `ledger_dir`, `thread_index_dir`, `thread_persona_path` | `posts_dir` (`None`), `audit_path` (`None`), `stale_after_sec` (`3600`), `max_queued` (`20`), `cleanup_ttl_days` (`14`), `thread_persona_ttl_days` (`30`) |
 | `HostRoots` | `notes`, `host` | - (set with `set_host_roots(...)`; read with `get_host_roots()`, which returns `None` when not set) |
 
+The number fields of `MemoryConfig` and `ConversationConfig` must be 0 or greater (or `None` where the field allows it); a negative value raises `ConfigError` when the config is built.
+
 `DEFAULT_WEIGHT_MAP` maps `Background`, `Values`, `Reaction patterns`, and `Tone` to `heavy`, `Output format` to `reference`, and `Light` to `light`. Its `get` also resolves alias keys through the current `LanguagePack.persona_section_aliases`.
 
 `dream_engine` and `dream_model` choose the LLM for the `memory_dream` action. An empty `dream_engine` means `system_default_engine()`; an empty `dream_model` means the engine's default model. The action is registered only when `use_dream_summary` is true.
@@ -528,7 +530,7 @@ set_notes_commit_config(NotesCommitConfig(pre_commit=(("python3", "-m", "example
 | `pending_dir` | required | Pending records for delegated tasks |
 | `events_dir` | required | Not read by mltgnt |
 | `language` | `get_language_pack()` when the config is built | `LanguagePack` for words, labels, and messages |
-| `progress_min_interval_sec` | `5.0` | Not read by mltgnt |
+| `progress_min_interval_sec` | `5.0` | Not read by mltgnt; must be 0 or greater |
 
 | Subclass (import from) | Extra fields (default) |
 |------------------------|------------------------|
@@ -906,7 +908,7 @@ An instance may carry another code than its class default.
 | Code | When it occurs |
 |------|----------------|
 | `MLTGNT_ERROR`, `USAGE_INVALID` | A plain `MltgntError` with no specific code; an unknown option or missing argument on the command line |
-| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY`, `MEDIA_EXTRA_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, a hub server room mapping has unknown keys, or `SlackClient` gets unknown `extra` keys; the hint names the field or lists the allowed keys (for `extra`, the allowed `extra` keys) |
+| `CONFIG_INVALID`, `DEFAULT_ENGINE_INVALID`, `MEDIA_CONFIG_INVALID`, `PATROL_CONFIG_INVALID`, `NOTES_COMMIT_CONFIG_INVALID`, `HUB_UNKNOWN_KEY`, `MEDIA_EXTRA_UNKNOWN_KEY` | A config file, argument or value is invalid, an engine setting is not a valid engine, a hub server room mapping has unknown keys, or `SlackClient` gets unknown `extra` keys; the hint names the field or lists the allowed keys (for `extra`, the allowed `extra` keys). Also raised at construction for a negative number in `ConversationConfig` / `MemoryConfig`, an unknown word in `RunEvent` / `SpacePersonaEntry`, and a negative `progress_min_interval_sec` or `max_upload_bytes` in a media config (`MEDIA_CONFIG_INVALID`) |
 | `SCHEDULE_INVALID`, `SCHEDULE_UNKNOWN_KEY`, `SCHEDULE_JOB_NOT_FOUND`, `SCHEDULE_JOB_RUNNING`, `SCHEDULE_STATE_UNWRITABLE` | The schedule YAML is invalid (including a value of the wrong type or `null`), has unknown keys or repeats a job id; `run-once` names an unknown job (the hint lists the valid ids) or one whose running marker is held by a live process; `run-once` cannot create the running marker because the state directory is not writable (`SCHEDULE_STATE_UNWRITABLE`) |
 | `HOST_ROOTS_INVALID`, `HOST_ROOTS_ALREADY_SET`, `ENV_REMOVED`, `CONVERSATION_NOT_CONFIGURED`, `DEPENDENCY_FAILED` | `HostRoots` paths are not separate directories; `set_host_roots` gets a different value twice; a removed environment variable (`REPO_ROOT`, `THREAD_PERSONA_TTL_DAYS`, `MLTGNT_DEFAULT_ENGINE`) is set; storage is used before `mltgnt.conversation.configure()`; a lock, git command or extra is unavailable |
 | `PERSONA_INVALID`, `PERSONA_UNKNOWN_KEY`, `SKILL_LOAD_FAILED`, `SKILL_UNKNOWN_KEY`, `SKILL_DECLARATION_INVALID` | Persona frontmatter has a value of the wrong type, or the persona file is not UTF-8, has no frontmatter, has frontmatter that is not a mapping, or has broken YAML; persona frontmatter has unknown keys; the ghdag tools listing fails; `load` finds an unknown top-level SKILL.md key (the hint names the closest allowed key); a skill declaration check fails, or a declaration entry is invalid at load time |
@@ -916,7 +918,7 @@ An instance may carry another code than its class default.
 | `CONVERSATION_FORMAT_OUTDATED`, `CONVERSATION_KEY_UNREADABLE`, `CONVERSATION_KEY_COLLISION`, `CONVERSATION_STORE_READ_FAILED`, `CONVERSATION_STORE_WRITE_FAILED` | A conversation store is not format version 2 (run `mltgnt conversation migrate`); the migration meets an unreadable entry, a key collision, or a store directory it cannot read or write |
 | `ASK_INPUT_INVALID` | An argument passed to `post_ask` or `AskStore` is invalid (naive datetime, bad options, duplicate `message_id`); the hint says what to pass |
 | `ASK_STORE_INVALID`, `PATROL_STATE_INVALID` | The ask store or the patrol state under `state_dir` is invalid or corrupt |
-| `HUB_MESSAGE_INVALID` | A hub identifier, address, display, message or revision body is invalid; the `hint` says what the field accepts |
+| `HUB_MESSAGE_INVALID` | A hub identifier, address, display, message or revision body is invalid; the `hint` says what the field accepts. Constructing `HubMessage` or `HubRevision` with an unknown `kind` or `status` is rejected; received rows and post bodies keep an unknown `status` string |
 | `PERSONA_NOT_FOUND` | `load_persona`, `resolve_with_alias` or `load` finds no persona by that name, alias or file, or the persona directory is missing; the `hint` lists the available names or says to pass an existing `persona_dir`. It is also a `FileNotFoundError`, so existing `except FileNotFoundError` handlers keep working |
 
 Built-in exceptions raised by the public API:

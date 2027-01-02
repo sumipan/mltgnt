@@ -101,6 +101,7 @@ class HubMediaConfig(MediaConfig):
     )
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         object.__setattr__(self, "hub_url", _validate_hub_url(self.hub_url))
         _validate_identifier(self.host_id, field="host_id")
         if not isinstance(self.token_env, str) or not self.token_env:

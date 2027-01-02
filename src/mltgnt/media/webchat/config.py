@@ -97,6 +97,12 @@ class WebChatMediaConfig(MediaConfig):
     channels: tuple[WebChatChannel, ...] = ()
 
     def __post_init__(self) -> None:
+        super().__post_init__()
+        if self.max_upload_bytes < 0:
+            raise MediaConfigError(
+                f"max_upload_bytes must be 0 or greater, got {self.max_upload_bytes!r}",
+                hint="field: max_upload_bytes; set 0 or a positive number of bytes",
+            )
         object.__setattr__(self, "header_meters_url", validate_header_meters_url(self.header_meters_url))
         if not re.fullmatch(r"[a-z0-9-]+", self.channel_slug):
             raise MediaConfigError("channel_slug must match [a-z0-9-]+", hint="field: channel_slug")

@@ -33,6 +33,7 @@ class SlackMediaConfig(MediaConfig):
     chunk_max_chars: int = 3000
 
     def __post_init__(self) -> None:
+        super().__post_init__()
         if not isinstance(self.status_reactions, MappingProxyType):
             object.__setattr__(self, "status_reactions", MappingProxyType(dict(self.status_reactions)))
         if self.chunk_max_chars <= 0:
