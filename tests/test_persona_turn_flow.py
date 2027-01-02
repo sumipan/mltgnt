@@ -784,7 +784,18 @@ def test_chat_permission_empty_persona_list_has_no_skill_command(tmp_path):
     persona = load_persona("alpha", persona_dir=directory)
     permission = handler._job_permission(persona, engine)
     assert permission is not None
-    assert not any("demo-cmd" in t for t in permission.allowed_tools)
+    assert "Bash(echo:*)" not in permission.allowed_tools
+    assert not any("demo-skill" in t for t in permission.allowed_tools)
+
+    (directory / "beta.md").write_text(
+        f"---\npersona:\n  name: beta\nops:\n  engine: {engine}\n---\n"
+        f"{_PERSONA_BODY}",
+        encoding="utf-8",
+    )
+    beta = load_persona("beta", persona_dir=directory)
+    baseline = handler._job_permission(beta, engine)
+    assert baseline is not None
+    assert "Bash(echo:*)" in baseline.allowed_tools
 
 
 def test_command_tools_empty_persona_list_offers_nothing(tmp_path):
