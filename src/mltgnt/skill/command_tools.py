@@ -16,6 +16,7 @@ from mltgnt.skill.declarations import resolve_run_argv
 from mltgnt.skill.models import SkillMeta
 
 _OUTPUT_CAP = 8000
+_TRUNCATION_MARK = "[truncated: showed {cap} of {total} characters]"
 MAX_TOOL_ROUNDS = 4
 _FENCED_TOOL_RE = re.compile(r"```mltgnt-tool\s*(.*?)\s*```", re.DOTALL)
 
@@ -155,7 +156,8 @@ def split_tool_call(text: str) -> tuple[str, object | None]:
 def _truncate_stream(chunk: str) -> str:
     if len(chunk) <= _OUTPUT_CAP:
         return chunk
-    return chunk[:_OUTPUT_CAP]
+    mark = _TRUNCATION_MARK.format(cap=_OUTPUT_CAP, total=len(chunk))
+    return f"{chunk[:_OUTPUT_CAP]}\n{mark}"
 
 
 def run_tool(

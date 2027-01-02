@@ -138,6 +138,23 @@ def test_run_tool_caps_long_output(tmp_path):
     result = run_tool({"tool": "t"}, {"t": tool}, cwd=tmp_path)
     assert "exit_code: 0" in result
     assert 0 < len(result) < printed
+    assert "[truncated: showed 8000 of 100000 characters]" in result
+
+
+def test_run_tool_no_mark_at_cap(tmp_path):
+    tool = sh_tool("t", "head -c 8000 /dev/zero | tr '\\0' x")
+    result = run_tool({"tool": "t"}, {"t": tool}, cwd=tmp_path)
+    assert "x" * 8000 in result
+    assert "[truncated:" not in result
+
+
+def test_run_tool_marks_each_cut_stream(tmp_path):
+    tool = sh_tool(
+        "t", "head -c 9000 /dev/zero | tr '\\0' x; head -c 12000 /dev/zero | tr '\\0' y >&2"
+    )
+    result = run_tool({"tool": "t"}, {"t": tool}, cwd=tmp_path)
+    assert "[truncated: showed 8000 of 9000 characters]" in result
+    assert "[truncated: showed 8000 of 12000 characters]" in result
 
 
 # 4. timeout
