@@ -15,25 +15,34 @@ __all__: list[str] = ["PendingStore"]
 _log = logging.getLogger(__name__)
 
 
-def _read_record(path: Path) -> dict[str, Any] | None:
-    """Read one record; warn (naming the file) when it exists but is unreadable."""
+def _read_record(
+    path: Path, *, shown: Path | None = None, removed: bool = False
+) -> dict[str, Any] | None:
+    """Read one record; warn (naming the file) when it exists but is unreadable.
+
+    ``shown`` is the path to name in the warning; ``removed`` says the record is
+    being deleted, so the warning reports that instead of asking for a repair.
+    """
+    tail = "record was removed" if removed else "repair or remove the file"
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return None
     except (OSError, ValueError) as exc:
         _log.warning(
-            "pending record unreadable, skipped: %s (%s: %s); repair or remove the file",
-            path,
+            "pending record unreadable, skipped: %s (%s: %s); %s",
+            shown or path,
             type(exc).__name__,
             exc,
+            tail,
         )
         return None
     if not isinstance(data, dict):
         _log.warning(
-            "pending record is not a JSON object, skipped: %s (got %s); repair or remove the file",
-            path,
+            "pending record is not a JSON object, skipped: %s (got %s); %s",
+            shown or path,
             type(data).__name__,
+            tail,
         )
         return None
     return data
@@ -79,9 +88,7 @@ class PendingStore:
             src.rename(dst)
         except FileNotFoundError:
             return None
-        data = _read_record(dst)
-        if data is None and dst.exists():
-            _log.warning("pending record %s was unreadable and has been removed", src)
+        data = _read_record(dst, shown=src, removed=True)
         try:
             dst.unlink()
         except FileNotFoundError:

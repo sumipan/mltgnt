@@ -71,7 +71,11 @@ def test_pending_consume_broken_record(
     path.write_bytes(_BROKEN[uid])
     with caplog.at_level(logging.WARNING, logger="mltgnt.media._core.pending"):
         assert store.consume(uid) is None
-    assert str(path) in caplog.text
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1
+    assert str(path) in warnings[0].getMessage()
+    assert "removed" in warnings[0].getMessage()
+    assert ".consumed" not in warnings[0].getMessage()
     assert not path.exists()
     assert not path.with_suffix(".consumed").exists()
 
