@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
@@ -331,3 +332,73 @@ def test_running_conversations_lists_only_running_ones(queue_dir: Path) -> None:
     (nodash / "state.json").write_text(json.dumps({"status": "running"}), encoding="utf-8")
 
     assert tq.running_conversations() == [CID]
+
+
+# --- broken state and undeletable inbox files --------------------------
+
+
+def _write_raw_state(queue_dir: Path, text: str, age: timedelta) -> Path:
+    d = _dir(queue_dir)
+    d.mkdir(parents=True, exist_ok=True)
+    path = d / "state.json"
+    path.write_text(text, encoding="utf-8")
+    when = (datetime.now(UTC) - age).timestamp()
+    os.utime(path, (when, when))
+    return path
+
+
+BROKEN_STATES = [
+    pytest.param("{not json", id="bad-json"),
+    pytest.param("[1, 2]", id="json-list"),
+    pytest.param(json.dumps({"status": "weird"}), id="unknown-status"),
+]
+
+
+def test_read_state_missing_file_is_idle(queue_dir: Path) -> None:
+    assert tq.read_state(CID)["status"] == "idle"
+
+
+@pytest.mark.parametrize("text", BROKEN_STATES)
+def test_admit_queues_on_recent_broken_state_and_warns_with_path(
+    queue_dir: Path, text: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    path = _write_raw_state(queue_dir, text, timedelta(seconds=5))
+
+    with caplog.at_level("WARNING"):
+        result = tq.admit(CID, "hello", message_ts="t1")
+
+    assert result.status == "queued"
+    assert str(path) in caplog.text
+    assert CID in tq.running_conversations()
+
+
+@pytest.mark.parametrize("text", BROKEN_STATES)
+def test_admit_accepts_on_old_broken_state(queue_dir: Path, text: str) -> None:
+    _write_raw_state(queue_dir, text, timedelta(days=2))
+
+    result = tq.admit(CID, "hello", message_ts="t1")
+
+    assert result.status == "accepted"
+    assert tq.read_state(CID)["status"] == "running"
+
+
+def test_finish_turn_returns_undeletable_entry_only_once(
+    queue_dir: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    _write_state(queue_dir, "running", _iso(timedelta()))
+    _put(queue_dir, _entry(1, "stuck", timedelta(seconds=-5)))
+    real_unlink = Path.unlink
+
+    def deny(self: Path, *args: object, **kwargs: object) -> None:
+        if self.parent.name == "inbox":
+            raise PermissionError("denied")
+        real_unlink(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "unlink", deny)
+    with caplog.at_level("WARNING"):
+        first = tq.finish_turn(CID)
+    second = tq.finish_turn(CID)
+
+    assert first is not None and [e["text"] for e in first] == ["stuck"]
+    assert "denied" in caplog.text
+    assert second is None

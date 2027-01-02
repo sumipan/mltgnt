@@ -43,6 +43,7 @@ AdmitResult = namedtuple("AdmitResult", ["proceed", "queued", "status"])
 
 _locks_guard = threading.Lock()
 _locks: dict[str, threading.Lock] = {}
+_undeletable: dict[str, set[str]] = {}
 _active_config: ConversationConfig | None = None
 _config_provider: Callable[[], dict[str, int]] | None = None
 
@@ -151,19 +152,33 @@ def _atomic_write_json(path: Path, payload: dict) -> None:
     atomic_write_text(path, text)
 
 
+def _broken_state(path: Path, reason: str) -> dict:
+    try:
+        mtime = datetime.fromtimestamp(path.stat().st_mtime, UTC)
+    except (OSError, OverflowError, ValueError):
+        mtime = datetime.fromtimestamp(0, UTC)
+    _log.warning(
+        "thread_queue unreadable state file %s (%s); treating as running "
+        "until it goes stale; fix or delete the file",
+        path,
+        reason,
+    )
+    return {"status": "running", "started_at": mtime.isoformat(), "current_uuid": None}
+
+
 def _read_state(thread_key: str) -> dict:
     path = _state_path(thread_key)
     if not path.is_file():
         return {"status": "idle", "started_at": None, "current_uuid": None}
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
-        return {"status": "idle", "started_at": None, "current_uuid": None}
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        return _broken_state(path, f"{type(exc).__name__}: {exc}")
     if not isinstance(raw, dict):
-        return {"status": "idle", "started_at": None, "current_uuid": None}
+        return _broken_state(path, "not a JSON object")
     status = raw.get("status", "idle")
     if status not in ("idle", "running"):
-        status = "idle"
+        return _broken_state(path, f"unknown status {status!r}")
     return {
         "status": status,
         "started_at": raw.get("started_at"),
@@ -207,7 +222,10 @@ def _count_inbox(thread_key: str) -> int:
     inbox = _inbox_dir(thread_key)
     if not inbox.is_dir():
         return 0
-    return sum(1 for p in inbox.iterdir() if p.is_file() and p.suffix == ".json")
+    skip = _undeletable_names(thread_key)
+    return sum(
+        1 for p in inbox.iterdir() if p.is_file() and p.suffix == ".json" and p.name not in skip
+    )
 
 
 def is_stale(state: dict, stale_after_sec: int) -> bool:
@@ -368,8 +386,9 @@ def _read_inbox_entries(
         return [], []
     readable: list[tuple[Path, dict]] = []
     rejected: list[Path] = []
+    skip = _undeletable_names(thread_key)
     for path in inbox.iterdir():
-        if not path.is_file():
+        if not path.is_file() or path.name in skip:
             continue
         raw: object
         try:
@@ -390,12 +409,42 @@ def _read_inbox_entries(
     return readable, rejected
 
 
+def _undeletable_names(thread_key: str) -> frozenset[str]:
+    with _locks_guard:
+        return frozenset(_undeletable.get(thread_key, ()))
+
+
+def _retry_undeletable(thread_key: str) -> None:
+    for name in _undeletable_names(thread_key):
+        try:
+            (_inbox_dir(thread_key) / name).unlink()
+        except FileNotFoundError:
+            pass
+        except OSError:
+            continue
+        with _locks_guard:
+            names = _undeletable.get(thread_key)
+            if names is not None:
+                names.discard(name)
+                if not names:
+                    del _undeletable[thread_key]
+
+
 def _clear_inbox(thread_key: str, read: list[Path], rejected: list[Path]) -> None:
     for path in read:
         try:
             path.unlink()
-        except OSError:
+        except FileNotFoundError:
             pass
+        except OSError as exc:
+            _log.warning(
+                "thread_queue cannot remove inbox file %s: %s; "
+                "it will not be returned again in this process; remove it manually",
+                path,
+                exc,
+            )
+            with _locks_guard:
+                _undeletable.setdefault(thread_key, set()).add(path.name)
     if not rejected:
         return
     rejected_dir = _inbox_rejected_dir(thread_key)
@@ -417,6 +466,7 @@ def finish_turn(conversation_id: str) -> list[dict] | None:
     thread_key = id_map.storage_key(conversation_id)
     lock = _get_lock(thread_key)
     with lock:
+        _retry_undeletable(thread_key)
         readable, rejected = _read_inbox_entries(thread_key)
         read_paths = [path for path, _entry in readable]
         entries = [entry for _path, entry in readable]
