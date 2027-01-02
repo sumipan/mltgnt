@@ -105,15 +105,58 @@ def test_snapshot_non_ascii_path_is_not_quoted(repo):
     assert name in notes_git.snapshot(repo)
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="porcelain -z lists the new path first and the old path second; "
-    "the parser keeps the old path for renames",
-)
 def test_snapshot_staged_rename_reports_new_path(repo):
     git(repo, "mv", "seed.txt", "renamed.txt")
     snap = notes_git.snapshot(repo)
     assert "renamed.txt" in snap
+
+
+def test_parse_porcelain_z_rename_and_copy():
+    raw = b"R  new.md\0old.md\0C  copy.md\0src.md\0 M keep.md\0"
+    assert notes_git._parse_porcelain_z(raw, "") == {
+        "new.md": "R ",
+        "old.md": "R ",
+        "copy.md": "C ",
+        "keep.md": " M",
+    }
+
+
+def test_commit_paths_index_lock_on_add_logs_error(repo, caplog):
+    (repo / "a.md").write_text("a\n", encoding="utf-8")
+    (repo / ".git" / "index.lock").write_text("", encoding="utf-8")
+    before = head(repo)
+    with caplog.at_level("DEBUG"):
+        assert notes_git.commit_paths(repo, ["a.md"], "x") is None
+    assert head(repo) == before
+    assert any(r.levelname == "ERROR" and "index.lock" in r.getMessage() for r in caplog.records)
+
+
+def test_commit_written_after_git_mv(repo):
+    before = notes_git.snapshot(repo)
+    git(repo, "mv", "seed.txt", "renamed.txt")
+    sha = notes_git.commit_written(
+        repo, before, config=PLAIN, host=None, subject_for=lambda n: f"mv {n}"
+    )
+    assert sha
+    shown = git(repo, "show", "--name-status", "--format=", "HEAD")
+    assert "renamed.txt" in shown and "seed.txt" in shown
+    assert git(repo, "status", "--porcelain") == ""
+
+
+def test_commit_written_after_git_rm_and_new_file(repo):
+    (repo / "old.md").write_text("o\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "old")
+    before = notes_git.snapshot(repo)
+    git(repo, "rm", "-q", "old.md")
+    (repo / "new.md").write_text("n\n", encoding="utf-8")
+    sha = notes_git.commit_written(
+        repo, before, config=PLAIN, host=None, subject_for=lambda n: f"rm {n}"
+    )
+    assert sha
+    shown = git(repo, "show", "--name-status", "--format=", "HEAD")
+    assert "D\told.md" in shown and "A\tnew.md" in shown
+    assert git(repo, "status", "--porcelain") == ""
 
 
 # --- commit_paths ---------------------------------------------------------

@@ -4,6 +4,9 @@
 
 ### Fixed
 
+- `load_persona_phrases` keeps list values of `ops.phrases` (the non-blank string items) instead of dropping them.
+- `commit_paths` checks `git add`: a failure such as a present `index.lock` is logged at error level with the git message instead of ending silently as "nothing to commit", and paths already staged as deleted no longer break the add.
+- `snapshot` reports the new path of a staged rename (and the old path as removed), so a renamed note is committed.
 - Patrol approval: `is_approval` is true only when the text consists of approval words alone, so "not ok", "I do not approve this" and "is this ok?" no longer approve; `new_approval_id` avoids ids that match an approval or cancel word.
 - Patrol runs an approved action at most once: the approval becomes `running` before the action, a run that stopped in the middle is set to `failed` with an "interrupted" message instead of running again, and a failing result post is logged without changing the status. The approval status `running` is new.
 - A stamp on a patrol question whose approval was already settled by a text reply is ignored instead of showing "Chosen: ...".

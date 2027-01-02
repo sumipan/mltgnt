@@ -100,3 +100,16 @@ def test_phrases_empty_for_blank_name_or_no_dir(tmp_path: Path) -> None:
 def test_phrases_empty_for_malformed_files(tmp_path: Path, text: str) -> None:
     _write(tmp_path, text)
     assert load_persona_phrases("zed", persona_dir=tmp_path) == {}
+
+
+def test_phrases_accepts_list_values(tmp_path: Path) -> None:
+    _write(tmp_path, "---\nops:\n  phrases:\n    greeting: [Hello]\n---\nbody\n")
+    assert load_persona_phrases("zed", persona_dir=tmp_path) == {"greeting": ["Hello"]}
+
+
+def test_phrases_list_drops_non_string_and_blank_items(tmp_path: Path) -> None:
+    _write(
+        tmp_path,
+        "---\nops:\n  phrases:\n    mixed: [a, 3, '  ', b]\n    empty: [3, '']\n---\nbody\n",
+    )
+    assert load_persona_phrases("zed", persona_dir=tmp_path) == {"mixed": ["a", "b"]}
