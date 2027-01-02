@@ -484,7 +484,7 @@ All of them are frozen dataclasses.
 | `.chroma/<persona>/` | `<memory dir>` | search index; only when `chromadb` is importable | No: rebuildable index |
 | `.lock-memory-<persona>` | `chat_dir` and `<memory dir>` | `persona_memory_lock` (`append_memory_entry` writes in `chat_dir`, `SemanticStore` in the memory store directory); stays after release | No: holds no data |
 | `.<file name>.<random>.tmp` | beside the file being replaced | `ghdag.io.atomic_write_text`; left only if the process dies during the write | No: temporary |
-| `<file name>.unreadable.jsonl` | beside the migrated file | `mltgnt memory migrate --skip-unreadable` | Your choice: lines that could not be read |
+| `<file name>.unreadable.jsonl` | beside the migrated file, or beside `ConversationConfig.thread_persona_path` | `mltgnt memory migrate --skip-unreadable`; `thread_persona_store.load`, for lines it drops | Your choice: lines that could not be read |
 | `dream.json` | `<persona dir>/<dream_dir_name>/` | `write_dream`; `<persona dir>` is the directory the caller passes, and `mltgnt memory dream` uses `<--chat-dir>/<persona>` | Yes: dream summary |
 | `<store>.bak-v1-<YYYYmmddHHMMSS>` | next to the `--chat-dir` directory | `mltgnt memory migrate`, a copy of the whole store | Your choice: backup |
 

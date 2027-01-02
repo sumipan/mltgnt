@@ -121,3 +121,57 @@ def test_load_directory_store_is_empty(_conf, tmp_path):
     store.mkdir()
     mltgnt.conversation.configure(dataclasses.replace(_conf, thread_persona_path=store))
     assert load() == {}
+
+
+def _copy_path(cfg):
+    path = cfg.thread_persona_path
+    return path.with_name(path.name + ".unreadable.jsonl")
+
+
+def test_load_copies_dropped_lines_before_rewrite(_conf):
+    now = datetime.now(UTC)
+    fresh = (now - timedelta(hours=1)).isoformat()
+    old = (now - timedelta(days=_conf.thread_persona_ttl_days + 1)).isoformat()
+    bad_json = "{not json"
+    bad_key = json.dumps({"key": 1, "persona": "p", "ts": fresh})
+    _conf.thread_persona_path.write_text(
+        "\n".join(
+            [
+                json.dumps({"key": "ok", "persona": "p1", "ts": fresh}),
+                bad_json,
+                bad_key,
+                json.dumps({"key": "old", "persona": "p3", "ts": old}),
+            ]
+        )
+        + "\n",
+        encoding="utf-8",
+    )
+    assert load() == {"ok": "p1"}
+    assert _copy_path(_conf).read_text(encoding="utf-8") == f"{bad_json}\n{bad_key}\n"
+    assert [e["key"] for e in _lines(_conf)] == ["ok"]
+
+
+def test_load_keeps_store_when_copy_fails(_conf, caplog):
+    fresh = datetime.now(UTC).isoformat()
+    content = (
+        json.dumps({"key": "ok", "persona": "p1", "ts": fresh}) + "\n{not json\n"
+    )
+    _conf.thread_persona_path.write_text(content, encoding="utf-8")
+    _copy_path(_conf).mkdir()
+    with caplog.at_level("WARNING"):
+        assert load() == {"ok": "p1"}
+    assert _conf.thread_persona_path.read_text(encoding="utf-8") == content
+    assert str(_copy_path(_conf)) in caplog.text
+
+
+@pytest.mark.parametrize("sep", ["\u2028", "\u2029", "\u0085"])
+def test_load_keeps_persona_with_line_separator(_conf, sep):
+    fresh = datetime.now(UTC).isoformat()
+    persona = f"a{sep}b"
+    _conf.thread_persona_path.write_text(
+        json.dumps({"key": "k", "persona": persona, "ts": fresh}, ensure_ascii=False) + "\n",
+        encoding="utf-8",
+    )
+    assert load() == {"k": persona}
+    assert not _copy_path(_conf).exists()
+    assert persona in _conf.thread_persona_path.read_text(encoding="utf-8")

@@ -12,8 +12,9 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Callable
 
-from ghdag.io import atomic_write_text, read_jsonl
+from ghdag.io import atomic_write_text
 
+from mltgnt._jsonl_lines import numbered_jsonl_lines
 from mltgnt.env import env_is_set
 from mltgnt.exceptions import ConfigError, NotConfiguredError
 
@@ -127,7 +128,7 @@ def load() -> dict[str, str]:
     compact_entries: dict[str, tuple[str, str]] = {}
 
     try:
-        records, _skipped = read_jsonl(path)
+        text = path.read_text(encoding="utf-8")
     except OSError:
         _log.warning(
             "[thread_persona_store] load failed for %s; check read access and permissions",
@@ -136,23 +137,52 @@ def load() -> dict[str, str]:
         )
         return {}
 
-    for index, entry in enumerate(records, start=1):
+    dropped: list[tuple[int, str]] = []
+    for line_no, line in numbered_jsonl_lines(text):
+        if not line.strip():
+            continue
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            dropped.append((line_no, line))
+            continue
+        if not isinstance(entry, dict):
+            dropped.append((line_no, line))
+            continue
         key = entry.get("key")
         persona = entry.get("persona")
         ts = entry.get("ts")
         if not isinstance(key, str) or not isinstance(persona, str) or not isinstance(ts, str):
-            _log.warning(
-                "[thread_persona_store] invalid entry at record %d in %s; "
-                "repair or remove the entry",
-                index,
-                _store_path(),
-            )
+            dropped.append((line_no, line))
             continue
         if is_expired(ts):
             continue
 
         result[key] = persona
         compact_entries[key] = (persona, ts)
+
+    if dropped:
+        copy_path = path.with_name(path.name + ".unreadable.jsonl")
+        try:
+            with copy_path.open("a", encoding="utf-8") as f:
+                for _no, line in dropped:
+                    f.write(line + "\n")
+        except OSError:
+            _log.warning(
+                "[thread_persona_store] could not copy dropped lines to %s; "
+                "the store %s is left unchanged; check write access and permissions",
+                copy_path,
+                path,
+                exc_info=True,
+            )
+            return result
+        _log.warning(
+            "[thread_persona_store] dropped unreadable line(s) %s from %s; "
+            "copied them to %s; repair the lines from the copy",
+            [no for no, _line in dropped],
+            path,
+            copy_path,
+        )
 
     compact(compact_entries)
     return result
