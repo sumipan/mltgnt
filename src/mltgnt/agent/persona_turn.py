@@ -435,17 +435,9 @@ class PersonaTurnHandler:
                 suffix="",
             )
         except MltgntError as exc:
-            if self._on_error is not None:
-                err_out = self._on_error(turn, exc.code)
-                if err_out is not None:
-                    return err_out
-            return TurnResult(kind="reply", text=f"(error: {exc.code})")
+            return self._failed_result(turn, exc.code)
         if not ok:
-            if self._on_error is not None:
-                err_out = self._on_error(turn, content)
-                if err_out is not None:
-                    return err_out
-            return TurnResult(kind="reply", text=f"(error: {content})")
+            return self._failed_result(turn, content)
 
         result = self._normalize_postprocess(self._call_postprocess(turn, content))
         rewrites_done = 0
@@ -687,20 +679,19 @@ class PersonaTurnHandler:
         return result
 
     def _resume_error_result(self, turn: TurnInput, code: str) -> TurnResult:
+        return self._failed_result(turn, code)
+
+    def _failed_result(self, turn: TurnInput, code: str) -> TurnResult:
         if self._on_error is not None:
             err_out = self._on_error(turn, code)
             if err_out is not None:
-                return err_out
-        return TurnResult(kind="reply", text=f"(error: {code})")
+                return replace(err_out, error=code) if err_out.error is None else err_out
+        return TurnResult(kind="reply", text=f"(error: {code})", error=code)
 
     def _resume_job_error(self, turn: TurnInput, content: str) -> TurnResult:
-        if run_err := content:
-            if self._on_error is not None:
-                err_out = self._on_error(turn, run_err)
-                if err_out is not None:
-                    return err_out
-            return TurnResult(kind="reply", text=f"(error: {run_err})")
-        return TurnResult(kind="reply", text="(error: FAILED)")
+        if content:
+            return self._failed_result(turn, content)
+        return TurnResult(kind="reply", text="(error: FAILED)", error="FAILED")
 
     def _resume_save_ledger(
         self,

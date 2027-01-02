@@ -53,12 +53,16 @@ class TurnResult:
     post_options: dict[str, Any] | None = None
     posted_message_id: str | None = None
     """id of a message the handler already posted as this reply; the bridge then does not post `text` again"""
+    error: str | None = None
+    """code of the failure when the turn failed (for example `TIMEOUT`); `None` for a normal reply. The text is still what the user sees."""
 
     def __post_init__(self) -> None:
         if self.posted_message_id is not None and self.kind != "reply":
             raise TypeError("posted_message_id is only valid for kind='reply'")
         if self.posted_message_id == "":
             raise TypeError("posted_message_id must be a non-empty string or None")
+        if self.error == "":
+            raise TypeError("error must be a non-empty string or None")
 
 
 @runtime_checkable
