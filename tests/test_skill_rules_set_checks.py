@@ -1,7 +1,10 @@
 """Per-skill and set-level lint rules from mltgnt.skill.rules."""
 from __future__ import annotations
 
+import logging
 from pathlib import Path
+
+import pytest
 
 from mltgnt.skill import discover
 from mltgnt.skill.rules import run_set_rules, run_skill_rules
@@ -59,7 +62,27 @@ def test_name_must_match_directory(tmp_path):
 def test_absolute_and_home_writes_reported(tmp_path):
     md = _skill(tmp_path, "s")
     fm = {"name": "s", "side_effects": {"writes": ["ok/a.md", "/abs", "~/h"]}}
-    assert _paths(run_skill_rules(fm, md)) == ["side_effects/writes/1", "side_effects/writes/2"]
+    findings = run_skill_rules(fm, md)
+    assert _paths(findings) == ["side_effects/writes/1", "side_effects/writes/2"]
+    assert {f.severity for f in findings} == {"error"}
+
+
+@pytest.mark.parametrize("bad", ["/abs/out.md", "~/out.md"])
+def test_discover_skips_skill_with_absolute_or_home_write(tmp_path, caplog, bad):
+    _write_set(tmp_path, "s", f"side_effects:\n  writes:\n    - {bad}\n")
+    with caplog.at_level(logging.ERROR):
+        skills = discover([tmp_path])
+    assert "s" not in skills
+    hint = "write the path relative to the host root, without a leading / or ~"
+    assert any(
+        r.levelno == logging.ERROR and "V17" in r.getMessage() and hint in r.getMessage()
+        for r in caplog.records
+    )
+
+
+def test_discover_keeps_skill_with_relative_write(tmp_path):
+    _write_set(tmp_path, "s", "side_effects:\n  writes:\n    - out/a.md\n")
+    assert "s" in discover([tmp_path])
 
 
 def _write_set(root: Path, name: str, front: str) -> None:

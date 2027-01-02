@@ -228,3 +228,10 @@ def test_lint_json_skill_path_relative(tmp_path, capsys, monkeypatch):
     assert {"SCHEMA", "V18"} <= codes
     expected = str(Path("skills") / "consumer" / "SKILL.md")
     assert all(r["skill"] == expected for r in rows)
+
+
+def test_lint_absolute_write_path_is_error(tmp_path, capsys):
+    _skill(tmp_path, "w", "name: w\ndescription: ok\nside_effects:\n  writes: [/abs/out.md]")
+    code, out, _ = _run(capsys, "skill", "lint", tmp_path)
+    assert code == 1
+    assert len([ln for ln in out.splitlines() if "error: V17" in ln]) == 1

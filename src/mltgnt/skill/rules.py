@@ -195,7 +195,7 @@ SKILL_RULES: tuple[Rule, ...] = (
     Rule("V3", "error", "set name to the directory name, or rename the directory", _check_v3),
     Rule("V13", "note", "add README.md next to SKILL.md that explains the scripts", _check_v13),
     Rule("V14", "error", "add side_effects to the frontmatter and list what the scripts write", _check_v14),
-    Rule("V17", "warning", "write the path relative to the host root, without a leading / or ~", _check_v17),
+    Rule("V17", "error", "write the path relative to the host root, without a leading / or ~", _check_v17),
 )
 
 SET_RULES: tuple[Rule, ...] = (

@@ -169,7 +169,7 @@ A declaration lets the LLM ask for an action without running it. The LLM writes 
 | `V3` | error | When `name` is set, it matches the directory name |
 | `V13` | note (shown with `--all`) | A skill with `scripts/` has a `README.md` |
 | `V14` | error | A skill with `scripts/` declares `side_effects` |
-| `V17` | warning | `side_effects.writes` paths are relative to the host root |
+| `V17` | error | `side_effects.writes` paths are relative to the host root and do not start with `/` or `~` |
 | `V18` | error | A `consumes` producer exists in the same tree |
 | `V19` | error | Relative `run` paths (top level, `turn_context`, declarations, commands) exist, and a command name belongs to one skill |
 
